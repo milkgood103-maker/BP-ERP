@@ -1,7 +1,7 @@
 // 톤수·수작업 기준: 배차 등록에서 고르는 목록 관리
 import { api, can, esc, fail, formData, icon, lookups, modal, showErrors, toast } from '../core.js';
 
-const KINDS = [['ton', '톤수', '예: 5톤 윙', '배차와 운송 단가표에서 고릅니다. 이름을 바꾸면 단가표와 등록 차량의 톤수도 같이 바뀝니다.'],
+const KINDS = [['ton', '톤수', '예: 5톤', '배차와 운송 단가표에서 고릅니다. 이름을 바꾸면 단가표와 등록 차량의 톤수도 같이 바뀝니다.'],
   ['handling', '수작업 여부', '예: 상차만 수작업', '배차에서 고릅니다.']];
 
 export async function render(page) {
