@@ -53,7 +53,7 @@ export function addrField(side, label, v, places, dis) {
   const text = side === 'origin' ? 'origin' : 'destination';
   const s = v[`${side}_sido`] || '', g = v[`${side}_sigungu`] || '', d = v[`${side}_dong`] || '';
   return `<div class="field" data-addr="${side}">
-    <span>${label}</span>
+    <span>${label} 센터명</span>
     <div style="display:flex;gap:6px">
       <input class="inp" name="${text}" value="${esc(v[text])}" placeholder="센터명 또는 주소" list="pl-${side}" ${dis} style="flex:1">
       <button type="button" class="btn sm" data-addr-search style="height:40px" ${dis}>주소 검색</button>

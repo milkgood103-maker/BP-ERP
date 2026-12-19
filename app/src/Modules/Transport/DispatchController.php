@@ -111,7 +111,19 @@ class DispatchController
         $this->requireInternal();
         $before = $this->find($req->id());
         $this->assertOpenMonth($before['load_at']);
-        [$data, $charges] = $this->validate($req->input(), $before);
+        $in = $req->input();
+        // 매출 권한이 없으면 화면에서 가려진 매출·청구 정보는 보낸 값과 상관없이 저장돼 있던 그대로
+        if (!Auth::can('transport.amount.sale')) {
+            $old = Db::all('SELECT customer_id, billing_account_id, pallets, weight_kg, cbm, amount FROM dispatch_charges WHERE dispatch_id = ? ORDER BY id', [$before['id']]);
+            $in['billing_type'] = $before['billing_type'];
+            $in['fault_reason'] = $before['fault_reason'];
+            $in['split_basis'] = $before['split_basis'] ?? '';
+            $in['sale_amount'] = $before['sale_amount'];
+            $in['charges'] = $before['split_basis'] !== null ? $old : [];
+            $in['billing_account_id'] = $before['split_basis'] === null ? ($old[0]['billing_account_id'] ?? null) : null;
+            unset($in['bill_partner_id']);
+        }
+        [$data, $charges] = $this->validate($in, $before);
         $this->assertOpenMonth($data['load_at']);
         Db::transaction(function () use ($before, $data, $charges) {
             $id = (int)$before['id'];
@@ -243,8 +255,8 @@ class DispatchController
             $params[] = $v;
         }
         if ($q = $req->query('q')) {
-            $or = 'd.dispatch_no LIKE ? OR d.origin LIKE ? OR d.destination LIKE ? OR d.plate_no LIKE ? OR d.driver_name LIKE ?';
-            $n = 5;
+            $or = 'd.dispatch_no LIKE ? OR d.origin LIKE ? OR d.destination LIKE ? OR d.waypoints LIKE ? OR d.plate_no LIKE ? OR d.driver_name LIKE ?';
+            $n = 6;
             // 직원은 거래처 이름(상호명·약칭)으로도 찾음: 고객사(합적 화주 포함), 협력사, 센터의 운영사.
             // 외부 계정은 가려진 이름을 검색으로 알아낼 수 있어 제외
             if (Auth::isInternal()) {
@@ -260,6 +272,22 @@ class DispatchController
         return [$where, $params];
     }
 
+    /** 경유지 목록(배열 또는 줄바꿈 글자) → 빈 줄을 뺀 배열 */
+    public static function waypointList($v): array
+    {
+        $out = [];
+        foreach (is_array($v) ? $v : explode("\n", (string)$v) as $w) {
+            $w = is_scalar($w) ? mb_substr(trim((string)preg_replace('/\s+/u', ' ', (string)$w)), 0, 150) : '';
+            if ($w !== '') {
+                $out[] = $w;
+            }
+        }
+        if (count($out) > 5) {
+            throw HttpException::validation(['waypoints' => '경유지는 5곳까지 넣을 수 있습니다.'], '경유지는 5곳까지 넣을 수 있습니다.');
+        }
+        return $out;
+    }
+
     /** 권한에 따라 금액·내부 정보를 가린 응답 */
     private function present(array $d): array
     {
@@ -272,6 +300,7 @@ class DispatchController
             $d[$k] = (int)$d[$k];
         }
         $d['status_label'] = self::STATUSES[$d['status']] ?? $d['status'];
+        $d['waypoints'] = self::waypointList($d['waypoints'] ?? '');
         $d['is_split'] = $d['split_basis'] !== null;
         $d['pod_missing'] = $d['status'] === 'delivered' && $d['pod_count'] === 0;
         $d['late_risk'] = in_array($d['status'], ['assigned', 'in_transit'], true)
@@ -406,6 +435,8 @@ class DispatchController
             'eta_at' => Input::datetime($in, 'eta_at'),
             'arrived_at' => Input::datetime($in, 'arrived_at'),
             'origin' => Input::str($in, 'origin', 150),
+            // 경유지를 안 보낸 요청(예전 화면)이면 적혀 있던 값을 유지
+            'waypoints' => array_key_exists('waypoints', $in) ? (implode("\n", self::waypointList($in['waypoints'])) ?: null) : ($before['waypoints'] ?? null),
             'destination' => Input::str($in, 'destination', 150),
             'distance_km' => Input::num($in, 'distance_km'),
             'vehicle_type' => Input::str($in, 'vehicle_type', 30),
@@ -455,6 +486,9 @@ class DispatchController
         }
         if ($data['eta_at'] && $data['eta_at'] < $data['load_at']) {
             $errors['eta_at'] = '도착 예정이 상차보다 빠릅니다.';
+        }
+        if ($data['requested_arrival_at'] && $data['requested_arrival_at'] < $data['load_at']) {
+            $errors['requested_arrival_at'] = '하차 일시가 상차보다 빠릅니다.';
         }
         // 수송사 배정 여부로 상태 자동 보정
         if (!$data['carrier_id'] && in_array($data['status'], ['assigned', 'in_transit', 'delivered'], true)) {

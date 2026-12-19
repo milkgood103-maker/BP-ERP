@@ -27,6 +27,7 @@ class PublicLinkController
                 'dispatch_no' => $d['dispatch_no'],
                 'load_at' => $d['load_at'],
                 'origin' => $d['origin'],
+                'waypoints' => DispatchController::waypointList($d['waypoints'] ?? ''),
                 'destination' => $d['destination'],
                 'requested_arrival_at' => $d['requested_arrival_at'],
                 'vehicle_type' => $d['vehicle_type'],

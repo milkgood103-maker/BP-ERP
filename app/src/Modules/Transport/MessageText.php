@@ -28,10 +28,10 @@ class MessageText
             $lines[] = '화주: ' . $d['customer_name'];
         }
         $lines[] = '상차: ' . self::when($d['load_at']) . ' ' . $d['origin'];
-        $lines[] = '하차: ' . $d['destination'];
-        if ($d['requested_arrival_at']) {
-            $lines[] = '도착 요청: ' . self::when($d['requested_arrival_at']) . ' 이전';
+        foreach (DispatchController::waypointList($d['waypoints'] ?? '') as $w) {
+            $lines[] = '경유: ' . $w;
         }
+        $lines[] = '하차: ' . ($d['requested_arrival_at'] ? self::when($d['requested_arrival_at']) . ' ' : '') . $d['destination'];
         if ($d['eta_at']) {
             $lines[] = '도착 예정: ' . self::when($d['eta_at']);
         }
@@ -59,7 +59,7 @@ class MessageText
     public static function carrierRequest(array $d): string
     {
         $s = "[BP프렌즈 배차 요청] {$d['dispatch_no']}\n"
-            . self::when($d['load_at']) . " {$d['origin']} → {$d['destination']}"
+            . self::when($d['load_at']) . " {$d['origin']} → " . (($w = count(DispatchController::waypointList($d['waypoints'] ?? ''))) ? "경유 {$w}곳 → " : '') . $d['destination']
             . ($d['vehicle_type'] ? " · {$d['vehicle_type']}" : '')
             . "\n링크에서 기사명·연락처·차량번호·도착예정·운임을 입력해 주세요.";
         return mb_substr($s, 0, 190);

@@ -22,6 +22,7 @@ class LookupController
             'vehicle_types' => ['1톤', '2.5톤', '3.5톤', '5톤 카고', '5톤 윙', '11톤 카고', '11톤 윙', '18톤 윙', '25톤 윙', '냉장·냉동'],
         ];
         if ($scope === null) {
+            $out['route_enabled'] = RouteController::enabled();
             $out['centers'] = Db::all('SELECT id, name, customer_id, address, sido, sigungu, dong, contact_name, contact_phone, memo FROM centers WHERE active = 1 ORDER BY name');
             $out['customers'] = Db::all('SELECT id, name, center_id FROM customers WHERE active = 1 ORDER BY name');
             $out['billing_accounts'] = Db::all('SELECT id, customer_id, bill_partner_id, name, is_default FROM billing_accounts WHERE active = 1 ORDER BY is_default DESC, name');

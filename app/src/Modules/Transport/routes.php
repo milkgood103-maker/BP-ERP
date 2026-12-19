@@ -24,6 +24,9 @@ $router->add('PUT', "$t/dispatches/{id}", [DispatchController::class, 'update'],
 $router->add('POST', "$t/dispatches/{id}/status", [DispatchController::class, 'updateStatus'], 'transport.dispatch.view');
 $router->add('DELETE', "$t/dispatches/{id}", [DispatchController::class, 'destroy'], 'transport.dispatch.delete');
 
+// 거리·소요 시간 자동 계산
+$router->add('POST', "$t/route", [App\Modules\Transport\RouteController::class, 'calc'], 'transport.dispatch.edit');
+
 // 사진·인수증
 $router->add('POST', "$t/dispatches/{id}/attachments", [AttachmentController::class, 'store'], 'transport.attachment.upload');
 $router->add('GET', "$t/attachments/{id}", [AttachmentController::class, 'show'], 'transport.dispatch.view');
