@@ -68,6 +68,7 @@ FTP 접속 첫 폴더가 웹 루트라 웹 밖 폴더를 쓸 수 없어서, 모�
 4. `https://bpfriends.mycafe24.com/erp/app/` 와 `/erp/storage/` 가 403 인지 확인
 5. 업데이트: `config.php` 는 덮어쓰지 말고 파일만 올린 뒤, setup.key 를 다시 올리고 3번(대표 계정 칸은 비움)
 6. 대표 비밀번호를 잊었을 때: setup.key 를 올리고 setup.php 의 "대표 비밀번호 재설정" 칸 사용
+7. `app.js`·`app.css` 를 바꿀 때마다 `www/index.html` 의 `?v=숫자` 를 1씩 올려 브라우저 캐시를 갱신합니다
 
 ### 선택 설정
 - **카카오 공유하기**: [developers.kakao.com](https://developers.kakao.com) 에서 앱 생성 → JavaScript 키를 `kakao_js_key` 에, 플랫폼 Web 도메인에 사이트 주소 등록. 없으면 휴대폰에서는 공유 창, PC에서는 복사 후 붙여넣기로 동작합니다.
