@@ -15,7 +15,7 @@ class CenterController
     public function index(Request $req): array
     {
         return ['items' => Db::all(
-            'SELECT ce.*, op.name AS operator_name FROM centers ce LEFT JOIN partners op ON op.id = ce.operator_id
+            'SELECT ce.*, COALESCE(op.short_name, op.name) AS operator_name FROM centers ce LEFT JOIN partners op ON op.id = ce.operator_id
              ORDER BY ce.active DESC, ce.name'
         )];
     }

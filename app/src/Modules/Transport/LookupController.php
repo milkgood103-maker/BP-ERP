@@ -28,7 +28,14 @@ class LookupController
             $out['carriers'] = Db::all('SELECT id, name, kind FROM carriers WHERE active = 1 ORDER BY kind = "own" DESC, name');
             $out['vehicles'] = Db::all('SELECT id, carrier_id, plate_no, vehicle_type, driver_name, driver_phone FROM vehicles WHERE active = 1 ORDER BY plate_no');
             // 청구처·운영사 고르기용 거래처 목록 (내부 직원만)
-            $out['partners'] = Db::all("SELECT id, name, biz_no, is_customer, is_operator, is_carrier, customer_id, carrier_id FROM partners WHERE status = 'active' ORDER BY name");
+            $out['partners'] = Db::all("SELECT id, COALESCE(short_name, name) AS name, name AS full_name, biz_no, is_customer, is_operator, is_carrier, customer_id, carrier_id FROM partners WHERE status = 'active' ORDER BY 2");
+            // 화면 이름은 약칭(없으면 상호명). 약칭이 같은 곳은 상호명을 붙여 구분
+            $full = Db::all('SELECT customer_id, carrier_id, name FROM partners');
+            $cust = array_column(array_filter($full, fn($r) => $r['customer_id']), 'name', 'customer_id');
+            $carr = array_column(array_filter($full, fn($r) => $r['carrier_id']), 'name', 'carrier_id');
+            $out['partners'] = self::distinct($out['partners'], fn($r) => $r['full_name']);
+            $out['customers'] = self::distinct($out['customers'], fn($r) => $cust[$r['id']] ?? null);
+            $out['carriers'] = self::distinct($out['carriers'], fn($r) => $carr[$r['id']] ?? null);
             $out['operators'] = array_values(array_filter($out['partners'], fn($p) => (int)$p['is_operator'] === 1));
         } else {
             [$type, $pid] = $scope;
@@ -43,5 +50,18 @@ class LookupController
             $out['vehicles'] = $type === 'carrier' ? Db::all('SELECT id, carrier_id, plate_no, vehicle_type, driver_name, driver_phone FROM vehicles WHERE carrier_id = ? AND active = 1', [$pid]) : [];
         }
         return $out;
+    }
+
+    /** 같은 이름이 둘 이상이면 "약칭 (상호명)" 으로 바꿈 */
+    private static function distinct(array $rows, callable $full): array
+    {
+        $count = array_count_values(array_map(fn($r) => (string)$r['name'], $rows));
+        foreach ($rows as &$r) {
+            $f = $full($r);
+            if ($count[(string)$r['name']] > 1 && $f && $f !== $r['name']) {
+                $r['name'] .= " ($f)";
+            }
+        }
+        return $rows;
     }
 }

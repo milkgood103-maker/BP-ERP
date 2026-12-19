@@ -113,7 +113,7 @@ class SettlementController
     private function billingGroups(string $base, array $p): array
     {
         $rows = Db::all(
-            "SELECT COALESCE(b.bill_partner_id, pc.id) AS partner_id, IF(bp.id IS NULL, COALESCE(b.name, c.name), bp.name) AS name,
+            "SELECT COALESCE(b.bill_partner_id, pc.id) AS partner_id, IF(bp.id IS NULL, COALESCE(b.name, c.name), COALESCE(bp.short_name, bp.name)) AS name,
                     IF(bp.id IS NULL, COALESCE(b.biz_no, c.biz_no), bp.biz_no) AS biz_no,
                     bp.is_customer, bp.is_operator, bp.is_carrier,
                     x.customer_id, c.name AS customer_name,
@@ -124,7 +124,7 @@ class SettlementController
              LEFT JOIN partners pc ON pc.customer_id = x.customer_id
              LEFT JOIN partners bp ON bp.id = COALESCE(b.bill_partner_id, pc.id)
              WHERE $base AND d.billing_type = 'customer'
-             GROUP BY COALESCE(b.bill_partner_id, pc.id), IF(bp.id IS NULL, COALESCE(b.name, c.name), bp.name), IF(bp.id IS NULL, COALESCE(b.biz_no, c.biz_no), bp.biz_no),
+             GROUP BY COALESCE(b.bill_partner_id, pc.id), IF(bp.id IS NULL, COALESCE(b.name, c.name), COALESCE(bp.short_name, bp.name)), IF(bp.id IS NULL, COALESCE(b.biz_no, c.biz_no), bp.biz_no),
                       bp.is_customer, bp.is_operator, bp.is_carrier, x.customer_id, c.name
              ORDER BY name, customer_name",
             $p
@@ -213,7 +213,7 @@ class SettlementController
         }
         $rows = Db::all(
             "SELECT d.dispatch_no, d.load_at, d.eta_at, d.arrived_at, ce.name AS center, d.origin, d.destination, d.distance_km,
-                    c.name AS customer, xc.name AS bill_customer, COALESCE(bp.name, b.name) AS billing, x.amount AS charge, d.sale_amount,
+                    c.name AS customer, xc.name AS bill_customer, COALESCE(COALESCE(bp.short_name, bp.name), b.name) AS billing, x.amount AS charge, d.sale_amount,
                     ca.name AS carrier, d.plate_no, d.purchase_amount, d.billing_type, d.fault_reason, d.split_basis, d.status,
                     (SELECT COUNT(*) FROM dispatch_attachments a WHERE a.dispatch_id = d.id AND a.kind = 'pod') AS pod
              FROM dispatches d JOIN customers c ON c.id = d.customer_id

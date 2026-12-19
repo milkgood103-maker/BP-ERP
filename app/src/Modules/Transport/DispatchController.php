@@ -276,7 +276,7 @@ class DispatchController
     private function charges(int $dispatchId): array
     {
         $rows = Db::all(
-            'SELECT x.*, c.name AS customer_name, COALESCE(bp.name, b.name) AS billing_name, b.bill_partner_id, bp.customer_id AS bill_customer_id
+            'SELECT x.*, c.name AS customer_name, COALESCE(COALESCE(bp.short_name, bp.name), b.name) AS billing_name, b.bill_partner_id, bp.customer_id AS bill_customer_id
              FROM dispatch_charges x
              JOIN customers c ON c.id = x.customer_id LEFT JOIN billing_accounts b ON b.id = x.billing_account_id
              LEFT JOIN partners bp ON bp.id = b.bill_partner_id

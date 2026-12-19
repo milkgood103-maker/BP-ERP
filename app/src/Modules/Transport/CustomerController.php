@@ -103,7 +103,7 @@ class CustomerController
     private static function validateBilling(array $in): array
     {
         $partnerId = Input::int($in, 'bill_partner_id');
-        $partner = $partnerId ? Db::one('SELECT id, name, biz_no FROM partners WHERE id = ?', [$partnerId]) : null;
+        $partner = $partnerId ? Db::one('SELECT id, COALESCE(short_name, name) AS name, biz_no FROM partners WHERE id = ?', [$partnerId]) : null;
         if (!$partner) {
             throw HttpException::validation(['bill_partner_id' => '청구처를 거래처에서 고르세요.']);
         }

@@ -220,8 +220,10 @@ class PartnerController
     {
         $p = Db::one('SELECT * FROM partners WHERE id = ?', [$id]);
         $pc = Db::one('SELECT name, phone FROM partner_contacts WHERE partner_id = ? ORDER BY is_primary DESC, sort, id LIMIT 1', [$id]);
+        // 배차·정산·카톡 문구 등에는 약칭(없으면 상호명). 정식 상호명은 partners.name 에만
+        $display = ($p['short_name'] ?? '') !== '' ? $p['short_name'] : $p['name'];
         $common = [
-            'name' => $p['name'],
+            'name' => $display,
             'biz_no' => $p['biz_no'],
             'contact_name' => $pc['name'] ?? null,
             'contact_phone' => $pc['phone'] ?? null,
@@ -259,7 +261,7 @@ class PartnerController
         }
 
         // 이 거래처를 청구처로 쓰는 곳의 이름·사업자번호
-        Db::query('UPDATE billing_accounts SET name = ?, biz_no = ? WHERE bill_partner_id = ?', [$p['name'], $p['biz_no'], $id]);
+        Db::query('UPDATE billing_accounts SET name = ?, biz_no = ? WHERE bill_partner_id = ?', [$display, $p['biz_no'], $id]);
         // 운영사로 지정된 센터: 고객사 연결 맞춤 (외부 고객사 계정의 센터 범위에 씀)
         Db::query('UPDATE centers SET customer_id = (SELECT customer_id FROM partners WHERE id = ?) WHERE operator_id = ?', [$id, $id]);
     }
