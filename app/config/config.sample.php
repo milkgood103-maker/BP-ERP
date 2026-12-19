@@ -10,8 +10,8 @@ return [
     ],
     // 테이블 이름 앞에 붙는 글자. 카페24는 기존 프로그램과 같은 DB를 쓰므로 'erp_' (개발 PC는 '' 가능)
     'table_prefix' => 'erp_',
-    // 업로드 파일 저장 위치 (웹에서 직접 열리지 않는 곳). 카페24: ~/erp_storage (이 파일은 ~/erp_app/config/)
-    'storage_path' => __DIR__ . '/../../erp_storage',
+    // 업로드 파일 저장 위치. 카페24: erp/storage (이 파일은 erp/app/config/, storage/.htaccess 로 웹 접근 차단)
+    'storage_path' => __DIR__ . '/../../storage',
     'token_days' => 30,              // 로그인 유지 기간(일)
     'timezone' => 'Asia/Seoul',
     // 설치 키는 같은 폴더의 setup.key 파일에서 읽습니다. 파일이 없으면 설치 화면(setup.php)이 잠깁니다.

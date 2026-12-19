@@ -1,7 +1,7 @@
 <?php
 /**
  * 첫 설치 / 업데이트 후 DB 테이블 갱신 (카페24는 SSH가 없을 수 있어 웹으로 실행)
- * 설치 키는 erp_app/config/setup.key 파일에 적습니다. 파일이 없으면 동작하지 않고,
+ * 설치 키는 app/config/setup.key 파일에 적습니다. 파일이 없으면 동작하지 않고,
  * 설치가 끝나면 이 화면이 setup.key 를 지웁니다. (업데이트 때 다시 만들어 올리면 됩니다)
  */
 declare(strict_types=1);
@@ -11,7 +11,7 @@ if (PHP_VERSION_ID < 80000) {
     exit('PHP 8.0 이상이 필요합니다. 현재 ' . PHP_VERSION . ' — 카페24 관리 화면에서 PHP 버전을 8.x 로 바꿔 주세요.');
 }
 $appDir = null;
-foreach ([__DIR__ . '/../../erp_app', __DIR__ . '/../app', __DIR__ . '/app'] as $d) {
+foreach ([__DIR__ . '/app', __DIR__ . '/../app'] as $d) {
     if (is_file($d . '/bootstrap.php')) {
         $appDir = $d;
         break;
@@ -19,7 +19,7 @@ foreach ([__DIR__ . '/../../erp_app', __DIR__ . '/../app', __DIR__ . '/app'] as 
 }
 if ($appDir === null) {
     http_response_code(500);
-    exit('erp_app 폴더를 찾을 수 없습니다. (~/erp_app 에 올렸는지 확인)');
+    exit('app 폴더를 찾을 수 없습니다. (erp/app 에 올렸는지 확인)');
 }
 require $appDir . '/bootstrap.php';
 
@@ -35,7 +35,7 @@ $storage = (string)config('storage_path', '');
 $storageOk = $storage !== '' && is_dir($storage) && is_writable($storage);
 if ($key === '' || $key[0] === '[') {
     http_response_code(403);
-    exit($key === '' ? '설치 모드가 꺼져 있습니다. erp_app/config/setup.key 파일에 설치 키를 적어 올리면 켜집니다.' : 'setup.key 의 [설치 키] 를 원하는 값으로 바꿔 주세요.');
+    exit($key === '' ? '설치 모드가 꺼져 있습니다. app/config/setup.key 파일에 설치 키를 적어 올리면 켜집니다.' : 'setup.key 의 [설치 키] 를 원하는 값으로 바꿔 주세요.');
 }
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!hash_equals($key, $given)) {
@@ -69,7 +69,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (Db::value("SELECT id FROM users WHERE role='ceo' LIMIT 1")) {
             $msg[] = (is_file($keyFile) && @unlink($keyFile))
                 ? '설치 완료. 설치 키 파일(setup.key)을 지웠습니다.'
-                : '설치 완료. <b style="color:#C2410C">erp_app/config/setup.key 를 직접 지워 주세요.</b>';
+                : '설치 완료. <b style="color:#C2410C">app/config/setup.key 를 직접 지워 주세요.</b>';
             $done = true;
         }
     } catch (Throwable $e) {

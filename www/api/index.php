@@ -1,10 +1,10 @@
 <?php
 declare(strict_types=1);
 
-// 카페24 폴더 구조: 웹 ~/www/erp, 비공개 ~/erp_app (app + database), 업로드 ~/erp_storage
-// 개발 PC(저장소 그대로)에서는 www/ 옆의 app/ 을 씁니다.
+// 카페24 폴더 구조: 웹 erp/, 코드 erp/app (app + database, .htaccess 로 차단), 업로드 erp/storage
+// 서버: erp/api → erp/app. 개발 PC(저장소 그대로): www/api → app/
 $appDir = null;
-foreach ([__DIR__ . '/../../../erp_app', __DIR__ . '/../../app', __DIR__ . '/../app'] as $d) {
+foreach ([__DIR__ . '/../app', __DIR__ . '/../../app'] as $d) {
     if (is_file($d . '/bootstrap.php')) {
         $appDir = $d;
         break;
@@ -13,7 +13,7 @@ foreach ([__DIR__ . '/../../../erp_app', __DIR__ . '/../../app', __DIR__ . '/../
 if ($appDir === null) {
     http_response_code(500);
     header('Content-Type: application/json; charset=utf-8');
-    exit(json_encode(['error' => 'erp_app 폴더를 찾을 수 없습니다.'], JSON_UNESCAPED_UNICODE));
+    exit(json_encode(['error' => 'app 폴더를 찾을 수 없습니다.'], JSON_UNESCAPED_UNICODE));
 }
 require $appDir . '/bootstrap.php';
 

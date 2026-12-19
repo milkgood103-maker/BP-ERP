@@ -26,20 +26,20 @@
 ## 폴더 구조
 
 ```
-app/                    ← 웹에서 직접 열리지 않는 서버 코드 (카페24: ~/erp_app)
+app/                    ← 웹에서 직접 열리지 않는 서버 코드 (카페24: erp/app, .htaccess 로 차단)
   bootstrap.php
   config/config.sample.php   → config.php 로 복사해 DB 정보 입력 (저장소에 올리지 않음)
   config/permissions.php     역할별 권한표
   src/Core/                  DB, 라우터, 인증, 감사로그, 주소 해석(Region), 문자 발송
   src/Modules/Core/          로그인·사용자·센터
   src/Modules/Transport/     수송관리 (배차·단가·정산·첨부·메시지·협력사 링크)
-database/migrations/    ← 번호 순서대로 실행되는 SQL (카페24: ~/erp_app/database)
-www/                    ← 웹 공개 폴더 (카페24: ~/www/erp)
+database/migrations/    ← 번호 순서대로 실행되는 SQL (카페24: erp/app/database)
+www/                    ← 웹 공개 폴더 (카페24: erp/)
   index.html, assets/        PC 웹 화면
   p/                         협력사 입력 페이지 (로그인 없음)
   api/index.php              API 입구 (/api/...)
   setup.php                  첫 설치·DB 갱신용 (설치 키 필요)
-storage/                ← 업로드 사진 저장 (카페24: ~/erp_storage, 웹 비공개)
+storage/                ← 업로드 사진 저장 (카페24: erp/storage, .htaccess 로 차단)
 tools/                  ← 로컬 개발용 스크립트
 tests/                  ← php tests/ChargeCalculatorTest.php, php tests/RegionTest.php
 ```
@@ -49,21 +49,24 @@ tests/                  ← php tests/ChargeCalculatorTest.php, php tests/Region
 ## 카페24 배포 (/erp/ 분리 설치)
 
 카페24에는 기존 "BP프렌즈 물류 운영 시스템"이 같은 계정·같은 DB로 운영 중이므로, 겹치지 않게 분리해 설치합니다.
+FTP 접속 첫 폴더가 웹 루트라 웹 밖 폴더를 쓸 수 없어서, 모두 웹 루트의 `erp/` 안에 두고 비공개 폴더는 `.htaccess` 로 막습니다.
 
-| 저장소 | 서버 위치 | 비고 |
+| 저장소 | 서버 위치 (FTP 첫 폴더 기준) | 비고 |
 |---|---|---|
-| `www/` 안의 내용 | `~/www/erp/` | 주소 https://bpfriends.mycafe24.com/erp/ |
-| `app/` + `database/` | `~/erp_app/` (`~/erp_app/database/migrations`) | 웹 비공개 |
-| (빈 폴더) | `~/erp_storage/` | 사진·인수증, 권한 707 |
+| `www/` 안의 내용 | `erp/` | 주소 https://bpfriends.mycafe24.com/erp/ |
+| `app/` + `database/` | `erp/app/` (`erp/app/database/migrations`) | `app/.htaccess` 로 웹 접근 차단(403) |
+| `storage/` | `erp/storage/` | `storage/.htaccess` 로 차단, 권한 707 |
 
-- 테이블은 모두 `erp_` 접두어(`config.php` 의 `table_prefix`)로 만들어져 기존 프로그램 테이블과 섞이지 않습니다. 코드에는 접두어 없이 쓰면 `Db` 가 자동으로 붙이며, 테이블 목록은 migrations 의 `CREATE TABLE` 에서 읽으므로 새 테이블도 따로 등록할 필요가 없습니다.
+- 서버 `config.php`: `table_prefix` `'erp_'`, `storage_path` `__DIR__ . '/../../storage'`, `base_url` `https://bpfriends.mycafe24.com/erp`. DB는 기존 프로그램과 같은 DB·계정 (DB 비밀번호는 바꾸지 말 것)
+- 테이블은 모두 `erp_` 접두어로 만들어져 기존 프로그램 테이블과 섞이지 않습니다. 코드에는 접두어 없이 쓰면 `Db` 가 자동으로 붙이며, 테이블 목록은 migrations 의 `CREATE TABLE` 에서 읽으므로 새 테이블도 따로 등록할 필요가 없습니다.
 - 첫 설치인데 같은 이름(`erp_…`)의 테이블이 이미 있으면 설치가 중단됩니다.
+- 서버 PHP 8.4 (8.0 이상 필요). FTP는 국내 접속만 허용이라 업데이트도 국내 PC에서 올립니다.
 
-1. 카페24 관리에서 **PHP 8.x** 확인 (setup.php 가 8.0 미만이면 중단)
-2. 위 표대로 업로드. `~/erp_app/config/config.sample.php` → `config.php` 로 복사해 DB 정보 입력, `table_prefix` 는 `'erp_'`, `base_url` 은 `https://bpfriends.mycafe24.com/erp`
-3. `~/erp_app/config/setup.key` 파일에 임시 설치 키 한 줄을 적어 올림
-4. `https://bpfriends.mycafe24.com/erp/setup.php` → 설치 키 + 첫 대표 계정 → 실행. 끝나면 setup.key 가 자동으로 지워집니다 (화면에 PHP 버전·업로드 폴더 쓰기 가능 여부도 표시)
-5. 업데이트: `config.php` 는 덮어쓰지 말고 파일만 올린 뒤, setup.key 를 다시 올리고 4번(대표 계정 칸은 비움)
+1. 위 표대로 업로드. `erp/app/config/config.sample.php` → `config.php` 로 복사해 DB 정보 입력 (위 값 확인)
+2. `erp/app/config/setup.key` 파일에 임시 설치 키 한 줄을 적어 올림
+3. `https://bpfriends.mycafe24.com/erp/setup.php` → 설치 키 + 첫 대표 계정 → 실행. 끝나면 setup.key 가 자동으로 지워집니다 (화면에 PHP 버전·업로드 폴더 쓰기 가능 여부도 표시)
+4. `https://bpfriends.mycafe24.com/erp/app/` 와 `/erp/storage/` 가 403 인지 확인
+5. 업데이트: `config.php` 는 덮어쓰지 말고 파일만 올린 뒤, setup.key 를 다시 올리고 3번(대표 계정 칸은 비움)
 6. 대표 비밀번호를 잊었을 때: setup.key 를 올리고 setup.php 의 "대표 비밀번호 재설정" 칸 사용
 
 ### 선택 설정
