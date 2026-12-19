@@ -94,7 +94,7 @@ async function pollSubmissions() {
 
 function loginView() {
   app.innerHTML = `<div class="login"><div class="login-in">
-  <div class="slogan"><b>Best Partner Friends</b><span>최고의 파트너이자 친구</span></div>
+  <div class="slogan"><b>Best Partner Friends</b><span>최고의 파트너이자, 영원한 친구가 되겠습니다.</span></div>
   <form>
     <div class="logo"><img src="assets/img/symbol-navy.svg" alt=""><div><h1>BP프렌즈</h1><span class="sub">ERP</span></div></div>
     <label class="field">아이디<input class="inp" name="login_id" autocomplete="username" required></label>

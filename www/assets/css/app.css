@@ -178,10 +178,12 @@ pre.msg { white-space: pre-wrap; font-family: inherit; margin: 0; padding: 12px;
 /* 로그인 */
 .login { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; background: var(--navy); }
 .login form { width: 100%; max-width: 380px; background: #fff; border-radius: 18px; padding: 32px 28px; display: flex; flex-direction: column; gap: 14px; }
-.login-in { width: 100%; max-width: 380px; display: flex; flex-direction: column; gap: 22px; }
+.login { position: relative; overflow: hidden; }
+.login::before { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: min(64vh, 620px); background: url("../img/login-bg.svg") center bottom / cover no-repeat; opacity: .2; pointer-events: none; }
+.login-in { position: relative; width: 100%; max-width: 380px; display: flex; flex-direction: column; gap: 22px; }
 .login .slogan { color: #fff; text-align: center; display: flex; flex-direction: column; gap: 6px; }
 .login .slogan b { font-family: Inter, sans-serif; font-size: 26px; font-weight: 700; letter-spacing: -0.01em; }
-.login .slogan span { font-size: 15px; opacity: .8; }
+.login .slogan span { font-size: 15px; opacity: .85; word-break: keep-all; }
 .login .logo { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
 .login .logo img { width: 48px; height: 48px; }
 .login h1 { margin: 0; font-size: 20px; }
