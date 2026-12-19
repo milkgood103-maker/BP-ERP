@@ -118,7 +118,7 @@ async function loadList(page) {
     const load = [d.vehicle_type, d.handling].filter(Boolean).join(' · ');
     const pill = d.pod_missing ? '<span class="pill green">완료 · 인수증 누락</span>' : `<span class="pill ${STATUS_PILL[d.status]}">${esc(d.status_label)}</span>`;
     return `<tr class="click" data-row="${d.id}">
-      <td><span class="stack"><b>${esc(d.dispatch_no)}</b>${sub ? '<span class="tag o">협력사 입력 도착</span>' : ''}</span></td>
+      <td><span class="stack"><b>${esc(d.dispatch_no)}</b>${d.purpose ? `<span class="sub">${esc(d.purpose)}</span>` : ''}${sub ? '<span class="tag o">협력사 입력 도착</span>' : ''}</span></td>
       <td><span class="stack"><span>${esc(mdhm(d.load_at, oneDay()))}</span>${eta}</span></td>
       <td><span class="stack"><b>${esc(d.customer_name)}</b>${d.billing_names && d.billing_type !== 'company_fault' ? `<span class="sub">청구 ${esc(d.billing_names)}</span>` : ''}${tags}</span></td>
       <td class="wrap">${place(d.origin)}</td>
@@ -195,10 +195,12 @@ async function openPanel(page, id, editing = false) {
     </div>` : ''}
 
     <div class="grid g3">
-      <label class="field">센터명<select class="inp" name="center_id" ${dis}>${options(L.centers, v.center_id, { empty: '선택' })}</select></label>
       <div class="field"><span style="display:flex;justify-content:space-between">고객사명${editable && can('master.edit') ? '<button type="button" class="btn link" data-new-cust style="height:auto;font-size:12px">+ 새 고객사</button>' : ''}</span><select class="inp" name="customer_id" aria-label="고객사명" ${dis}>${options(L.customers, v.customer_id, { empty: '선택' })}</select></div>
+      ${showSale ? `<label class="field" data-single-billing>청구처명<select class="inp" name="billing_account_id" ${dis}></select></label>
+      <label class="field" data-billing-off hidden>청구처명<input class="inp" disabled></label>` : ''}
       <label class="field">상태<select class="inp" name="status" ${dis}>${options(Object.entries(L.statuses).map(([id, name]) => ({ id, name })), v.status)}</select></label>
     </div>
+    ${state.user.internal ? `<label class="field">배차 목적<select class="inp" name="purpose" ${dis}>${nameOptions(L.purposes || [], v.purpose, '선택')}</select></label>` : ''}
 
     <div class="route">
       <div class="dots"><i></i><s></s><i class="f"></i></div>
@@ -251,7 +253,7 @@ async function openPanel(page, id, editing = false) {
     </div>
 
     ${showSale ? `<div style="display:flex;flex-direction:column;gap:10px">
-      <span class="sec-t">청구처</span>
+      <span class="sec-t">청구</span>
       <div class="choice" role="group" aria-label="청구 구분">
         <button type="button" data-bt="customer" aria-pressed="${v.billing_type !== 'company_fault'}" ${dis}>고객사 청구</button>
         <button type="button" class="o" data-bt="company_fault" aria-pressed="${v.billing_type === 'company_fault'}" ${dis}>당사 귀책 (청구 없음)</button>
@@ -260,7 +262,6 @@ async function openPanel(page, id, editing = false) {
       <div data-bill-customer>
         <div class="grid g2">
           <label class="field">고객사 운임 (안내 단가)${commaInput('sale_amount', v.sale_amount, dis)}</label>
-          <label class="field" data-single-billing>청구처명<select class="inp" name="billing_account_id" ${dis}></select></label>
         </div>
         <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin-top:10px"><input type="checkbox" data-split ${v.split_basis ? 'checked' : ''} ${dis} style="width:18px;height:18px;accent-color:var(--navy)">합적 (청구처를 여러 곳 선택)</label>
         <div class="box" data-split-box style="margin-top:10px" hidden>
@@ -406,7 +407,10 @@ async function openPanel(page, id, editing = false) {
     panel.querySelector('[data-bill-fault]').hidden = !fault;
     const split = panel.querySelector('[data-split]').checked;
     panel.querySelector('[data-split-box]').hidden = !split;
-    panel.querySelector('[data-single-billing]').hidden = split;
+    const off = panel.querySelector('[data-billing-off]');
+    panel.querySelector('[data-single-billing]').hidden = split || fault;
+    off.hidden = !(split || fault);
+    off.querySelector('input').value = fault ? '당사 귀책 (청구 없음)' : '합적: 아래에서 선택';
     if (split && lines.length < 2) {
       if (!lines.length) lines.push({ partner_id: String(partnerOf(form.customer_id.value)?.id || '') });
       lines.push({ partner_id: '' });
@@ -611,16 +615,13 @@ async function openPanel(page, id, editing = false) {
   if (editable) ['customer_id', 'carrier_id', 'vehicle_type', 'load_at'].forEach(n => form[n].addEventListener('change', queueRate));
   form.sale_amount?.addEventListener('input', () => { form.sale_rate_id.value = ''; });
   if (editable) findRate(isNew);
-  // 센터를 고르면 상차지를 센터로 (비어 있을 때)
-  form.center_id.addEventListener('change', () => {
-    const c = L.centers.find(x => String(x.id) === form.center_id.value);
-    if (c && !form.origin.value) { form.origin.value = c.name; form.origin.dispatchEvent(new Event('input')); }
-  });
 
   // 저장
   const saveBtn = panel.querySelector('[data-save]');
   saveBtn?.addEventListener('click', async () => {
     const body = formData(form);
+    // 센터는 따로 고르지 않고 상차지의 등록 센터로 정함 (목록의 센터 조회에 씀). 상차지를 안 바꿨으면 저장된 값 그대로
+    body.center_id = d && form.origin.value.trim() === v.origin ? v.center_id : findPlace(places, form.origin.value)?.id ?? '';
     body.waypoints = vias.map(w => w.trim()).filter(Boolean);
     for (const k of ['sale_amount', 'purchase_amount']) if (k in body) body[k] = toInt(body[k]);
     if (showSale) {
@@ -783,7 +784,7 @@ function setupFiles(panel, d) {
 function actionLabel(a) {
   return { create: '등록', update: '수정', status: '상태 변경', delete: '삭제', attach: '첨부', detach: '첨부 삭제', link: '협력사 링크 생성', carrier_input: '협력사 입력' }[a] || a;
 }
-const FIELD = { pallet_type: '파렛트 유형', handling: '수작업', waypoints: '경유지', fault_note: '귀책 내용', vehicle_note: '비고', status: '상태', carrier_id: '수송사', plate_no: '차량번호', driver_name: '기사', driver_phone: '기사 연락처', eta_at: '도착 예정', purchase_amount: '운임 단가', sale_amount: '고객사 운임', vehicle_note: '비고', fault_note: '귀책 내용', charges: '청구', load_at: '상차', origin: '상차지', destination: '하차지', waypoints: '경유지', requested_arrival_at: '하차 일시', billing_type: '청구 구분', fault_reason: '귀책 사유', distance_km: '거리', vehicle_type: '톤수', pallet_type: '파렛트 유형', handling: '수작업', pallets: '파렛트', vehicle_id: '차량', arrived_at: '도착', customer_id: '고객사', by: '입력', kind: '종류', count: '개수', file: '파일', carrier: '수송사', dispatch_no: '배차번호', sale: '매출', purchase: '매입' };
+const FIELD = { purpose: '배차 목적', center_id: '센터', pallet_type: '파렛트 유형', handling: '수작업', waypoints: '경유지', fault_note: '귀책 내용', vehicle_note: '비고', status: '상태', carrier_id: '수송사', plate_no: '차량번호', driver_name: '기사', driver_phone: '기사 연락처', eta_at: '도착 예정', purchase_amount: '운임 단가', sale_amount: '고객사 운임', vehicle_note: '비고', fault_note: '귀책 내용', charges: '청구', load_at: '상차', origin: '상차지', destination: '하차지', waypoints: '경유지', requested_arrival_at: '하차 일시', billing_type: '청구 구분', fault_reason: '귀책 사유', distance_km: '거리', vehicle_type: '톤수', pallet_type: '파렛트 유형', handling: '수작업', pallets: '파렛트', vehicle_id: '차량', arrived_at: '도착', customer_id: '고객사', by: '입력', kind: '종류', count: '개수', file: '파일', carrier: '수송사', dispatch_no: '배차번호', sale: '매출', purchase: '매입' };
 function historyText(detail) {
   if (!detail) return '';
   let o; try { o = JSON.parse(detail); } catch { return detail; }

@@ -1,7 +1,8 @@
-// 톤수·파렛트 기준: 배차 등록에서 고르는 목록과 차량별 적재 참고값 관리
+// 배차 기준정보: 배차 등록에서 고르는 목록과 차량별 적재 참고값 관리
 import { api, can, esc, fail, formData, icon, lookups, modal, showErrors, toast } from '../core.js';
 
 const KINDS = [
+  { kind: 'purpose', title: '배차 목적', hint: '예: 고객사 요청', note: '배차 등록에서 고릅니다. 이름을 바꿔도 이미 등록한 배차는 그때 이름 그대로 남습니다.' },
   { kind: 'ton', title: '톤수', hint: '예: 5톤', note: '차량 길이와 파렛트 유형별 적재 개수를 적어 두면 배차 화면에 참고로 나옵니다. 이름을 바꾸면 단가표와 등록 차량의 톤수도 같이 바뀝니다.' },
   { kind: 'pallet', title: '파렛트 유형', hint: '예: N11', note: '한국파렛트풀 규격입니다. 쓰지 않는 유형은 사용을 꺼 두면 배차와 톤수 입력 칸에서 빠집니다.' },
   { kind: 'handling', title: '수작업 여부', hint: '예: 상차만 수작업', note: '배차에서 고릅니다.' },

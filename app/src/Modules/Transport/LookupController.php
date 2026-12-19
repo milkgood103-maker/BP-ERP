@@ -25,6 +25,7 @@ class LookupController
         ];
         if ($scope === null) {
             $out['load_guide'] = OptionController::guide();
+            $out['purposes'] = OptionController::names('purpose');
             $out['route_enabled'] = RouteController::enabled();
             $out['centers'] = Db::all('SELECT id, name, customer_id, address, sido, sigungu, dong, contact_name, contact_phone, memo FROM centers WHERE active = 1 ORDER BY name');
             $out['customers'] = Db::all('SELECT id, name, center_id FROM customers WHERE active = 1 ORDER BY name');

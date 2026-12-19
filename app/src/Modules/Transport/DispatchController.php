@@ -318,7 +318,7 @@ class DispatchController
             $d['purchase_amount'] = null;
         }
         if (!Auth::isInternal()) {
-            unset($d['fault_note'], $d['vehicle_note'], $d['memo'], $d['created_by'], $d['updated_by']);
+            unset($d['fault_note'], $d['vehicle_note'], $d['purpose'], $d['memo'], $d['created_by'], $d['updated_by']);
             if (Auth::user()['role'] === 'customer') {
                 unset($d['fault_reason'], $d['carrier_name'], $d['carrier_id']);
                 // 고객사는 자기 몫의 청구액만
@@ -461,6 +461,7 @@ class DispatchController
             'purchase_amount' => max(0, (int)Input::int($in, 'purchase_amount')),
             'status' => Input::str($in, 'status', 20) ?? ($before['status'] ?? 'waiting'),
             'memo' => Input::str($in, 'memo', 1000),
+            'purpose' => array_key_exists('purpose', $in) ? Input::str($in, 'purpose', 30) : ($before['purpose'] ?? null),
             'sale_rate_id' => Input::int($in, 'sale_rate_id'),
             'purchase_rate_id' => Input::int($in, 'purchase_rate_id'),
         ]
