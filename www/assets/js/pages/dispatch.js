@@ -8,7 +8,15 @@ const BASIS_FIELD = { pallet: 'pallets', weight: 'weight_kg', cbm: 'cbm' };
 const BASIS_UNIT = { pallet: '파렛트', weight: 'kg', cbm: 'CBM' };
 
 let L; // 기준정보
-let filters = { date: today(), center_id: '', customer_id: '', carrier_id: '', status: '', q: '' };
+const LIST_MAX = 500; // 서버가 한 번에 주는 최대 건수
+let filters = { from: today(), to: today(), center_id: '', customer_id: '', carrier_id: '', status: '', q: '' };
+// 상차일 빠른 선택: 오늘 · 이번 주(월~일) · 이번 달
+const ymd = x => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
+const RANGES = [['오늘', x => [x, x]],
+  ['이번 주', x => { const m = (x.getDay() + 6) % 7; return [new Date(x.getFullYear(), x.getMonth(), x.getDate() - m), new Date(x.getFullYear(), x.getMonth(), x.getDate() - m + 6)]; }],
+  ['이번 달', x => [new Date(x.getFullYear(), x.getMonth(), 1), new Date(x.getFullYear(), x.getMonth() + 1, 0)]]];
+const rangeOf = i => RANGES[i][1](new Date()).map(ymd);
+const oneDay = () => filters.from && filters.from === filters.to ? filters.from : '';
 let selectedId = null;
 let pendingSubs = [];
 
@@ -25,7 +33,11 @@ export async function render(page, actions, [id]) {
   }
   page.innerHTML = `
   <div class="filters">
-    <label class="field inline">상차일<input type="date" class="inp" name="date" value="${esc(filters.date)}"></label>
+    <div class="field inline"><span>상차일</span><div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+      <input type="date" class="inp" name="from" value="${esc(filters.from)}" aria-label="상차일 시작" style="width:auto">
+      <span>~</span>
+      <input type="date" class="inp" name="to" value="${esc(filters.to)}" aria-label="상차일 끝" style="width:auto">
+      <div class="seg" role="group" aria-label="상차일 빠른 선택" data-ranges>${RANGES.map(([l], i) => `<button type="button" data-rg="${i}">${l}</button>`).join('')}</div></div></div>
     <label class="field inline">센터<select class="inp" name="center_id">${options(L.centers, filters.center_id, { empty: '전체 센터' })}</select></label>
     ${L.customers.length > 1 ? `<label class="field inline">고객사<select class="inp" name="customer_id">${options(L.customers, filters.customer_id, { empty: '전체 고객사' })}</select></label>` : ''}
     ${L.carriers.length > 1 ? `<label class="field inline">수송사<select class="inp" name="carrier_id">${options(L.carriers, filters.carrier_id, { empty: '전체 수송사' })}</select></label>` : ''}
@@ -40,8 +52,21 @@ export async function render(page, actions, [id]) {
   page.querySelector('.filters').addEventListener('change', e => {
     if (!e.target.name) return;
     filters[e.target.name] = e.target.value;
+    // 시작일이 종료일보다 늦어지면 다른 쪽을 같은 날로 맞춤 (연도를 치는 중간값 0002년 등은 무시)
+    if (filters.from >= '2000' && filters.to >= '2000' && filters.from > filters.to) filters[e.target.name === 'from' ? 'to' : 'from'] = e.target.value;
+    syncRange();
     loadList(page);
   });
+  const syncRange = () => {
+    for (const k of ['from', 'to']) { const i = page.querySelector(`[name=${k}]`); if (i.value !== filters[k]) i.value = filters[k]; }
+    page.querySelectorAll('[data-rg]').forEach(b => { const [f, t] = rangeOf(b.dataset.rg); b.setAttribute('aria-pressed', String(f === filters.from && t === filters.to)); });
+  };
+  page.querySelector('[data-ranges]').addEventListener('click', e => {
+    const b = e.target.closest('[data-rg]'); if (!b) return;
+    [filters.from, filters.to] = rangeOf(b.dataset.rg);
+    syncRange(); loadList(page);
+  });
+  syncRange();
   let qTimer;
   page.querySelector('[name=q]').addEventListener('input', e => { clearTimeout(qTimer); qTimer = setTimeout(() => { filters.q = e.target.value; loadList(page); }, 300); });
   page.querySelector('[data-tabs]').addEventListener('click', e => {
@@ -58,10 +83,13 @@ function highlight() {
   document.querySelectorAll('[data-row]').forEach(tr => tr.classList.toggle('sel', Number(tr.dataset.row) === selectedId));
 }
 
+let listSeq = 0;
 async function loadList(page) {
   const list = page.querySelector('[data-list]');
   let r;
-  try { r = await api('/transport/dispatches', { query: filters }); } catch (e) { fail(e); return; }
+  const seq = ++listSeq;
+  try { r = await api('/transport/dispatches', { query: { ...filters, limit: LIST_MAX } }); } catch (e) { if (seq === listSeq) fail(e); return; }
+  if (seq !== listSeq) return; // 그 사이 조건이 바뀌었으면 버림
   const cnt = r.status_counts;
   const all = Object.entries(cnt).filter(([k]) => k !== 'cancelled').reduce((a, [, v]) => a + v, 0);
   page.querySelector('[data-tabs]').innerHTML = TABS.map(([k, label]) => {
@@ -73,7 +101,7 @@ async function loadList(page) {
   list.innerHTML = `<table class="t"><thead><tr>
     <th>배차번호</th><th>상차 · 도착 예정</th><th>고객사 · 청구</th><th>상차지 → 하차지</th><th>수송사 · 차량</th><th class="r">거리</th>
     ${showSale || showBuy ? `<th class="r">${[showSale && '매출', showBuy && '매입'].filter(Boolean).join(' / ')}</th>` : ''}<th>상태</th></tr></thead><tbody>
-    ${r.items.map(row).join('')}</tbody></table>`;
+    ${r.items.map(row).join('')}</tbody></table>${r.items.length >= LIST_MAX ? `<div class="empty">${LIST_MAX}건까지만 보입니다. 상차일 구간을 줄여 주세요.</div>` : ''}`;
   list.querySelectorAll('[data-row]').forEach(tr => tr.onclick = () => {
     selectedId = Number(tr.dataset.row);
     history.replaceState(null, '', `#/dispatch/${selectedId}`);
@@ -92,7 +120,7 @@ async function loadList(page) {
     const pill = d.pod_missing ? '<span class="pill green">완료 · 인수증 누락</span>' : `<span class="pill ${STATUS_PILL[d.status]}">${esc(d.status_label)}</span>`;
     return `<tr class="click" data-row="${d.id}">
       <td><span class="stack"><b>${esc(d.dispatch_no)}</b>${sub ? '<span class="tag o">협력사 입력 도착</span>' : ''}</span></td>
-      <td><span class="stack"><span>${esc(mdhm(d.load_at, filters.date))}</span>${eta}</span></td>
+      <td><span class="stack"><span>${esc(mdhm(d.load_at, oneDay()))}</span>${eta}</span></td>
       <td><span class="stack"><span>${esc(d.customer_name)}</span>${tags}</span></td>
       <td class="wrap">${esc(d.origin)} → ${esc(d.destination)}</td>
       <td class="wrap">${car}</td>
@@ -114,7 +142,7 @@ async function openPanel(page, id) {
   const editable = state.user.internal && can('transport.dispatch.edit') && !(d && d.locked);
   const v = d || {
     status: 'waiting', billing_type: 'customer', center_id: filters.center_id || '', customer_id: filters.customer_id || '',
-    load_at: `${filters.date || today()} 09:00`, charges: [], attachments: [],
+    load_at: `${oneDay() || today()} 09:00`, charges: [], attachments: [],
   };
   const isNew = !d;
   const single = (v.charges || [])[0];
