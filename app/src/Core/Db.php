@@ -24,9 +24,50 @@ class Db
         return self::$pdo;
     }
 
+    private static ?array $tables = null;
+
+    /**
+     * config 'table_prefix'(예: 'erp_')를 테이블 이름과 fk_ 제약 이름 앞에 붙입니다.
+     * 같은 DB에 기존 프로그램 테이블이 있어도 겹치지 않게 하기 위함.
+     * 테이블 목록은 migrations/*.sql 의 CREATE TABLE 에서 자동으로 읽으므로 새 테이블도 따로 등록할 필요가 없습니다.
+     * 따옴표('…', "…", `…`) 안의 글자와 "별칭.컬럼" 은 바꾸지 않습니다.
+     */
+    public static function prefix(string $sql): string
+    {
+        $p = (string)config('table_prefix', '');
+        if ($p === '') {
+            return $sql;
+        }
+        $names = array_map(fn($t) => preg_quote($t, '/'), self::tables());
+        $re = '/(?<![\w.`])(' . implode('|', $names) . ')\b|(?<![\w`])(fk_\w+)/';
+        $parts = preg_split('/(\'(?:[^\'\\\\]|\\\\.|\'\')*\'|"(?:[^"\\\\]|\\\\.)*"|`[^`]*`)/s', $sql, -1, PREG_SPLIT_DELIM_CAPTURE);
+        foreach ($parts as $i => $part) {
+            if ($i % 2 === 0) {
+                $parts[$i] = preg_replace($re, $p . '$1$2', $part);
+            }
+        }
+        return implode('', $parts);
+    }
+
+    /** @return string[] 접두어를 붙일 테이블 이름 (긴 이름 먼저) */
+    public static function tables(): array
+    {
+        if (self::$tables === null) {
+            $t = ['migrations'];
+            foreach (glob(Migrator::dir() . '/*.sql') ?: [] as $f) {
+                preg_match_all('/CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?`?(\w+)`?/i', (string)file_get_contents($f), $m);
+                $t = array_merge($t, $m[1]);
+            }
+            $t = array_unique($t);
+            usort($t, fn($a, $b) => strlen($b) - strlen($a));
+            self::$tables = $t;
+        }
+        return self::$tables;
+    }
+
     public static function query(string $sql, array $params = []): \PDOStatement
     {
-        $st = self::pdo()->prepare($sql);
+        $st = self::pdo()->prepare(self::prefix($sql));
         $st->execute($params);
         return $st;
     }

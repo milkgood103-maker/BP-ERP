@@ -8,14 +8,16 @@ return [
         'user' => 'DB아이디',
         'pass' => 'DB비밀번호',
     ],
-    // 업로드 파일 저장 위치 (웹에서 직접 열리지 않는 곳). 카페24: www 밖의 홈 폴더
-    'storage_path' => __DIR__ . '/../../storage',
+    // 테이블 이름 앞에 붙는 글자. 카페24는 기존 프로그램과 같은 DB를 쓰므로 'erp_' (개발 PC는 '' 가능)
+    'table_prefix' => 'erp_',
+    // 업로드 파일 저장 위치 (웹에서 직접 열리지 않는 곳). 카페24: ~/erp_storage (이 파일은 ~/erp_app/config/)
+    'storage_path' => __DIR__ . '/../../erp_storage',
     'token_days' => 30,              // 로그인 유지 기간(일)
     'timezone' => 'Asia/Seoul',
-    // 첫 설치 때만 사용. www/setup.php?key=값 으로 테이블 생성 후 false 로 바꾸세요.
-    'setup_key' => '',
-    // 웹 주소 (협력사 입력 링크를 만들 때 사용)
-    'base_url' => 'https://bpfriends.mycafe24.com',
+    // 설치 키는 같은 폴더의 setup.key 파일에서 읽습니다. 파일이 없으면 설치 화면(setup.php)이 잠깁니다.
+    'setup_key' => is_file(__DIR__ . '/setup.key') ? trim((string)file_get_contents(__DIR__ . '/setup.key')) : '',
+    // 웹 주소 (협력사 입력 링크를 만들 때 사용). 끝에 / 없이
+    'base_url' => 'https://bpfriends.mycafe24.com/erp',
     'link_days' => 3,               // 협력사 입력 링크 유효 기간(일)
 
     // 카카오톡 공유하기(채팅방 선택): developers.kakao.com 에서 앱 생성 → JavaScript 키,

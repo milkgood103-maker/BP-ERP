@@ -20,7 +20,22 @@ class Migrator
     public static function run(): array
     {
         $pdo = Db::pdo();
-        $pdo->exec('CREATE TABLE IF NOT EXISTS migrations (name VARCHAR(100) PRIMARY KEY, ran_at DATETIME NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
+        $prefix = (string)config('table_prefix', '');
+        $hasLog = (bool)$pdo->query("SHOW TABLES LIKE " . $pdo->quote(addcslashes($prefix . 'migrations', '_%')))->fetchColumn();
+        if (!$hasLog) {
+            // 첫 설치: 같은 이름의 테이블이 이미 있으면 다른 프로그램 것일 수 있으므로 건드리지 않고 중단
+            $exists = [];
+            foreach (Db::tables() as $t) {
+                if ($pdo->query("SHOW TABLES LIKE " . $pdo->quote(addcslashes($prefix . $t, '_%')))->fetchColumn()) {
+                    $exists[] = $prefix . $t;
+                }
+            }
+            if ($exists) {
+                throw new \RuntimeException('첫 설치인데 같은 이름의 테이블이 이미 있어 중단했습니다: ' . implode(', ', $exists)
+                    . ' (config.php 의 table_prefix 를 확인하세요)');
+            }
+        }
+        $pdo->exec(Db::prefix('CREATE TABLE IF NOT EXISTS migrations (name VARCHAR(100) PRIMARY KEY, ran_at DATETIME NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4'));
         $done = array_column(Db::all('SELECT name FROM migrations'), 'name');
         $files = glob(self::dir() . '/*.sql');
         sort($files);
@@ -31,7 +46,7 @@ class Migrator
                 continue;
             }
             foreach (self::statements((string)file_get_contents($f)) as $sql) {
-                $pdo->exec($sql);
+                $pdo->exec(Db::prefix($sql));
             }
             Db::insert('migrations', ['name' => $name, 'ran_at' => date('Y-m-d H:i:s')]);
             $ran[] = $name;

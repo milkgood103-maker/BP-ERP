@@ -4,3 +4,4 @@ storage/*
 !storage/.gitkeep
 .DS_Store
 node_modules/
+app/config/setup.key

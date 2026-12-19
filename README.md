@@ -26,34 +26,45 @@
 ## 폴더 구조
 
 ```
-app/                    ← 웹에서 직접 열리지 않는 서버 코드 (카페24: ~/app)
+app/                    ← 웹에서 직접 열리지 않는 서버 코드 (카페24: ~/erp_app)
   bootstrap.php
   config/config.sample.php   → config.php 로 복사해 DB 정보 입력 (저장소에 올리지 않음)
   config/permissions.php     역할별 권한표
   src/Core/                  DB, 라우터, 인증, 감사로그, 주소 해석(Region), 문자 발송
   src/Modules/Core/          로그인·사용자·센터
   src/Modules/Transport/     수송관리 (배차·단가·정산·첨부·메시지·협력사 링크)
-database/migrations/    ← 번호 순서대로 실행되는 SQL
-www/                    ← 웹 공개 폴더 (카페24: ~/www)
+database/migrations/    ← 번호 순서대로 실행되는 SQL (카페24: ~/erp_app/database)
+www/                    ← 웹 공개 폴더 (카페24: ~/www/erp)
   index.html, assets/        PC 웹 화면
   p/                         협력사 입력 페이지 (로그인 없음)
   api/index.php              API 입구 (/api/...)
   setup.php                  첫 설치·DB 갱신용 (설치 키 필요)
-storage/                ← 업로드 사진 저장 (카페24: ~/storage, 웹 비공개)
+storage/                ← 업로드 사진 저장 (카페24: ~/erp_storage, 웹 비공개)
 tools/                  ← 로컬 개발용 스크립트
 tests/                  ← php tests/ChargeCalculatorTest.php, php tests/RegionTest.php
 ```
 
 새 모듈은 `app/src/Modules/<모듈>/routes.php` 와 `database/migrations/00N_<모듈>.sql` 을 추가하고 `www/api/index.php` 의 모듈 목록에 한 줄 넣으면 됩니다.
 
-## 카페24 배포
+## 카페24 배포 (/erp/ 분리 설치)
 
-1. 카페24 관리에서 **PHP 8.x** 선택, MySQL(MariaDB) DB 생성 확인 (DB 이름·아이디는 보통 FTP 아이디와 같음)
-2. FTP로 올리기: `www/` 안의 내용 → `~/www/`, `app/` → `~/app/`, `database/` → `~/app/database/`, 빈 `~/storage/` 폴더 생성
-3. `~/app/config/config.sample.php` 를 `config.php` 로 복사하고 DB 정보, `base_url`(https://bpfriends.mycafe24.com), 임시 `setup_key` 입력
-4. 브라우저에서 `https://bpfriends.mycafe24.com/setup.php` → 설치 키 + 첫 대표 계정 입력 → 실행
-5. `config.php` 의 `setup_key` 를 `''` 로 되돌리기
-6. 업데이트 때는 파일을 덮어쓰고 4번(대표 계정 칸은 비움)만 다시 실행하면 새 DB 변경분만 적용됩니다
+카페24에는 기존 "BP프렌즈 물류 운영 시스템"이 같은 계정·같은 DB로 운영 중이므로, 겹치지 않게 분리해 설치합니다.
+
+| 저장소 | 서버 위치 | 비고 |
+|---|---|---|
+| `www/` 안의 내용 | `~/www/erp/` | 주소 https://bpfriends.mycafe24.com/erp/ |
+| `app/` + `database/` | `~/erp_app/` (`~/erp_app/database/migrations`) | 웹 비공개 |
+| (빈 폴더) | `~/erp_storage/` | 사진·인수증, 권한 707 |
+
+- 테이블은 모두 `erp_` 접두어(`config.php` 의 `table_prefix`)로 만들어져 기존 프로그램 테이블과 섞이지 않습니다. 코드에는 접두어 없이 쓰면 `Db` 가 자동으로 붙이며, 테이블 목록은 migrations 의 `CREATE TABLE` 에서 읽으므로 새 테이블도 따로 등록할 필요가 없습니다.
+- 첫 설치인데 같은 이름(`erp_…`)의 테이블이 이미 있으면 설치가 중단됩니다.
+
+1. 카페24 관리에서 **PHP 8.x** 확인 (setup.php 가 8.0 미만이면 중단)
+2. 위 표대로 업로드. `~/erp_app/config/config.sample.php` → `config.php` 로 복사해 DB 정보 입력, `table_prefix` 는 `'erp_'`, `base_url` 은 `https://bpfriends.mycafe24.com/erp`
+3. `~/erp_app/config/setup.key` 파일에 임시 설치 키 한 줄을 적어 올림
+4. `https://bpfriends.mycafe24.com/erp/setup.php` → 설치 키 + 첫 대표 계정 → 실행. 끝나면 setup.key 가 자동으로 지워집니다 (화면에 PHP 버전·업로드 폴더 쓰기 가능 여부도 표시)
+5. 업데이트: `config.php` 는 덮어쓰지 말고 파일만 올린 뒤, setup.key 를 다시 올리고 4번(대표 계정 칸은 비움)
+6. 대표 비밀번호를 잊었을 때: setup.key 를 올리고 setup.php 의 "대표 비밀번호 재설정" 칸 사용
 
 ### 선택 설정
 - **카카오 공유하기**: [developers.kakao.com](https://developers.kakao.com) 에서 앱 생성 → JavaScript 키를 `kakao_js_key` 에, 플랫폼 Web 도메인에 사이트 주소 등록. 없으면 휴대폰에서는 공유 창, PC에서는 복사 후 붙여넣기로 동작합니다.
