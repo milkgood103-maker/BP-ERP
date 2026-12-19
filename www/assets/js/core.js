@@ -1,0 +1,136 @@
+// 공통 도우미: API 호출, 이스케이프, 숫자·날짜 표시, 토스트, 모달
+const TOKEN_KEY = 'bp_token';
+export const state = { user: null, config: {}, lookups: null };
+
+export function token() { return localStorage.getItem(TOKEN_KEY); }
+export function setToken(t) { t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY); }
+
+export class ApiError extends Error {
+  constructor(status, body) { super(body?.error || '요청 실패'); this.status = status; this.fields = body?.fields || {}; }
+}
+
+export async function api(path, { method = 'GET', body, query, raw } = {}) {
+  let url = 'api' + path;
+  if (query) {
+    const q = new URLSearchParams(Object.entries(query).filter(([, v]) => v !== '' && v != null));
+    if ([...q].length) url += '?' + q;
+  }
+  const headers = {};
+  const t = token();
+  if (t) { headers.Authorization = 'Bearer ' + t; headers['X-Auth-Token'] = t; }
+  let payload = body;
+  if (body && !(body instanceof FormData)) { headers['Content-Type'] = 'application/json'; payload = JSON.stringify(body); }
+  const res = await fetch(url, { method, headers, body: payload });
+  if (raw && res.ok) return res;
+  const data = await res.json().catch(() => ({ error: '서버 응답을 읽을 수 없습니다.' }));
+  if (res.status === 401 && path !== '/auth/login') {
+    setToken(null);
+    location.hash = '#/login';
+  }
+  if (!res.ok) throw new ApiError(res.status, data);
+  return data;
+}
+
+export function esc(v) {
+  return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+export const won = v => v == null ? '—' : Number(v).toLocaleString('ko-KR');
+export const num = v => v == null || v === '' ? '' : Number(v).toLocaleString('ko-KR', { maximumFractionDigits: 1 });
+export const pad = n => String(n).padStart(2, '0');
+export function d(s) { return s ? new Date(String(s).replace(' ', 'T')) : null; }
+export function hm(s) { const x = d(s); return x ? `${pad(x.getHours())}:${pad(x.getMinutes())}` : ''; }
+export function md(s) { const x = d(s); return x ? `${x.getMonth() + 1}/${x.getDate()}` : ''; }
+export function mdhm(s, base) {
+  const x = d(s); if (!x) return '';
+  return base && String(s).slice(0, 10) === String(base).slice(0, 10) ? hm(s) : `${md(s)} ${hm(s)}`;
+}
+export function toLocalInput(s) { return s ? String(s).slice(0, 16).replace(' ', 'T') : ''; }
+export function today() { const x = new Date(); return `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}`; }
+export function can(p) {
+  const list = state.user?.permissions || [];
+  return list.some(x => x === '*' || x === p || (x.endsWith('.*') && p.startsWith(x.slice(0, -1))));
+}
+
+export function toast(msg, err = false) {
+  const el = document.createElement('div');
+  el.className = 'toast' + (err ? ' err' : '');
+  el.setAttribute('role', err ? 'alert' : 'status');
+  el.textContent = msg;
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), err ? 4500 : 2600);
+}
+export function fail(e) { toast(e?.message || String(e), true); }
+
+/** 모달 열기. 반환값 close() */
+export function modal(title, bodyHtml, { wide = false, footer = '' } = {}) {
+  const bg = document.createElement('div');
+  bg.className = 'modal-bg';
+  bg.innerHTML = `<div class="modal${wide ? ' wide' : ''}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+    <div class="mh"><h2>${esc(title)}</h2><button class="x-btn" data-close aria-label="닫기">×</button></div>
+    <div class="mb">${bodyHtml}</div>${footer ? `<div class="mf">${footer}</div>` : ''}</div>`;
+  const close = () => { bg.remove(); document.removeEventListener('keydown', onKey); };
+  const onKey = e => { if (e.key === 'Escape') close(); };
+  bg.addEventListener('click', e => { if (e.target === bg || e.target.closest('[data-close]')) close(); });
+  document.addEventListener('keydown', onKey);
+  document.body.appendChild(bg);
+  bg.querySelector('input,select,textarea,button:not(.x-btn)')?.focus();
+  return { el: bg.querySelector('.modal'), close };
+}
+
+/** 폼 → 객체 */
+export function formData(form) {
+  const o = {};
+  for (const el of form.elements) {
+    if (!el.name || el.disabled) continue;
+    if (el.type === 'checkbox') o[el.name] = el.checked ? 1 : 0;
+    else if (el.type === 'radio') { if (el.checked) o[el.name] = el.value; }
+    else o[el.name] = el.value;
+  }
+  return o;
+}
+export function showErrors(root, e) {
+  root.querySelectorAll('.err').forEach(x => x.remove());
+  root.querySelectorAll('.has-err').forEach(x => x.classList.remove('has-err'));
+  let shown = false;
+  for (const [k, msg] of Object.entries(e.fields || {})) {
+    const el = root.querySelector(`[name="${CSS.escape(k)}"]`);
+    const field = el?.closest('.field');
+    if (field) {
+      field.classList.add('has-err');
+      field.insertAdjacentHTML('beforeend', `<span class="err">${esc(msg)}</span>`);
+      shown = true;
+    }
+  }
+  toast(Object.keys(e.fields || {}).length && !shown ? Object.values(e.fields).join(' ') : e.message, true);
+}
+
+export function options(list, selected, { empty, label = x => x.name, value = x => x.id } = {}) {
+  return (empty != null ? `<option value="">${esc(empty)}</option>` : '') +
+    list.map(x => `<option value="${esc(value(x))}"${String(value(x)) === String(selected ?? '') ? ' selected' : ''}>${esc(label(x))}</option>`).join('');
+}
+
+export async function lookups(force = false) {
+  if (!state.lookups || force) state.lookups = await api('/transport/lookups');
+  return state.lookups;
+}
+
+export const STATUS_PILL = { waiting: 'orange', assigned: '', in_transit: 'navy', delivered: 'green', cancelled: '' };
+
+export const icon = {
+  dash: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>',
+  truck: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6h12v10H2z"/><path d="M14 9h4.5L22 12.5V16h-8z"/><circle cx="6" cy="18" r="1.8"/><circle cx="17.5" cy="18" r="1.8"/></svg>',
+  chart: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>',
+  doc: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2h9l5 5v15H6z"/><path d="M14 2v6h6M9 13h8M9 17h5"/></svg>',
+  clock: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+  bldg: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21V5l8-2v18M12 8h8v13M4 21h18M7 8h2M7 12h2M7 16h2M15 12h2M15 16h2"/></svg>',
+  box: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7l9-4 9 4v10l-9 4-9-4z"/><path d="M3 7l9 4 9-4M12 11v10"/></svg>',
+  wallet: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="14" rx="2"/><path d="M16 13h2M3 10h18M6 6V4h12v2"/></svg>',
+  shield: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg>',
+  pin: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-6.2-7-12a7 7 0 0 1 14 0c0 5.8-7 12-7 12z"/><circle cx="12" cy="9" r="2.5"/></svg>',
+  plus: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg>',
+  down: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12M7 10l5 5 5-5M4 19h16"/></svg>',
+  menu: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg>',
+  chat: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3C6.5 3 2 6.6 2 11c0 2.8 1.9 5.3 4.7 6.7l-1 3.6c-.1.3.3.6.6.4l4.2-2.8c.5.1 1 .1 1.5.1 5.5 0 10-3.6 10-8S17.5 3 12 3z"/></svg>',
+  sms: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M7 21l3-3M7 9h10M7 13h6"/></svg>',
+  link: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>',
+};

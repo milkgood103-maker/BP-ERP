@@ -1,0 +1,170 @@
+<?php
+declare(strict_types=1);
+
+namespace App\Modules\Transport;
+
+use App\Core\Audit;
+use App\Core\Auth;
+use App\Core\Db;
+use App\Core\HttpException;
+use App\Core\Input;
+use App\Core\Request;
+use App\Core\Sms\SmsSender;
+
+/**
+ * 배차 정보 보내기
+ *  - 카톡: 공유하기(채팅방 선택)는 화면에서 실행, 서버는 문구 생성과 발송 기록만
+ *  - 문자: 문자 업체 API 로 서버에서 발송
+ *  - 협력사 입력 링크 생성, 협력사 입력 도착 알림
+ */
+class MessageController
+{
+    private const AUDIENCES = ['customer', 'driver', 'carrier'];
+
+    public function text(Request $req): array
+    {
+        $d = (new DispatchController())->find($req->id());
+        $audience = in_array($req->query('audience'), self::AUDIENCES, true) ? $req->query('audience') : 'customer';
+        $c = Db::one('SELECT contact_name, contact_phone FROM customers WHERE id = ?', [$d['customer_id']]);
+        $ca = $d['carrier_id'] ? Db::one('SELECT contact_name, contact_phone FROM carriers WHERE id = ?', [$d['carrier_id']]) : null;
+        return [
+            'audience' => $audience,
+            'text' => MessageText::build($d, $audience),
+            // 문자 받을 번호 기본값
+            'phones' => array_values(array_filter([[
+                'customer' => $c['contact_phone'] ?? null,
+                'driver' => $d['driver_phone'],
+                'carrier' => $ca['contact_phone'] ?? null,
+            ][$audience]])),
+            'sms_enabled' => SmsSender::enabled(),
+        ];
+    }
+
+    public function sendSms(Request $req): array
+    {
+        $d = (new DispatchController())->find($req->id());
+        $in = $req->input();
+        $text = trim((string)($in['text'] ?? ''));
+        $to = array_filter(array_map('trim', is_array($in['to'] ?? null) ? $in['to'] : explode(',', (string)($in['to'] ?? ''))));
+        if ($text === '' || !$to) {
+            throw HttpException::validation(['to' => '받는 번호와 내용을 입력하세요.']);
+        }
+        if (count($to) > 20) {
+            throw HttpException::validation(['to' => '한 번에 20명까지 보낼 수 있습니다.']);
+        }
+        $r = SmsSender::send($to, $text, 'BP프렌즈 ' . $d['dispatch_no']);
+        $this->log((int)$d['id'], SmsSender::isLong($text) ? 'lms' : 'sms', (string)($in['audience'] ?? ''), implode(',', $to), $text, $r['success'], $r['message']);
+        if (!$r['success']) {
+            throw new HttpException(502, '문자 발송 실패: ' . $r['message']);
+        }
+        return ['ok' => true];
+    }
+
+    /** 카톡 공유하기는 화면에서 실행되므로, 실행 후 기록만 남김 */
+    public function logShare(Request $req): array
+    {
+        $d = (new DispatchController())->find($req->id());
+        $this->log((int)$d['id'], 'kakao_share', (string)$req->get('audience', ''), null, (string)$req->get('text', ''), true, null);
+        return ['ok' => true];
+    }
+
+    public function logs(Request $req): array
+    {
+        $d = (new DispatchController())->find($req->id());
+        return ['items' => Db::all(
+            'SELECT m.channel, m.audience, m.recipients, m.success, m.result, m.created_at, u.name AS sent_by_name
+             FROM message_logs m LEFT JOIN users u ON u.id = m.sent_by WHERE m.dispatch_id = ? ORDER BY m.id DESC LIMIT 50',
+            [$d['id']]
+        )];
+    }
+
+    /** 협력사 입력 링크 만들기 (이전 링크는 무효화) */
+    public function createCarrierLink(Request $req): array
+    {
+        $d = (new DispatchController())->find($req->id());
+        $carrierId = Input::int($req->input(), 'carrier_id') ?? ($d['carrier_id'] ? (int)$d['carrier_id'] : null);
+        $carrier = $carrierId ? Db::one('SELECT id, name FROM carriers WHERE id = ? AND active = 1', [$carrierId]) : null;
+        if (!$carrier) {
+            throw HttpException::validation(['carrier_id' => '링크를 보낼 수송사를 선택하세요.']);
+        }
+        if ($d['status'] === 'delivered' || $d['status'] === 'cancelled') {
+            throw HttpException::validation(['status' => '완료·취소된 배차는 링크를 만들 수 없습니다.']);
+        }
+        $token = rtrim(strtr(base64_encode(random_bytes(18)), '+/', '-_'), '=');
+        Db::transaction(function () use ($d, $carrier, $token) {
+            Db::query('UPDATE dispatch_links SET revoked = 1 WHERE dispatch_id = ? AND revoked = 0', [$d['id']]);
+            Db::insert('dispatch_links', [
+                'dispatch_id' => $d['id'],
+                'carrier_id' => $carrier['id'],
+                'token' => $token,
+                'expires_at' => date('Y-m-d H:i:s', time() + 86400 * (int)config('link_days', 3)),
+                'created_by' => Auth::id(),
+            ]);
+        });
+        Audit::log('transport', 'dispatch', (int)$d['id'], 'link', ['carrier' => $carrier['name']]);
+        return [
+            'url' => self::linkUrl($token),
+            'carrier_name' => $carrier['name'],
+            'share_text' => MessageText::carrierRequest($d),
+        ];
+    }
+
+    public function activeLink(Request $req): array
+    {
+        $d = (new DispatchController())->find($req->id());
+        $l = Db::one(
+            'SELECT l.*, c.name AS carrier_name FROM dispatch_links l JOIN carriers c ON c.id = l.carrier_id
+             WHERE l.dispatch_id = ? AND l.revoked = 0 AND l.expires_at > NOW() ORDER BY l.id DESC LIMIT 1',
+            [$d['id']]
+        );
+        if (!$l) {
+            return ['link' => null];
+        }
+        return ['link' => [
+            'url' => self::linkUrl($l['token']),
+            'carrier_id' => (int)$l['carrier_id'],
+            'carrier_name' => $l['carrier_name'],
+            'expires_at' => $l['expires_at'],
+            'submitted_at' => $l['submitted_at'],
+            'share_text' => MessageText::carrierRequest($d),
+        ]];
+    }
+
+    /** 협력사가 입력했지만 아직 직원이 확인(고객사 공유)하지 않은 배차 — 알림 배지용 */
+    public function pendingSubmissions(Request $req): array
+    {
+        return ['items' => Db::all(
+            'SELECT d.id, d.dispatch_no, d.load_at, d.origin, d.destination, d.eta_at, d.plate_no, d.driver_name, d.carrier_submitted_at,
+                    c.name AS customer_name, ca.name AS carrier_name
+             FROM dispatches d JOIN customers c ON c.id = d.customer_id LEFT JOIN carriers ca ON ca.id = d.carrier_id
+             WHERE d.carrier_submitted_at IS NOT NULL AND (d.submission_checked_at IS NULL OR d.submission_checked_at < d.carrier_submitted_at)
+             ORDER BY d.carrier_submitted_at DESC LIMIT 50'
+        )];
+    }
+
+    public function checkSubmission(Request $req): array
+    {
+        $d = (new DispatchController())->find($req->id());
+        Db::query('UPDATE dispatches SET submission_checked_at = NOW(), submission_checked_by = ? WHERE id = ?', [Auth::id(), $d['id']]);
+        return ['ok' => true];
+    }
+
+    public static function linkUrl(string $token): string
+    {
+        return rtrim((string)config('base_url'), '/') . '/p/?t=' . $token;
+    }
+
+    private function log(int $dispatchId, string $channel, string $audience, ?string $to, string $body, bool $ok, ?string $result): void
+    {
+        Db::insert('message_logs', [
+            'dispatch_id' => $dispatchId,
+            'channel' => $channel,
+            'audience' => in_array($audience, self::AUDIENCES, true) ? $audience : null,
+            'recipients' => $to ? mb_substr($to, 0, 500) : null,
+            'body' => mb_substr($body, 0, 2000),
+            'success' => $ok ? 1 : 0,
+            'result' => $result ? mb_substr($result, 0, 500) : null,
+            'sent_by' => Auth::id(),
+        ]);
+    }
+}

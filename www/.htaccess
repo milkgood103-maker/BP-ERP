@@ -1,0 +1,17 @@
+Options -Indexes
+DirectoryIndex index.html
+
+<IfModule mod_rewrite.c>
+RewriteEngine On
+# Authorization 헤더 전달 (일부 호스팅에서 지워짐)
+RewriteCond %{HTTP:Authorization} .
+RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+# /api/... → api/index.php
+RewriteCond %{REQUEST_URI} ^(.*/)?api/
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteRule ^api/ api/index.php [L,QSA]
+</IfModule>
+
+<FilesMatch "\.(sql|md|log|sh)$">
+  Require all denied
+</FilesMatch>

@@ -1,0 +1,137 @@
+// 앱 진입점: 로그인, 레이아웃(사이드바), 화면 이동
+import { api, esc, fail, icon, setToken, state, token } from './core.js';
+import * as dashboard from './pages/dashboard.js';
+import * as dispatch from './pages/dispatch.js';
+import * as settlement from './pages/settlement.js';
+import * as customers from './pages/customers.js';
+import * as carriers from './pages/carriers.js';
+import * as users from './pages/users.js';
+import * as rates from './pages/rates.js';
+import * as places from './pages/places.js';
+
+const ROUTES = {
+  dashboard: { page: dashboard, title: '대시보드', crumb: '홈' },
+  dispatch: { page: dispatch, title: '배차 관리', crumb: '수송관리', perm: 'transport.dispatch.view' },
+  settlement: { page: settlement, title: '수송 정산', crumb: '수송관리', perm: 'transport.settlement.view' },
+  rates: { page: rates, title: '운송 단가표', crumb: '수송관리', perm: 'transport.amount.sale' },
+  places: { page: places, title: '센터 · 자주 쓰는 장소', crumb: '기준정보', perm: 'master.view' },
+  customers: { page: customers, title: '고객사 · 청구처', crumb: '기준정보', perm: 'master.view' },
+  carriers: { page: carriers, title: '협력사 · 차량', crumb: '기준정보', perm: 'master.view' },
+  users: { page: users, title: '권한 관리', crumb: '설정', perm: 'users.manage' },
+};
+const app = document.getElementById('app');
+let pollTimer = null;
+
+function canSee(r) {
+  const p = ROUTES[r]?.perm;
+  if (!p) return state.user?.internal;
+  const list = state.user?.permissions || [];
+  return list.some(x => x === '*' || x === p || (x.endsWith('.*') && p.startsWith(x.slice(0, -1))));
+}
+
+function navLink(key, label, ico, current, extra = '') {
+  if (!canSee(key)) return '';
+  return `<a href="#/${key}"${key === current ? ' aria-current="page"' : ''}>${ico}<span>${label}</span>${extra}</a>`;
+}
+
+function layout(current) {
+  const u = state.user;
+  const soon = (label, ico) => `<div class="soon">${ico}<span>${label}</span><em>예정</em></div>`;
+  app.innerHTML = `<div class="shell">
+  <nav class="side" aria-label="주 메뉴">
+    <div class="brand"><img src="assets/img/symbol-reverse.svg" alt="BP프렌즈 로고"><div><b>BP프렌즈</b><small>통합 운영 시스템</small></div></div>
+    <div class="nav nav-group">${navLink('dashboard', '대시보드', icon.dash, current)}</div>
+    <div class="nav nav-group"><div class="nav-title">수송관리</div>
+      ${navLink('dispatch', '배차 관리', icon.truck, current, '<span class="badge" data-sub-badge hidden></span>')}
+      ${navLink('settlement', '수송 정산', icon.chart, current)}
+      ${navLink('rates', '운송 단가표', icon.doc, current)}
+    </div>
+    ${u.internal ? `<div class="nav nav-group"><div class="nav-title">견적관리</div>${soon('화주별 단가표', icon.doc)}${soon('견적서 작성', icon.doc)}</div>
+    <div class="nav nav-group"><div class="nav-title">근태관리</div>${soon('출퇴근·근태 현황', icon.clock)}</div>` : ''}
+    <div class="nav nav-group"><div class="nav-title">기준정보</div>
+      ${navLink('customers', '고객사 · 청구처', icon.bldg, current)}
+      ${navLink('carriers', '협력사 · 차량', icon.truck, current)}
+      ${navLink('places', '센터 · 자주 쓰는 장소', icon.pin, current)}
+    </div>
+    ${u.internal ? `<div class="nav nav-group"><div class="nav-title">준비중</div>${soon('비품관리', icon.box)}${soon('지출관리', icon.wallet)}${soon('손익관리', icon.chart)}</div>` : ''}
+    ${canSee('users') ? `<div class="nav nav-group"><div class="nav-title">설정</div>${navLink('users', '권한 관리', icon.shield, current)}</div>` : ''}
+    <div class="me"><div class="av">${esc(u.name.slice(0, 1))}</div><div><b>${esc(u.name)}</b><small>${esc(u.role_label)}</small></div><button type="button" data-logout>로그아웃</button></div>
+  </nav>
+  <div class="main">
+    <header class="top">
+      <button type="button" class="btn menu-btn" data-menu aria-label="메뉴 열기">${icon.menu}</button>
+      <div class="tt"><span class="crumb">${esc(ROUTES[current].crumb)} / ${esc(ROUTES[current].title)}</span><h1>${esc(ROUTES[current].title)}</h1></div>
+      <div data-actions style="display:flex;gap:8px;flex-wrap:wrap"></div>
+    </header>
+    <div class="page" data-page></div>
+  </div></div>`;
+  app.querySelector('[data-logout]').onclick = async () => {
+    try { await api('/auth/logout', { method: 'POST' }); } catch {}
+    setToken(null); state.user = null; location.hash = '#/login';
+  };
+  app.querySelector('[data-menu]').onclick = () => app.querySelector('.side').classList.toggle('open');
+  app.querySelector('.side').addEventListener('click', e => { if (e.target.closest('a')) e.currentTarget.classList.remove('open'); });
+  return { page: app.querySelector('[data-page]'), actions: app.querySelector('[data-actions]') };
+}
+
+/** 협력사 입력 도착 알림 (1분마다 확인) */
+let lastSubCount = null;
+async function pollSubmissions() {
+  if (!state.user?.internal || !state.user.permissions.some(p => p === '*' || p.startsWith('transport'))) return;
+  try {
+    const r = await api('/transport/submissions');
+    const n = r.items.length;
+    const badge = document.querySelector('[data-sub-badge]');
+    if (badge) { badge.hidden = !n; badge.textContent = n; badge.title = `협력사 입력 도착 ${n}건`; }
+    if (lastSubCount !== null && n > lastSubCount && 'Notification' in window && Notification.permission === 'granted') {
+      const it = r.items[0];
+      new Notification('협력사 입력 도착', { body: `${it.dispatch_no} ${it.carrier_name} · ${it.plate_no} ${it.driver_name}`, icon: 'assets/img/favicon.png' });
+    }
+    lastSubCount = n;
+    window.dispatchEvent(new CustomEvent('bp:submissions', { detail: r.items }));
+  } catch {}
+}
+
+function loginView() {
+  app.innerHTML = `<div class="login"><form>
+    <div class="logo"><img src="assets/img/symbol-navy.svg" alt=""><div><h1>BP프렌즈</h1><span class="sub">통합 운영 시스템</span></div></div>
+    <label class="field">아이디<input class="inp" name="login_id" autocomplete="username" required></label>
+    <label class="field">비밀번호<input class="inp" name="password" type="password" autocomplete="current-password" required></label>
+    <button class="btn primary lg">로그인</button>
+  </form></div>`;
+  const f = app.querySelector('form');
+  f.login_id.focus();
+  f.onsubmit = async e => {
+    e.preventDefault();
+    try {
+      const r = await api('/auth/login', { method: 'POST', body: { login_id: f.login_id.value, password: f.password.value, device: 'web' } });
+      setToken(r.token); state.user = r.user;
+      location.hash = r.user.internal ? '#/dashboard' : '#/dispatch';
+    } catch (err) { fail(err); }
+  };
+}
+
+async function route() {
+  const [, name = 'dashboard', ...rest] = (location.hash || '#/dashboard').slice(1).split('/');
+  if (name === 'login' || !token()) { loginView(); return; }
+  if (!state.user) {
+    try {
+      const [me, cfg] = await Promise.all([api('/auth/me'), api('/config')]);
+      state.user = me.user; state.config = cfg;
+    } catch { return; }
+    clearInterval(pollTimer);
+    pollTimer = setInterval(pollSubmissions, 60000);
+    if ('Notification' in window && Notification.permission === 'default' && state.user.internal) {
+      document.addEventListener('click', () => Notification.requestPermission(), { once: true });
+    }
+  }
+  let key = ROUTES[name] ? name : 'dashboard';
+  if (!canSee(key)) key = canSee('dispatch') ? 'dispatch' : key;
+  const { page, actions } = layout(key);
+  try { await ROUTES[key].page.render(page, actions, rest); }
+  catch (e) { page.innerHTML = `<div class="card empty">${esc(e.message)}</div>`; }
+  pollSubmissions();
+}
+
+window.addEventListener('hashchange', route);
+route();

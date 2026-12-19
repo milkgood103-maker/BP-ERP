@@ -1,0 +1,473 @@
+<?php
+declare(strict_types=1);
+
+namespace App\Modules\Transport;
+
+use App\Core\Audit;
+use App\Core\Auth;
+use App\Core\Db;
+use App\Core\HttpException;
+use App\Core\Input;
+use App\Core\Request;
+
+/** 배차 등록 · 현황 */
+class DispatchController
+{
+    public const STATUSES = [
+        'waiting' => '배차 대기',
+        'assigned' => '상차 대기',
+        'in_transit' => '운행중',
+        'delivered' => '완료',
+        'cancelled' => '취소',
+    ];
+    public const FAULT_REASONS = ['오배송 재배송', '파손 재배송', '지연 보상 운행', '기타'];
+
+    private const LIST_SELECT = "SELECT d.*, c.name AS customer_name, ce.name AS center_name, ca.name AS carrier_name, ca.kind AS carrier_kind,
+            (SELECT COUNT(*) FROM dispatch_charges x WHERE x.dispatch_id = d.id) AS charge_count,
+            (SELECT COUNT(*) FROM dispatch_attachments a WHERE a.dispatch_id = d.id AND a.kind = 'pod') AS pod_count,
+            (SELECT COUNT(*) FROM dispatch_attachments a WHERE a.dispatch_id = d.id) AS attachment_count
+        FROM dispatches d
+        JOIN customers c ON c.id = d.customer_id
+        LEFT JOIN centers ce ON ce.id = d.center_id
+        LEFT JOIN carriers ca ON ca.id = d.carrier_id";
+
+    public function index(Request $req): array
+    {
+        [$where, $params] = $this->filters($req);
+        $statusCounts = [];
+        foreach (Db::all("SELECT d.status, COUNT(*) n FROM dispatches d WHERE $where GROUP BY d.status", $params) as $r) {
+            $statusCounts[$r['status']] = (int)$r['n'];
+        }
+        if ($status = $req->query('status')) {
+            if ($status === 'delayed') {
+                $where .= " AND d.status IN ('assigned','in_transit') AND d.eta_at IS NOT NULL AND d.requested_arrival_at IS NOT NULL AND d.eta_at > d.requested_arrival_at";
+            } elseif ($status === 'no_pod') {
+                $where .= " AND d.status = 'delivered' AND NOT EXISTS (SELECT 1 FROM dispatch_attachments a WHERE a.dispatch_id = d.id AND a.kind = 'pod')";
+            } else {
+                $where .= ' AND d.status = ?';
+                $params[] = $status;
+            }
+        }
+        $limit = min(500, max(1, (int)$req->query('limit', 200)));
+        $rows = Db::all(self::LIST_SELECT . " WHERE $where ORDER BY d.status = 'waiting' DESC, d.load_at DESC, d.id DESC LIMIT $limit", $params);
+        return [
+            'items' => array_map([$this, 'present'], $rows),
+            'status_counts' => $statusCounts,
+        ];
+    }
+
+    public function show(Request $req): array
+    {
+        $d = $this->find($req->id());
+        $out = $this->present($d);
+        $out['charges'] = $this->charges((int)$d['id']);
+        $out['attachments'] = AttachmentController::listFor((int)$d['id']);
+        if (Auth::isInternal()) {
+            $out['history'] = Db::all(
+                "SELECT l.action, l.detail, l.created_at, u.name AS user_name FROM audit_logs l LEFT JOIN users u ON u.id = l.user_id
+                 WHERE l.entity = 'dispatch' AND l.entity_id = ? ORDER BY l.id DESC LIMIT 50",
+                [$d['id']]
+            );
+        }
+        $out['locked'] = $this->isClosed($d['load_at']);
+        return $out;
+    }
+
+    /** 저장 없이 분할 청구 금액만 미리 계산 (화면 실시간 표시용) */
+    public function previewCharges(Request $req): array
+    {
+        $in = $req->input();
+        $basis = (string)($in['split_basis'] ?? '');
+        $r = ChargeCalculator::allocate($basis, (int)Input::int($in, 'sale_amount'), (array)($in['charges'] ?? []));
+        return $r;
+    }
+
+    public function store(Request $req): array
+    {
+        $this->requireInternal();
+        $in = $req->input();
+        [$data, $charges] = $this->validate($in);
+        $this->assertOpenMonth($data['load_at']);
+        $id = Db::transaction(function () use ($data, $charges) {
+            $data['dispatch_no'] = $this->nextNumber($data['load_at']);
+            $data['created_by'] = Auth::id();
+            $id = Db::insert('dispatches', $data);
+            $this->saveCharges($id, $charges);
+            Audit::log('transport', 'dispatch', $id, 'create', ['dispatch_no' => $data['dispatch_no'], 'sale' => $data['sale_amount'], 'purchase' => $data['purchase_amount']]);
+            return $id;
+        });
+        return ['id' => $id, 'dispatch_no' => Db::value('SELECT dispatch_no FROM dispatches WHERE id = ?', [$id])];
+    }
+
+    public function update(Request $req): array
+    {
+        $this->requireInternal();
+        $before = $this->find($req->id());
+        $this->assertOpenMonth($before['load_at']);
+        [$data, $charges] = $this->validate($req->input(), $before);
+        $this->assertOpenMonth($data['load_at']);
+        Db::transaction(function () use ($before, $data, $charges) {
+            $id = (int)$before['id'];
+            $oldCharges = $this->charges($id);
+            $data['updated_by'] = Auth::id();
+            $data['updated_at'] = date('Y-m-d H:i:s');
+            Db::update('dispatches', $data, $id);
+            $this->saveCharges($id, $charges);
+            $diff = Audit::diff($before, $data);
+            unset($diff['updated_at'], $diff['updated_by']);
+            $newCharges = $this->charges($id);
+            if ($this->chargeSig($oldCharges) !== $this->chargeSig($newCharges)) {
+                $diff['charges'] = [$this->chargeSig($oldCharges), $this->chargeSig($newCharges)];
+            }
+            if ($diff) {
+                Audit::log('transport', 'dispatch', $id, 'update', $diff);
+            }
+        });
+        return ['ok' => true];
+    }
+
+    /** 상태만 빠르게 변경 (앱 / 목록에서) */
+    public function updateStatus(Request $req): array
+    {
+        $d = $this->find($req->id());
+        $status = (string)$req->get('status');
+        if (!isset(self::STATUSES[$status])) {
+            throw HttpException::validation(['status' => '상태가 올바르지 않습니다.']);
+        }
+        // 협력사는 자기 배차의 운행중/완료만 바꿀 수 있음
+        if (!Auth::isInternal() && !in_array($status, ['in_transit', 'delivered'], true)) {
+            throw new HttpException(403, '권한이 없습니다.');
+        }
+        if (Auth::isInternal() && !Auth::can('transport.dispatch.edit')) {
+            throw new HttpException(403, '권한이 없습니다.');
+        }
+        $this->assertOpenMonth($d['load_at']);
+        if ($status !== 'waiting' && $status !== 'cancelled' && !$d['carrier_id']) {
+            throw HttpException::validation(['status' => '수송사를 먼저 배정하세요.']);
+        }
+        $data = ['status' => $status, 'updated_by' => Auth::id(), 'updated_at' => date('Y-m-d H:i:s')];
+        if ($status === 'delivered') {
+            $data['arrived_at'] = Input::datetime($req->input(), 'arrived_at') ?? ($d['arrived_at'] ?: date('Y-m-d H:i:s'));
+        }
+        if ($eta = Input::datetime($req->input(), 'eta_at')) {
+            $data['eta_at'] = $eta;
+        }
+        Db::update('dispatches', $data, (int)$d['id']);
+        Audit::log('transport', 'dispatch', (int)$d['id'], 'status', Audit::diff($d, $data));
+        return ['ok' => true];
+    }
+
+    public function destroy(Request $req): array
+    {
+        $d = $this->find($req->id());
+        $this->assertOpenMonth($d['load_at']);
+        Db::transaction(function () use ($d) {
+            AttachmentController::deleteFilesFor((int)$d['id']);
+            Db::query('DELETE FROM dispatches WHERE id = ?', [$d['id']]);
+            Audit::log('transport', 'dispatch', (int)$d['id'], 'delete', ['dispatch_no' => $d['dispatch_no'], 'customer_id' => $d['customer_id'], 'sale' => $d['sale_amount'], 'purchase' => $d['purchase_amount']]);
+        });
+        return ['ok' => true];
+    }
+
+    // ───────────────────────── 내부 도우미 ─────────────────────────
+
+    /** 조회 권한 범위까지 확인한 배차 1건 */
+    public function find(int $id): array
+    {
+        [$where, $params] = $this->scopeWhere();
+        $params[] = $id;
+        $d = Db::one(self::LIST_SELECT . " WHERE $where AND d.id = ?", $params);
+        if (!$d) {
+            throw new HttpException(404, '배차가 없거나 볼 수 없습니다.');
+        }
+        return $d;
+    }
+
+    private function scopeWhere(): array
+    {
+        $scope = Auth::scope();
+        if ($scope === null) {
+            return ['1=1', []];
+        }
+        [$type, $pid] = $scope;
+        if ($type === 'carrier') {
+            return ['d.carrier_id = ?', [$pid]];
+        }
+        return ["d.billing_type = 'customer' AND (d.customer_id = ? OR EXISTS (SELECT 1 FROM dispatch_charges x WHERE x.dispatch_id = d.id AND x.customer_id = ?))", [$pid, $pid]];
+    }
+
+    private function filters(Request $req): array
+    {
+        [$where, $params] = $this->scopeWhere();
+        if ($date = $req->query('date')) {
+            $where .= ' AND d.load_at >= ? AND d.load_at < ? + INTERVAL 1 DAY';
+            array_push($params, $date, $date);
+        } else {
+            if ($from = $req->query('from')) {
+                $where .= ' AND d.load_at >= ?';
+                $params[] = $from;
+            }
+            if ($to = $req->query('to')) {
+                $where .= ' AND d.load_at < ? + INTERVAL 1 DAY';
+                $params[] = $to;
+            }
+        }
+        foreach (['center_id', 'carrier_id'] as $f) {
+            if ($v = $req->query($f)) {
+                $where .= " AND d.$f = ?";
+                $params[] = (int)$v;
+            }
+        }
+        if ($v = $req->query('customer_id')) {
+            $where .= ' AND (d.customer_id = ? OR EXISTS (SELECT 1 FROM dispatch_charges x WHERE x.dispatch_id = d.id AND x.customer_id = ?))';
+            array_push($params, (int)$v, (int)$v);
+        }
+        if ($v = $req->query('billing_type')) {
+            $where .= ' AND d.billing_type = ?';
+            $params[] = $v;
+        }
+        if ($q = $req->query('q')) {
+            $where .= ' AND (d.dispatch_no LIKE ? OR d.origin LIKE ? OR d.destination LIKE ? OR d.plate_no LIKE ? OR d.driver_name LIKE ?)';
+            array_push($params, "%$q%", "%$q%", "%$q%", "%$q%", "%$q%");
+        }
+        return [$where, $params];
+    }
+
+    /** 권한에 따라 금액·내부 정보를 가린 응답 */
+    private function present(array $d): array
+    {
+        $canSale = Auth::can('transport.amount.sale');
+        $canBuy = Auth::can('transport.amount.purchase');
+        foreach (['id', 'center_id', 'customer_id', 'carrier_id', 'vehicle_id', 'charge_count', 'pod_count', 'attachment_count'] as $k) {
+            $d[$k] = $d[$k] === null ? null : (int)$d[$k];
+        }
+        foreach (['sale_amount', 'purchase_amount'] as $k) {
+            $d[$k] = (int)$d[$k];
+        }
+        $d['status_label'] = self::STATUSES[$d['status']] ?? $d['status'];
+        $d['is_split'] = $d['split_basis'] !== null;
+        $d['pod_missing'] = $d['status'] === 'delivered' && $d['pod_count'] === 0;
+        $d['late_risk'] = in_array($d['status'], ['assigned', 'in_transit'], true)
+            && $d['eta_at'] && $d['requested_arrival_at'] && $d['eta_at'] > $d['requested_arrival_at'];
+        $d['margin'] = $canSale && $canBuy ? $d['sale_amount'] - $d['purchase_amount'] : null;
+        if (!$canSale) {
+            $d['sale_amount'] = null;
+        }
+        if (!$canBuy) {
+            $d['purchase_amount'] = null;
+        }
+        if (!Auth::isInternal()) {
+            unset($d['memo'], $d['created_by'], $d['updated_by']);
+            if (Auth::user()['role'] === 'customer') {
+                unset($d['fault_reason'], $d['carrier_name'], $d['carrier_id']);
+                // 고객사는 자기 몫의 청구액만
+                $d['sale_amount'] = (int)Db::value('SELECT COALESCE(SUM(amount),0) FROM dispatch_charges WHERE dispatch_id = ? AND customer_id = ?', [$d['id'], Auth::user()['partner_id']]);
+            }
+        }
+        return $d;
+    }
+
+    private function charges(int $dispatchId): array
+    {
+        $rows = Db::all(
+            'SELECT x.*, c.name AS customer_name, b.name AS billing_name FROM dispatch_charges x
+             JOIN customers c ON c.id = x.customer_id LEFT JOIN billing_accounts b ON b.id = x.billing_account_id
+             WHERE x.dispatch_id = ? ORDER BY x.id',
+            [$dispatchId]
+        );
+        $scope = Auth::scope();
+        if ($scope && $scope[0] === 'customer') {
+            $rows = array_values(array_filter($rows, fn($r) => (int)$r['customer_id'] === $scope[1]));
+        }
+        if ($scope && $scope[0] === 'carrier') {
+            return [];
+        }
+        return $rows;
+    }
+
+    private function chargeSig(array $charges): string
+    {
+        return implode(' / ', array_map(fn($c) => ($c['customer_name'] ?? $c['customer_id']) . ' ' . number_format((int)$c['amount']), $charges));
+    }
+
+    private function saveCharges(int $dispatchId, array $charges): void
+    {
+        Db::query('DELETE FROM dispatch_charges WHERE dispatch_id = ?', [$dispatchId]);
+        foreach ($charges as $c) {
+            Db::insert('dispatch_charges', [
+                'dispatch_id' => $dispatchId,
+                'customer_id' => $c['customer_id'],
+                'billing_account_id' => $c['billing_account_id'],
+                'pallets' => $c['pallets'] ?? null,
+                'weight_kg' => $c['weight_kg'] ?? null,
+                'cbm' => $c['cbm'] ?? null,
+                'ratio' => $c['ratio'] ?? 1,
+                'amount' => $c['amount'],
+            ]);
+        }
+    }
+
+    private function nextNumber(string $loadAt): string
+    {
+        $prefix = 'TR-' . date('ymd', strtotime($loadAt)) . '-';
+        $last = Db::value('SELECT dispatch_no FROM dispatches WHERE dispatch_no LIKE ? ORDER BY dispatch_no DESC LIMIT 1 FOR UPDATE', [$prefix . '%']);
+        $seq = $last ? (int)substr($last, -3) + 1 : 1;
+        return $prefix . str_pad((string)$seq, 3, '0', STR_PAD_LEFT);
+    }
+
+    private function requireInternal(): void
+    {
+        if (!Auth::isInternal() || !Auth::can('transport.dispatch.edit')) {
+            throw new HttpException(403, '권한이 없습니다.');
+        }
+    }
+
+    public function isClosed(string $loadAt): bool
+    {
+        return (bool)Db::value('SELECT ym FROM settlement_closings WHERE ym = ?', [substr($loadAt, 0, 7)]);
+    }
+
+    private function assertOpenMonth(string $loadAt): void
+    {
+        if ($this->isClosed($loadAt)) {
+            throw new HttpException(409, substr($loadAt, 0, 7) . ' 정산이 마감되어 수정할 수 없습니다. 마감을 먼저 해제하세요.');
+        }
+    }
+
+    /** @return array{0: array, 1: array} [배차 데이터, 청구 라인] */
+    private function validate(array $in, ?array $before = null): array
+    {
+        $data = [
+            'center_id' => Input::int($in, 'center_id'),
+            'customer_id' => Input::int($in, 'customer_id'),
+            'load_at' => Input::datetime($in, 'load_at'),
+            'requested_arrival_at' => Input::datetime($in, 'requested_arrival_at'),
+            'eta_at' => Input::datetime($in, 'eta_at'),
+            'arrived_at' => Input::datetime($in, 'arrived_at'),
+            'origin' => Input::str($in, 'origin', 150),
+            'destination' => Input::str($in, 'destination', 150),
+            'distance_km' => Input::num($in, 'distance_km'),
+            'vehicle_type' => Input::str($in, 'vehicle_type', 30),
+            'pallets' => Input::num($in, 'pallets'),
+            'weight_kg' => Input::num($in, 'weight_kg'),
+            'cbm' => Input::num($in, 'cbm'),
+            'carrier_id' => Input::int($in, 'carrier_id'),
+            'vehicle_id' => Input::int($in, 'vehicle_id'),
+            'plate_no' => Input::str($in, 'plate_no', 30),
+            'driver_name' => Input::str($in, 'driver_name', 50),
+            'driver_phone' => Input::str($in, 'driver_phone', 30),
+            'billing_type' => ($in['billing_type'] ?? 'customer') === 'company_fault' ? 'company_fault' : 'customer',
+            'fault_reason' => Input::str($in, 'fault_reason', 100),
+            'split_basis' => Input::str($in, 'split_basis', 10),
+            'sale_amount' => max(0, (int)Input::int($in, 'sale_amount')),
+            'purchase_amount' => max(0, (int)Input::int($in, 'purchase_amount')),
+            'status' => Input::str($in, 'status', 20) ?? ($before['status'] ?? 'waiting'),
+            'memo' => Input::str($in, 'memo', 1000),
+            'sale_rate_id' => Input::int($in, 'sale_rate_id'),
+            'purchase_rate_id' => Input::int($in, 'purchase_rate_id'),
+        ]
+            + PlaceController::regionFrom($in, 'origin_', 'origin')
+            + PlaceController::regionFrom($in, 'dest_', 'destination');
+        Input::required($data, [
+            'customer_id' => '고객사', 'load_at' => '상차 일시', 'origin' => '상차지', 'destination' => '하차지',
+        ]);
+        $errors = [];
+        if (!isset(self::STATUSES[$data['status']])) {
+            $errors['status'] = '상태가 올바르지 않습니다.';
+        }
+        if (!Db::value('SELECT id FROM customers WHERE id = ?', [$data['customer_id']])) {
+            $errors['customer_id'] = '고객사를 선택하세요.';
+        }
+        if ($data['carrier_id'] && !Db::value('SELECT id FROM carriers WHERE id = ?', [$data['carrier_id']])) {
+            $errors['carrier_id'] = '수송사가 올바르지 않습니다.';
+        }
+        if ($data['vehicle_id']) {
+            $v = Db::one('SELECT * FROM vehicles WHERE id = ?', [$data['vehicle_id']]);
+            if (!$v || (int)$v['carrier_id'] !== $data['carrier_id']) {
+                $errors['vehicle_id'] = '선택한 수송사의 차량이 아닙니다.';
+            } else {
+                // 차량을 고르면 차량번호·기사 정보는 차량 기준정보에서 채움 (비어 있을 때만)
+                $data['plate_no'] ??= $v['plate_no'];
+                $data['driver_name'] ??= $v['driver_name'];
+                $data['driver_phone'] ??= $v['driver_phone'];
+            }
+        }
+        if ($data['eta_at'] && $data['eta_at'] < $data['load_at']) {
+            $errors['eta_at'] = '도착 예정이 상차보다 빠릅니다.';
+        }
+        // 수송사 배정 여부로 상태 자동 보정
+        if (!$data['carrier_id'] && in_array($data['status'], ['assigned', 'in_transit', 'delivered'], true)) {
+            $errors['carrier_id'] = '운행 상태로 바꾸려면 수송사를 배정하세요.';
+        }
+        if ($data['carrier_id'] && $data['status'] === 'waiting') {
+            $data['status'] = 'assigned';
+        }
+        if ($data['status'] === 'delivered' && !$data['arrived_at']) {
+            $data['arrived_at'] = date('Y-m-d H:i:s');
+        }
+
+        $charges = [];
+        if ($data['billing_type'] === 'company_fault') {
+            if (!$data['fault_reason']) {
+                $errors['fault_reason'] = '당사 귀책 사유를 선택하세요.';
+            }
+            $data['split_basis'] = null;
+            $data['sale_amount'] = 0;
+            $data['sale_rate_id'] = null;
+        } else {
+            $data['fault_reason'] = null;
+            if ($data['split_basis'] === null) {
+                $charges[] = [
+                    'customer_id' => $data['customer_id'],
+                    'billing_account_id' => Input::int($in, 'billing_account_id'),
+                    'pallets' => $data['pallets'], 'weight_kg' => $data['weight_kg'], 'cbm' => $data['cbm'],
+                    'ratio' => 1,
+                    'amount' => $data['sale_amount'],
+                ];
+            } else {
+                if (!isset(ChargeCalculator::LABELS[$data['split_basis']])) {
+                    $errors['split_basis'] = '분할 기준이 올바르지 않습니다.';
+                } else {
+                    $lines = [];
+                    foreach ((array)($in['charges'] ?? []) as $l) {
+                        $lines[] = [
+                            'customer_id' => Input::int($l, 'customer_id'),
+                            'billing_account_id' => Input::int($l, 'billing_account_id'),
+                            'pallets' => Input::num($l, 'pallets'),
+                            'weight_kg' => Input::num($l, 'weight_kg'),
+                            'cbm' => Input::num($l, 'cbm'),
+                            'amount' => Input::int($l, 'amount'),
+                        ];
+                    }
+                    if (count($lines) < 2) {
+                        $errors['charges'] = '합적 분할은 화주가 2곳 이상이어야 합니다.';
+                    } else {
+                        $r = ChargeCalculator::allocate($data['split_basis'], $data['sale_amount'], $lines);
+                        $data['sale_amount'] = $r['total'];
+                        $charges = $r['lines'];
+                    }
+                }
+            }
+            foreach ($charges as $i => &$c) {
+                if (!$c['customer_id'] || !Db::value('SELECT id FROM customers WHERE id = ?', [$c['customer_id']])) {
+                    $errors["charges.$i.customer_id"] = '청구할 화주를 선택하세요.';
+                    continue;
+                }
+                if ($c['billing_account_id']) {
+                    $owner = Db::value('SELECT customer_id FROM billing_accounts WHERE id = ?', [$c['billing_account_id']]);
+                    if ((int)$owner !== $c['customer_id']) {
+                        $errors["charges.$i.billing_account_id"] = '해당 고객사의 청구처가 아닙니다.';
+                    }
+                } else {
+                    $def = Db::value('SELECT id FROM billing_accounts WHERE customer_id = ? AND is_default = 1 AND active = 1', [$c['customer_id']]);
+                    $c['billing_account_id'] = $def ? (int)$def : null;
+                }
+            }
+            unset($c);
+        }
+        if ($errors) {
+            throw HttpException::validation($errors);
+        }
+        return [$data, $charges];
+    }
+}

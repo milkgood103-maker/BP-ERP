@@ -1,0 +1,126 @@
+<?php
+declare(strict_types=1);
+
+namespace App\Modules\Transport;
+
+use App\Core\Audit;
+use App\Core\Db;
+use App\Core\HttpException;
+use App\Core\Input;
+use App\Core\Request;
+
+/**
+ * 협력사 입력 링크 (로그인 없음, 링크 토큰으로만 접근)
+ * 협력사가 기사명·연락처·차량번호·도착예정·운임을 입력 → 배차에 바로 반영
+ * → 직원 화면에 "협력사 입력 도착" 알림 → 직원이 고객사 단톡방에 공유
+ */
+class PublicLinkController
+{
+    public function show(Request $req): array
+    {
+        [$link, $d] = $this->load($req->param('token'));
+        return [
+            'carrier_name' => $link['carrier_name'],
+            'expires_at' => $link['expires_at'],
+            'submitted_at' => $link['submitted_at'],
+            'dispatch' => [
+                'dispatch_no' => $d['dispatch_no'],
+                'load_at' => $d['load_at'],
+                'origin' => $d['origin'],
+                'destination' => $d['destination'],
+                'requested_arrival_at' => $d['requested_arrival_at'],
+                'vehicle_type' => $d['vehicle_type'],
+                'pallets' => $d['pallets'],
+                'weight_kg' => $d['weight_kg'],
+                'distance_km' => $d['distance_km'],
+            ],
+            // 이미 입력한 값이 있으면 다시 보여 줌 (수정 가능)
+            'values' => $link['submitted_at'] ? [
+                'driver_name' => $d['driver_name'],
+                'driver_phone' => $d['driver_phone'],
+                'plate_no' => $d['plate_no'],
+                'eta_at' => $d['eta_at'],
+                'amount' => (int)$d['purchase_amount'],
+            ] : null,
+            'vehicles' => Db::all('SELECT plate_no, vehicle_type, driver_name, driver_phone FROM vehicles WHERE carrier_id = ? AND active = 1 ORDER BY plate_no', [$link['carrier_id']]),
+        ];
+    }
+
+    public function submit(Request $req): array
+    {
+        [$link, $d] = $this->load($req->param('token'));
+        if ((int)$link['submit_count'] >= 20) {
+            throw new HttpException(429, '수정 횟수를 넘었습니다. 담당자에게 연락해 주세요.');
+        }
+        $in = $req->input();
+        $data = [
+            'driver_name' => Input::str($in, 'driver_name', 50),
+            'driver_phone' => Input::str($in, 'driver_phone', 30),
+            'plate_no' => Input::str($in, 'plate_no', 30),
+            'eta_at' => Input::datetime($in, 'eta_at'),
+            'purchase_amount' => Input::int($in, 'amount'),
+        ];
+        Input::required($data, [
+            'driver_name' => '기사명', 'driver_phone' => '기사 연락처', 'plate_no' => '차량번호',
+            'eta_at' => '도착 예정 시간', 'purchase_amount' => '운임',
+        ]);
+        $errors = [];
+        if (!preg_match('/^0\d{1,2}-?\d{3,4}-?\d{4}$/', preg_replace('/\s/', '', $data['driver_phone']))) {
+            $errors['driver_phone'] = '연락처를 확인하세요 (예: 010-1234-5678).';
+        }
+        if ($data['purchase_amount'] < 0 || $data['purchase_amount'] > 100000000) {
+            $errors['purchase_amount'] = '운임을 확인하세요.';
+        }
+        if ($data['eta_at'] < $d['load_at']) {
+            $errors['eta_at'] = '도착 예정이 상차 시간보다 빠릅니다.';
+        }
+        if ($errors) {
+            throw HttpException::validation($errors);
+        }
+        if (Db::value('SELECT ym FROM settlement_closings WHERE ym = ?', [substr($d['load_at'], 0, 7)])) {
+            throw new HttpException(409, '정산이 마감된 배차입니다. 담당자에게 연락해 주세요.');
+        }
+        $now = date('Y-m-d H:i:s');
+        $update = $data + [
+            'carrier_id' => (int)$link['carrier_id'],
+            'carrier_submitted_at' => $now,
+            'updated_at' => $now,
+        ];
+        // 같은 수송사 차량이면 차량 기준정보와 연결
+        $vid = Db::value('SELECT id FROM vehicles WHERE carrier_id = ? AND REPLACE(plate_no, " ", "") = ? AND active = 1', [$link['carrier_id'], str_replace(' ', '', $data['plate_no'])]);
+        $update['vehicle_id'] = $vid ? (int)$vid : null;
+        if ($d['status'] === 'waiting') {
+            $update['status'] = 'assigned';
+        }
+        Db::transaction(function () use ($d, $update, $link, $now) {
+            Db::update('dispatches', $update, (int)$d['id']);
+            Db::query('UPDATE dispatch_links SET submitted_at = ?, submit_count = submit_count + 1 WHERE id = ?', [$now, $link['id']]);
+            $diff = \App\Core\Audit::diff($d, $update);
+            unset($diff['updated_at'], $diff['carrier_submitted_at']);
+            Audit::log('transport', 'dispatch', (int)$d['id'], 'carrier_input', ['by' => $link['carrier_name'] . ' (링크)'] + $diff);
+        });
+        return ['ok' => true, 'message' => '등록되었습니다. 감사합니다.'];
+    }
+
+    private function load(string $token): array
+    {
+        if (!preg_match('/^[A-Za-z0-9_-]{16,64}$/', $token)) {
+            throw new HttpException(404, '링크가 올바르지 않습니다.');
+        }
+        $link = Db::one(
+            'SELECT l.*, c.name AS carrier_name FROM dispatch_links l JOIN carriers c ON c.id = l.carrier_id WHERE l.token = ?',
+            [$token]
+        );
+        if (!$link || $link['revoked']) {
+            throw new HttpException(404, '사용할 수 없는 링크입니다. 담당자에게 새 링크를 요청하세요.');
+        }
+        if ($link['expires_at'] < date('Y-m-d H:i:s')) {
+            throw new HttpException(410, '기간이 지난 링크입니다. 담당자에게 새 링크를 요청하세요.');
+        }
+        $d = Db::one('SELECT * FROM dispatches WHERE id = ?', [$link['dispatch_id']]);
+        if (!$d || in_array($d['status'], ['delivered', 'cancelled'], true)) {
+            throw new HttpException(410, '이미 완료되었거나 취소된 배차입니다.');
+        }
+        return [$link, $d];
+    }
+}

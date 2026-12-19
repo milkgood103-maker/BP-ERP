@@ -1,0 +1,50 @@
+<?php
+/**
+ * 역할별 권한 (초안 — 사용자 확인 후 조정)
+ *
+ * 권한 키 규칙: <모듈>.<대상>.<동작>, '*' 와일드카드 지원
+ *  transport.dispatch.view / edit / delete
+ *  transport.amount.sale   매출 금액 보기    transport.amount.purchase  매입 금액 보기
+ *  transport.attachment.upload
+ *  transport.rate.edit      운송 단가표 등록·수정
+ *  transport.settlement.view / confirm / close
+ *  master.view / master.edit  (고객사·청구처·수송사·차량·센터)
+ *  users.manage
+ *
+ * 외부 사용자(carrier, customer)는 자기 회사 배차만 조회됩니다 (scope 는 Auth 에서 강제).
+ */
+return [
+    'labels' => [
+        'ceo' => '대표',
+        'lead' => '수석매니저',
+        'senior' => '선임매니저',
+        'manager' => '매니저',
+        'temp' => '임시직',
+        'carrier' => '협력사(수송사)',
+        'customer' => '고객사',
+    ],
+    'internal' => ['ceo', 'lead', 'senior', 'manager', 'temp'],
+    'roles' => [
+        'ceo' => ['*'],
+        'lead' => ['transport.*', 'master.*', 'users.manage'],
+        'senior' => [
+            'transport.dispatch.*', 'transport.amount.*', 'transport.attachment.upload', 'transport.rate.edit',
+            'transport.settlement.view', 'transport.settlement.confirm',
+            'master.view', 'master.edit',
+        ],
+        'manager' => [
+            'transport.dispatch.view', 'transport.dispatch.edit', 'transport.amount.*',
+            'transport.attachment.upload', 'master.view',
+        ],
+        'temp' => [
+            'transport.dispatch.view', 'transport.attachment.upload', 'master.view',
+        ],
+        // 외부: 범위는 개발하면서 사용자와 확정 예정. 현재는 최소 권한.
+        'carrier' => [
+            'transport.dispatch.view', 'transport.amount.purchase', 'transport.attachment.upload',
+        ],
+        'customer' => [
+            'transport.dispatch.view', 'transport.amount.sale',
+        ],
+    ],
+];

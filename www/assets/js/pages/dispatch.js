@@ -1,0 +1,557 @@
+// 배차 관리: 목록(필터·상태) + 우측 배차 등록/수정 패널
+import { api, can, esc, fail, formData, icon, lookups, mdhm, modal, num, options, showErrors, state, STATUS_PILL, toast, today, toLocalInput, won } from '../core.js';
+import { openCarrierLinkModal, openSendModal, shareKakao } from '../share.js';
+import { addrField, bindAddr, placeList } from '../address.js';
+
+const TABS = [['', '전체'], ['waiting', '배차 대기'], ['assigned', '상차 대기'], ['in_transit', '운행중'], ['delivered', '완료'], ['delayed', '지연 우려'], ['no_pod', '인수증 누락']];
+const BASIS_FIELD = { pallet: 'pallets', weight: 'weight_kg', cbm: 'cbm' };
+const BASIS_UNIT = { pallet: '파렛트', weight: 'kg', cbm: 'CBM' };
+
+let L; // 기준정보
+let filters = { date: today(), center_id: '', customer_id: '', carrier_id: '', status: '', q: '' };
+let selectedId = null;
+let pendingSubs = [];
+
+const toInt = v => { const n = parseInt(String(v ?? '').replace(/[^\d-]/g, ''), 10); return Number.isFinite(n) ? n : 0; };
+const commaInput = (name, value, attrs = '') => `<input class="inp num" name="${name}" inputmode="numeric" value="${value == null || value === '' ? '' : won(value)}" ${attrs}>`;
+
+export async function render(page, actions, [id]) {
+  L = await lookups(true);
+  selectedId = id ? Number(id) : null;
+  const editable = state.user.internal && can('transport.dispatch.edit');
+  if (editable) {
+    actions.innerHTML = `<button type="button" class="btn primary" data-new>${icon.plus}새 배차 등록</button>`;
+    actions.querySelector('[data-new]').onclick = () => { selectedId = 'new'; highlight(); openPanel(page, null); };
+  }
+  page.innerHTML = `
+  <div class="filters">
+    <label class="field inline">상차일<input type="date" class="inp" name="date" value="${esc(filters.date)}"></label>
+    <label class="field inline">센터<select class="inp" name="center_id">${options(L.centers, filters.center_id, { empty: '전체 센터' })}</select></label>
+    ${L.customers.length > 1 ? `<label class="field inline">고객사<select class="inp" name="customer_id">${options(L.customers, filters.customer_id, { empty: '전체 고객사' })}</select></label>` : ''}
+    ${L.carriers.length > 1 ? `<label class="field inline">수송사<select class="inp" name="carrier_id">${options(L.carriers, filters.carrier_id, { empty: '전체 수송사' })}</select></label>` : ''}
+    <label class="field inline">검색<input class="inp" name="q" placeholder="배차번호·지명·차량·기사" value="${esc(filters.q)}"></label>
+    <div class="spacer"></div>
+    <div class="seg" role="group" aria-label="상태" data-tabs></div>
+  </div>
+  <div class="split">
+    <section class="card list scroll-x" data-list><div class="empty">불러오는 중…</div></section>
+    <aside class="card panel" data-panel aria-label="배차 상세" ${selectedId ? '' : 'hidden'}></aside>
+  </div>`;
+  page.querySelector('.filters').addEventListener('change', e => {
+    if (!e.target.name) return;
+    filters[e.target.name] = e.target.value;
+    loadList(page);
+  });
+  let qTimer;
+  page.querySelector('[name=q]').addEventListener('input', e => { clearTimeout(qTimer); qTimer = setTimeout(() => { filters.q = e.target.value; loadList(page); }, 300); });
+  page.querySelector('[data-tabs]').addEventListener('click', e => {
+    const b = e.target.closest('[data-st]'); if (!b) return;
+    filters.status = b.dataset.st; loadList(page);
+  });
+  window.addEventListener('bp:submissions', e => { pendingSubs = e.detail; }, { once: true });
+  if (state.user.internal) pendingSubs = (await api('/transport/submissions').catch(() => ({ items: [] }))).items;
+  await loadList(page);
+  if (selectedId) openPanel(page, selectedId);
+}
+
+function highlight() {
+  document.querySelectorAll('[data-row]').forEach(tr => tr.classList.toggle('sel', Number(tr.dataset.row) === selectedId));
+}
+
+async function loadList(page) {
+  const list = page.querySelector('[data-list]');
+  let r;
+  try { r = await api('/transport/dispatches', { query: filters }); } catch (e) { fail(e); return; }
+  const cnt = r.status_counts;
+  const all = Object.entries(cnt).filter(([k]) => k !== 'cancelled').reduce((a, [, v]) => a + v, 0);
+  page.querySelector('[data-tabs]').innerHTML = TABS.map(([k, label]) => {
+    const n = k === '' ? all : cnt[k];
+    return `<button type="button" data-st="${k}" aria-pressed="${filters.status === k}">${label}${n != null ? ' ' + n : ''}</button>`;
+  }).join('');
+  const showSale = can('transport.amount.sale'), showBuy = can('transport.amount.purchase');
+  if (!r.items.length) { list.innerHTML = '<div class="empty">조건에 맞는 배차가 없습니다.</div>'; return; }
+  list.innerHTML = `<table class="t"><thead><tr>
+    <th>배차번호</th><th>상차 · 도착 예정</th><th>고객사 · 청구</th><th>상차지 → 하차지</th><th>수송사 · 차량</th><th class="r">거리</th>
+    ${showSale || showBuy ? `<th class="r">${[showSale && '매출', showBuy && '매입'].filter(Boolean).join(' / ')}</th>` : ''}<th>상태</th></tr></thead><tbody>
+    ${r.items.map(row).join('')}</tbody></table>`;
+  list.querySelectorAll('[data-row]').forEach(tr => tr.onclick = () => {
+    selectedId = Number(tr.dataset.row);
+    history.replaceState(null, '', `#/dispatch/${selectedId}`);
+    highlight(); openPanel(page, selectedId);
+  });
+  highlight();
+
+  function row(d) {
+    const sub = pendingSubs.some(s => s.id === d.id);
+    let eta = d.status === 'delivered' && d.arrived_at ? `<span class="sub g">${esc(mdhm(d.arrived_at, d.load_at))} 도착</span>`
+      : d.eta_at ? `<span class="sub${d.late_risk ? ' o' : ''}">${esc(mdhm(d.eta_at, d.load_at))} 예정${d.late_risk ? ' · 요청시간 초과' : ''}</span>`
+      : d.requested_arrival_at ? `<span class="sub">${esc(mdhm(d.requested_arrival_at, d.load_at))} 이전 요청</span>` : '';
+    const tags = [d.is_split && `<span class="tag">합적 · ${d.charge_count}개 화주</span>`, d.billing_type === 'company_fault' && `<span class="tag o">당사 귀책${d.fault_reason ? ' · ' + esc(d.fault_reason) : ''}</span>`].filter(Boolean).join('');
+    const car = d.carrier_id || d.carrier_name ? `${esc(d.carrier_name || '')}${d.plate_no ? ' · ' + esc(d.plate_no) : ''}${d.driver_name ? `<br><span class="sub">${esc(d.driver_name)}</span>` : ''}`
+      : `<span style="color:var(--orange);font-weight:600">미배정${d.vehicle_type ? ' · ' + esc(d.vehicle_type) : ''}</span>`;
+    const pill = d.pod_missing ? '<span class="pill green">완료 · 인수증 누락</span>' : `<span class="pill ${STATUS_PILL[d.status]}">${esc(d.status_label)}</span>`;
+    return `<tr class="click" data-row="${d.id}">
+      <td><span class="stack"><b>${esc(d.dispatch_no)}</b>${sub ? '<span class="tag o">협력사 입력 도착</span>' : ''}</span></td>
+      <td><span class="stack"><span>${esc(mdhm(d.load_at, filters.date))}</span>${eta}</span></td>
+      <td><span class="stack"><span>${esc(d.customer_name)}</span>${tags}</span></td>
+      <td class="wrap">${esc(d.origin)} → ${esc(d.destination)}</td>
+      <td class="wrap">${car}</td>
+      <td class="r">${d.distance_km ? num(d.distance_km) + ' km' : '—'}</td>
+      ${showSale || showBuy ? `<td class="r"><span class="stack" style="align-items:flex-end">${showSale ? `<span>${won(d.sale_amount)}</span>` : ''}${showBuy ? `<span class="sub">${d.purchase_amount ? won(d.purchase_amount) : '—'}</span>` : ''}</span></td>` : ''}
+      <td>${pill}${d.attachment_count ? `<br><span class="sub">첨부 ${d.attachment_count}</span>` : ''}</td></tr>`;
+  }
+}
+
+// ───────────── 우측 패널 ─────────────
+async function openPanel(page, id) {
+  const panel = page.querySelector('[data-panel]');
+  panel.hidden = false;
+  let d = null;
+  if (id && id !== 'new') {
+    panel.innerHTML = '<div class="empty">불러오는 중…</div>';
+    try { d = await api(`/transport/dispatches/${id}`); } catch (e) { fail(e); panel.hidden = true; return; }
+  }
+  const editable = state.user.internal && can('transport.dispatch.edit') && !(d && d.locked);
+  const v = d || {
+    status: 'waiting', billing_type: 'customer', center_id: filters.center_id || '', customer_id: filters.customer_id || '',
+    load_at: `${filters.date || today()} 09:00`, charges: [], attachments: [],
+  };
+  const isNew = !d;
+  const single = (v.charges || [])[0];
+  const pending = d && pendingSubs.some(s => s.id === d.id);
+  const showSale = can('transport.amount.sale'), showBuy = can('transport.amount.purchase');
+  const dis = editable ? '' : 'disabled';
+  const places = placeList(L);
+
+  panel.innerHTML = `
+  <div class="ph"><div style="flex:1;display:flex;flex-direction:column;gap:4px">
+    <span class="sub">${isNew ? '새 배차' : esc(v.dispatch_no) + ' · ' + esc(v.customer_name)}</span>
+    <h2>${isNew ? '배차 등록' : '배차 상세'}</h2></div>
+    ${!isNew ? `<span class="pill ${STATUS_PILL[v.status]}">${esc(v.status_label)}</span>` : ''}
+    <button type="button" class="x-btn" data-close aria-label="닫기">×</button>
+  </div>
+  <form class="pb" data-form novalidate>
+    ${d?.locked ? '<div class="notice">정산이 마감된 달의 배차라 수정할 수 없습니다.</div>' : ''}
+    ${pending ? `<div class="notice navy" style="flex-direction:column">
+      <b>협력사 입력이 도착했습니다</b><span>${esc(v.carrier_name)} · ${esc(v.plate_no)} ${esc(v.driver_name)} ${esc(v.driver_phone)} · 도착예정 ${esc(mdhm(v.eta_at))}${showBuy ? ' · 운임 ' + won(v.purchase_amount) + '원' : ''}</span>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn kakao sm" data-share-customer>${icon.chat}고객사 단톡방에 공유</button><button type="button" class="btn sm" data-check>확인 완료</button></div>
+    </div>` : ''}
+
+    <div class="grid g3">
+      <label class="field">센터<select class="inp" name="center_id" ${dis}>${options(L.centers, v.center_id, { empty: '선택' })}</select></label>
+      <div class="field"><span style="display:flex;justify-content:space-between">고객사${editable && can('master.edit') ? '<button type="button" class="btn link" data-new-cust style="height:auto;font-size:12px">+ 새 고객사</button>' : ''}</span><select class="inp" name="customer_id" aria-label="고객사" ${dis}>${options(L.customers, v.customer_id, { empty: '선택' })}</select></div>
+      <label class="field">상태<select class="inp" name="status" ${dis}>${options(Object.entries(L.statuses).map(([id, name]) => ({ id, name })), v.status)}</select></label>
+    </div>
+
+    <div class="route">
+      <div class="dots"><i></i><s></s><i class="f"></i></div>
+      <div style="flex:1;display:flex;flex-direction:column;gap:10px">
+        ${addrField('origin', '상차지', v, places, dis)}
+        <div class="grid g2">
+          <label class="field">상차 일시<input class="inp" type="datetime-local" name="load_at" value="${esc(toLocalInput(v.load_at))}" ${dis}></label>
+          <label class="field">운송 거리 (km)<input class="inp num" name="distance_km" inputmode="decimal" value="${esc(v.distance_km ?? '')}" ${dis}></label>
+        </div>
+        ${addrField('dest', '하차지', v, places, dis)}
+        <div class="grid g2">
+          <label class="field">도착 요청 (이전까지)<input class="inp" type="datetime-local" name="requested_arrival_at" value="${esc(toLocalInput(v.requested_arrival_at))}" ${dis}></label>
+          <label class="field">예상 도착<input class="inp" type="datetime-local" name="eta_at" value="${esc(toLocalInput(v.eta_at))}" ${dis}></label>
+        </div>
+        ${v.status === 'delivered' || v.arrived_at ? `<label class="field">실제 도착<input class="inp" type="datetime-local" name="arrived_at" value="${esc(toLocalInput(v.arrived_at))}" ${dis}></label>` : ''}
+      </div>
+    </div>
+
+    <div class="grid" style="grid-template-columns:1.4fr 1fr 1fr 1fr">
+      <label class="field">차종<input class="inp" name="vehicle_type" list="vt" value="${esc(v.vehicle_type)}" ${dis}><datalist id="vt">${L.vehicle_types.map(x => `<option value="${esc(x)}">`).join('')}</datalist></label>
+      <label class="field">파렛트<input class="inp num" name="pallets" inputmode="decimal" value="${esc(v.pallets ?? '')}" ${dis}></label>
+      <label class="field">중량 kg<input class="inp num" name="weight_kg" inputmode="decimal" value="${esc(v.weight_kg ?? '')}" ${dis}></label>
+      <label class="field">CBM<input class="inp num" name="cbm" inputmode="decimal" value="${esc(v.cbm ?? '')}" ${dis}></label>
+    </div>
+
+    ${editable && (showSale || showBuy) ? '<div class="notice navy" data-rate style="flex-direction:column;gap:6px" hidden></div>' : ''}
+    <input type="hidden" name="sale_rate_id" value="${esc(v.sale_rate_id ?? '')}"><input type="hidden" name="purchase_rate_id" value="${esc(v.purchase_rate_id ?? '')}">
+
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <div class="sec-t" style="justify-content:space-between"><span>차량 배정</span>${!isNew && editable ? `<button type="button" class="btn sm" data-link>${icon.link}협력사 입력 링크</button>` : ''}</div>
+      <div class="grid g2">
+        <label class="field">수송사<select class="inp" name="carrier_id" ${dis}>${options(L.carriers, v.carrier_id, { empty: '미배정', label: c => c.kind === 'own' ? `${c.name} (자사)` : c.name })}</select></label>
+        <label class="field">등록 차량<select class="inp" name="vehicle_id" ${dis}></select></label>
+      </div>
+      <div class="grid g3">
+        <label class="field">차량번호<input class="inp" name="plate_no" value="${esc(v.plate_no)}" ${dis}></label>
+        <label class="field">기사명<input class="inp" name="driver_name" value="${esc(v.driver_name)}" ${dis}></label>
+        <label class="field">기사 연락처<input class="inp" name="driver_phone" inputmode="tel" value="${esc(v.driver_phone)}" ${dis}></label>
+      </div>
+      ${showBuy ? `<label class="field">매입 (수송사 지급 운임)${commaInput('purchase_amount', v.purchase_amount, dis)}</label>` : ''}
+      ${v.carrier_submitted_at ? `<span class="sub">협력사 링크 입력: ${esc(mdhm(v.carrier_submitted_at))}</span>` : ''}
+    </div>
+
+    ${showSale ? `<div style="display:flex;flex-direction:column;gap:10px">
+      <span class="sec-t">청구처</span>
+      <div class="choice" role="group" aria-label="청구 구분">
+        <button type="button" data-bt="customer" aria-pressed="${v.billing_type !== 'company_fault'}" ${dis}>고객사 청구</button>
+        <button type="button" class="o" data-bt="company_fault" aria-pressed="${v.billing_type === 'company_fault'}" ${dis}>당사 귀책 (청구 없음)</button>
+      </div>
+      <input type="hidden" name="billing_type" value="${v.billing_type === 'company_fault' ? 'company_fault' : 'customer'}">
+      <div data-bill-customer>
+        <div class="grid g2">
+          <label class="field">매출 (청구 금액 합계)${commaInput('sale_amount', v.sale_amount, dis)}</label>
+          <label class="field" data-single-billing>청구처<select class="inp" name="billing_account_id" ${dis}></select></label>
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin-top:10px"><input type="checkbox" data-split ${v.split_basis ? 'checked' : ''} ${dis} style="width:18px;height:18px;accent-color:var(--navy)">합적 — 여러 화주로 나눠 청구</label>
+        <div class="box" data-split-box style="margin-top:10px" hidden>
+          <div class="bh"><span style="flex:1">합적 분할 청구</span><label style="display:flex;align-items:center;gap:6px;font-weight:400;color:var(--muted)">기준<select class="inp sm" name="split_basis" style="width:auto" ${dis}>${options(Object.entries(L.split_bases).map(([id, name]) => ({ id, name })), v.split_basis || 'pallet')}</select></label></div>
+          <div data-lines></div>
+          ${editable ? '<button type="button" class="btn link" data-add-line style="height:38px;width:100%">+ 합적 화주 추가</button>' : ''}
+        </div>
+      </div>
+      <div class="notice" data-bill-fault style="flex-direction:column" hidden>
+        <label class="field" style="color:var(--orange-d)">귀책 사유<select class="inp" name="fault_reason_sel" ${dis}>${options(L.fault_reasons.map(x => ({ id: x, name: x })), L.fault_reasons.includes(v.fault_reason) ? v.fault_reason : (v.fault_reason ? '기타' : ''), { empty: '선택' })}</select></label>
+        <input class="inp" name="fault_reason_etc" placeholder="기타 사유 직접 입력" value="${esc(L.fault_reasons.includes(v.fault_reason) ? '' : v.fault_reason || '')}" ${dis} hidden>
+        <span>고객사에 청구하지 않고 운송비를 당사 비용으로 처리합니다. 정산에서 "당사 귀책 비용"으로 따로 모입니다.</span>
+      </div>
+    </div>` : ''}
+
+    ${showSale && showBuy ? `<div class="sum" data-sum></div>` : ''}
+
+    ${state.user.internal ? `<label class="field">메모<textarea class="inp" name="memo" rows="2" ${dis}>${esc(v.memo)}</textarea></label>` : ''}
+
+    ${!isNew ? `<div style="display:flex;flex-direction:column;gap:10px" data-files-sec>
+      <div class="sec-t">사진 · 인수증 <span class="sub">카톡·문자로 받은 사진을 끌어다 놓거나 붙여넣기(Ctrl+V)</span></div>
+      ${can('transport.attachment.upload') ? `<div class="drop" data-drop>
+        <div style="display:flex;gap:8px;justify-content:center;align-items:center;flex-wrap:wrap">
+          <select class="inp sm" data-kind style="width:auto" aria-label="첨부 종류"><option value="pod">인수증</option><option value="photo">사진</option><option value="other">기타</option></select>
+          <label class="btn sm">파일 선택<input type="file" multiple accept="image/*,application/pdf" data-file hidden></label>
+        </div>
+        <div>여기로 끌어다 놓거나, 카톡 PC에서 이미지 복사 후 이 화면에서 Ctrl+V</div>
+      </div>` : ''}
+      <div class="files" data-files></div>
+    </div>` : ''}
+
+    ${d?.history?.length ? `<details><summary class="sec-t" style="cursor:pointer">변경 이력 ${d.history.length}</summary><div class="hist" style="margin-top:8px">${d.history.map(h => `<div><b>${esc(h.user_name || '협력사 링크')}</b> · ${esc(mdhm(h.created_at))} · ${esc(actionLabel(h.action))}<br><span>${esc(historyText(h.detail))}</span></div>`).join('')}</div></details>` : ''}
+  </form>
+  <div class="pf">
+    ${editable ? `<button type="button" class="btn primary lg" style="flex:2" data-save>${isNew ? '배차 등록' : '저장'}</button>` : ''}
+    ${!isNew && editable ? `<button type="button" class="btn lg" style="flex:1" data-send>${icon.chat}보내기</button>` : ''}
+    ${!isNew && editable && can('transport.dispatch.delete') ? `<button type="button" class="btn lg warn" data-del aria-label="삭제">삭제</button>` : ''}
+  </div>`;
+
+  const form = panel.querySelector('[data-form]');
+  panel.querySelector('[data-close]').onclick = () => { panel.hidden = true; selectedId = null; highlight(); history.replaceState(null, '', '#/dispatch'); };
+
+  // 수송사 → 차량 목록
+  const carrierSel = form.carrier_id, vehicleSel = form.vehicle_id;
+  function fillVehicles(sel) {
+    const list = L.vehicles.filter(x => String(x.carrier_id) === carrierSel.value);
+    vehicleSel.innerHTML = options(list, sel, { empty: list.length ? '직접 입력' : '등록 차량 없음', label: x => `${x.plate_no}${x.vehicle_type ? ' · ' + x.vehicle_type : ''}${x.driver_name ? ' · ' + x.driver_name : ''}` });
+  }
+  fillVehicles(v.vehicle_id);
+  carrierSel.addEventListener('change', () => { fillVehicles(''); updateSum(); });
+  vehicleSel.addEventListener('change', () => {
+    const x = L.vehicles.find(y => String(y.id) === vehicleSel.value);
+    if (x) { form.plate_no.value = x.plate_no || ''; form.driver_name.value = x.driver_name || ''; form.driver_phone.value = x.driver_phone || ''; }
+  });
+
+  // 금액 입력: 쉼표 표시
+  form.addEventListener('input', e => {
+    if (e.target.classList.contains('num') && e.target.inputMode === 'numeric') {
+      const n = toInt(e.target.value); e.target.value = e.target.value.trim() === '' ? '' : n.toLocaleString('ko-KR');
+    }
+  });
+
+  // 청구 구분 · 합적
+  let lines = (v.split_basis ? v.charges : []).map(c => ({ ...c }));
+  const billingFor = cid => L.billing_accounts.filter(b => String(b.customer_id) === String(cid));
+  function fillSingleBilling(sel) {
+    if (!form.billing_account_id) return;
+    const list = billingFor(form.customer_id.value);
+    form.billing_account_id.innerHTML = options(list, sel ?? list.find(b => b.is_default == 1)?.id, { empty: list.length ? '기본 청구처' : '청구처 미등록' });
+  }
+  function syncBilling() {
+    if (!showSale) return;
+    const fault = form.billing_type.value === 'company_fault';
+    panel.querySelectorAll('[data-bt]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.bt === form.billing_type.value)));
+    panel.querySelector('[data-bill-customer]').hidden = fault;
+    panel.querySelector('[data-bill-fault]').hidden = !fault;
+    const split = panel.querySelector('[data-split]').checked;
+    panel.querySelector('[data-split-box]').hidden = !split;
+    panel.querySelector('[data-single-billing]').hidden = split;
+    form.fault_reason_etc.hidden = form.fault_reason_sel.value !== '기타';
+    if (split && lines.length < 2) {
+      if (!lines.length) lines.push({ customer_id: form.customer_id.value });
+      lines.push({ customer_id: '' });
+    }
+    renderLines();
+    updateSum();
+  }
+  function renderLines() {
+    const box = panel.querySelector('[data-lines]'); if (!box) return;
+    const basis = form.split_basis.value, f = BASIS_FIELD[basis];
+    box.innerHTML = lines.map((l, i) => `<div class="row" data-line="${i}" style="flex-wrap:wrap">
+      <select class="inp sm" data-lf="customer_id" style="flex:1 1 130px" aria-label="화주" ${dis}>${options(L.customers, l.customer_id, { empty: '화주 선택' })}</select>
+      <select class="inp sm" data-lf="billing_account_id" style="flex:1 1 130px" aria-label="청구처" ${dis}>${options(billingFor(l.customer_id), l.billing_account_id, { empty: '기본 청구처' })}</select>
+      ${f ? `<input class="inp sm num" data-lf="${f}" style="width:80px" inputmode="decimal" placeholder="${BASIS_UNIT[basis]}" aria-label="${BASIS_UNIT[basis]}" value="${esc(l[f] ?? '')}" ${dis}>`
+          : `<input class="inp sm num" data-lf="amount" style="width:110px" inputmode="numeric" placeholder="금액" aria-label="금액" value="${l.amount != null ? won(l.amount) : ''}" ${dis}>`}
+      <span style="min-width:90px;text-align:right;font-weight:600" data-amt>${l.amount != null ? won(l.amount) : '—'}</span>
+      ${editable ? `<button type="button" class="x-btn" data-rm="${i}" aria-label="화주 빼기" style="width:28px;height:28px">×</button>` : ''}
+    </div>`).join('');
+  }
+  let previewTimer;
+  async function preview() {
+    const basis = form.split_basis.value;
+    try {
+      const r = await api('/transport/dispatches/preview-charges', { method: 'POST', body: { split_basis: basis, sale_amount: toInt(form.sale_amount.value), charges: lines } });
+      r.lines.forEach((l, i) => { lines[i].amount = l.amount; lines[i].ratio = l.ratio; });
+      if (basis === 'fixed') form.sale_amount.value = won(r.total);
+      panel.querySelectorAll('[data-line]').forEach((el, i) => {
+        el.querySelector('[data-amt]').textContent = `${won(lines[i].amount)}${basis !== 'fixed' ? ` · ${(lines[i].ratio * 100).toFixed(1)}%` : ''}`;
+      });
+      updateSum();
+    } catch { /* 입력 중 */ }
+  }
+  if (showSale) {
+    fillSingleBilling(single?.billing_account_id);
+    form.customer_id.addEventListener('change', () => { fillSingleBilling(); if (lines[0] && !lines[0].customer_id) { lines[0].customer_id = form.customer_id.value; renderLines(); } });
+    panel.querySelectorAll('[data-bt]').forEach(b => b.onclick = () => { form.billing_type.value = b.dataset.bt; syncBilling(); });
+    panel.querySelector('[data-split]').onchange = syncBilling;
+    form.fault_reason_sel.onchange = syncBilling;
+    form.split_basis.onchange = () => { renderLines(); preview(); };
+    form.sale_amount.addEventListener('input', () => { clearTimeout(previewTimer); previewTimer = setTimeout(preview, 250); updateSum(); });
+    panel.querySelector('[data-add-line]')?.addEventListener('click', () => { lines.push({ customer_id: '' }); renderLines(); });
+    panel.querySelector('[data-lines]').addEventListener('click', e => { const b = e.target.closest('[data-rm]'); if (b) { lines.splice(Number(b.dataset.rm), 1); renderLines(); preview(); } });
+    panel.querySelector('[data-lines]').addEventListener('input', e => {
+      const el = e.target.closest('[data-lf]'); if (!el) return;
+      const i = Number(el.closest('[data-line]').dataset.line);
+      const k = el.dataset.lf;
+      lines[i][k] = k === 'amount' ? toInt(el.value) : el.value;
+      if (k === 'customer_id') { lines[i].billing_account_id = ''; renderLines(); }
+      clearTimeout(previewTimer); previewTimer = setTimeout(preview, 250);
+    });
+    panel.querySelector('[data-lines]').addEventListener('change', e => { if (e.target.dataset.lf === 'customer_id') { const i = Number(e.target.closest('[data-line]').dataset.line); lines[i].customer_id = e.target.value; lines[i].billing_account_id = ''; renderLines(); preview(); } });
+    syncBilling();
+    if (v.split_basis) preview();
+  }
+  function updateSum() {
+    const box = panel.querySelector('[data-sum]'); if (!box) return;
+    const fault = form.billing_type?.value === 'company_fault';
+    const sale = fault ? 0 : toInt(form.sale_amount?.value);
+    const buy = toInt(form.purchase_amount?.value);
+    const split = !fault && panel.querySelector('[data-split]')?.checked;
+    const margin = sale - buy;
+    box.innerHTML = `<div><span>매출 (고객사 청구)</span><b>${won(sale)}원${split ? ` (${lines.length}곳 분할)` : ''}</b></div>
+      <div><span>매입 (수송사 지급)</span><b>${won(buy)}원</b></div><hr>
+      <div class="tot"><span style="color:var(--text)">${fault ? '당사 부담 비용' : '예상 마진'}</span><span style="color:${fault || margin < 0 ? 'var(--orange)' : 'var(--navy)'}">${fault ? '−' + won(buy) : won(margin)}원${!fault && sale ? ` · ${(margin / sale * 100).toFixed(1)}%` : ''}</span></div>`;
+  }
+  form.purchase_amount?.addEventListener('input', updateSum);
+  updateSum();
+
+  // 운송 단가표: 주소·고객사·수송사·차종이 바뀌면 맞는 단가를 찾아 제안 (금액이 비어 있으면 바로 채움)
+  const rateBox = panel.querySelector('[data-rate]');
+  let rateTimer;
+  async function findRate(auto) {
+    if (!rateBox) return;
+    const q = {
+      customer_id: form.customer_id.value, carrier_id: form.carrier_id.value, vehicle_type: form.vehicle_type.value,
+      date: form.load_at.value,
+      origin_sido: form.origin_sido.value, origin_sigungu: form.origin_sigungu.value, origin_dong: form.origin_dong.value,
+      dest_sido: form.dest_sido.value, dest_sigungu: form.dest_sigungu.value, dest_dong: form.dest_dong.value,
+    };
+    if (!q.dest_sido) { rateBox.hidden = true; return; }
+    let r; try { r = await api('/transport/rates/match', { query: q }); } catch { return; }
+    const parts = [];
+    const fault = form.billing_type?.value === 'company_fault';
+    const split = panel.querySelector('[data-split]')?.checked;
+    if (showSale && !fault) {
+      if (r.sale) {
+        const cur = toInt(form.sale_amount.value);
+        if (auto && !cur && !split) { form.sale_amount.value = won(r.sale.amount); form.sale_rate_id.value = r.sale.rate_id; }
+        parts.push(`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>매출 단가 ${won(r.sale.amount)}원</b><span class="sub">${esc(r.sale.label)}</span>${toInt(form.sale_amount.value) !== r.sale.amount ? `<button type="button" class="btn sm" data-apply="sale" data-amt="${r.sale.amount}" data-rid="${r.sale.rate_id}">매출에 적용</button>` : '<span class="pill navy">적용됨</span>'}</div>`);
+      } else parts.push('<span class="sub">매출 단가표에 맞는 단가가 없습니다. 직접 입력하세요.</span>');
+    }
+    if (showBuy) {
+      if (r.purchase) {
+        const cur = toInt(form.purchase_amount.value);
+        if (auto && !cur) { form.purchase_amount.value = won(r.purchase.amount); form.purchase_rate_id.value = r.purchase.rate_id; }
+        parts.push(`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>매입 단가 ${won(r.purchase.amount)}원</b><span class="sub">${esc(r.purchase.label)}</span>${toInt(form.purchase_amount.value) !== r.purchase.amount ? `<button type="button" class="btn sm" data-apply="purchase" data-amt="${r.purchase.amount}" data-rid="${r.purchase.rate_id}">매입에 적용</button>` : '<span class="pill navy">적용됨</span>'}</div>`);
+      }
+    }
+    rateBox.innerHTML = parts.join('');
+    rateBox.hidden = !parts.length;
+    updateSum();
+    if (split) preview();
+  }
+  const queueRate = () => { clearTimeout(rateTimer); rateTimer = setTimeout(() => findRate(true), 300); };
+  rateBox?.addEventListener('click', e => {
+    const b = e.target.closest('[data-apply]'); if (!b) return;
+    const k = b.dataset.apply;
+    form[`${k}_amount`].value = won(b.dataset.amt); form[`${k}_rate_id`].value = b.dataset.rid;
+    if (k === 'sale' && panel.querySelector('[data-split]')?.checked) preview();
+    findRate(false);
+  });
+  bindAddr(form, 'origin', places, queueRate);
+  bindAddr(form, 'dest', places, queueRate);
+  if (editable) ['customer_id', 'carrier_id', 'vehicle_type', 'load_at'].forEach(n => form[n].addEventListener('change', queueRate));
+  form.sale_amount?.addEventListener('input', () => { form.sale_rate_id.value = ''; });
+  form.purchase_amount?.addEventListener('input', () => { form.purchase_rate_id.value = ''; });
+  if (editable) findRate(isNew);
+  // 센터를 고르면 상차지를 센터로 (비어 있을 때)
+  form.center_id.addEventListener('change', () => {
+    const c = L.centers.find(x => String(x.id) === form.center_id.value);
+    if (c && !form.origin.value) { form.origin.value = c.name; form.origin.dispatchEvent(new Event('input')); }
+  });
+
+  // 저장
+  panel.querySelector('[data-save]')?.addEventListener('click', async () => {
+    const body = formData(form);
+    for (const k of ['sale_amount', 'purchase_amount']) if (k in body) body[k] = toInt(body[k]);
+    if (showSale) {
+      body.fault_reason = body.fault_reason_sel === '기타' ? (body.fault_reason_etc || '기타') : body.fault_reason_sel;
+      const split = panel.querySelector('[data-split]').checked && body.billing_type === 'customer';
+      body.split_basis = split ? body.split_basis : '';
+      body.charges = split ? lines : [];
+    } else if (d) {
+      // 매출 권한이 없으면 청구 정보는 그대로 유지
+      Object.assign(body, { billing_type: d.billing_type, fault_reason: d.fault_reason, split_basis: d.split_basis || '', charges: d.charges, sale_amount: d.sale_amount, billing_account_id: single?.billing_account_id });
+    }
+    delete body.fault_reason_sel; delete body.fault_reason_etc;
+    try {
+      const r = isNew ? await api('/transport/dispatches', { method: 'POST', body })
+        : await api(`/transport/dispatches/${d.id}`, { method: 'PUT', body });
+      toast(isNew ? `${r.dispatch_no} 등록했습니다.` : '저장했습니다.');
+      selectedId = isNew ? r.id : d.id;
+      history.replaceState(null, '', `#/dispatch/${selectedId}`);
+      await loadList(page);
+      openPanel(page, selectedId);
+    } catch (e) { showErrors(form, e); }
+  });
+  panel.querySelector('[data-del]')?.addEventListener('click', async () => {
+    if (!confirm(`${d.dispatch_no} 배차를 삭제할까요? 첨부 사진도 함께 지워집니다. 운행이 취소된 경우에는 상태를 "취소"로 바꾸는 것을 권장합니다.`)) return;
+    try { await api(`/transport/dispatches/${d.id}`, { method: 'DELETE' }); toast('삭제했습니다.'); panel.hidden = true; loadList(page); } catch (e) { fail(e); }
+  });
+  panel.querySelector('[data-send]')?.addEventListener('click', () => openSendModal(d, 'customer'));
+  panel.querySelector('[data-link]')?.addEventListener('click', () => openCarrierLinkModal(d, L.carriers, () => {}));
+  panel.querySelector('[data-share-customer]')?.addEventListener('click', async () => {
+    try {
+      const r = await api(`/transport/dispatches/${d.id}/message`, { query: { audience: 'customer' } });
+      const how = await shareKakao(r.text);
+      if (how) {
+        await api(`/transport/dispatches/${d.id}/share-log`, { method: 'POST', body: { audience: 'customer', text: r.text } });
+        await api(`/transport/dispatches/${d.id}/submission-check`, { method: 'POST' });
+        pendingSubs = pendingSubs.filter(s => s.id !== d.id);
+        loadList(page); openPanel(page, d.id);
+      }
+    } catch (e) { fail(e); }
+  });
+  panel.querySelector('[data-check]')?.addEventListener('click', async () => {
+    try {
+      await api(`/transport/dispatches/${d.id}/submission-check`, { method: 'POST' });
+      pendingSubs = pendingSubs.filter(s => s.id !== d.id);
+      loadList(page); openPanel(page, d.id);
+    } catch (e) { fail(e); }
+  });
+
+  panel.querySelector('[data-new-cust]')?.addEventListener('click', () => quickCustomer(async id => {
+    L = await lookups(true);
+    form.customer_id.innerHTML = options(L.customers, id, { empty: '선택' });
+    form.customer_id.dispatchEvent(new Event('change'));
+  }));
+
+  if (d) setupFiles(panel, d);
+}
+
+/** 배차 화면에서 바로 고객사 + 청구처 등록 */
+function quickCustomer(done) {
+  const m = modal('새 고객사 등록', `<form class="grid g2" data-f>
+    <label class="field">상호<input class="inp" name="name"></label>
+    <label class="field">사업자번호<input class="inp" name="biz_no"></label>
+    <label class="field">물류 담당자<input class="inp" name="contact_name"></label>
+    <label class="field">담당자 연락처<input class="inp" name="contact_phone"></label>
+    <input type="hidden" name="create_default_billing" value="1">
+    <label class="field">청구처명 (비우면 상호와 같음)<input class="inp" name="billing_name"></label>
+    <label class="field">계산서 이메일<input class="inp" type="email" name="tax_email"></label>
+    <span class="sub" style="grid-column:1/-1">청구처는 기본 청구처로 같이 등록됩니다. 더 넣을 청구처는 기준정보 › 고객사·청구처에서 추가하세요.</span>
+  </form>`, { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>등록</button>' });
+  const f = m.el.querySelector('[data-f]');
+  m.el.querySelector('[data-ok]').onclick = async () => {
+    try { const r = await api('/transport/customers', { method: 'POST', body: formData(f) }); m.close(); toast('고객사를 등록했습니다.'); done(r.id); }
+    catch (e) { showErrors(f, e); }
+  };
+}
+
+// ───────────── 사진 · 인수증 ─────────────
+const blobCache = new Map();
+async function thumb(a) {
+  if (blobCache.has(a.id)) return blobCache.get(a.id);
+  const res = await api(`/transport/attachments/${a.id}`, { raw: true });
+  const url = URL.createObjectURL(await res.blob());
+  blobCache.set(a.id, url);
+  return url;
+}
+function setupFiles(panel, d) {
+  const box = panel.querySelector('[data-files]');
+  const canDel = state.user.internal && can('transport.dispatch.edit') && !d.locked;
+  async function draw(list) {
+    if (!list.length) { box.innerHTML = '<span class="sub">아직 첨부가 없습니다.</span>'; return; }
+    box.innerHTML = list.map(a => `<div class="file" data-a="${a.id}">
+      <span class="k tag${a.kind === 'pod' ? '' : ' o'}">${a.kind === 'pod' ? '인수증' : a.kind === 'photo' ? '사진' : '기타'}</span>
+      ${String(a.mime).startsWith('image/') && !/heic|heif/.test(a.mime) ? '<span>…</span>' : `<span>${esc(a.original_name || '파일')}</span>`}
+      ${canDel ? `<button type="button" class="x" data-del-a="${a.id}" aria-label="첨부 삭제">×</button>` : ''}</div>`).join('');
+    for (const a of list) {
+      const el = box.querySelector(`[data-a="${a.id}"]`);
+      if (String(a.mime).startsWith('image/') && !/heic|heif/.test(a.mime)) {
+        thumb(a).then(url => { el.querySelector('span:not(.k)')?.replaceWith(Object.assign(document.createElement('img'), { src: url, alt: a.original_name || '첨부 이미지' })); }).catch(() => {});
+      } else {
+        el.style.cursor = 'pointer';
+        el.onclick = async e => { if (e.target.closest('[data-del-a]')) return; const url = await thumb(a); window.open(url, '_blank'); };
+      }
+    }
+  }
+  draw(d.attachments);
+  box.addEventListener('click', async e => {
+    const del = e.target.closest('[data-del-a]');
+    if (del) {
+      if (!confirm('첨부를 삭제할까요?')) return;
+      try { await api(`/transport/attachments/${del.dataset.delA}`, { method: 'DELETE' }); d.attachments = d.attachments.filter(a => String(a.id) !== del.dataset.delA); draw(d.attachments); } catch (err) { fail(err); }
+      return;
+    }
+    const img = e.target.closest('img');
+    if (img) {
+      const lb = document.createElement('div'); lb.className = 'lightbox'; lb.innerHTML = `<img src="${img.src}" alt="">`;
+      lb.onclick = () => lb.remove(); document.body.appendChild(lb);
+    }
+  });
+  const drop = panel.querySelector('[data-drop]');
+  if (!drop) return;
+  async function upload(files) {
+    if (!files.length) return;
+    const fd = new FormData();
+    fd.append('kind', drop.querySelector('[data-kind]').value);
+    for (const f of files) fd.append('files[]', f, f.name || `paste-${Date.now()}.png`);
+    try {
+      drop.classList.add('on');
+      const r = await api(`/transport/dispatches/${d.id}/attachments`, { method: 'POST', body: fd });
+      d.attachments = r.attachments; draw(d.attachments);
+      toast(`${files.length}개 올렸습니다.`);
+    } catch (e) { fail(e); } finally { drop.classList.remove('on'); }
+  }
+  drop.querySelector('[data-file]').onchange = e => { upload([...e.target.files]); e.target.value = ''; };
+  drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('on'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('on'));
+  drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('on'); upload([...e.dataTransfer.files]); });
+  // 붙여넣기: 패널이 열려 있는 동안 화면 어디서든
+  const onPaste = e => {
+    if (!document.body.contains(drop)) { document.removeEventListener('paste', onPaste); return; }
+    const files = [...(e.clipboardData?.files || [])].filter(f => f.type.startsWith('image/'));
+    if (files.length) { e.preventDefault(); upload(files); }
+  };
+  document.addEventListener('paste', onPaste);
+}
+
+function actionLabel(a) {
+  return { create: '등록', update: '수정', status: '상태 변경', delete: '삭제', attach: '첨부', detach: '첨부 삭제', link: '협력사 링크 생성', carrier_input: '협력사 입력' }[a] || a;
+}
+const FIELD = { status: '상태', carrier_id: '수송사', plate_no: '차량번호', driver_name: '기사', driver_phone: '기사 연락처', eta_at: '도착 예정', purchase_amount: '매입', sale_amount: '매출', charges: '청구', load_at: '상차', origin: '상차지', destination: '하차지', billing_type: '청구 구분', fault_reason: '귀책 사유', distance_km: '거리', vehicle_id: '차량', arrived_at: '도착', customer_id: '고객사', by: '입력', kind: '종류', count: '개수', file: '파일', carrier: '수송사', dispatch_no: '배차번호', sale: '매출', purchase: '매입' };
+function historyText(detail) {
+  if (!detail) return '';
+  let o; try { o = JSON.parse(detail); } catch { return detail; }
+  return Object.entries(o).map(([k, val]) => `${FIELD[k] || k}: ${Array.isArray(val) ? `${val[0] ?? '없음'} → ${val[1] ?? '없음'}` : val}`).join(', ');
+}

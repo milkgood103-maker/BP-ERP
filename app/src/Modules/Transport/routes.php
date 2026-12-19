@@ -1,0 +1,79 @@
+<?php
+use App\Modules\Transport\AttachmentController;
+use App\Modules\Transport\CarrierController;
+use App\Modules\Transport\CustomerController;
+use App\Modules\Transport\DashboardController;
+use App\Modules\Transport\DispatchController;
+use App\Modules\Transport\LookupController;
+use App\Modules\Transport\MessageController;
+use App\Modules\Transport\PublicLinkController;
+use App\Modules\Transport\SettlementController;
+
+/** @var App\Core\Router $router */
+$t = '/transport';
+
+$router->add('GET', "$t/dashboard", [DashboardController::class, 'index'], 'transport.dispatch.view');
+$router->add('GET', "$t/lookups", [LookupController::class, 'index'], 'transport.dispatch.view');
+
+// 배차
+$router->add('GET', "$t/dispatches", [DispatchController::class, 'index'], 'transport.dispatch.view');
+$router->add('POST', "$t/dispatches", [DispatchController::class, 'store'], 'transport.dispatch.edit');
+$router->add('POST', "$t/dispatches/preview-charges", [DispatchController::class, 'previewCharges'], 'transport.dispatch.edit');
+$router->add('GET', "$t/dispatches/{id}", [DispatchController::class, 'show'], 'transport.dispatch.view');
+$router->add('PUT', "$t/dispatches/{id}", [DispatchController::class, 'update'], 'transport.dispatch.edit');
+$router->add('POST', "$t/dispatches/{id}/status", [DispatchController::class, 'updateStatus'], 'transport.dispatch.view');
+$router->add('DELETE', "$t/dispatches/{id}", [DispatchController::class, 'destroy'], 'transport.dispatch.delete');
+
+// 사진·인수증
+$router->add('POST', "$t/dispatches/{id}/attachments", [AttachmentController::class, 'store'], 'transport.attachment.upload');
+$router->add('GET', "$t/attachments/{id}", [AttachmentController::class, 'show'], 'transport.dispatch.view');
+$router->add('DELETE', "$t/attachments/{id}", [AttachmentController::class, 'destroy'], 'transport.dispatch.edit');
+
+// 카톡·문자 보내기, 협력사 입력 링크
+$router->add('GET', "$t/dispatches/{id}/message", [MessageController::class, 'text'], 'transport.dispatch.edit');
+$router->add('POST', "$t/dispatches/{id}/sms", [MessageController::class, 'sendSms'], 'transport.dispatch.edit');
+$router->add('POST', "$t/dispatches/{id}/share-log", [MessageController::class, 'logShare'], 'transport.dispatch.edit');
+$router->add('GET', "$t/dispatches/{id}/messages", [MessageController::class, 'logs'], 'transport.dispatch.edit');
+$router->add('GET', "$t/dispatches/{id}/carrier-link", [MessageController::class, 'activeLink'], 'transport.dispatch.edit');
+$router->add('POST', "$t/dispatches/{id}/carrier-link", [MessageController::class, 'createCarrierLink'], 'transport.dispatch.edit');
+$router->add('POST', "$t/dispatches/{id}/submission-check", [MessageController::class, 'checkSubmission'], 'transport.dispatch.edit');
+$router->add('GET', "$t/submissions", [MessageController::class, 'pendingSubmissions'], 'transport.dispatch.edit');
+
+// 협력사 입력 링크 (로그인 없음)
+$router->add('GET', '/public/carrier-links/{token}', [PublicLinkController::class, 'show'], 'public');
+$router->add('POST', '/public/carrier-links/{token}', [PublicLinkController::class, 'submit'], 'public');
+
+// 정산
+$router->add('GET', "$t/settlement", [SettlementController::class, 'index'], 'transport.settlement.view');
+$router->add('GET', "$t/settlement/export", [SettlementController::class, 'export'], 'transport.settlement.view');
+$router->add('POST', "$t/settlement/confirm", [SettlementController::class, 'confirm'], 'transport.settlement.confirm');
+$router->add('POST', "$t/settlement/close", [SettlementController::class, 'close'], 'transport.settlement.close');
+
+// 기준정보: 고객사·청구처, 수송사·차량
+$router->add('GET', "$t/customers", [CustomerController::class, 'index'], 'master.view');
+$router->add('POST', "$t/customers", [CustomerController::class, 'store'], 'master.edit');
+$router->add('GET', "$t/customers/{id}", [CustomerController::class, 'show'], 'master.view');
+$router->add('PUT', "$t/customers/{id}", [CustomerController::class, 'update'], 'master.edit');
+$router->add('POST', "$t/customers/{id}/billing-accounts", [CustomerController::class, 'storeBilling'], 'master.edit');
+$router->add('PUT', "$t/billing-accounts/{id}", [CustomerController::class, 'updateBilling'], 'master.edit');
+$router->add('GET', "$t/carriers", [CarrierController::class, 'index'], 'master.view');
+$router->add('POST', "$t/carriers", [CarrierController::class, 'store'], 'master.edit');
+$router->add('GET', "$t/carriers/{id}", [CarrierController::class, 'show'], 'master.view');
+$router->add('PUT', "$t/carriers/{id}", [CarrierController::class, 'update'], 'master.edit');
+$router->add('POST', "$t/carriers/{id}/vehicles", [CarrierController::class, 'storeVehicle'], 'master.edit');
+$router->add('PUT', "$t/vehicles/{id}", [CarrierController::class, 'updateVehicle'], 'master.edit');
+
+// 운송 단가표 (주소 기반)
+$router->add('GET', "$t/rates", [App\Modules\Transport\RateController::class, 'index'], 'transport.amount.sale');
+$router->add('GET', "$t/rates/match", [App\Modules\Transport\RateController::class, 'match'], 'transport.dispatch.view');
+$router->add('GET', "$t/rates/template", [App\Modules\Transport\RateController::class, 'template'], 'master.view');
+$router->add('GET', "$t/address/parse", [App\Modules\Transport\RateController::class, 'parseAddress'], 'transport.dispatch.view');
+$router->add('POST', "$t/rates", [App\Modules\Transport\RateController::class, 'store'], 'transport.rate.edit');
+$router->add('POST', "$t/rates/import", [App\Modules\Transport\RateController::class, 'import'], 'transport.rate.edit');
+$router->add('PUT', "$t/rates/{id}", [App\Modules\Transport\RateController::class, 'update'], 'transport.rate.edit');
+$router->add('DELETE', "$t/rates/{id}", [App\Modules\Transport\RateController::class, 'destroy'], 'transport.rate.edit');
+
+// 자주 쓰는 장소
+$router->add('GET', "$t/places", [App\Modules\Transport\PlaceController::class, 'index'], 'master.view');
+$router->add('POST', "$t/places", [App\Modules\Transport\PlaceController::class, 'store'], 'master.edit');
+$router->add('PUT', "$t/places/{id}", [App\Modules\Transport\PlaceController::class, 'update'], 'master.edit');
