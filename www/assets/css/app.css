@@ -102,6 +102,7 @@ textarea.inp { height: auto; min-height: 70px; padding: 10px 12px; resize: verti
 .t .r { text-align: right; font-variant-numeric: tabular-nums; }
 .t .wrap { white-space: normal; min-width: 96px; }
 .t tfoot td { font-weight: 700; background: var(--th); border-top: 1px solid var(--line); }
+.t.mid th, .t.mid td { text-align: center; }
 .stack { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; }
 .sub { color: var(--muted); font-size: 12px; }
 .sub.o { color: var(--orange); } .sub.g { color: var(--green); }

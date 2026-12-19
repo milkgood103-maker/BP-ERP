@@ -12,9 +12,9 @@ export async function render(page, actions) {
   async function load() {
     const { items } = await api('/centers');
     page.innerHTML = `
-    <section class="card"><div class="card-h"><h2>등록된 센터</h2><span class="sub">배차의 센터·상차지·하차지에서 고르면 주소와 단가 지역이 채워집니다</span></div><div class="scroll-x">
-      ${items.length ? `<table class="t"><thead><tr><th>센터명</th><th>고객사</th><th>주소</th><th>단가 지역</th><th>연락처</th><th>메모</th><th>상태</th></tr></thead><tbody>
-      ${items.map(c => `<tr class="${editable ? 'click' : ''}" data-c="${c.id}"><td><b style="${c.active == 1 ? '' : 'color:var(--muted)'}">${esc(c.name)}</b></td><td>${esc(c.customer_name || '공통')}</td><td class="wrap">${esc(c.address || '—')}</td><td>${esc(regionLabel(c.sido, c.sigungu, c.dong) || '—')}</td><td>${esc([c.contact_name, c.contact_phone].filter(Boolean).join(' ') || '—')}</td><td class="wrap sub">${esc(c.memo || '')}</td><td>${c.active == 1 ? '<span class="pill green">사용</span>' : '<span class="pill">중지</span>'}</td></tr>`).join('')}
+    <section class="card"><div class="card-h"><h2>등록된 센터</h2><span class="sub">배차의 센터·상차지·하차지에서 고르면 주소와 지역구분이 채워집니다</span></div><div class="scroll-x">
+      ${items.length ? `<table class="t mid"><thead><tr><th>센터명</th><th>운영사</th><th>주소</th><th>지역구분</th><th>담당자</th><th>연락처</th><th>메모</th><th>상태</th></tr></thead><tbody>
+      ${items.map(c => `<tr class="${editable ? 'click' : ''}" data-c="${c.id}"><td><b style="${c.active == 1 ? '' : 'color:var(--muted)'}">${esc(c.name)}</b></td><td>${esc(c.customer_name || '공통')}</td><td class="wrap">${esc(c.address || '—')}</td><td>${esc(regionLabel(c.sido, c.sigungu, c.dong) || '—')}</td><td>${esc(c.contact_name || '—')}</td><td>${esc(c.contact_phone || '—')}</td><td class="wrap sub">${esc(c.memo || '')}</td><td>${c.active == 1 ? '<span class="pill green">사용</span>' : '<span class="pill">중지</span>'}</td></tr>`).join('')}
       </tbody></table>` : '<div class="empty">등록된 센터가 없습니다.</div>'}</div></section>`;
     if (editable) page.querySelectorAll('[data-c]').forEach(tr => { tr.onclick = () => edit(items.find(x => String(x.id) === tr.dataset.c)); });
   }
@@ -22,10 +22,10 @@ export async function render(page, actions) {
     x = x || { active: 1 };
     const m = modal(`센터 ${x.id ? '수정' : '등록'}`, `<form class="grid g2" data-f>
       <label class="field">센터명<input class="inp" name="name" value="${esc(x.name || '')}" placeholder="예: 이천센터, 다온 부산 사상 DC"></label>
-      <label class="field">고객사<select class="inp" name="customer_id">${options(L.customers, x.customer_id, { empty: '공통' })}</select></label>
+      <label class="field">운영사<select class="inp" name="customer_id">${options(L.customers, x.customer_id, { empty: '공통' })}</select></label>
       <div class="field" style="grid-column:1/-1"><span>주소</span><div style="display:flex;gap:6px"><input class="inp" name="address" value="${esc(x.address || '')}" style="flex:1"><button type="button" class="btn" data-search>주소 검색</button></div>
         <input type="hidden" name="sido" value="${esc(x.sido || '')}"><input type="hidden" name="sigungu" value="${esc(x.sigungu || '')}"><input type="hidden" name="dong" value="${esc(x.dong || '')}">
-        <span class="sub" data-region>${x.sido ? '단가 지역: ' + esc(regionLabel(x.sido, x.sigungu, x.dong)) : '주소 검색을 쓰면 단가 지역(시도·시군구·읍면동)이 정확히 잡힙니다'}</span></div>
+        <span class="sub" data-region>${x.sido ? '지역구분: ' + esc(regionLabel(x.sido, x.sigungu, x.dong)) : '주소 검색을 쓰면 지역구분(시도·시군구·읍면동)이 정확히 잡힙니다'}</span></div>
       <label class="field">담당자<input class="inp" name="contact_name" value="${esc(x.contact_name || '')}"></label>
       <label class="field">연락처<input class="inp" name="contact_phone" value="${esc(x.contact_phone || '')}"></label>
       <label class="field" style="grid-column:1/-1">메모<input class="inp" name="memo" value="${esc(x.memo || '')}" placeholder="예: 하차 07~16시, 도크 3번"></label>
@@ -37,7 +37,7 @@ export async function render(page, actions) {
       try {
         const a = await searchAddress(); if (!a) return;
         form.address.value = a.address; form.sido.value = a.sido; form.sigungu.value = a.sigungu; form.dong.value = a.dong;
-        m.el.querySelector('[data-region]').textContent = '단가 지역: ' + regionLabel(a.sido, a.sigungu, a.dong);
+        m.el.querySelector('[data-region]').textContent = '지역구분: ' + regionLabel(a.sido, a.sigungu, a.dong);
       } catch (e) { fail(e); }
     };
     m.el.querySelector('[data-ok]').onclick = async () => {
