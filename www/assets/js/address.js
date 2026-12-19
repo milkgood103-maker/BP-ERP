@@ -37,6 +37,12 @@ export async function searchAddress() {
     }).embed(bg.querySelector('[data-post]'), { autoClose: false });
   });
 }
+/** 빈 주소 칸을 누르면 바로 검색 창을 띄움. 주소가 있으면 상세 주소를 이어 적도록 띄우지 않음 */
+export function openOnClick(input, button) {
+  if (!button) return;
+  input.placeholder = '누르면 주소 검색 창이 뜹니다';
+  input.addEventListener('click', () => { if (!input.value.trim()) button.click(); });
+}
 export const regionLabel = (s, g, d) => [s, g, d].filter(Boolean).join(' › ');
 
 /**

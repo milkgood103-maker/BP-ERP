@@ -36,6 +36,23 @@ export function esc(v) {
 }
 export const won = v => v == null ? '—' : Number(v).toLocaleString('ko-KR');
 export const num = v => v == null || v === '' ? '' : Number(v).toLocaleString('ko-KR', { maximumFractionDigits: 1 });
+/** 사업자번호 000-00-00000: 숫자만 쳐도 하이픈이 들어감 */
+export function bizNo(v) {
+  const n = String(v ?? '').replace(/\D/g, '').slice(0, 10);
+  return [n.slice(0, 3), n.slice(3, 5), n.slice(5)].filter(Boolean).join('-');
+}
+export function bindBizNo(input) {
+  input.inputMode = 'numeric';
+  input.placeholder = '숫자만 입력';
+  if (input.value.replace(/\D/g, '').length === 10) input.value = bizNo(input.value);
+  input.addEventListener('input', () => {
+    const before = input.value.slice(0, input.selectionStart).replace(/\D/g, '').length;
+    input.value = bizNo(input.value);
+    let at = 0;
+    for (let c = 0; at < input.value.length && c < before; at++) if (input.value[at] !== '-') c++;
+    input.setSelectionRange(at, at);
+  });
+}
 export const pad = n => String(n).padStart(2, '0');
 export function d(s) { return s ? new Date(String(s).replace(' ', 'T')) : null; }
 export function hm(s) { const x = d(s); return x ? `${pad(x.getHours())}:${pad(x.getMinutes())}` : ''; }

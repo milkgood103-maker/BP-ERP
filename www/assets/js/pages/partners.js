@@ -1,6 +1,6 @@
 // 거래처 관리: 고객사 · 운영사 · 협력사 통합 (입력 칸 동일, 담당자 여러 명). 청구처·차량은 배차에서 다룸
-import { api, can, esc, fail, formData, icon, lookups, showErrors, toast } from '../core.js';
-import { regionLabel, searchAddress } from '../address.js';
+import { api, bindBizNo, bizNo, can, esc, fail, formData, icon, lookups, showErrors, toast } from '../core.js';
+import { openOnClick, regionLabel, searchAddress } from '../address.js';
 
 const TYPES = [['customer', '고객사'], ['operator', '운영사'], ['carrier', '협력사']];
 const STATUS = { active: ['거래중', 'green'], hold: ['보류', 'orange'], ended: ['거래종료', ''] };
@@ -111,10 +111,12 @@ export async function render(page, actions) {
       if (form.short_name.value.trim()) return;
       form.short_name.value = form.name.value.replace(/\(\s*(주|유|합|사|재)\s*\)|㈜|㈲|주식회사|유한회사|유한책임회사|합자회사|합명회사|사단법인|재단법인/g, '').replace(/\s+/g, ' ').trim();
     });
+    bindBizNo(form.biz_no);
+    openOnClick(form.address, form.querySelector('[data-search]'));
     form.address.oninput = () => { form.sido.value = ''; form.sigungu.value = ''; form.dong.value = ''; box.querySelector('[data-region]').textContent = ''; };
     form.querySelector('[data-search]')?.addEventListener('click', async () => {
       try {
-        const a = await searchAddress(); if (!a) return;
+        const a = await searchAddress(); form.address.focus(); if (!a) return;
         form.address.value = a.address; form.sido.value = a.sido; form.sigungu.value = a.sigungu; form.dong.value = a.dong;
         box.querySelector('[data-region]').textContent = regionLabel(a.sido, a.sigungu, a.dong);
       } catch (e) { fail(e); }
@@ -141,7 +143,7 @@ export async function render(page, actions) {
   });
   page.querySelector('[data-status]').onchange = e => { filter.status = e.target.value; loadList().catch(fail); };
   let t;
-  page.querySelector('[data-q]').oninput = e => { clearTimeout(t); t = setTimeout(() => { filter.q = e.target.value; loadList().catch(fail); }, 200); };
+  page.querySelector('[data-q]').oninput = e => { clearTimeout(t); t = setTimeout(() => { const q = e.target.value.trim(); filter.q = /^[1-9]\d{9}$/.test(q) ? bizNo(q) : q; loadList().catch(fail); }, 200); };
   await loadList().catch(fail);
   drawDetail();
 }

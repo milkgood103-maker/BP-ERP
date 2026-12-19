@@ -130,7 +130,7 @@ class PartnerController
         $before = $id ? (Db::one('SELECT * FROM partners WHERE id = ?', [$id]) ?? throw new HttpException(404, '거래처가 없습니다.')) : null;
         $data = [
             'name' => Input::str($in, 'name', 100),
-            'biz_no' => Input::str($in, 'biz_no', 20),
+            'biz_no' => self::bizNo(Input::str($in, 'biz_no', 20)),
             'short_name' => Input::str($in, 'short_name', 50),
             'ceo_name' => Input::str($in, 'ceo_name', 50),
             'biz_type' => Input::str($in, 'biz_type', 100),
@@ -213,6 +213,13 @@ class PartnerController
         // 대표 담당자를 맨 앞으로
         usort($out, fn($a, $b) => $b['is_primary'] <=> $a['is_primary']);
         return $out;
+    }
+
+    /** 사업자번호 숫자 10자리는 000-00-00000 으로 맞춤. 그 밖의 값은 적힌 그대로 */
+    public static function bizNo(?string $v): ?string
+    {
+        $n = preg_replace('/\D/', '', (string)$v);
+        return strlen($n) === 10 ? substr($n, 0, 3) . '-' . substr($n, 3, 2) . '-' . substr($n, 5) : $v;
     }
 
     /** 연결된 customers / carriers 줄을 거래처 내용에 맞춤 */

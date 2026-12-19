@@ -1,5 +1,5 @@
 // 배차 관리: 목록(필터·상태) + 우측 배차 등록/수정 패널
-import { api, can, esc, fail, formData, icon, lookups, mdhm, modal, num, options, showErrors, state, STATUS_PILL, toast, today, toLocalInput, won } from '../core.js';
+import { api, bindBizNo, can, esc, fail, formData, icon, lookups, mdhm, modal, num, options, showErrors, state, STATUS_PILL, toast, today, toLocalInput, won } from '../core.js';
 import { openCarrierLinkModal, openSendModal, shareKakao } from '../share.js';
 import { addrField, bindAddr, placeList } from '../address.js';
 
@@ -481,6 +481,7 @@ function quickCustomer(done) {
     <span class="sub" style="grid-column:1/-1">이 고객사가 기본 청구처로 같이 등록됩니다. 청구처가 다른 곳이면 배차의 청구처 칸에서 다른 거래처를 고르세요.</span>
   </form>`, { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>등록</button>' });
   const f = m.el.querySelector('[data-f]');
+  bindBizNo(f.biz_no);
   m.el.querySelector('[data-ok]').onclick = async () => {
     try { const r = await api('/transport/customers', { method: 'POST', body: formData(f) }); m.close(); toast('고객사를 등록했습니다.'); done(r.id); }
     catch (e) { showErrors(f, e); }
