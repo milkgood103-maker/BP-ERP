@@ -145,6 +145,10 @@ class DispatchController
             throw new HttpException(403, '권한이 없습니다.');
         }
         $this->assertOpenMonth($d['load_at']);
+        // 취소·되돌리기는 정산 금액이 바뀜: 확정된 고객사·수송사가 걸려 있으면 확정을 먼저 풀어야 함
+        if (($status === 'cancelled') !== ($d['status'] === 'cancelled')) {
+            $this->assertNotConfirmed($d);
+        }
         if ($status !== 'waiting' && $status !== 'cancelled' && !$d['carrier_id']) {
             throw HttpException::validation(['status' => '수송사를 먼저 배정하세요.']);
         }
@@ -164,6 +168,9 @@ class DispatchController
     {
         $d = $this->find($req->id());
         $this->assertOpenMonth($d['load_at']);
+        if ($d['status'] !== 'cancelled') {
+            $this->assertNotConfirmed($d);
+        }
         Db::transaction(function () use ($d) {
             AttachmentController::deleteFilesFor((int)$d['id']);
             Db::query('DELETE FROM dispatches WHERE id = ?', [$d['id']]);
@@ -348,6 +355,23 @@ class DispatchController
     public function isClosed(string $loadAt): bool
     {
         return (bool)Db::value('SELECT ym FROM settlement_closings WHERE ym = ?', [substr($loadAt, 0, 7)]);
+    }
+
+    /** 이 배차가 들어간 정산(고객사·합적 화주·수송사)이 그 달에 확정돼 있으면 막음 */
+    private function assertNotConfirmed(array $d): void
+    {
+        $names = Db::all(
+            "SELECT DISTINCT IF(sc.party_type = 'customer', c.name, r.name) AS name
+             FROM settlement_confirmations sc
+             LEFT JOIN customers c ON sc.party_type = 'customer' AND c.id = sc.party_id
+             LEFT JOIN carriers r ON sc.party_type = 'carrier' AND r.id = sc.party_id
+             WHERE sc.ym = ? AND ((sc.party_type = 'customer' AND (sc.party_id = ? OR sc.party_id IN (SELECT customer_id FROM dispatch_charges WHERE dispatch_id = ?)))
+                OR (sc.party_type = 'carrier' AND sc.party_id = ?))",
+            [substr($d['load_at'], 0, 7), (int)$d['customer_id'], (int)$d['id'], (int)($d['carrier_id'] ?? 0)]
+        );
+        if ($names) {
+            throw new HttpException(409, substr($d['load_at'], 0, 7) . ' 정산이 확정된 거래처(' . implode(', ', array_column($names, 'name')) . ')의 배차입니다. 수송 정산에서 확정을 먼저 해제하세요.');
+        }
     }
 
     private function assertOpenMonth(string $loadAt): void

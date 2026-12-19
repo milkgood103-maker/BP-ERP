@@ -1,9 +1,9 @@
-// 배차 관리: 목록(필터·상태) + 우측 배차 등록/수정 패널
+// 배차 관리: 목록(필터·상태) + 배차 등록/상세/수정 팝업
 import { api, bindBizNo, bindPhone, can, esc, fail, formData, icon, lookups, mdhm, modal, num, options, showErrors, state, STATUS_PILL, toast, today, toLocalInput, won } from '../core.js';
 import { openCarrierLinkModal, openSendModal, shareKakao } from '../share.js';
 import { addrField, bindAddr, placeList } from '../address.js';
 
-const TABS = [['', '전체'], ['waiting', '배차 대기'], ['assigned', '상차 대기'], ['in_transit', '운행중'], ['delivered', '완료'], ['delayed', '지연 우려'], ['no_pod', '인수증 누락']];
+const TABS = [['', '전체'], ['waiting', '배차 대기'], ['assigned', '상차 대기'], ['in_transit', '운행중'], ['delivered', '완료'], ['delayed', '지연 우려'], ['no_pod', '인수증 누락'], ['cancelled', '취소']];
 const BASIS_FIELD = { pallet: 'pallets', weight: 'weight_kg', cbm: 'cbm' };
 const BASIS_UNIT = { pallet: '파렛트', weight: 'kg', cbm: 'CBM' };
 
@@ -28,8 +28,8 @@ export async function render(page, actions, [id]) {
   selectedId = id ? Number(id) : null;
   const editable = state.user.internal && can('transport.dispatch.edit');
   if (editable) {
-    actions.innerHTML = `<button type="button" class="btn primary" data-new>${icon.plus}새 배차 등록</button>`;
-    actions.querySelector('[data-new]').onclick = () => { selectedId = 'new'; highlight(); openPanel(page, null); };
+    actions.innerHTML = `<button type="button" class="btn primary" data-new>${icon.plus}배차 등록</button>`;
+    actions.querySelector('[data-new]').onclick = () => openPanel(page, null);
   }
   page.innerHTML = `
   <div class="filters">
@@ -45,10 +45,7 @@ export async function render(page, actions, [id]) {
     <div class="spacer"></div>
     <div class="seg" role="group" aria-label="상태" data-tabs></div>
   </div>
-  <div class="split">
-    <section class="card list scroll-x" data-list><div class="empty">불러오는 중…</div></section>
-    <aside class="card panel" data-panel aria-label="배차 상세" ${selectedId ? '' : 'hidden'}></aside>
-  </div>`;
+  <section class="card scroll-x" data-list><div class="empty">불러오는 중…</div></section>`;
   page.querySelector('.filters').addEventListener('change', e => {
     if (!e.target.name) return;
     filters[e.target.name] = e.target.value;
@@ -102,11 +99,7 @@ async function loadList(page) {
     <th>배차번호</th><th>상차 · 도착 예정</th><th>고객사 · 청구</th><th>상차지 → 하차지</th><th>수송사 · 차량</th><th class="r">거리</th>
     ${showSale || showBuy ? `<th class="r">${[showSale && '매출', showBuy && '매입'].filter(Boolean).join(' / ')}</th>` : ''}<th>상태</th></tr></thead><tbody>
     ${r.items.map(row).join('')}</tbody></table>${r.items.length >= LIST_MAX ? `<div class="empty">${LIST_MAX}건까지만 보입니다. 상차일 구간을 줄여 주세요.</div>` : ''}`;
-  list.querySelectorAll('[data-row]').forEach(tr => tr.onclick = () => {
-    selectedId = Number(tr.dataset.row);
-    history.replaceState(null, '', `#/dispatch/${selectedId}`);
-    highlight(); openPanel(page, selectedId);
-  });
+  list.querySelectorAll('[data-row]').forEach(tr => tr.onclick = () => openPanel(page, Number(tr.dataset.row)));
   highlight();
 
   function row(d) {
@@ -130,16 +123,43 @@ async function loadList(page) {
   }
 }
 
-// ───────────── 우측 패널 ─────────────
-async function openPanel(page, id) {
-  const panel = page.querySelector('[data-panel]');
-  panel.hidden = false;
+// ───────────── 배차 팝업 (등록 · 상세 · 수정) ─────────────
+let popup = null;    // 열려 있는 팝업
+let dirty = false;   // 저장하지 않은 입력이 있는지
+let openSeq = 0;
+const okToLeave = () => !dirty || confirm('저장하지 않은 내용이 있습니다. 그만둘까요?');
+function showPopup() {
+  dirty = false;
+  if (popup) return popup.el;
+  const leave = () => popup?.close();
+  popup = modal('배차', '', {
+    canClose: okToLeave,
+    onClose: () => {
+      popup = null; dirty = false; selectedId = null; highlight();
+      window.removeEventListener('hashchange', leave);
+      if (location.hash.startsWith('#/dispatch/')) history.replaceState(null, '', '#/dispatch');
+    },
+  });
+  window.addEventListener('hashchange', leave); // 다른 메뉴로 가면 닫음
+  popup.el.classList.add('panel');
+  popup.el.style.maxWidth = '860px';
+  return popup.el;
+}
+async function openPanel(page, id, editing = false) {
+  const seq = ++openSeq;
   let d = null;
-  if (id && id !== 'new') {
-    panel.innerHTML = '<div class="empty">불러오는 중…</div>';
-    try { d = await api(`/transport/dispatches/${id}`); } catch (e) { fail(e); panel.hidden = true; return; }
+  if (id) {
+    try { d = await api(`/transport/dispatches/${id}`); } catch (e) { fail(e); return; }
+    if (seq !== openSeq) return; // 그 사이 다른 배차를 엶
   }
-  const editable = state.user.internal && can('transport.dispatch.edit') && !(d && d.locked);
+  const panel = showPopup();
+  const setDirty = () => { dirty = true; };
+  selectedId = id || null;
+  highlight();
+  if (id) history.replaceState(null, '', `#/dispatch/${id}`);
+  const canEdit = state.user.internal && can('transport.dispatch.edit') && !(d && d.locked);
+  const editable = canEdit && (!d || editing);
+  const viewing = d && canEdit && !editing; // 보기: 입력 칸은 잠그고 [수정]·[배차 취소]·[보내기] 를 보임
   const v = d || {
     status: 'waiting', billing_type: 'customer', center_id: filters.center_id || '', customer_id: filters.customer_id || '',
     load_at: `${oneDay() || today()} 09:00`, charges: [], attachments: [],
@@ -154,7 +174,7 @@ async function openPanel(page, id) {
   panel.innerHTML = `
   <div class="ph"><div style="flex:1;display:flex;flex-direction:column;gap:4px">
     <span class="sub">${isNew ? '새 배차' : esc(v.dispatch_no) + ' · ' + esc(v.customer_name)}</span>
-    <h2>${isNew ? '배차 등록' : '배차 상세'}</h2></div>
+    <h2>${isNew ? '배차 등록' : editable ? '배차 수정' : '배차 상세'}</h2></div>
     ${!isNew ? `<span class="pill ${STATUS_PILL[v.status]}">${esc(v.status_label)}</span>` : ''}
     <button type="button" class="x-btn" data-close aria-label="닫기">×</button>
   </div>
@@ -162,7 +182,7 @@ async function openPanel(page, id) {
     ${d?.locked ? '<div class="notice">정산이 마감된 달의 배차라 수정할 수 없습니다.</div>' : ''}
     ${pending ? `<div class="notice navy" style="flex-direction:column">
       <b>협력사 입력이 도착했습니다</b><span>${esc(v.carrier_name)} · ${esc(v.plate_no)} ${esc(v.driver_name)} ${esc(v.driver_phone)} · 도착예정 ${esc(mdhm(v.eta_at))}${showBuy ? ' · 운임 ' + won(v.purchase_amount) + '원' : ''}</span>
-      <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn kakao sm" data-share-customer>${icon.chat}고객사 단톡방에 공유</button><button type="button" class="btn sm" data-check>확인 완료</button></div>
+      ${viewing ? `<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn kakao sm" data-share-customer>${icon.chat}고객사 단톡방에 공유</button><button type="button" class="btn sm" data-check>확인 완료</button></div>` : ''}
     </div>` : ''}
 
     <div class="grid g3">
@@ -199,7 +219,7 @@ async function openPanel(page, id) {
     <input type="hidden" name="sale_rate_id" value="${esc(v.sale_rate_id ?? '')}"><input type="hidden" name="purchase_rate_id" value="${esc(v.purchase_rate_id ?? '')}">
 
     <div style="display:flex;flex-direction:column;gap:10px">
-      <div class="sec-t" style="justify-content:space-between"><span>차량 배정</span>${!isNew && editable ? `<button type="button" class="btn sm" data-link>${icon.link}협력사 입력 링크</button>` : ''}</div>
+      <div class="sec-t" style="justify-content:space-between"><span>차량 배정</span>${viewing ? `<button type="button" class="btn sm" data-link>${icon.link}협력사 입력 링크</button>` : ''}</div>
       <div class="grid g2">
         <label class="field">수송사<select class="inp" name="carrier_id" ${dis}>${options(L.carriers, v.carrier_id, { empty: '미배정', label: c => c.kind === 'own' ? `${c.name} (자사)` : c.name })}</select></label>
         <label class="field">등록 차량<select class="inp" name="vehicle_id" ${dis}></select></label>
@@ -258,13 +278,29 @@ async function openPanel(page, id) {
     ${d?.history?.length ? `<details><summary class="sec-t" style="cursor:pointer">변경 이력 ${d.history.length}</summary><div class="hist" style="margin-top:8px">${d.history.map(h => `<div><b>${esc(h.user_name || '협력사 링크')}</b> · ${esc(mdhm(h.created_at))} · ${esc(actionLabel(h.action))}<br><span>${esc(historyText(h.detail))}</span></div>`).join('')}</div></details>` : ''}
   </form>
   <div class="pf">
-    ${editable ? `<button type="button" class="btn primary lg" style="flex:2" data-save>${isNew ? '배차 등록' : '저장'}</button>` : ''}
-    ${!isNew && editable ? `<button type="button" class="btn lg" style="flex:1" data-send>${icon.chat}보내기</button>` : ''}
-    ${!isNew && editable && can('transport.dispatch.delete') ? `<button type="button" class="btn lg warn" data-del aria-label="삭제">삭제</button>` : ''}
+    ${viewing && can('transport.dispatch.delete') ? '<button type="button" class="btn lg" data-del>삭제</button>' : ''}
+    ${viewing ? (d.status === 'cancelled' ? '<button type="button" class="btn lg" data-restore>취소 되돌리기</button>' : '<button type="button" class="btn lg warn" data-cancel>배차 취소</button>') : ''}
+    <span style="flex:1"></span>
+    ${viewing ? `<button type="button" class="btn lg" data-send>${icon.chat}보내기</button>` : ''}
+    ${!isNew && editable ? '<button type="button" class="btn lg" data-back>수정 취소</button>' : `<button type="button" class="btn lg" data-close>${isNew ? '취소' : '닫기'}</button>`}
+    ${viewing ? '<button type="button" class="btn primary lg" data-edit>수정</button>' : ''}
+    ${editable ? `<button type="button" class="btn primary lg" data-save>${isNew ? '등록' : '저장'}</button>` : ''}
   </div>`;
 
   const form = panel.querySelector('[data-form]');
-  panel.querySelector('[data-close]').onclick = () => { panel.hidden = true; selectedId = null; highlight(); history.replaceState(null, '', '#/dispatch'); };
+  panel.scrollTop = 0;
+  // 첨부는 바로 저장되므로 빼고, 나머지 입력이 바뀌면 닫기 전에 물어봄
+  if (editable) for (const t of ['input', 'change']) form.addEventListener(t, e => { if (e.isTrusted && !e.target.closest('[data-files-sec]')) setDirty(); });
+  panel.querySelector('[data-edit]')?.addEventListener('click', () => openPanel(page, d.id, true));
+  panel.querySelector('[data-back]')?.addEventListener('click', () => { if (okToLeave()) openPanel(page, d.id); });
+  // 운행 취소: 기록은 남기고 상태만 바꿈 (정산·대시보드에서 빠짐)
+  async function setStatus(status, done) {
+    try { await api(`/transport/dispatches/${d.id}/status`, { method: 'POST', body: { status } }); toast(done); await loadList(page); openPanel(page, d.id); } catch (e) { fail(e); }
+  }
+  panel.querySelector('[data-cancel]')?.addEventListener('click', () => {
+    if (confirm(`${d.dispatch_no} 배차를 취소할까요?\n기록은 남고 정산에서는 빠집니다. 나중에 되돌릴 수 있습니다.`)) setStatus('cancelled', '배차를 취소했습니다.');
+  });
+  panel.querySelector('[data-restore]')?.addEventListener('click', () => setStatus(d.carrier_id ? 'assigned' : 'waiting', '취소를 되돌렸습니다. 상태를 확인하세요.'));
 
   // 수송사 → 차량 목록
   if (form.driver_phone) bindPhone(form.driver_phone);
@@ -348,13 +384,13 @@ async function openPanel(page, id) {
   if (showSale) {
     fillSingleBilling(single?.billing_account_id);
     form.customer_id.addEventListener('change', () => { fillSingleBilling(); if (lines[0] && !lines[0].customer_id) { lines[0].customer_id = form.customer_id.value; renderLines(); } });
-    panel.querySelectorAll('[data-bt]').forEach(b => b.onclick = () => { form.billing_type.value = b.dataset.bt; syncBilling(); });
+    panel.querySelectorAll('[data-bt]').forEach(b => b.onclick = () => { form.billing_type.value = b.dataset.bt; setDirty(); syncBilling(); });
     panel.querySelector('[data-split]').onchange = syncBilling;
     form.fault_reason_sel.onchange = syncBilling;
     form.split_basis.onchange = () => { renderLines(); preview(); };
     form.sale_amount.addEventListener('input', () => { clearTimeout(previewTimer); previewTimer = setTimeout(preview, 250); updateSum(); });
-    panel.querySelector('[data-add-line]')?.addEventListener('click', () => { lines.push({ customer_id: '' }); renderLines(); });
-    panel.querySelector('[data-lines]').addEventListener('click', e => { const b = e.target.closest('[data-rm]'); if (b) { lines.splice(Number(b.dataset.rm), 1); renderLines(); preview(); } });
+    panel.querySelector('[data-add-line]')?.addEventListener('click', () => { lines.push({ customer_id: '' }); setDirty(); renderLines(); });
+    panel.querySelector('[data-lines]').addEventListener('click', e => { const b = e.target.closest('[data-rm]'); if (b) { lines.splice(Number(b.dataset.rm), 1); setDirty(); renderLines(); preview(); } });
     panel.querySelector('[data-lines]').addEventListener('input', e => {
       const el = e.target.closest('[data-lf]'); if (!el) return;
       const i = Number(el.closest('[data-line]').dataset.line);
@@ -420,12 +456,14 @@ async function openPanel(page, id) {
   rateBox?.addEventListener('click', e => {
     const b = e.target.closest('[data-apply]'); if (!b) return;
     const k = b.dataset.apply;
+    setDirty();
     form[`${k}_amount`].value = won(b.dataset.amt); form[`${k}_rate_id`].value = b.dataset.rid;
     if (k === 'sale' && panel.querySelector('[data-split]')?.checked) preview();
     findRate(false);
   });
-  bindAddr(form, 'origin', places, queueRate);
-  bindAddr(form, 'dest', places, queueRate);
+  const onAddr = () => { setDirty(); queueRate(); };
+  bindAddr(form, 'origin', places, onAddr);
+  bindAddr(form, 'dest', places, onAddr);
   if (editable) ['customer_id', 'carrier_id', 'vehicle_type', 'load_at'].forEach(n => form[n].addEventListener('change', queueRate));
   form.sale_amount?.addEventListener('input', () => { form.sale_rate_id.value = ''; });
   form.purchase_amount?.addEventListener('input', () => { form.purchase_rate_id.value = ''; });
@@ -437,7 +475,8 @@ async function openPanel(page, id) {
   });
 
   // 저장
-  panel.querySelector('[data-save]')?.addEventListener('click', async () => {
+  const saveBtn = panel.querySelector('[data-save]');
+  saveBtn?.addEventListener('click', async () => {
     const body = formData(form);
     for (const k of ['sale_amount', 'purchase_amount']) if (k in body) body[k] = toInt(body[k]);
     if (showSale) {
@@ -453,19 +492,19 @@ async function openPanel(page, id) {
       Object.assign(body, { billing_type: d.billing_type, fault_reason: d.fault_reason, split_basis: d.split_basis || '', charges: d.charges, sale_amount: d.sale_amount, billing_account_id: single?.billing_account_id });
     }
     delete body.fault_reason_sel; delete body.fault_reason_etc;
+    saveBtn.disabled = true;
     try {
       const r = isNew ? await api('/transport/dispatches', { method: 'POST', body })
         : await api(`/transport/dispatches/${d.id}`, { method: 'PUT', body });
       toast(isNew ? `${r.dispatch_no} 등록했습니다.` : '저장했습니다.');
-      selectedId = isNew ? r.id : d.id;
-      history.replaceState(null, '', `#/dispatch/${selectedId}`);
+      dirty = false;
       await loadList(page);
-      openPanel(page, selectedId);
-    } catch (e) { showErrors(form, e); }
+      openPanel(page, isNew ? r.id : d.id);
+    } catch (e) { showErrors(form, e); saveBtn.disabled = false; }
   });
   panel.querySelector('[data-del]')?.addEventListener('click', async () => {
-    if (!confirm(`${d.dispatch_no} 배차를 삭제할까요? 첨부 사진도 함께 지워집니다. 운행이 취소된 경우에는 상태를 "취소"로 바꾸는 것을 권장합니다.`)) return;
-    try { await api(`/transport/dispatches/${d.id}`, { method: 'DELETE' }); toast('삭제했습니다.'); panel.hidden = true; loadList(page); } catch (e) { fail(e); }
+    if (!confirm(`${d.dispatch_no} 배차를 삭제할까요? 첨부 사진도 함께 지워집니다. 운행이 취소된 경우에는 [배차 취소]를 쓰면 기록이 남습니다.`)) return;
+    try { await api(`/transport/dispatches/${d.id}`, { method: 'DELETE' }); toast('삭제했습니다.'); popup?.close(); loadList(page); } catch (e) { fail(e); }
   });
   panel.querySelector('[data-send]')?.addEventListener('click', () => openSendModal(d, 'customer'));
   panel.querySelector('[data-link]')?.addEventListener('click', () => openCarrierLinkModal(d, L.carriers, () => {}));

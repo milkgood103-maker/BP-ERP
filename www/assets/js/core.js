@@ -98,15 +98,16 @@ export function toast(msg, err = false) {
 }
 export function fail(e) { toast(e?.message || String(e), true); }
 
-/** 모달 열기. 반환값 close(). canClose: 바깥·×·Esc 로 닫기 전에 물어볼 함수 (false 면 안 닫음) */
-export function modal(title, bodyHtml, { wide = false, footer = '', canClose = () => true } = {}) {
+/** 모달 열기. 반환값 close(). canClose: 바깥·×·Esc 로 닫기 전에 물어볼 함수 (false 면 안 닫음). onClose: 닫힌 뒤 할 일 */
+export function modal(title, bodyHtml, { wide = false, footer = '', canClose = () => true, onClose } = {}) {
   const bg = document.createElement('div');
   bg.className = 'modal-bg';
   bg.innerHTML = `<div class="modal${wide ? ' wide' : ''}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
     <div class="mh"><h2>${esc(title)}</h2><button class="x-btn" data-close aria-label="닫기">×</button></div>
     <div class="mb">${bodyHtml}</div>${footer ? `<div class="mf">${footer}</div>` : ''}</div>`;
-  const close = () => { bg.remove(); document.removeEventListener('keydown', onKey); };
-  const onKey = e => { if (e.key === 'Escape' && canClose()) close(); };
+  const close = () => { if (!bg.isConnected) return; bg.remove(); document.removeEventListener('keydown', onKey); onClose?.(); };
+  // 창이 겹쳐 있으면 맨 위 창만 닫음
+  const onKey = e => { if (e.key === 'Escape' && [...document.querySelectorAll('.modal-bg, .lightbox')].pop() === bg && canClose()) close(); };
   bg.addEventListener('click', e => { if ((e.target === bg || e.target.closest('[data-close]')) && canClose()) close(); });
   document.addEventListener('keydown', onKey);
   document.body.appendChild(bg);
