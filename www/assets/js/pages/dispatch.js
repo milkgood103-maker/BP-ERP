@@ -473,7 +473,7 @@ async function openPanel(page, id) {
 /** 배차 화면에서 바로 고객사 + 청구처 등록 */
 function quickCustomer(done) {
   const m = modal('새 고객사 등록', `<form class="grid g2" data-f>
-    <label class="field">상호<input class="inp" name="name"></label>
+    <label class="field">상호명<input class="inp" name="name" placeholder="사업자등록증의 상호명으로 적어주세요"></label>
     <label class="field">사업자번호<input class="inp" name="biz_no"></label>
     <label class="field">물류 담당자<input class="inp" name="contact_name"></label>
     <label class="field">담당자 연락처<input class="inp" name="contact_phone"></label>

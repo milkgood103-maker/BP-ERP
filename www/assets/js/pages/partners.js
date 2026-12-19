@@ -69,14 +69,14 @@ export async function render(page, actions) {
     let saved = '';
     const m = modal(p.id ? (editable ? '거래처 수정' : '거래처 정보') : '거래처 등록', `<form data-form id="partner-form" novalidate style="display:flex;flex-direction:column;gap:16px">
         <div class="grid g2">
-          <div class="field" data-types-field><span>구분 (여러 개 가능)</span>
+          <div class="field" data-types-field><span>구분 (필수)</span>
             <div style="display:flex;gap:18px;flex-wrap:wrap;padding:8px 0">${TYPES.map(([k, l]) => `<label style="display:flex;gap:6px;align-items:center">${chk('is_' + k, p['is_' + k])}${l}</label>`).join('')}</div>
             <input type="hidden" name="types"></div>
           <label class="field">거래상태<select class="inp" name="status" ${dis}>${Object.entries(STATUS).map(([k, [l]]) => `<option value="${k}"${p.status === k ? ' selected' : ''}>${l}</option>`).join('')}</select>
             <span class="sub">보류·거래종료는 새 배차의 선택 목록에서 빠집니다.</span></label>
         </div>
         <div class="grid">
-          <label class="field">상호명<input class="inp" name="name" value="${esc(p.name)}" ${dis}></label>
+          <label class="field">상호명<input class="inp" name="name" value="${esc(p.name)}" ${dis} placeholder="사업자등록증의 상호명으로 적어주세요"></label>
           <label class="field">약칭<input class="inp" name="short_name" value="${esc(p.short_name)}" ${dis} placeholder="선택 · 예: 포워드엠"></label>
           <label class="field">사업자번호<input class="inp" name="biz_no" value="${esc(p.biz_no)}" ${dis}></label>
         </div>
