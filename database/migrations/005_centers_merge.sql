@@ -11,6 +11,7 @@ ALTER TABLE centers
   ADD KEY idx_centers_customer (customer_id);
 
 -- 이름이 같은 센터가 이미 있으면 빈 칸만 채움 (주소와 지역은 한 묶음이라 주소가 비어 있을 때만 함께 채움)
+-- 기존 센터는 공통으로 유지: 장소의 고객사는 옮기지 않음
 UPDATE centers c
   JOIN (SELECT name AS pname, MIN(id) AS pid FROM places GROUP BY name) m ON m.pname = c.name
   JOIN places p ON p.id = m.pid
@@ -18,7 +19,6 @@ SET c.sido = IF(c.address IS NULL, p.sido, c.sido),
     c.sigungu = IF(c.address IS NULL, p.sigungu, c.sigungu),
     c.dong = IF(c.address IS NULL, p.dong, c.dong),
     c.address = COALESCE(c.address, p.address),
-    c.customer_id = p.customer_id,
     c.contact_name = p.contact_name,
     c.contact_phone = p.contact_phone,
     c.memo = p.memo;
