@@ -26,8 +26,8 @@ class PartnerController
         $where = ['1=1'];
         $params = [];
         if ($q = trim((string)$req->query('q'))) {
-            $where[] = '(p.name LIKE ? OR p.biz_no LIKE ? OR p.ceo_name LIKE ? OR EXISTS (SELECT 1 FROM partner_contacts x WHERE x.partner_id = p.id AND (x.name LIKE ? OR x.phone LIKE ? OR x.email LIKE ?)))';
-            array_push($params, ...array_fill(0, 6, "%$q%"));
+            $where[] = '(p.name LIKE ? OR p.short_name LIKE ? OR p.biz_no LIKE ? OR p.ceo_name LIKE ? OR EXISTS (SELECT 1 FROM partner_contacts x WHERE x.partner_id = p.id AND (x.name LIKE ? OR x.phone LIKE ? OR x.email LIKE ?)))';
+            array_push($params, ...array_fill(0, 7, "%$q%"));
         }
         $type = (string)$req->query('type');
         if (isset(self::TYPES[$type])) {
@@ -41,7 +41,7 @@ class PartnerController
             $params[] = $status;
         }
         $rows = Db::all(
-            "SELECT p.id, p.name, p.biz_no, p.is_customer, p.is_operator, p.is_carrier, p.customer_id, p.carrier_id, p.status, p.address,
+            "SELECT p.id, p.name, p.short_name, p.biz_no, p.is_customer, p.is_operator, p.is_carrier, p.customer_id, p.carrier_id, p.status, p.address,
                     r.kind AS carrier_kind,
                     pc.name AS contact_name, pc.phone AS contact_phone, pc.email AS contact_email,
                     (SELECT COUNT(*) FROM partner_contacts x WHERE x.partner_id = p.id) AS contact_count,
@@ -131,6 +131,7 @@ class PartnerController
         $data = [
             'name' => Input::str($in, 'name', 100),
             'biz_no' => Input::str($in, 'biz_no', 20),
+            'short_name' => Input::str($in, 'short_name', 50),
             'ceo_name' => Input::str($in, 'ceo_name', 50),
             'biz_type' => Input::str($in, 'biz_type', 100),
             'biz_item' => Input::str($in, 'biz_item', 100),

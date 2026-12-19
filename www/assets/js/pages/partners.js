@@ -20,7 +20,7 @@ export async function render(page, actions) {
     <section class="card" style="flex:1 1 420px;min-width:0">
       <div style="padding:14px 16px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:10px">
         <div class="seg" data-types aria-label="구분">${[['', '전체'], ...TYPES].map(([k, l]) => `<button type="button" data-t="${k}" aria-pressed="${filter.type === k}">${l}</button>`).join('')}</div>
-        <div style="display:flex;gap:8px"><input class="inp" data-q placeholder="상호, 대표자, 사업자번호, 담당자 검색" aria-label="거래처 검색" value="${esc(filter.q)}" style="flex:1">
+        <div style="display:flex;gap:8px"><input class="inp" data-q placeholder="상호, 약칭, 대표자, 사업자번호, 담당자 검색" aria-label="거래처 검색" value="${esc(filter.q)}" style="flex:1">
           <select class="inp" data-status aria-label="거래상태" style="width:auto"><option value="">모든 상태</option>${Object.entries(STATUS).map(([k, [l]]) => `<option value="${k}"${filter.status === k ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
       </div>
       <div class="scroll-x" data-list></div>
@@ -34,7 +34,7 @@ export async function render(page, actions) {
     if (!items.length) { box.innerHTML = '<div class="empty">거래처가 없습니다.</div>'; return; }
     box.innerHTML = `<table class="t"><thead><tr><th>상호명</th><th>구분</th><th>대표 담당자</th><th>상태</th></tr></thead><tbody>
       ${items.map(p => `<tr class="click${String(p.id) === String(selected) ? ' sel' : ''}" data-id="${p.id}">
-        <td><span class="stack"><b style="${p.status === 'active' ? '' : 'color:var(--muted)'}">${esc(p.name)}</b><span class="sub">${esc(p.biz_no || '')}</span></span></td>
+        <td><span class="stack"><b style="${p.status === 'active' ? '' : 'color:var(--muted)'}">${esc(p.name)}${p.short_name ? ` <span class="sub" style="font-weight:400">(${esc(p.short_name)})</span>` : ''}</b><span class="sub">${esc(p.biz_no || '')}</span></span></td>
         <td>${typePills(p)}</td>
         <td><span class="stack"><span>${esc(p.contact_name || '—')}${p.contact_count > 1 ? ` <span class="sub">외 ${p.contact_count - 1}명</span>` : ''}</span><span class="sub">${esc(p.contact_phone || p.contact_email || '')}</span></span></td>
         <td>${statusPill(p.status)}</td></tr>`).join('')}</tbody></table>`;
@@ -57,14 +57,17 @@ export async function render(page, actions) {
           <input type="hidden" name="types"></div>
         <div class="grid">
           <label class="field">상호명<input class="inp" name="name" value="${esc(p.name)}" ${dis}></label>
+          <label class="field">약칭<input class="inp" name="short_name" value="${esc(p.short_name)}" ${dis} placeholder="선택 · 예: 포워드엠"></label>
           <label class="field">사업자번호<input class="inp" name="biz_no" value="${esc(p.biz_no)}" ${dis} placeholder="000-00-00000"></label>
-          <label class="field">거래상태<select class="inp" name="status" ${dis}>${Object.entries(STATUS).map(([k, [l]]) => `<option value="${k}"${p.status === k ? ' selected' : ''}>${l}</option>`).join('')}</select>
-            <span class="sub">보류·거래종료는 새 배차의 선택 목록에서 빠집니다. 지난 배차·정산은 그대로입니다.</span></label>
         </div>
         <div class="grid">
           <label class="field">대표자명<input class="inp" name="ceo_name" value="${esc(p.ceo_name)}" ${dis}></label>
           <label class="field">업태<input class="inp" name="biz_type" value="${esc(p.biz_type)}" ${dis} placeholder="예: 운수 및 창고업"></label>
           <label class="field">종목<input class="inp" name="biz_item" value="${esc(p.biz_item)}" ${dis} placeholder="예: 화물운송주선"></label>
+        </div>
+        <div class="grid">
+          <label class="field">거래상태<select class="inp" name="status" ${dis}>${Object.entries(STATUS).map(([k, [l]]) => `<option value="${k}"${p.status === k ? ' selected' : ''}>${l}</option>`).join('')}</select>
+            <span class="sub">보류·거래종료는 새 배차의 선택 목록에서 빠집니다. 지난 배차·정산은 그대로입니다.</span></label>
         </div>
         <div class="field"><span>주소</span><div style="display:flex;gap:6px"><input class="inp" name="address" value="${esc(p.address || '')}" ${dis} style="flex:1">${editable ? '<button type="button" class="btn" data-search>주소 검색</button>' : ''}</div>
           <input type="hidden" name="sido" value="${esc(p.sido || '')}"><input type="hidden" name="sigungu" value="${esc(p.sigungu || '')}"><input type="hidden" name="dong" value="${esc(p.dong || '')}">
@@ -103,7 +106,11 @@ export async function render(page, actions) {
     };
     drawRows();
     form.querySelector('[data-add-ct]')?.addEventListener('click', () => { readRows(); contacts.push({}); drawRows(); tbody.querySelector('tr:last-child [data-k=name]').focus(); });
-    // 구분에 따라 추가 칸
+    // 새 거래처: 약칭이 비어 있으면 상호명에서 (주)·㈜·주식회사 등을 뺀 이름을 제안 (고칠 수 있음)
+    if (selected === 'new') form.name.addEventListener('change', () => {
+      if (form.short_name.value.trim()) return;
+      form.short_name.value = form.name.value.replace(/\(\s*(주|유|합|사|재)\s*\)|㈜|㈲|주식회사|유한회사|유한책임회사|합자회사|합명회사|사단법인|재단법인/g, '').replace(/\s+/g, ' ').trim();
+    });
     form.address.oninput = () => { form.sido.value = ''; form.sigungu.value = ''; form.dong.value = ''; box.querySelector('[data-region]').textContent = ''; };
     form.querySelector('[data-search]')?.addEventListener('click', async () => {
       try {
