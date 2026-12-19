@@ -7,6 +7,7 @@ import * as partners from './pages/partners.js';
 import * as users from './pages/users.js';
 import * as rates from './pages/rates.js';
 import * as places from './pages/places.js';
+import * as optionsPage from './pages/options.js';
 
 const ROUTES = {
   dashboard: { page: dashboard, title: '대시보드', crumb: '홈' },
@@ -14,6 +15,7 @@ const ROUTES = {
   settlement: { page: settlement, title: '수송 정산', crumb: '수송관리', perm: 'transport.settlement.view' },
   rates: { page: rates, title: '운송 단가표', crumb: '수송관리', perm: 'transport.amount.sale' },
   places: { page: places, title: '센터 등록', crumb: '기준정보', perm: 'master.view' },
+  options: { page: optionsPage, title: '톤수·수작업 기준', crumb: '기준정보', perm: 'master.view' },
   partners: { page: partners, title: '거래처 관리', crumb: '기준정보', perm: 'master.view' },
   customers: { redirect: 'partners' },
   carriers: { redirect: 'partners' },
@@ -51,6 +53,7 @@ function layout(current) {
     <div class="nav nav-group"><div class="nav-title">기준정보</div>
       ${navLink('partners', '거래처 관리', icon.bldg, current)}
       ${navLink('places', '센터 등록', icon.pin, current)}
+      ${navLink('options', '톤수·수작업 기준', icon.truck, current)}
     </div>
     ${u.internal ? `<div class="nav nav-group"><div class="nav-title">준비중</div>${soon('비품관리', icon.box)}${soon('지출관리', icon.wallet)}${soon('손익관리', icon.chart)}</div>` : ''}
     ${canSee('users') ? `<div class="nav nav-group"><div class="nav-title">설정</div>${navLink('users', '권한 관리', icon.shield, current)}</div>` : ''}

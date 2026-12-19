@@ -69,6 +69,11 @@ $router->add('GET', "$t/carriers/{id}", [CarrierController::class, 'show'], 'mas
 $router->add('POST', "$t/carriers/{id}/vehicles", [CarrierController::class, 'storeVehicle'], 'master.edit');
 $router->add('PUT', "$t/vehicles/{id}", [CarrierController::class, 'updateVehicle'], 'master.edit');
 
+// 톤수·수작업 기준
+$router->add('GET', "$t/options", [App\Modules\Transport\OptionController::class, 'index'], 'master.view');
+$router->add('POST', "$t/options", [App\Modules\Transport\OptionController::class, 'store'], 'master.edit');
+$router->add('PUT', "$t/options/{id}", [App\Modules\Transport\OptionController::class, 'update'], 'master.edit');
+
 // 운송 단가표 (주소 기반)
 $router->add('GET', "$t/rates", [App\Modules\Transport\RateController::class, 'index'], 'transport.amount.sale');
 $router->add('GET', "$t/rates/match", [App\Modules\Transport\RateController::class, 'match'], 'transport.dispatch.view');

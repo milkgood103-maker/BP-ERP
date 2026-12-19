@@ -15,7 +15,7 @@ use App\Core\Response;
 /** 운송 단가표 (주소 기반: 시도 / 시군구 / 읍면동) */
 class RateController
 {
-    private const CSV_HEAD = ['구분(매출/매입)', '고객사', '수송사', '출발 시도', '출발 시군구', '출발 읍면동', '도착 시도', '도착 시군구', '도착 읍면동', '차종', '금액', '적용 시작(YYYY-MM-DD)', '적용 종료', '메모'];
+    private const CSV_HEAD = ['구분(매출/매입)', '고객사', '수송사', '출발 시도', '출발 시군구', '출발 읍면동', '도착 시도', '도착 시군구', '도착 읍면동', '톤수', '금액', '적용 시작(YYYY-MM-DD)', '적용 종료', '메모'];
 
     public function index(Request $req): array
     {
@@ -169,6 +169,10 @@ class RateController
         Db::transaction(function () use ($rows) {
             foreach ($rows as $r) {
                 Db::insert('transport_rates', $r + ['created_by' => Auth::id()]);
+                // 처음 보는 톤수는 기준정보에도 넣어 배차에서 고를 수 있게
+                if ($r['vehicle_type']) {
+                    Db::query("INSERT IGNORE INTO transport_options (kind, name, sort) VALUES ('ton', ?, 200)", [$r['vehicle_type']]);
+                }
             }
         });
         Audit::log('transport', 'rate', null, 'import', ['count' => count($rows)]);

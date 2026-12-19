@@ -147,6 +147,12 @@ export function options(list, selected, { empty, label = x => x.name, value = x 
     list.map(x => `<option value="${esc(value(x))}"${String(value(x)) === String(selected ?? '') ? ' selected' : ''}>${esc(label(x))}</option>`).join('');
 }
 
+/** 이름 목록을 select 로. 목록에서 빠진 예전 값도 고른 상태로 보여 줌 */
+export function nameOptions(names, selected, empty) {
+  const list = selected && !names.includes(selected) ? [...names, selected] : names;
+  return options(list.map(x => ({ id: x, name: x })), selected, { empty });
+}
+
 export async function lookups(force = false) {
   if (!state.lookups || force) state.lookups = await api('/transport/lookups');
   return state.lookups;

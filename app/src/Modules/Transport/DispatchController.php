@@ -441,8 +441,10 @@ class DispatchController
             'distance_km' => Input::num($in, 'distance_km'),
             'vehicle_type' => Input::str($in, 'vehicle_type', 30),
             'pallets' => Input::num($in, 'pallets'),
-            'weight_kg' => Input::num($in, 'weight_kg'),
-            'cbm' => Input::num($in, 'cbm'),
+            'handling' => Input::str($in, 'handling', 30),
+            // 중량·CBM 은 화면에서 뺌: 안 보내면 예전에 적힌 값을 유지
+            'weight_kg' => array_key_exists('weight_kg', $in) ? Input::num($in, 'weight_kg') : ($before['weight_kg'] ?? null),
+            'cbm' => array_key_exists('cbm', $in) ? Input::num($in, 'cbm') : ($before['cbm'] ?? null),
             'carrier_id' => Input::int($in, 'carrier_id'),
             'vehicle_id' => Input::int($in, 'vehicle_id'),
             'plate_no' => Input::str($in, 'plate_no', 30),

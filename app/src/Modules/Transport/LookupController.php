@@ -19,7 +19,8 @@ class LookupController
             'statuses' => DispatchController::STATUSES,
             'split_bases' => ChargeCalculator::LABELS,
             'fault_reasons' => DispatchController::FAULT_REASONS,
-            'vehicle_types' => ['1톤', '2.5톤', '3.5톤', '5톤 카고', '5톤 윙', '11톤 카고', '11톤 윙', '18톤 윙', '25톤 윙', '냉장·냉동'],
+            'vehicle_types' => OptionController::names('ton'),
+            'handling_types' => OptionController::names('handling'),
         ];
         if ($scope === null) {
             $out['route_enabled'] = RouteController::enabled();

@@ -52,7 +52,7 @@ class RateService
             'amount' => (int)$r['amount'],
             'label' => Region::label($r['origin_sido'], $r['origin_sigungu'], $r['origin_dong']) . ' → '
                 . Region::label($r['dest_sido'], $r['dest_sigungu'], $r['dest_dong'])
-                . ($r['vehicle_type'] ? ' · ' . $r['vehicle_type'] : ' · 전 차종')
+                . ($r['vehicle_type'] ? ' · ' . $r['vehicle_type'] : ' · 전체 톤수')
                 . ($r[$party] ? '' : ' · 공통 단가'),
         ];
     }

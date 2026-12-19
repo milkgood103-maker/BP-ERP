@@ -1,5 +1,5 @@
-// 운송 단가표: 주소(시도·시군구·읍면동) × 차종 × 고객사/수송사 → 금액
-import { api, can, esc, fail, formData, icon, lookups, modal, options, showErrors, toast, today, won } from '../core.js';
+// 운송 단가표: 주소(시도·시군구·읍면동) × 톤수 × 고객사/수송사 → 금액
+import { api, can, esc, fail, formData, icon, lookups, modal, nameOptions, options, showErrors, toast, today, won } from '../core.js';
 import { regionLabel, searchAddress } from '../address.js';
 
 let f = { rate_type: '', customer_id: '', dest_sido: '', q: '' };
@@ -10,7 +10,7 @@ export async function render(page, actions) {
   actions.innerHTML = `<button type="button" class="btn" data-tpl>${icon.down}양식 받기</button>
     ${editable ? `<label class="btn">엑셀(CSV) 일괄 등록<input type="file" accept=".csv,text/csv" data-import hidden></label><button type="button" class="btn primary" data-new>${icon.plus}단가 추가</button>` : ''}`;
   page.innerHTML = `
-  <div class="notice navy"><span>배차를 등록할 때 <b>상차지·하차지 주소, 고객사(또는 수송사), 차종</b>에 맞는 단가를 자동으로 찾아 넣습니다. 빈 칸은 "전체"로 보고, 여러 줄이 맞으면 더 자세한 줄(읍면동 &gt; 시군구 &gt; 시도, 고객사 지정 &gt; 공통)이 적용됩니다. 시군구를 "용인시"로 넣으면 처인구·기흥구·수지구 모두에 맞습니다.</span></div>
+  <div class="notice navy"><span>배차를 등록할 때 <b>상차지·하차지 주소, 고객사(또는 수송사), 톤수</b>에 맞는 단가를 자동으로 찾아 넣습니다. 빈 칸은 "전체"로 보고, 여러 줄이 맞으면 더 자세한 줄(읍면동 &gt; 시군구 &gt; 시도, 고객사 지정 &gt; 공통)이 적용됩니다. 시군구를 "용인시"로 넣으면 처인구·기흥구·수지구 모두에 맞습니다.</span></div>
   <div class="filters">
     <label class="field inline">구분<select class="inp" name="rate_type"><option value="">전체</option><option value="sale"${f.rate_type === 'sale' ? ' selected' : ''}>매출 (고객사 청구)</option>${can('transport.amount.purchase') ? `<option value="purchase"${f.rate_type === 'purchase' ? ' selected' : ''}>매입 (수송사 지급)</option>` : ''}</select></label>
     <label class="field inline">고객사<select class="inp" name="customer_id"><option value="">전체</option><option value="common"${f.customer_id === 'common' ? ' selected' : ''}>공통 단가</option>${options(L.customers, f.customer_id)}</select></label>
@@ -40,13 +40,13 @@ export async function render(page, actions) {
     try { items = (await api('/transport/rates', { query: f })).items; } catch (e) { fail(e); return; }
     const box = page.querySelector('[data-list]');
     if (!items.length) { box.innerHTML = '<div class="empty">등록된 단가가 없습니다. "단가 추가" 또는 엑셀 일괄 등록으로 넣어 주세요.</div>'; return; }
-    box.innerHTML = `<table class="t"><thead><tr><th>구분</th><th>고객사 / 수송사</th><th>출발</th><th>도착</th><th>차종</th><th class="r">금액</th><th>적용 기간</th><th>메모</th></tr></thead><tbody>
+    box.innerHTML = `<table class="t"><thead><tr><th>구분</th><th>고객사 / 수송사</th><th>출발</th><th>도착</th><th>톤수</th><th class="r">금액</th><th>적용 기간</th><th>메모</th></tr></thead><tbody>
     ${items.map(r => `<tr class="${editable ? 'click' : ''}" data-id="${r.id}">
       <td>${r.rate_type === 'sale' ? '<span class="pill navy">매출</span>' : '<span class="pill orange">매입</span>'}</td>
       <td>${esc(r.rate_type === 'sale' ? (r.customer_name || '공통') : (r.carrier_name || '공통'))}</td>
       <td class="wrap">${esc(regionLabel(r.origin_sido, r.origin_sigungu, r.origin_dong) || '전국')}</td>
       <td class="wrap"><b>${esc(regionLabel(r.dest_sido, r.dest_sigungu, r.dest_dong))}</b></td>
-      <td>${esc(r.vehicle_type || '전 차종')}</td><td class="r"><b>${won(r.amount)}</b></td>
+      <td>${esc(r.vehicle_type || '전체')}</td><td class="r"><b>${won(r.amount)}</b></td>
       <td>${esc(r.valid_from)}${r.valid_to ? ' ~ ' + esc(r.valid_to) : ' ~'}</td><td class="wrap sub">${esc(r.memo || '')}</td></tr>`).join('')}
     </tbody></table>`;
     box.querySelectorAll('[data-id]').forEach(tr => editable && (tr.onclick = () => edit(items.find(x => String(x.id) === tr.dataset.id))));
@@ -69,7 +69,7 @@ export async function render(page, actions) {
       <label class="field" data-carr>수송사<select class="inp" name="carrier_id">${options(L.carriers, r.carrier_id, { empty: '공통 (모든 수송사)' })}</select></label>
       ${regionInputs('origin', r)}
       ${regionInputs('dest', r)}
-      <label class="field">차종<input class="inp" name="vehicle_type" list="vt2" value="${esc(r.vehicle_type || '')}" placeholder="비우면 전 차종"><datalist id="vt2">${L.vehicle_types.map(x => `<option value="${esc(x)}">`).join('')}</datalist></label>
+      <label class="field">톤수<select class="inp" name="vehicle_type">${nameOptions(L.vehicle_types, r.vehicle_type, '전체 톤수')}</select></label>
       <label class="field">금액 (원)<input class="inp num" name="amount" inputmode="numeric" value="${r.amount != null ? won(r.amount) : ''}"></label>
       <label class="field">적용 시작<input class="inp" type="date" name="valid_from" value="${esc(r.valid_from || '')}"></label>
       <label class="field">적용 종료 (비우면 계속)<input class="inp" type="date" name="valid_to" value="${esc(r.valid_to || '')}"></label>

@@ -32,7 +32,7 @@ class PublicLinkController
                 'requested_arrival_at' => $d['requested_arrival_at'],
                 'vehicle_type' => $d['vehicle_type'],
                 'pallets' => $d['pallets'],
-                'weight_kg' => $d['weight_kg'],
+                'handling' => $d['handling'],
                 'distance_km' => $d['distance_km'],
             ],
             // 이미 입력한 값이 있으면 다시 보여 줌 (수정 가능)

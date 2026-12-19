@@ -38,7 +38,7 @@ class MessageText
         $cargo = array_filter([
             $d['vehicle_type'] ?? null,
             $d['pallets'] ? '파렛트 ' . rtrim(rtrim((string)$d['pallets'], '0'), '.') : null,
-            $d['weight_kg'] ? number_format((float)$d['weight_kg']) . 'kg' : null,
+            $d['handling'] ?? null,
         ]);
         if ($cargo) {
             $lines[] = '화물: ' . implode(' · ', $cargo);

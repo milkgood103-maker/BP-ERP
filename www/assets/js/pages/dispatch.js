@@ -1,5 +1,5 @@
 // 배차 관리: 목록(필터·상태) + 배차 등록/상세/수정 팝업
-import { api, bindBizNo, bindPhone, can, esc, fail, formData, icon, lookups, mdhm, modal, num, options, showErrors, state, STATUS_PILL, toast, today, toLocalInput, won } from '../core.js';
+import { api, bindBizNo, bindPhone, can, esc, fail, formData, icon, lookups, mdhm, modal, nameOptions, num, options, showErrors, state, STATUS_PILL, toast, today, toLocalInput, won } from '../core.js';
 import { openCarrierLinkModal, openSendModal, shareKakao } from '../share.js';
 import { addrField, bindAddr, placeInfo, placeList, searchAddress } from '../address.js';
 
@@ -97,7 +97,7 @@ async function loadList(page) {
   if (!r.items.length) { list.innerHTML = '<div class="empty">조건에 맞는 배차가 없습니다.</div>'; return; }
   const hasVia = r.items.some(d => d.waypoints?.length);
   list.innerHTML = `<table class="t"><thead><tr>
-    <th>배차번호</th><th>상차 · 도착 예정</th><th>고객사명${showSale && state.user.internal ? ' / 청구처명' : ''}</th><th>상차지</th>${hasVia ? '<th>경유지</th>' : ''}<th>하차지</th><th>수송사 · 차량</th><th class="r">거리</th>
+    <th>배차번호</th><th>상차 · 도착 예정</th><th>고객사명${showSale && state.user.internal ? ' / 청구처명' : ''}</th><th>상차지</th>${hasVia ? '<th>경유지</th>' : ''}<th>하차지</th><th>수송사 · 차량 · 톤수</th><th class="r">거리</th>
     ${showSale || showBuy ? `<th class="r">${[showSale && '매출', showBuy && '매입'].filter(Boolean).join(' / ')}</th>` : ''}<th>상태</th></tr></thead><tbody>
     ${r.items.map(row).join('')}</tbody></table>${r.items.length >= LIST_MAX ? `<div class="empty">${LIST_MAX}건까지만 보입니다. 상차일 구간을 줄여 주세요.</div>` : ''}`;
   list.querySelectorAll('[data-row]').forEach(tr => tr.onclick = () => openPanel(page, Number(tr.dataset.row)));
@@ -114,7 +114,8 @@ async function loadList(page) {
       : d.requested_arrival_at ? `<span class="sub">${esc(mdhm(d.requested_arrival_at, d.load_at))} 하차</span>` : '';
     const tags = [d.is_split && `<span class="tag">합적 · ${d.charge_count}개 화주</span>`, d.billing_type === 'company_fault' && `<span class="tag o">당사 귀책${d.fault_reason ? ' · ' + esc(d.fault_reason) : ''}</span>`].filter(Boolean).join('');
     const car = d.carrier_id || d.carrier_name ? `${esc(d.carrier_name || '')}${d.plate_no ? ' · ' + esc(d.plate_no) : ''}${d.driver_name ? `<br><span class="sub">${esc(d.driver_name)}</span>` : ''}`
-      : `<span style="color:var(--orange);font-weight:600">미배정${d.vehicle_type ? ' · ' + esc(d.vehicle_type) : ''}</span>`;
+      : `<span style="color:var(--orange);font-weight:600">미배정</span>`;
+    const load = [d.vehicle_type, d.handling].filter(Boolean).join(' · ');
     const pill = d.pod_missing ? '<span class="pill green">완료 · 인수증 누락</span>' : `<span class="pill ${STATUS_PILL[d.status]}">${esc(d.status_label)}</span>`;
     return `<tr class="click" data-row="${d.id}">
       <td><span class="stack"><b>${esc(d.dispatch_no)}</b>${sub ? '<span class="tag o">협력사 입력 도착</span>' : ''}</span></td>
@@ -123,7 +124,7 @@ async function loadList(page) {
       <td class="wrap">${place(d.origin)}</td>
       ${hasVia ? `<td class="wrap">${(d.waypoints || []).map(place).join('<div style="height:8px"></div>') || '—'}</td>` : ''}
       <td class="wrap">${place(d.destination)}</td>
-      <td class="wrap">${car}</td>
+      <td class="wrap">${car}${load ? `<br><span class="sub">${esc(load)}</span>` : ''}</td>
       <td class="r">${d.distance_km ? num(d.distance_km) + ' km' : '—'}</td>
       ${showSale || showBuy ? `<td class="r"><span class="stack" style="align-items:flex-end">${showSale ? `<span>${won(d.sale_amount)}</span>` : ''}${showBuy ? `<span class="sub">${d.purchase_amount ? won(d.purchase_amount) : '—'}</span>` : ''}</span></td>` : ''}
       <td>${pill}${d.attachment_count ? `<br><span class="sub">첨부 ${d.attachment_count}</span>` : ''}</td></tr>`;
@@ -219,11 +220,10 @@ async function openPanel(page, id, editing = false) {
       </div>
     </div>
 
-    <div class="grid" style="grid-template-columns:1.4fr 1fr 1fr 1fr">
-      <label class="field">차종<input class="inp" name="vehicle_type" list="vt" value="${esc(v.vehicle_type)}" ${dis}><datalist id="vt">${L.vehicle_types.map(x => `<option value="${esc(x)}">`).join('')}</datalist></label>
+    <div class="grid g3">
+      <label class="field">톤수<select class="inp" name="vehicle_type" ${dis}>${nameOptions(L.vehicle_types, v.vehicle_type, '선택')}</select></label>
+      <label class="field">수작업 여부<select class="inp" name="handling" ${dis}>${nameOptions(L.handling_types, v.handling, '선택')}</select></label>
       <label class="field">파렛트<input class="inp num" name="pallets" inputmode="decimal" value="${esc(v.pallets ?? '')}" ${dis}></label>
-      <label class="field">중량 kg<input class="inp num" name="weight_kg" inputmode="decimal" value="${esc(v.weight_kg ?? '')}" ${dis}></label>
-      <label class="field">CBM<input class="inp num" name="cbm" inputmode="decimal" value="${esc(v.cbm ?? '')}" ${dis}></label>
     </div>
 
     ${editable && (showSale || showBuy) ? '<div class="notice navy" data-rate style="flex-direction:column;gap:6px" hidden></div>' : ''}
@@ -258,7 +258,7 @@ async function openPanel(page, id, editing = false) {
         </div>
         <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin-top:10px"><input type="checkbox" data-split ${v.split_basis ? 'checked' : ''} ${dis} style="width:18px;height:18px;accent-color:var(--navy)">합적 — 여러 화주로 나눠 청구</label>
         <div class="box" data-split-box style="margin-top:10px" hidden>
-          <div class="bh"><span style="flex:1">합적 분할 청구</span><label style="display:flex;align-items:center;gap:6px;font-weight:400;color:var(--muted)">기준<select class="inp sm" name="split_basis" style="width:auto" ${dis}>${options(Object.entries(L.split_bases).map(([id, name]) => ({ id, name })), v.split_basis || 'pallet')}</select></label></div>
+          <div class="bh"><span style="flex:1">합적 분할 청구</span><label style="display:flex;align-items:center;gap:6px;font-weight:400;color:var(--muted)">기준<select class="inp sm" name="split_basis" style="width:auto" ${dis}>${options(Object.entries(L.split_bases).filter(([id]) => !['weight', 'cbm'].includes(id) || id === v.split_basis).map(([id, name]) => ({ id, name })), v.split_basis || 'pallet')}</select></label></div>
           <div data-lines></div>
           ${editable ? '<button type="button" class="btn link" data-add-line style="height:38px;width:100%">+ 합적 화주 추가</button>' : ''}
         </div>
@@ -428,7 +428,7 @@ async function openPanel(page, id, editing = false) {
   form.purchase_amount?.addEventListener('input', updateSum);
   updateSum();
 
-  // 운송 단가표: 주소·고객사·수송사·차종이 바뀌면 맞는 단가를 찾아 제안 (금액이 비어 있으면 바로 채움)
+  // 운송 단가표: 주소·고객사·수송사·톤수가 바뀌면 맞는 단가를 찾아 제안 (금액이 비어 있으면 바로 채움)
   const rateBox = panel.querySelector('[data-rate]');
   let rateTimer;
   async function findRate(auto) {
@@ -704,7 +704,7 @@ function setupFiles(panel, d) {
 function actionLabel(a) {
   return { create: '등록', update: '수정', status: '상태 변경', delete: '삭제', attach: '첨부', detach: '첨부 삭제', link: '협력사 링크 생성', carrier_input: '협력사 입력' }[a] || a;
 }
-const FIELD = { status: '상태', carrier_id: '수송사', plate_no: '차량번호', driver_name: '기사', driver_phone: '기사 연락처', eta_at: '도착 예정', purchase_amount: '매입', sale_amount: '매출', charges: '청구', load_at: '상차', origin: '상차지', destination: '하차지', waypoints: '경유지', requested_arrival_at: '하차 일시', billing_type: '청구 구분', fault_reason: '귀책 사유', distance_km: '거리', vehicle_id: '차량', arrived_at: '도착', customer_id: '고객사', by: '입력', kind: '종류', count: '개수', file: '파일', carrier: '수송사', dispatch_no: '배차번호', sale: '매출', purchase: '매입' };
+const FIELD = { status: '상태', carrier_id: '수송사', plate_no: '차량번호', driver_name: '기사', driver_phone: '기사 연락처', eta_at: '도착 예정', purchase_amount: '매입', sale_amount: '매출', charges: '청구', load_at: '상차', origin: '상차지', destination: '하차지', waypoints: '경유지', requested_arrival_at: '하차 일시', billing_type: '청구 구분', fault_reason: '귀책 사유', distance_km: '거리', vehicle_type: '톤수', handling: '수작업', pallets: '파렛트', vehicle_id: '차량', arrived_at: '도착', customer_id: '고객사', by: '입력', kind: '종류', count: '개수', file: '파일', carrier: '수송사', dispatch_no: '배차번호', sale: '매출', purchase: '매입' };
 function historyText(detail) {
   if (!detail) return '';
   let o; try { o = JSON.parse(detail); } catch { return detail; }

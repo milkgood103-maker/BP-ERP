@@ -40,7 +40,7 @@
     if (!res.ok) return fail(res.j.error || '링크를 열 수 없습니다.');
     var x = res.j, d = x.dispatch, v = x.values || {};
     document.querySelector('[data-carrier]').textContent = x.carrier_name + ' 담당자님';
-    var cargo = [d.vehicle_type, d.pallets ? '파렛트 ' + Number(d.pallets) : '', d.weight_kg ? Number(d.weight_kg).toLocaleString() + 'kg' : ''].filter(Boolean).join(' · ');
+    var cargo = [d.vehicle_type, d.pallets ? '파렛트 ' + Number(d.pallets) : '', d.handling].filter(Boolean).join(' · ');
     main.innerHTML =
       (x.submitted_at ? '<div class="notice navy">이미 입력하셨습니다. 바뀐 내용이 있으면 고쳐서 다시 보내 주세요.</div>' : '') +
       '<section class="card"><div class="card-b" style="gap:10px">' +
