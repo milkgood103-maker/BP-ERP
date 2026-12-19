@@ -38,9 +38,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 ?><!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>BP프렌즈 설치</title>
+<title>BP프렌즈 ERP 설치</title>
 <body style="font-family:sans-serif;max-width:480px;margin:40px auto;padding:0 16px">
-<h1 style="color:#0B2F6B">BP프렌즈 시스템 설치</h1>
+<h1 style="color:#0B2F6B">BP프렌즈 ERP 설치</h1>
 <?php foreach ($msg as $m) echo '<p style="padding:10px;background:#EEF3FF;border-radius:8px">' . $m . '</p>'; ?>
 <form method="post" style="display:flex;flex-direction:column;gap:10px">
 <label>설치 키 <input name="key" type="password" required style="width:100%"></label>

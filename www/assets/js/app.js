@@ -39,7 +39,7 @@ function layout(current) {
   const soon = (label, ico) => `<div class="soon">${ico}<span>${label}</span><em>예정</em></div>`;
   app.innerHTML = `<div class="shell">
   <nav class="side" aria-label="주 메뉴">
-    <div class="brand"><img src="assets/img/symbol-reverse.svg" alt="BP프렌즈 로고"><div><b>BP프렌즈</b><small>통합 운영 시스템</small></div></div>
+    <div class="brand"><img src="assets/img/symbol-reverse.svg" alt="BP프렌즈 로고"><div><b>BP프렌즈</b><small>ERP</small></div></div>
     <div class="nav nav-group">${navLink('dashboard', '대시보드', icon.dash, current)}</div>
     <div class="nav nav-group"><div class="nav-title">수송관리</div>
       ${navLink('dispatch', '배차 관리', icon.truck, current, '<span class="badge" data-sub-badge hidden></span>')}
@@ -94,7 +94,7 @@ async function pollSubmissions() {
 
 function loginView() {
   app.innerHTML = `<div class="login"><form>
-    <div class="logo"><img src="assets/img/symbol-navy.svg" alt=""><div><h1>BP프렌즈</h1><span class="sub">통합 운영 시스템</span></div></div>
+    <div class="logo"><img src="assets/img/symbol-navy.svg" alt=""><div><h1>BP프렌즈</h1><span class="sub">ERP</span></div></div>
     <label class="field">아이디<input class="inp" name="login_id" autocomplete="username" required></label>
     <label class="field">비밀번호<input class="inp" name="password" type="password" autocomplete="current-password" required></label>
     <button class="btn primary lg">로그인</button>
