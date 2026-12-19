@@ -256,8 +256,9 @@ class DispatchController
             $params[] = $v;
         }
         if ($q = $req->query('q')) {
-            $or = 'd.dispatch_no LIKE ? OR d.origin LIKE ? OR d.destination LIKE ? OR d.waypoints LIKE ? OR d.plate_no LIKE ? OR d.driver_name LIKE ?';
-            $n = 6;
+            $or = 'd.dispatch_no LIKE ? OR d.origin LIKE ? OR d.destination LIKE ? OR d.waypoints LIKE ? OR d.plate_no LIKE ? OR d.driver_name LIKE ?'
+                . ' OR d.origin_address LIKE ? OR d.destination_address LIKE ? OR d.waypoint_addresses LIKE ?';
+            $n = 9;
             // 직원은 거래처 이름(상호명·약칭)으로도 찾음: 고객사(합적 화주 포함), 협력사, 센터의 운영사.
             // 외부 계정은 가려진 이름을 검색으로 알아낼 수 있어 제외
             if (Auth::isInternal()) {
@@ -289,6 +290,33 @@ class DispatchController
         return $out;
     }
 
+    /** 경유지마다 짝이 되는 주소 목록 (없으면 빈 글자). 이름이 빈 줄은 waypointList 와 똑같이 뺌 */
+    public static function waypointAddresses($names, $addresses): array
+    {
+        $names = is_array($names) ? array_values($names) : explode("\n", (string)$names);
+        $addresses = is_array($addresses) ? array_values($addresses) : explode("\n", (string)$addresses);
+        $out = [];
+        foreach ($names as $i => $n) {
+            if (!is_scalar($n) || trim((string)$n) === '') {
+                continue;
+            }
+            $a = $addresses[$i] ?? '';
+            $out[] = is_scalar($a) ? mb_substr(trim((string)preg_replace('/\s+/u', ' ', (string)$a)), 0, 200) : '';
+        }
+        return $out;
+    }
+
+    /** 안내 문구용: 등록 센터가 아닌 곳은 센터명 칸에 지역만 있으므로 전체 주소를 붙임 */
+    public static function placeText(?string $name, ?string $address): string
+    {
+        $name = (string)$name;
+        $address = (string)$address;
+        if ($address === '') {
+            return $name;
+        }
+        return str_starts_with($address, $name) ? $address : "$name ($address)";
+    }
+
     /** 권한에 따라 금액·내부 정보를 가린 응답 */
     private function present(array $d): array
     {
@@ -301,6 +329,7 @@ class DispatchController
             $d[$k] = (int)$d[$k];
         }
         $d['status_label'] = self::STATUSES[$d['status']] ?? $d['status'];
+        $d['waypoint_addresses'] = self::waypointAddresses($d['waypoints'] ?? '', $d['waypoint_addresses'] ?? '');
         $d['waypoints'] = self::waypointList($d['waypoints'] ?? '');
         $d['is_split'] = $d['split_basis'] !== null;
         $d['pod_missing'] = $d['status'] === 'delivered' && $d['pod_count'] === 0;
@@ -428,7 +457,22 @@ class DispatchController
     /** @return array{0: array, 1: array} [배차 데이터, 청구 라인] */
     private function validate(array $in, ?array $before = null): array
     {
+        // 주소를 안 보낸 요청(예전 화면)이면 장소가 그대로일 때만 적혀 있던 주소를 유지
+        $address = fn(string $k) => array_key_exists("{$k}_address", $in) ? Input::str($in, "{$k}_address", 200)
+            : (($before[$k] ?? null) === Input::str($in, $k, 150) ? ($before["{$k}_address"] ?? null) : null);
+        $wpAddr = $before['waypoint_addresses'] ?? null;
+        if (array_key_exists('waypoints', $in)) {
+            if (array_key_exists('waypoint_addresses', $in)) {
+                $list = self::waypointAddresses($in['waypoints'], $in['waypoint_addresses']);
+                $wpAddr = implode('', $list) === '' ? null : implode("\n", $list);
+            } elseif (implode("\n", self::waypointList($in['waypoints'])) !== (string)($before['waypoints'] ?? '')) {
+                $wpAddr = null;
+            }
+        }
         $data = [
+            'origin_address' => $address('origin'),
+            'destination_address' => $address('destination'),
+            'waypoint_addresses' => $wpAddr,
             'center_id' => Input::int($in, 'center_id'),
             'customer_id' => Input::int($in, 'customer_id'),
             'load_at' => Input::datetime($in, 'load_at'),

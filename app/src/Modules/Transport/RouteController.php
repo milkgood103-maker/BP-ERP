@@ -33,9 +33,12 @@ class RouteController
         }
         $in = $req->input();
         $names = DispatchController::waypointList($in['waypoints'] ?? []);
+        $addresses = DispatchController::waypointAddresses($in['waypoints'] ?? [], $in['waypoint_addresses'] ?? []);
+        array_unshift($addresses, (string)Input::str($in, 'origin_address', 200));
+        $addresses[] = (string)Input::str($in, 'destination_address', 200);
         array_unshift($names, (string)Input::str($in, 'origin', 150));
         $names[] = (string)Input::str($in, 'destination', 150);
-        $points = array_map([$this, 'locate'], $names);
+        $points = array_map([$this, 'locate'], $names, $addresses);
         $q = ['start' => array_shift($points), 'goal' => array_pop($points), 'option' => 'traoptimal'];
         if ($points) {
             $q['waypoints'] = implode('|', $points);
@@ -54,12 +57,12 @@ class RouteController
     }
 
     /** 센터명이면 등록된 주소로, 아니면 적은 글자 그대로 찾아 "경도,위도" 로 */
-    private function locate(string $name): string
+    private function locate(string $name, string $typed = ''): string
     {
         if ($name === '') {
             throw new HttpException(422, '상차지와 하차지를 입력하세요.');
         }
-        $address = Db::value("SELECT address FROM centers WHERE name = ? AND address IS NOT NULL AND address <> '' ORDER BY active DESC LIMIT 1", [$name]) ?: $name;
+        $address = $typed !== '' ? $typed : (Db::value("SELECT address FROM centers WHERE name = ? AND address IS NOT NULL AND address <> '' ORDER BY active DESC LIMIT 1", [$name]) ?: $name);
         $tries = [$address];
         // 동·층·상호가 붙어 못 찾으면 도로명+건물번호 또는 지번까지만 잘라 다시 찾음
         if (preg_match('/^.*?[가-힣0-9]+(?:로|길|동|리|가)\s+(?:산\s*)?\d+(?:-\d+)?/u', $address, $m)) {

@@ -1,5 +1,5 @@
 // 주소 입력: 카카오(다음) 우편번호 검색 + 등록된 센터 선택 → 시도 / 시군구 / 읍면동
-import { api, esc } from './core.js';
+import { api, esc, fail } from './core.js';
 
 const POSTCODE_SDK = 'https://t1.kakaocdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js';
 let sdk = null;
@@ -55,52 +55,103 @@ export function addrField(side, label, v, places, dis) {
   return `<div class="field" data-addr="${side}">
     <span>${label} 센터명</span>
     <div style="display:flex;gap:6px">
-      <input class="inp" name="${text}" value="${esc(v[text])}" placeholder="센터명 또는 주소" list="pl-${side}" ${dis} style="flex:1">
+      <input class="inp" name="${text}" data-pl-name value="${esc(v[text])}" placeholder="센터명 또는 주소" list="pl-${side}" ${dis} style="flex:1">
       <button type="button" class="btn sm" data-addr-search style="height:40px" ${dis}>주소 검색</button>
     </div>
     <datalist id="pl-${side}">${places.map(p => `<option value="${esc(p.name)}">${esc(p.address || regionLabel(p.sido, p.sigungu, p.dong))}</option>`).join('')}</datalist>
     <input type="hidden" name="${side}_sido" value="${esc(s)}"><input type="hidden" name="${side}_sigungu" value="${esc(g)}"><input type="hidden" name="${side}_dong" value="${esc(d)}">
-    <div data-place>${placeBox(places, v[text])}</div>
-    <span class="sub" data-region>${s ? '단가 지역: ' + esc(regionLabel(s, g, d)) : '주소 검색 또는 등록된 센터를 고르면 단가 지역이 잡힙니다'}</span>
+    ${addressRow(places, v[text], v[`${text}_address`], dis, `${text}_address`)}
+    <span class="sub" data-region>${s ? '주소구분: ' + esc(regionLabel(s, g, d)) : '주소 검색 또는 등록된 센터를 고르면 주소구분이 잡힙니다'}</span>
   </div>`;
 }
 
 export function bindAddr(root, side, places, onChange) {
   const box = root.querySelector(`[data-addr="${side}"]`);
   if (!box) return;
-  const text = box.querySelector('input:not([type=hidden])');
   const [hs, hg, hd] = box.querySelectorAll('input[type=hidden]');
   const chip = box.querySelector('[data-region]');
-  const info = () => { box.querySelector('[data-place]').innerHTML = placeBox(places, text.value); };
-  const set = (s, g, d, note = '') => {
-    info();
+  bindPlace(box, places, { onChange, region: () => [hs.value, hg.value], onRegion: (s, g, d, note = '') => {
     hs.value = s || ''; hg.value = g || ''; hd.value = d || '';
-    chip.textContent = s ? `단가 지역: ${regionLabel(s, g, d)}${note}` : '지역을 알 수 없습니다. 주소 검색을 눌러 주세요.';
+    chip.textContent = s ? `주소구분: ${regionLabel(s, g, d)}${note}` : '지역을 알 수 없습니다. 주소 검색을 눌러 주세요.';
     chip.className = s ? 'sub' : 'sub o';
-    onChange?.();
+  } });
+}
+
+// 센터명 칸에 주소를 적었는지(도로명·지번 + 번호), 자동으로 넣은 지역 이름인지(예: 경기 이천시 부발읍)
+const IS_ADDRESS = /(로|길|읍|면|동|리|가)\s*(산\s*)?\d/;
+const IS_REGION = /^(서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|전북|전남|경북|경남|제주)( \S+(시|군|구|읍|면|동|가|리))*$/;
+const regionName = r => [r.sido, r.sigungu, r.dong].filter(Boolean).join(' ');
+
+/** 센터명 아래 칸: 등록 센터면 주소·담당자 상자, 아니면 따로 저장하는 주소 칸 */
+export function addressRow(places, name, address, dis, inputName = '') {
+  const known = findPlace(places, name);
+  return `<div data-place>${placeBox(places, name)}</div>
+    <label class="field" data-pl-ad ${known || !address ? 'hidden' : ''}>주소<input class="inp" ${inputName ? `name="${inputName}"` : ''} maxlength="200" value="${esc(known ? '' : address || '')}" ${dis}></label>`;
+}
+
+/**
+ * 센터명 칸 하나의 동작 (상차지·경유지·하차지 공통)
+ * 등록된 센터가 아닌 주소를 넣으면 센터명에는 지역(시도 시군구 읍면동)을, 전체 주소는 아래 주소 칸에 넣음
+ */
+export function bindPlace(box, places, { onChange, onRegion, region } = {}) {
+  const text = box.querySelector('[data-pl-name]'), adWrap = box.querySelector('[data-pl-ad]'), ad = adWrap.querySelector('input');
+  const show = () => {
+    const p = findPlace(places, text.value);
+    if (p) ad.value = '';
+    box.querySelector('[data-place]').innerHTML = placeBox(places, text.value);
+    adWrap.hidden = !!p || !ad.value.trim();
   };
-  box.querySelector('[data-addr-search]').onclick = async () => {
+  const set = (r, note) => { show(); onRegion?.(r.sido, r.sigungu, r.dong, note); onChange?.(); };
+  const parse = address => api('/transport/address/parse', { query: { address } }).catch(() => ({}));
+  const autoName = () => { const n = text.value.trim(); return !n || IS_REGION.test(n) || IS_ADDRESS.test(n); };
+  let t;
+  box.querySelector('[data-addr-search]')?.addEventListener('click', async () => {
     try {
       const r = await searchAddress();
-      if (!r) return;
-      const keepName = text.value && !/\d/.test(text.value) && places.some(p => p.name === text.value);
-      if (!keepName) text.value = r.address;
-      set(r.sido, r.sigungu, r.dong, keepName ? '' : '');
-    } catch (e) { chip.textContent = e.message; }
-  };
-  let t;
+      if (!r || !box.isConnected) return;
+      clearTimeout(t);
+      const p = findPlace(places, text.value);
+      // 주소가 없는 등록 센터는 이름을 두고 지역만 잡음. 직접 지은 이름(예: 홍길동 창고)도 그대로 둠
+      if (!p || p.address) {
+        if (p || autoName()) text.value = regionName(r) || r.address;
+        ad.value = r.address;
+      }
+      set(r);
+    } catch (e) { fail(e); }
+  });
   text.addEventListener('input', () => {
-    clearTimeout(t); info();
+    clearTimeout(t); show();
     const p = findPlace(places, text.value);
-    if (p) { set(p.sido, p.sigungu, p.dong, p.memo ? ` · ${p.memo}` : ''); return; }
+    if (p) { set(p, p.memo ? ` · ${p.memo}` : ''); return; }
+    if (!text.value.trim()) { ad.value = ''; set({}); return; }
+    if (ad.value.trim()) return; // 주소는 그대로 두고 이름만 고침
     t = setTimeout(async () => {
-      if (!text.value.trim()) { set('', '', ''); return; }
-      const r = await api('/transport/address/parse', { query: { address: text.value } }).catch(() => ({}));
-      set(r.sido, r.sigungu, r.dong);
+      const n = text.value, r = onRegion ? await parse(n) : {};
+      if (box.isConnected && text.value === n) set(r);
     }, 400);
   });
-  // 띄어쓰기만 다르게 적었으면 등록된 센터명으로 맞춤
-  text.addEventListener('change', () => { const p = findPlace(places, text.value); if (p) text.value = p.name; });
+  text.addEventListener('change', async () => {
+    const p = findPlace(places, text.value);
+    if (p) { text.value = p.name; return; } // 띄어쓰기만 다르게 적었으면 등록된 센터명으로 맞춤
+    const full = text.value.trim();
+    if (!IS_ADDRESS.test(full)) return;
+    const r = await parse(full);
+    if (!box.isConnected || text.value.trim() !== full || !r.sido) return;
+    clearTimeout(t);
+    ad.value = full; text.value = regionName(r);
+    set(r);
+  });
+  ad.addEventListener('change', async () => {
+    const full = ad.value.trim();
+    const r = full ? await parse(full) : {};
+    if (!box.isConnected || ad.value.trim() !== full) return;
+    // 다른 지역 주소로 고쳤으면 지역도 바꿈. 상세 주소만 덧붙였으면 그대로
+    const cur = region?.();
+    if (r.sido && (!cur || r.sido !== cur[0] || (r.sigungu || '') !== (cur[1] || ''))) {
+      if (cur && autoName()) text.value = regionName(r);
+      set(r);
+    } else { show(); onChange?.(); }
+  });
 }
 
 /** 등록 센터 찾기: 이름이 같은 곳, 없으면 띄어쓰기·대소문자만 다른 곳 */

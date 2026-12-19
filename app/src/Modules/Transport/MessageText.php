@@ -27,11 +27,12 @@ class MessageText
         if ($audience === 'customer') {
             $lines[] = '화주: ' . $d['customer_name'];
         }
-        $lines[] = '상차: ' . self::when($d['load_at']) . ' ' . $d['origin'];
-        foreach (DispatchController::waypointList($d['waypoints'] ?? '') as $w) {
-            $lines[] = '경유: ' . $w;
+        $lines[] = '상차: ' . self::when($d['load_at']) . ' ' . DispatchController::placeText($d['origin'], $d['origin_address'] ?? null);
+        $via = DispatchController::waypointAddresses($d['waypoints'] ?? '', $d['waypoint_addresses'] ?? '');
+        foreach (DispatchController::waypointList($d['waypoints'] ?? '') as $i => $w) {
+            $lines[] = '경유: ' . DispatchController::placeText($w, $via[$i] ?? null);
         }
-        $lines[] = '하차: ' . ($d['requested_arrival_at'] ? self::when($d['requested_arrival_at']) . ' ' : '') . $d['destination'];
+        $lines[] = '하차: ' . ($d['requested_arrival_at'] ? self::when($d['requested_arrival_at']) . ' ' : '') . DispatchController::placeText($d['destination'], $d['destination_address'] ?? null);
         if ($d['eta_at']) {
             $lines[] = '도착 예정: ' . self::when($d['eta_at']);
         }

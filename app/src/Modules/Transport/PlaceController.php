@@ -6,7 +6,7 @@ namespace App\Modules\Transport;
 use App\Core\Input;
 use App\Core\Region;
 
-/** 주소 → 단가 지역. (자주 쓰는 장소는 005_centers_merge 에서 센터로 합쳐짐) */
+/** 주소 → 주소구분. (자주 쓰는 장소는 005_centers_merge 에서 센터로 합쳐짐) */
 class PlaceController
 {
     /** 주소 칸 + (주소 검색으로 받은) 시도·시군구·읍면동. 비어 있으면 주소에서 읽어 냄 */

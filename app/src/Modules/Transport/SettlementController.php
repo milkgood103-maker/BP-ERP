@@ -212,7 +212,7 @@ class SettlementController
             return;
         }
         $rows = Db::all(
-            "SELECT d.dispatch_no, d.load_at, d.eta_at, d.arrived_at, ce.name AS center, d.origin, d.destination, d.distance_km,
+            "SELECT d.dispatch_no, d.load_at, d.eta_at, d.arrived_at, ce.name AS center, d.origin, d.origin_address, d.destination, d.destination_address, d.distance_km,
                     c.name AS customer, xc.name AS bill_customer, COALESCE(COALESCE(bp.short_name, bp.name), b.name) AS billing, x.amount AS charge, d.sale_amount,
                     ca.name AS carrier, d.plate_no, d.purchase_amount, d.billing_type, d.fault_reason, d.split_basis, d.status,
                     (SELECT COUNT(*) FROM dispatch_attachments a WHERE a.dispatch_id = d.id AND a.kind = 'pod') AS pod
@@ -224,7 +224,7 @@ class SettlementController
             [$from, $to]
         );
         $out = array_map(fn($r) => [
-            $r['dispatch_no'], $r['load_at'], $r['eta_at'], $r['arrived_at'], $r['center'], $r['origin'], $r['destination'], $r['distance_km'],
+            $r['dispatch_no'], $r['load_at'], $r['eta_at'], $r['arrived_at'], $r['center'], DispatchController::placeText($r['origin'], $r['origin_address']), DispatchController::placeText($r['destination'], $r['destination_address']), $r['distance_km'],
             $r['customer'], $r['billing_type'] === 'company_fault' ? '당사 귀책' : ($r['split_basis'] ? '합적 분할(' . (ChargeCalculator::LABELS[$r['split_basis']] ?? '') . ')' : '고객사 청구'),
             $r['bill_customer'], $r['billing'], $r['charge'] ?? 0, $r['sale_amount'], $r['carrier'], $r['plate_no'], $r['purchase_amount'],
             $r['fault_reason'], DispatchController::STATUSES[$r['status']] ?? $r['status'], $r['pod'] > 0 ? 'O' : 'X',

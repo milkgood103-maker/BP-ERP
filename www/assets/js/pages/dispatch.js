@@ -1,7 +1,7 @@
 // 배차 관리: 목록(필터·상태) + 배차 등록/상세/수정 팝업
-import { api, bindBizNo, bindPhone, can, esc, fail, formData, icon, lookups, mdhm, modal, nameOptions, num, options, showErrors, state, STATUS_PILL, toast, today, toLocalInput, won } from '../core.js';
+import { api, bindPhone, can, esc, fail, formData, icon, lookups, mdhm, modal, nameOptions, num, options, showErrors, state, STATUS_PILL, toast, today, toLocalInput, won } from '../core.js';
 import { openCarrierLinkModal, openSendModal, shareKakao } from '../share.js';
-import { addrField, bindAddr, findPlace, placeBox, placeInfo, placeList, searchAddress } from '../address.js';
+import { addrField, addressRow, bindAddr, bindPlace, findPlace, placeInfo, placeList } from '../address.js';
 
 const TABS = [['', '전체'], ['waiting', '배차 대기'], ['assigned', '상차 대기'], ['in_transit', '운행중'], ['delivered', '완료'], ['delayed', '지연 우려'], ['no_pod', '인수증 누락'], ['cancelled', '취소']];
 const BASIS_FIELD = { pallet: 'pallets', weight: 'weight_kg', cbm: 'cbm' };
@@ -104,8 +104,8 @@ async function loadList(page) {
   highlight();
 
   // 센터명 · 주소 · 담당자명 / 연락처 (등록된 센터가 아니면 적은 그대로)
-  function place(name) {
-    return `<span class="stack"><b>${esc(name)}</b>${placeInfo(placeList(L), name).map(x => `<span class="sub">${esc(x)}</span>`).join('')}</span>`;
+  function place(name, address) {
+    return `<span class="stack"><b>${esc(name)}</b>${(address ? [address] : placeInfo(placeList(L), name)).map(x => `<span class="sub">${esc(x)}</span>`).join('')}</span>`;
   }
   function row(d) {
     const sub = pendingSubs.some(s => s.id === d.id);
@@ -121,9 +121,9 @@ async function loadList(page) {
       <td><span class="stack"><b>${esc(d.dispatch_no)}</b>${d.purpose ? `<span class="sub">${esc(d.purpose)}</span>` : ''}${sub ? '<span class="tag o">협력사 입력 도착</span>' : ''}</span></td>
       <td><span class="stack"><span>${esc(mdhm(d.load_at, oneDay()))}</span>${eta}</span></td>
       <td><span class="stack"><b>${esc(d.customer_name)}</b>${d.billing_names && d.billing_type !== 'company_fault' ? `<span class="sub">청구 ${esc(d.billing_names)}</span>` : ''}${tags}</span></td>
-      <td class="wrap">${place(d.origin)}</td>
-      ${hasVia ? `<td class="wrap">${(d.waypoints || []).map(place).join('<div style="height:8px"></div>') || '—'}</td>` : ''}
-      <td class="wrap">${place(d.destination)}</td>
+      <td class="wrap">${place(d.origin, d.origin_address)}</td>
+      ${hasVia ? `<td class="wrap">${(d.waypoints || []).map((w, i) => place(w, d.waypoint_addresses?.[i])).join('<div style="height:8px"></div>') || '—'}</td>` : ''}
+      <td class="wrap">${place(d.destination, d.destination_address)}</td>
       <td class="wrap">${car}${load ? `<br><span class="sub">${esc(load)}</span>` : ''}</td>
       <td class="r">${d.distance_km ? num(d.distance_km) + ' km' : '—'}</td>
       ${showSale || showBuy ? `<td class="r"><span class="stack" style="align-items:flex-end">${showSale ? `<span>${won(d.sale_amount)}</span>` : ''}${showBuy ? `<span class="sub">${d.purchase_amount ? won(d.purchase_amount) : '—'}</span>` : ''}</span></td>` : ''}
@@ -195,7 +195,7 @@ async function openPanel(page, id, editing = false) {
     </div>` : ''}
 
     <div class="grid g3">
-      <div class="field"><span style="display:flex;justify-content:space-between">고객사명${editable && can('master.edit') ? '<button type="button" class="btn link" data-new-cust style="height:auto;font-size:12px">+ 새 고객사</button>' : ''}</span><select class="inp" name="customer_id" aria-label="고객사명" ${dis}>${options(L.customers, v.customer_id, { empty: '선택' })}</select></div>
+      <label class="field">고객사명<select class="inp" name="customer_id" ${dis}>${options(L.customers, v.customer_id, { empty: '선택' })}</select></label>
       ${showSale ? `<label class="field" data-single-billing>청구처명<select class="inp" name="billing_account_id" ${dis}></select></label>
       <label class="field" data-billing-off hidden>청구처명<input class="inp" disabled></label>` : ''}
       <label class="field">상태<select class="inp" name="status" ${dis}>${options(Object.entries(L.statuses).map(([id, name]) => ({ id, name })), v.status)}</select></label>
@@ -535,36 +535,25 @@ async function openPanel(page, id, editing = false) {
   });
   // 경유지 (들르는 순서대로, 최대 5곳)
   const VIA_MAX = 5;
-  let vias = [...(v.waypoints || [])];
+  let vias = (v.waypoints || []).map((name, i) => ({ name, address: v.waypoint_addresses?.[i] || '' }));
   const viaBox = panel.querySelector('[data-vias]'), addVia = panel.querySelector('[data-add-via]');
+  // 화면에 적힌 값을 vias 로 읽음
+  const readVias = () => { vias = [...viaBox.querySelectorAll('[data-via]')].map(r => ({ name: r.querySelector('[data-pl-name]').value.trim(), address: r.querySelector('[data-pl-ad] input').value.trim() })); return vias.filter(w => w.name); };
+  const viaBody = () => { const list = readVias(); return { waypoints: list.map(w => w.name), waypoint_addresses: list.map(w => w.address) }; };
   function renderVias() {
     viaBox.innerHTML = vias.map((w, i) => `<div class="field" data-via="${i}"><span>경유지${vias.length > 1 ? ' ' + (i + 1) : ''} 센터명</span>
-      <div style="display:flex;gap:6px"><input class="inp" value="${esc(w)}" placeholder="센터명 또는 주소" list="pl-origin" aria-label="경유지 ${i + 1}" ${dis} style="flex:1">
-        ${editable ? '<button type="button" class="btn sm" data-via-search style="height:40px">주소 검색</button><button type="button" class="x-btn" data-via-rm aria-label="경유지 빼기">×</button>' : ''}</div>
-      <div data-via-info>${placeBox(places, w)}</div></div>`).join('');
+      <div style="display:flex;gap:6px"><input class="inp" data-pl-name value="${esc(w.name)}" placeholder="센터명 또는 주소" list="pl-origin" aria-label="경유지 ${i + 1}" ${dis} style="flex:1">
+        ${editable ? '<button type="button" class="btn sm" data-addr-search style="height:40px">주소 검색</button><button type="button" class="x-btn" data-via-rm aria-label="경유지 빼기">×</button>' : ''}</div>
+      ${addressRow(places, w.name, w.address, dis)}</div>`).join('');
+    viaBox.querySelectorAll('[data-via]').forEach(r => bindPlace(r, places, { onChange: () => { setDirty(); queueRoute(); } }));
     if (addVia) addVia.hidden = vias.length >= VIA_MAX;
   }
   renderVias();
-  addVia?.addEventListener('click', () => { vias.push(''); renderVias(); viaBox.querySelector('[data-via]:last-child input').focus(); });
-  viaBox.addEventListener('input', e => {
-    const row = e.target.closest('[data-via]'); if (!row) return;
-    vias[Number(row.dataset.via)] = e.target.value;
-    row.querySelector('[data-via-info]').innerHTML = placeBox(places, e.target.value);
-    queueRoute();
-  });
-  viaBox.addEventListener('change', e => {
-    const row = e.target.closest('[data-via]'), p = row && findPlace(places, e.target.value);
-    if (p) vias[Number(row.dataset.via)] = e.target.value = p.name;
-  });
-  viaBox.addEventListener('click', async e => {
-    const row = e.target.closest('[data-via]'); if (!row) return;
-    const i = Number(row.dataset.via);
-    if (e.target.closest('[data-via-rm]')) { vias.splice(i, 1); setDirty(); renderVias(); queueRoute(); return; }
-    if (!e.target.closest('[data-via-search]')) return;
-    try {
-      const r = await searchAddress();
-      if (r && row.isConnected) { vias[i] = r.address; setDirty(); renderVias(); queueRoute(); }
-    } catch (err) { fail(err); }
+  addVia?.addEventListener('click', () => { readVias(); vias.push({ name: '', address: '' }); renderVias(); viaBox.querySelector('[data-via]:last-child input').focus(); });
+  viaBox.addEventListener('click', e => {
+    if (!e.target.closest('[data-via-rm]')) return;
+    readVias(); vias.splice(Number(e.target.closest('[data-via]').dataset.via), 1);
+    setDirty(); renderVias(); queueRoute();
   });
 
   // 거리·예상 도착 자동 계산: 장소가 바뀌면 다시 계산, 상차 일시만 바뀌면 도착 시간만 옮김
@@ -588,7 +577,7 @@ async function openPanel(page, id, editing = false) {
   async function calcRoute() {
     if (!editable || !L.route_enabled) return;
     const seq = ++routeSeq;
-    const body = { origin: form.origin.value.trim(), destination: form.destination.value.trim(), waypoints: vias.filter(w => w.trim()) };
+    const body = { origin: form.origin.value.trim(), destination: form.destination.value.trim(), origin_address: form.origin_address.value.trim(), destination_address: form.destination_address.value.trim(), ...viaBody() };
     minutes = null;
     // 자동으로 채웠던 값은 장소가 바뀌면 맞지 않으므로 지움 (직접 적은 값은 둠)
     if (autoKm != null && form.distance_km.value === autoKm) form.distance_km.value = '';
@@ -622,7 +611,7 @@ async function openPanel(page, id, editing = false) {
     const body = formData(form);
     // 센터는 따로 고르지 않고 상차지의 등록 센터로 정함 (목록의 센터 조회에 씀). 상차지를 안 바꿨으면 저장된 값 그대로
     body.center_id = d && form.origin.value.trim() === v.origin ? v.center_id : findPlace(places, form.origin.value)?.id ?? '';
-    body.waypoints = vias.map(w => w.trim()).filter(Boolean);
+    Object.assign(body, viaBody());
     for (const k of ['sale_amount', 'purchase_amount']) if (k in body) body[k] = toInt(body[k]);
     if (showSale) {
       const split = panel.querySelector('[data-split]').checked && body.billing_type === 'customer';
@@ -676,12 +665,6 @@ async function openPanel(page, id, editing = false) {
     } catch (e) { fail(e); }
   });
 
-  panel.querySelector('[data-new-cust]')?.addEventListener('click', () => quickCustomer(async id => {
-    L = await lookups(true);
-    form.customer_id.innerHTML = options(L.customers, id, { empty: '선택' });
-    form.customer_id.dispatchEvent(new Event('change'));
-  }));
-
   if (d) setupFiles(panel, d);
 }
 
@@ -690,26 +673,6 @@ function palletOptions(sel) {
   const size = new Map((L.load_guide?.pallets || []).map(p => [p.name, p.length_mm && p.width_mm ? ` (${p.length_mm}×${p.width_mm})` : '']));
   const names = sel && !L.pallet_types.includes(sel) ? [...L.pallet_types, sel] : L.pallet_types;
   return options(names.map(x => ({ id: x, name: x + (size.get(x) || '') })), sel, { empty: '선택' });
-}
-
-/** 배차 화면에서 바로 고객사 + 청구처 등록 */
-function quickCustomer(done) {
-  const m = modal('새 고객사 등록', `<form class="grid g2" data-f>
-    <label class="field">상호명<input class="inp" name="name" placeholder="사업자등록증의 상호명으로 적어주세요"></label>
-    <label class="field">사업자번호<input class="inp" name="biz_no"></label>
-    <label class="field">물류 담당자<input class="inp" name="contact_name"></label>
-    <label class="field">담당자 연락처<input class="inp" name="contact_phone"></label>
-    <input type="hidden" name="create_default_billing" value="1">
-    <label class="field" style="grid-column:1/-1">계산서 이메일<input class="inp" type="email" name="tax_email"></label>
-    <span class="sub" style="grid-column:1/-1">이 고객사가 기본 청구처로 같이 등록됩니다. 청구처가 다른 곳이면 배차의 청구처 칸에서 다른 거래처를 고르세요.</span>
-  </form>`, { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>등록</button>' });
-  const f = m.el.querySelector('[data-f]');
-  bindBizNo(f.biz_no);
-  bindPhone(f.contact_phone);
-  m.el.querySelector('[data-ok]').onclick = async () => {
-    try { const r = await api('/transport/customers', { method: 'POST', body: formData(f) }); m.close(); toast('고객사를 등록했습니다.'); done(r.id); }
-    catch (e) { showErrors(f, e); }
-  };
 }
 
 // ───────────── 사진 · 인수증 ─────────────
@@ -784,9 +747,9 @@ function setupFiles(panel, d) {
 function actionLabel(a) {
   return { create: '등록', update: '수정', status: '상태 변경', delete: '삭제', attach: '첨부', detach: '첨부 삭제', link: '협력사 링크 생성', carrier_input: '협력사 입력' }[a] || a;
 }
-const FIELD = { purpose: '배차 목적', center_id: '센터', pallet_type: '파렛트 유형', handling: '수작업', waypoints: '경유지', fault_note: '귀책 내용', vehicle_note: '비고', status: '상태', carrier_id: '수송사', plate_no: '차량번호', driver_name: '기사', driver_phone: '기사 연락처', eta_at: '도착 예정', purchase_amount: '운임 단가', sale_amount: '고객사 운임', vehicle_note: '비고', fault_note: '귀책 내용', charges: '청구', load_at: '상차', origin: '상차지', destination: '하차지', waypoints: '경유지', requested_arrival_at: '하차 일시', billing_type: '청구 구분', fault_reason: '귀책 사유', distance_km: '거리', vehicle_type: '톤수', pallet_type: '파렛트 유형', handling: '수작업', pallets: '파렛트', vehicle_id: '차량', arrived_at: '도착', customer_id: '고객사', by: '입력', kind: '종류', count: '개수', file: '파일', carrier: '수송사', dispatch_no: '배차번호', sale: '매출', purchase: '매입' };
+const FIELD = { origin_address: '상차지 주소', destination_address: '하차지 주소', waypoint_addresses: '경유지 주소', purpose: '배차 목적', center_id: '센터', pallet_type: '파렛트 유형', handling: '수작업', waypoints: '경유지', fault_note: '귀책 내용', vehicle_note: '비고', status: '상태', carrier_id: '수송사', plate_no: '차량번호', driver_name: '기사', driver_phone: '기사 연락처', eta_at: '도착 예정', purchase_amount: '운임 단가', sale_amount: '고객사 운임', vehicle_note: '비고', fault_note: '귀책 내용', charges: '청구', load_at: '상차', origin: '상차지', destination: '하차지', waypoints: '경유지', requested_arrival_at: '하차 일시', billing_type: '청구 구분', fault_reason: '귀책 사유', distance_km: '거리', vehicle_type: '톤수', pallet_type: '파렛트 유형', handling: '수작업', pallets: '파렛트', vehicle_id: '차량', arrived_at: '도착', customer_id: '고객사', by: '입력', kind: '종류', count: '개수', file: '파일', carrier: '수송사', dispatch_no: '배차번호', sale: '매출', purchase: '매입' };
 function historyText(detail) {
   if (!detail) return '';
   let o; try { o = JSON.parse(detail); } catch { return detail; }
-  return Object.entries(o).map(([k, val]) => `${FIELD[k] || k}: ${Array.isArray(val) ? `${val[0] ?? '없음'} → ${val[1] ?? '없음'}` : val}`).join(', ').replace(/n/g, ' · ');
+  return Object.entries(o).map(([k, val]) => `${FIELD[k] || k}: ${Array.isArray(val) ? `${val[0] ?? '없음'} → ${val[1] ?? '없음'}` : val}`).join(', ').replace(/\n/g, ' · ');
 }
