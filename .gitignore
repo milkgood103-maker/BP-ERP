@@ -1,0 +1,6 @@
+app/config/config.php
+storage/*
+!storage/.htaccess
+!storage/.gitkeep
+.DS_Store
+node_modules/
