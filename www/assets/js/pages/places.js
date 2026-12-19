@@ -1,5 +1,5 @@
 // 센터 등록 (우리 센터, 고객사 물류센터·DC·공장·항만 등). 배차의 센터·상차지·하차지, 직원 소속에 같이 씀
-import { api, can, esc, fail, formData, icon, lookups, modal, options, showErrors, toast } from '../core.js';
+import { api, bindPhone, can, esc, fail, formData, icon, lookups, modal, options, showErrors, toast } from '../core.js';
 import { openOnClick, regionLabel, searchAddress } from '../address.js';
 
 export async function render(page, actions) {
@@ -32,6 +32,7 @@ export async function render(page, actions) {
       <label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" name="active" ${x.active == 1 ? 'checked' : ''}>사용</label>
     </form>`, { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>저장</button>' });
     const form = m.el.querySelector('[data-f]');
+    bindPhone(form.contact_phone);
     openOnClick(form.address, m.el.querySelector('[data-search]'));
     form.address.oninput = () => { form.sido.value = ''; form.sigungu.value = ''; form.dong.value = ''; m.el.querySelector('[data-region]').textContent = '저장할 때 주소에서 지역을 읽습니다'; };
     m.el.querySelector('[data-search]').onclick = async () => {

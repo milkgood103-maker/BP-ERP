@@ -65,6 +65,8 @@
     main.querySelectorAll('[data-v]').forEach(function (b) {
       b.onclick = function () { var c = x.vehicles[b.dataset.v]; f.plate_no.value = c.plate_no || ''; f.driver_name.value = c.driver_name || ''; f.driver_phone.value = c.driver_phone || ''; };
     });
+    // 숫자만 쳐도 하이픈이 들어감
+    f.driver_phone.addEventListener('change', function () { var n = f.driver_phone.value.replace(/[\s-]/g, ''); if (/^01\d{8,9}$/.test(n)) f.driver_phone.value = n.replace(/^(\d{3})(\d{3,4})(\d{4})$/, '$1-$2-$3'); });
     f.amount.addEventListener('input', function () { var n = f.amount.value.replace(/[^\d]/g, ''); f.amount.value = n ? Number(n).toLocaleString() : ''; });
     f.onsubmit = function (e) {
       e.preventDefault();

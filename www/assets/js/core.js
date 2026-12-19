@@ -41,13 +41,33 @@ export function bizNo(v) {
   const n = String(v ?? '').replace(/\D/g, '').slice(0, 10);
   return [n.slice(0, 3), n.slice(3, 5), n.slice(5)].filter(Boolean).join('-');
 }
+/** 전화번호 하이픈: 010-0000-0000, 02-000-0000, 031-000-0000, 1588-0000, 0507-0000-0000. 내선 등 다른 글자가 섞이면 그대로 둠 */
+export function phoneNo(v) {
+  const s = String(v ?? '');
+  if (/[^\d\s-]/.test(s)) return s;
+  let n = s.replace(/\D/g, '');
+  const cut = (...len) => { let i = 0; return len.map(l => n.slice(i, i += l)).filter(Boolean).join('-'); };
+  if (/^1[5-8]/.test(n)) return cut(4, 4);
+  if (n.startsWith('050')) return cut(4, 4, 4);
+  if (n.startsWith('02')) return n.length > 9 ? cut(2, 4, 4) : cut(2, 3, 4);
+  return n.length > 10 || n.startsWith('010') ? cut(3, 4, 4) : cut(3, 3, 4);
+}
 export function bindBizNo(input) {
+  if (input.value.replace(/\D/g, '').length === 10) input.value = bizNo(input.value);
+  bindHyphen(input, bizNo);
+}
+export function bindPhone(input) {
+  if (/^\d{9,11}$/.test(input.value.trim())) input.value = phoneNo(input.value);
+  bindHyphen(input, phoneNo);
+}
+function bindHyphen(input, format) {
   input.inputMode = 'numeric';
   input.placeholder = '숫자만 입력';
-  if (input.value.replace(/\D/g, '').length === 10) input.value = bizNo(input.value);
   input.addEventListener('input', () => {
+    const next = format(input.value);
+    if (next === input.value) return;
     const before = input.value.slice(0, input.selectionStart).replace(/\D/g, '').length;
-    input.value = bizNo(input.value);
+    input.value = next;
     let at = 0;
     for (let c = 0; at < input.value.length && c < before; at++) if (input.value[at] !== '-') c++;
     input.setSelectionRange(at, at);

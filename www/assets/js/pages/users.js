@@ -1,5 +1,5 @@
 // 권한 관리: 사용자 계정 + 역할별 권한표(초안)
-import { api, esc, formData, icon, lookups, mdhm, modal, options, showErrors, state, toast } from '../core.js';
+import { api, bindPhone, esc, formData, icon, lookups, mdhm, modal, options, showErrors, state, toast } from '../core.js';
 
 const PERM_ROWS = [
   ['transport.dispatch.view', '배차 조회'], ['transport.dispatch.edit', '배차 등록·수정'], ['transport.dispatch.delete', '배차 삭제'],
@@ -46,6 +46,7 @@ export async function render(page, actions) {
       m.el.querySelector('[data-center]').hidden = ext;
       f.partner_id.innerHTML = options((f.role.value === 'carrier' ? carriers : customers).items, u.partner_id, { empty: '선택' });
     };
+    bindPhone(f.phone);
     f.role.onchange = sync; sync();
     m.el.querySelector('[data-ok]').onclick = async () => {
       try {

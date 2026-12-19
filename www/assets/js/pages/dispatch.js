@@ -1,5 +1,5 @@
 // 배차 관리: 목록(필터·상태) + 우측 배차 등록/수정 패널
-import { api, bindBizNo, can, esc, fail, formData, icon, lookups, mdhm, modal, num, options, showErrors, state, STATUS_PILL, toast, today, toLocalInput, won } from '../core.js';
+import { api, bindBizNo, bindPhone, can, esc, fail, formData, icon, lookups, mdhm, modal, num, options, showErrors, state, STATUS_PILL, toast, today, toLocalInput, won } from '../core.js';
 import { openCarrierLinkModal, openSendModal, shareKakao } from '../share.js';
 import { addrField, bindAddr, placeList } from '../address.js';
 
@@ -239,6 +239,7 @@ async function openPanel(page, id) {
   panel.querySelector('[data-close]').onclick = () => { panel.hidden = true; selectedId = null; highlight(); history.replaceState(null, '', '#/dispatch'); };
 
   // 수송사 → 차량 목록
+  if (form.driver_phone) bindPhone(form.driver_phone);
   const carrierSel = form.carrier_id, vehicleSel = form.vehicle_id;
   function fillVehicles(sel) {
     const list = L.vehicles.filter(x => String(x.carrier_id) === carrierSel.value);
@@ -482,6 +483,7 @@ function quickCustomer(done) {
   </form>`, { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>등록</button>' });
   const f = m.el.querySelector('[data-f]');
   bindBizNo(f.biz_no);
+  bindPhone(f.contact_phone);
   m.el.querySelector('[data-ok]').onclick = async () => {
     try { const r = await api('/transport/customers', { method: 'POST', body: formData(f) }); m.close(); toast('고객사를 등록했습니다.'); done(r.id); }
     catch (e) { showErrors(f, e); }

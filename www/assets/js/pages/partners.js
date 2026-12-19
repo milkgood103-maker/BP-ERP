@@ -1,5 +1,5 @@
 // 거래처 관리: 고객사 · 운영사 · 협력사 통합 목록 + 등록/수정 팝업 (입력 칸 동일, 담당자 여러 명). 청구처·차량은 배차에서 다룸
-import { api, bindBizNo, bizNo, can, esc, fail, formData, icon, lookups, modal, showErrors, toast } from '../core.js';
+import { api, bindBizNo, bindPhone, bizNo, can, esc, fail, formData, icon, lookups, modal, phoneNo, showErrors, toast } from '../core.js';
 import { openOnClick, regionLabel, searchAddress } from '../address.js';
 
 const TYPES = [['customer', '고객사'], ['operator', '운영사'], ['carrier', '협력사']];
@@ -123,6 +123,7 @@ export async function render(page, actions) {
         <td style="text-align:center"><input type="checkbox" data-k="recv_email" ${c.recv_email == 1 ? 'checked' : ''} ${dis} aria-label="이메일 수신"></td>
         <td style="text-align:center"><input type="checkbox" data-k="recv_kakao" ${c.recv_kakao == 1 ? 'checked' : ''} ${dis} aria-label="카톡·문자 수신"></td>
         <td>${editable ? `<button type="button" class="btn sm" data-del="${i}" aria-label="담당자 삭제">삭제</button>` : ''}</td></tr>`).join('');
+      if (editable) tbody.querySelectorAll('[data-k=phone]').forEach(bindPhone);
       tbody.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { readRows(); contacts.splice(Number(b.dataset.del), 1); if (!contacts.length) contacts.push({ is_primary: 1 }); drawRows(); });
     };
     drawRows();
@@ -174,6 +175,6 @@ export async function render(page, actions) {
   });
   page.querySelector('[data-status]').onchange = e => { filter.status = e.target.value; loadList().catch(fail); };
   let t;
-  page.querySelector('[data-q]').oninput = e => { clearTimeout(t); t = setTimeout(() => { const q = e.target.value.trim(); filter.q = /^[1-9]\d{9}$/.test(q) ? bizNo(q) : q; loadList().catch(fail); }, 200); };
+  page.querySelector('[data-q]').oninput = e => { clearTimeout(t); t = setTimeout(() => { const q = e.target.value.trim(); filter.q = /^[1-9]\d{9}$/.test(q) ? bizNo(q) : /^0\d{8,10}$/.test(q) ? phoneNo(q) : q; loadList().catch(fail); }, 200); };
   await loadList().catch(fail);
 }
