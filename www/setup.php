@@ -14,9 +14,9 @@ header('Content-Type: text/html; charset=utf-8');
 $key = (string)config('setup_key', '');
 $given = (string)($_POST['key'] ?? '');
 $msg = [];
-if ($key === '') {
+if ($key === '' || $key[0] === '[') {
     http_response_code(403);
-    exit('설치 모드가 꺼져 있습니다. (config.php 의 setup_key)');
+    exit($key === '' ? '설치 모드가 꺼져 있습니다. (config.php 의 setup_key)' : 'config.php 의 [설치 키] 를 원하는 값으로 바꿔 주세요.');
 }
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!hash_equals($key, $given)) {

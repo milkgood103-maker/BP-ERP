@@ -16,7 +16,10 @@ class Request
         $uri = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
         // /api/... 앞부분(설치 하위 폴더 포함)을 잘라 냄
         $pos = strpos($uri, '/api/');
-        $this->path = '/' . trim($pos === false ? $uri : substr($uri, $pos + 4), '/');
+        $path = $pos === false ? $uri : substr($uri, $pos + 4);
+        // .htaccess 주소 변환이 안 되는 서버에서는 /api/index.php/... 로도 동작
+        $path = preg_replace('#^/index\.php#', '', $path);
+        $this->path = '/' . trim($path, '/');
     }
 
     public function input(): array
