@@ -13,7 +13,7 @@ $router->add('GET', '/users', [UserController::class, 'index'], 'users.manage');
 $router->add('POST', '/users', [UserController::class, 'store'], 'users.manage');
 $router->add('PUT', '/users/{id}', [UserController::class, 'update'], 'users.manage');
 
-$router->add('GET', '/centers', [CenterController::class, 'index']);
+$router->add('GET', '/centers', [CenterController::class, 'index'], 'master.view');
 $router->add('POST', '/centers', [CenterController::class, 'store'], 'master.edit');
 $router->add('PUT', '/centers/{id}', [CenterController::class, 'update'], 'master.edit');
 

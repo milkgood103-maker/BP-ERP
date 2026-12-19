@@ -72,8 +72,3 @@ $router->add('POST', "$t/rates", [App\Modules\Transport\RateController::class, '
 $router->add('POST', "$t/rates/import", [App\Modules\Transport\RateController::class, 'import'], 'transport.rate.edit');
 $router->add('PUT', "$t/rates/{id}", [App\Modules\Transport\RateController::class, 'update'], 'transport.rate.edit');
 $router->add('DELETE', "$t/rates/{id}", [App\Modules\Transport\RateController::class, 'destroy'], 'transport.rate.edit');
-
-// 자주 쓰는 장소
-$router->add('GET', "$t/places", [App\Modules\Transport\PlaceController::class, 'index'], 'master.view');
-$router->add('POST', "$t/places", [App\Modules\Transport\PlaceController::class, 'store'], 'master.edit');
-$router->add('PUT', "$t/places/{id}", [App\Modules\Transport\PlaceController::class, 'update'], 'master.edit');

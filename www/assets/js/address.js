@@ -92,10 +92,5 @@ export function bindAddr(root, side, places, onChange) {
   });
 }
 
-/** 장소를 고르는 목록: 우리 센터 + 등록된 센터 */
-export function placeList(L) {
-  return [
-    ...L.centers.map(c => ({ ...c, name: c.name, kind: 'center' })),
-    ...(L.places || []),
-  ];
-}
+/** 상차지·하차지에서 고르는 목록 = 등록된 센터 */
+export const placeList = L => L.centers;
