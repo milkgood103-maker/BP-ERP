@@ -9,20 +9,34 @@ function loadSdk() {
   return sdk;
 }
 
-/** 주소 검색 창 → { address, sido, sigungu, dong } */
+/**
+ * 주소 검색 → { address, sido, sigungu, dong }, 닫으면 null
+ * 새 창(팝업)은 브라우저가 막을 수 있어 화면 안의 창에 띄웁니다.
+ */
 export async function searchAddress() {
   await loadSdk();
   return new Promise(resolve => {
+    const bg = document.createElement('div');
+    bg.className = 'modal-bg';
+    bg.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-label="주소 검색">
+      <div class="mh"><h2>주소 검색</h2><button type="button" class="x-btn" data-x aria-label="닫기">×</button></div>
+      <div data-post style="height:min(480px,70vh)"></div></div>`;
+    const done = v => { bg.remove(); document.removeEventListener('keydown', onKey, true); resolve(v); };
+    // 아래에 깔린 입력 창까지 같이 닫히지 않도록 여기서 멈춤
+    const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); done(null); } };
+    bg.addEventListener('click', e => { if (e.target === bg || e.target.closest('[data-x]')) done(null); });
+    document.addEventListener('keydown', onKey, true);
+    document.body.appendChild(bg);
     new window.daum.Postcode({
+      width: '100%',
+      height: '100%',
       oncomplete(r) {
         const address = r.roadAddress || r.jibunAddress || r.address;
-        resolve({ address, sido: r.sido, sigungu: r.sigungu || '', dong: r.bname1 || r.bname || '' });
+        done({ address, sido: r.sido, sigungu: r.sigungu || '', dong: r.bname1 || r.bname || '' });
       },
-      onclose(state) { if (state === 'FORCE_CLOSE') resolve(null); },
-    }).open({ popupTitle: '주소 검색' });
+    }).embed(bg.querySelector('[data-post]'), { autoClose: false });
   });
 }
-
 export const regionLabel = (s, g, d) => [s, g, d].filter(Boolean).join(' › ');
 
 /**
