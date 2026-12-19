@@ -1,4 +1,4 @@
-import { api, esc, mdhm, today, won } from '../core.js';
+import { api, can, esc, mdhm, today, won } from '../core.js';
 
 const ISSUE = { unassigned: ['orange', '미배정'], late: ['orange', '도착 지연 우려'], no_pod: ['orange', '인수증 누락'] };
 
@@ -7,7 +7,7 @@ export async function render(page, actions) {
   const input = actions.querySelector('[data-date]');
   input.onchange = () => load(input.value);
   async function load(date) {
-    const [r, subs] = await Promise.all([api('/transport/dashboard', { query: { date } }), api('/transport/submissions').catch(() => ({ items: [] }))]);
+    const [r, subs] = await Promise.all([api('/transport/dashboard', { query: { date } }), can('transport.dispatch.edit') ? api('/transport/submissions').catch(() => ({ items: [] })) : { items: [] }]);
     const c = r.counts, m = r.month;
     const total = c.waiting + c.assigned + c.in_transit + c.delivered;
     page.innerHTML = `

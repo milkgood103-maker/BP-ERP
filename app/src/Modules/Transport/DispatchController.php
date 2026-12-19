@@ -27,6 +27,10 @@ class DispatchController
 
     private const LIST_SELECT = "SELECT d.*, c.name AS customer_name, ce.name AS center_name, ca.name AS carrier_name, ca.kind AS carrier_kind,
             (SELECT COUNT(*) FROM dispatch_charges x WHERE x.dispatch_id = d.id) AS charge_count,
+            (SELECT GROUP_CONCAT(DISTINCT COALESCE(bp.short_name, bp.name, b.name, xc.name) ORDER BY x.id SEPARATOR ', ')
+                FROM dispatch_charges x JOIN customers xc ON xc.id = x.customer_id
+                LEFT JOIN billing_accounts b ON b.id = x.billing_account_id LEFT JOIN partners bp ON bp.id = b.bill_partner_id
+                WHERE x.dispatch_id = d.id) AS billing_names,
             (SELECT COUNT(*) FROM dispatch_attachments a WHERE a.dispatch_id = d.id AND a.kind = 'pod') AS pod_count,
             (SELECT COUNT(*) FROM dispatch_attachments a WHERE a.dispatch_id = d.id) AS attachment_count
         FROM dispatches d
@@ -276,6 +280,10 @@ class DispatchController
         if (!$canSale) {
             $d['sale_amount'] = null;
         }
+        // 청구처명은 매출을 볼 수 있는 내부 직원에게만
+        if (!$canSale || !Auth::isInternal()) {
+            unset($d['billing_names']);
+        }
         if (!$canBuy) {
             $d['purchase_amount'] = null;
         }
@@ -305,8 +313,14 @@ class DispatchController
         if ($scope && $scope[0] === 'customer') {
             $rows = array_values(array_filter($rows, fn($r) => (int)$r['customer_id'] === $scope[1] || (int)$r['bill_customer_id'] === $scope[1]));
         }
+        // 매출 권한이 없는 직원(임시직 등): 합적 금액·청구처는 가림
+        $hide = Auth::isInternal() && !Auth::can('transport.amount.sale');
         foreach ($rows as &$r) {
             unset($r['bill_customer_id']);
+            if ($hide) {
+                $r['amount'] = null;
+                $r['billing_name'] = $r['billing_account_id'] = $r['bill_partner_id'] = null;
+            }
         }
         unset($r);
         if ($scope && $scope[0] === 'carrier') {

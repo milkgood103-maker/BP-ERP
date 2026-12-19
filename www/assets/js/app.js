@@ -1,5 +1,5 @@
 // 앱 진입점: 로그인, 레이아웃(사이드바), 화면 이동
-import { api, esc, fail, icon, setToken, state, token } from './core.js';
+import { api, can, esc, fail, icon, setToken, state, token } from './core.js';
 import * as dashboard from './pages/dashboard.js';
 import * as dispatch from './pages/dispatch.js';
 import * as settlement from './pages/settlement.js';
@@ -76,7 +76,7 @@ function layout(current) {
 /** 협력사 입력 도착 알림 (1분마다 확인) */
 let lastSubCount = null;
 async function pollSubmissions() {
-  if (!state.user?.internal || !state.user.permissions.some(p => p === '*' || p.startsWith('transport'))) return;
+  if (!state.user?.internal || !can('transport.dispatch.edit')) return; // 협력사 입력 확인은 배차 수정 권한이 있는 직원만
   try {
     const r = await api('/transport/submissions');
     const n = r.items.length;

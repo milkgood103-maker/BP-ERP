@@ -1,7 +1,7 @@
 // 배차 관리: 목록(필터·상태) + 배차 등록/상세/수정 팝업
 import { api, bindBizNo, bindPhone, can, esc, fail, formData, icon, lookups, mdhm, modal, num, options, showErrors, state, STATUS_PILL, toast, today, toLocalInput, won } from '../core.js';
 import { openCarrierLinkModal, openSendModal, shareKakao } from '../share.js';
-import { addrField, bindAddr, placeList } from '../address.js';
+import { addrField, bindAddr, placeInfo, placeList } from '../address.js';
 
 const TABS = [['', '전체'], ['waiting', '배차 대기'], ['assigned', '상차 대기'], ['in_transit', '운행중'], ['delivered', '완료'], ['delayed', '지연 우려'], ['no_pod', '인수증 누락'], ['cancelled', '취소']];
 const BASIS_FIELD = { pallet: 'pallets', weight: 'weight_kg', cbm: 'cbm' };
@@ -38,8 +38,8 @@ export async function render(page, actions, [id]) {
       <span>~</span>
       <input type="date" class="inp" name="to" value="${esc(filters.to)}" aria-label="상차일 끝" style="width:auto">
       <div class="seg" role="group" aria-label="상차일 빠른 선택" data-ranges>${RANGES.map(([l], i) => `<button type="button" data-rg="${i}">${l}</button>`).join('')}</div></div></div>
-    <label class="field inline">센터<select class="inp" name="center_id">${options(L.centers, filters.center_id, { empty: '전체 센터' })}</select></label>
-    ${L.customers.length > 1 ? `<label class="field inline">고객사<select class="inp" name="customer_id">${options(L.customers, filters.customer_id, { empty: '전체 고객사' })}</select></label>` : ''}
+    <label class="field inline">센터명<select class="inp" name="center_id">${options(L.centers, filters.center_id, { empty: '전체 센터' })}</select></label>
+    ${L.customers.length > 1 ? `<label class="field inline">고객사명<select class="inp" name="customer_id">${options(L.customers, filters.customer_id, { empty: '전체 고객사' })}</select></label>` : ''}
     ${L.carriers.length > 1 ? `<label class="field inline">수송사<select class="inp" name="carrier_id">${options(L.carriers, filters.carrier_id, { empty: '전체 수송사' })}</select></label>` : ''}
     <label class="field inline" style="flex:0 1 320px">검색<input class="inp" name="q" placeholder="${state.user.internal ? '고객사·운영사·협력사명, 지명, 차량, 기사' : '배차번호·지명·차량·기사'}" value="${esc(filters.q)}"></label>
     <div class="spacer"></div>
@@ -71,7 +71,7 @@ export async function render(page, actions, [id]) {
     filters.status = b.dataset.st; loadList(page);
   });
   window.addEventListener('bp:submissions', e => { pendingSubs = e.detail; }, { once: true });
-  if (state.user.internal) pendingSubs = (await api('/transport/submissions').catch(() => ({ items: [] }))).items;
+  if (state.user.internal && can('transport.dispatch.edit')) pendingSubs = (await api('/transport/submissions').catch(() => ({ items: [] }))).items;
   await loadList(page);
   if (selectedId) openPanel(page, selectedId);
 }
@@ -96,12 +96,16 @@ async function loadList(page) {
   const showSale = can('transport.amount.sale'), showBuy = can('transport.amount.purchase');
   if (!r.items.length) { list.innerHTML = '<div class="empty">조건에 맞는 배차가 없습니다.</div>'; return; }
   list.innerHTML = `<table class="t"><thead><tr>
-    <th>배차번호</th><th>상차 · 도착 예정</th><th>고객사 · 청구</th><th>상차지 → 하차지</th><th>수송사 · 차량</th><th class="r">거리</th>
+    <th>배차번호</th><th>상차 · 도착 예정</th><th>고객사명${showSale && state.user.internal ? ' / 청구처명' : ''}</th><th>상차지</th><th>하차지</th><th>수송사 · 차량</th><th class="r">거리</th>
     ${showSale || showBuy ? `<th class="r">${[showSale && '매출', showBuy && '매입'].filter(Boolean).join(' / ')}</th>` : ''}<th>상태</th></tr></thead><tbody>
     ${r.items.map(row).join('')}</tbody></table>${r.items.length >= LIST_MAX ? `<div class="empty">${LIST_MAX}건까지만 보입니다. 상차일 구간을 줄여 주세요.</div>` : ''}`;
   list.querySelectorAll('[data-row]').forEach(tr => tr.onclick = () => openPanel(page, Number(tr.dataset.row)));
   highlight();
 
+  // 센터명 · 주소 · 담당자명 / 연락처 (등록된 센터가 아니면 적은 그대로)
+  function place(name) {
+    return `<span class="stack"><b>${esc(name)}</b>${placeInfo(placeList(L), name).map(x => `<span class="sub">${esc(x)}</span>`).join('')}</span>`;
+  }
   function row(d) {
     const sub = pendingSubs.some(s => s.id === d.id);
     let eta = d.status === 'delivered' && d.arrived_at ? `<span class="sub g">${esc(mdhm(d.arrived_at, d.load_at))} 도착</span>`
@@ -114,8 +118,9 @@ async function loadList(page) {
     return `<tr class="click" data-row="${d.id}">
       <td><span class="stack"><b>${esc(d.dispatch_no)}</b>${sub ? '<span class="tag o">협력사 입력 도착</span>' : ''}</span></td>
       <td><span class="stack"><span>${esc(mdhm(d.load_at, oneDay()))}</span>${eta}</span></td>
-      <td><span class="stack"><span>${esc(d.customer_name)}</span>${tags}</span></td>
-      <td class="wrap">${esc(d.origin)} → ${esc(d.destination)}</td>
+      <td><span class="stack"><b>${esc(d.customer_name)}</b>${d.billing_names && d.billing_type !== 'company_fault' ? `<span class="sub">청구 ${esc(d.billing_names)}</span>` : ''}${tags}</span></td>
+      <td class="wrap">${place(d.origin)}</td>
+      <td class="wrap">${place(d.destination)}</td>
       <td class="wrap">${car}</td>
       <td class="r">${d.distance_km ? num(d.distance_km) + ' km' : '—'}</td>
       ${showSale || showBuy ? `<td class="r"><span class="stack" style="align-items:flex-end">${showSale ? `<span>${won(d.sale_amount)}</span>` : ''}${showBuy ? `<span class="sub">${d.purchase_amount ? won(d.purchase_amount) : '—'}</span>` : ''}</span></td>` : ''}
@@ -186,8 +191,8 @@ async function openPanel(page, id, editing = false) {
     </div>` : ''}
 
     <div class="grid g3">
-      <label class="field">센터<select class="inp" name="center_id" ${dis}>${options(L.centers, v.center_id, { empty: '선택' })}</select></label>
-      <div class="field"><span style="display:flex;justify-content:space-between">고객사${editable && can('master.edit') ? '<button type="button" class="btn link" data-new-cust style="height:auto;font-size:12px">+ 새 고객사</button>' : ''}</span><select class="inp" name="customer_id" aria-label="고객사" ${dis}>${options(L.customers, v.customer_id, { empty: '선택' })}</select></div>
+      <label class="field">센터명<select class="inp" name="center_id" ${dis}>${options(L.centers, v.center_id, { empty: '선택' })}</select></label>
+      <div class="field"><span style="display:flex;justify-content:space-between">고객사명${editable && can('master.edit') ? '<button type="button" class="btn link" data-new-cust style="height:auto;font-size:12px">+ 새 고객사</button>' : ''}</span><select class="inp" name="customer_id" aria-label="고객사명" ${dis}>${options(L.customers, v.customer_id, { empty: '선택' })}</select></div>
       <label class="field">상태<select class="inp" name="status" ${dis}>${options(Object.entries(L.statuses).map(([id, name]) => ({ id, name })), v.status)}</select></label>
     </div>
 
@@ -243,7 +248,7 @@ async function openPanel(page, id, editing = false) {
       <div data-bill-customer>
         <div class="grid g2">
           <label class="field">매출 (청구 금액 합계)${commaInput('sale_amount', v.sale_amount, dis)}</label>
-          <label class="field" data-single-billing>청구처<select class="inp" name="billing_account_id" ${dis}></select></label>
+          <label class="field" data-single-billing>청구처명<select class="inp" name="billing_account_id" ${dis}></select></label>
         </div>
         <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin-top:10px"><input type="checkbox" data-split ${v.split_basis ? 'checked' : ''} ${dis} style="width:18px;height:18px;accent-color:var(--navy)">합적 — 여러 화주로 나눠 청구</label>
         <div class="box" data-split-box style="margin-top:10px" hidden>

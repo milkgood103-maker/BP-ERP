@@ -60,6 +60,7 @@ export function addrField(side, label, v, places, dis) {
     </div>
     <datalist id="pl-${side}">${places.map(p => `<option value="${esc(p.name)}">${esc(p.address || regionLabel(p.sido, p.sigungu, p.dong))}</option>`).join('')}</datalist>
     <input type="hidden" name="${side}_sido" value="${esc(s)}"><input type="hidden" name="${side}_sigungu" value="${esc(g)}"><input type="hidden" name="${side}_dong" value="${esc(d)}">
+    <span class="sub" data-place style="white-space:pre-line">${esc(placeInfo(places, v[text]).join('\n'))}</span>
     <span class="sub" data-region>${s ? '단가 지역: ' + esc(regionLabel(s, g, d)) : '주소 검색 또는 등록된 센터를 고르면 단가 지역이 잡힙니다'}</span>
   </div>`;
 }
@@ -70,7 +71,9 @@ export function bindAddr(root, side, places, onChange) {
   const text = box.querySelector('input:not([type=hidden])');
   const [hs, hg, hd] = box.querySelectorAll('input[type=hidden]');
   const chip = box.querySelector('[data-region]');
+  const info = () => { box.querySelector('[data-place]').textContent = placeInfo(places, text.value).join('\n'); };
   const set = (s, g, d, note = '') => {
+    info();
     hs.value = s || ''; hg.value = g || ''; hd.value = d || '';
     chip.textContent = s ? `단가 지역: ${regionLabel(s, g, d)}${note}` : '지역을 알 수 없습니다. 주소 검색을 눌러 주세요.';
     chip.className = s ? 'sub' : 'sub o';
@@ -87,7 +90,7 @@ export function bindAddr(root, side, places, onChange) {
   };
   let t;
   text.addEventListener('input', () => {
-    clearTimeout(t);
+    clearTimeout(t); info();
     const p = places.find(x => x.name === text.value.trim());
     if (p) { set(p.sido, p.sigungu, p.dong, p.memo ? ` · ${p.memo}` : ''); return; }
     t = setTimeout(async () => {
@@ -96,6 +99,12 @@ export function bindAddr(root, side, places, onChange) {
       set(r.sido, r.sigungu, r.dong);
     }, 400);
   });
+}
+
+/** 이름이 같은 등록 센터의 [주소, '담당자명 / 연락처'] (없는 값은 뺌) */
+export function placeInfo(places, name) {
+  const p = places.find(x => x.name === String(name || '').trim());
+  return p ? [p.address, [p.contact_name, p.contact_phone].filter(Boolean).join(' / ')].filter(Boolean) : [];
 }
 
 /** 상차지·하차지에서 고르는 목록 = 등록된 센터 */
