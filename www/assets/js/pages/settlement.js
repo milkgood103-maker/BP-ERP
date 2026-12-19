@@ -44,11 +44,12 @@ export async function render(page, actions) {
       <div class="card-h">
         <div class="seg" role="tablist" aria-label="정산 구분">
           <button type="button" role="tab" data-tab="sales" aria-pressed="${tab === 'sales'}" aria-selected="${tab === 'sales'}">고객사 정산 (매출)</button>
+          <button type="button" role="tab" data-tab="billing" aria-pressed="${tab === 'billing'}" aria-selected="${tab === 'billing'}">청구처별 청구</button>
           <button type="button" role="tab" data-tab="purchases" aria-pressed="${tab === 'purchases'}" aria-selected="${tab === 'purchases'}">수송사 정산 (매입)</button>
         </div>
         <div class="spacer"></div><span class="sub">상차일 기준 · 합적 분할분은 각 화주에 나뉘어 잡힙니다</span>
       </div>
-      <div class="scroll-x">${tab === 'sales' ? salesTable(r.sales, canConfirm) : buyTable(r.purchases, canConfirm)}</div>
+      <div class="scroll-x">${tab === 'sales' ? salesTable(r.sales, canConfirm) : tab === 'billing' ? billTable(r.billing) : buyTable(r.purchases, canConfirm)}</div>
     </section>`;
     page.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { tab = b.dataset.tab; load(); });
     page.querySelectorAll('[data-confirm]').forEach(b => b.onclick = async () => {
@@ -61,11 +62,11 @@ export async function render(page, actions) {
       try {
         const res = await api('/transport/settlement/export', { query: { ym, type }, raw: true });
         const blob = await res.blob();
-        const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `${{ sales: '고객사정산', purchases: '수송사정산', detail: '배차상세' }[type]}_${ym}.csv` });
+        const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: `${{ sales: '고객사정산', billing: '청구처별정산', purchases: '수송사정산', detail: '배차상세' }[type]}_${ym}.csv` });
         a.click(); URL.revokeObjectURL(a.href);
       } catch (e) { fail(e); }
     };
-    go(tab === 'sales' ? 'sales' : 'purchases');
+    go(tab === 'purchases' ? 'purchases' : tab);
     go('detail');
     toast('정산표와 배차 상세 2개 파일을 내려받습니다.');
   }
@@ -84,6 +85,19 @@ function salesTable(rows, canConfirm) {
     <td>${esc(r.center_name || '—')}</td><td class="r">${r.trips}</td><td class="r">${num(r.distance_km)} km</td><td class="r"><b>${won(r.sale)}</b></td><td class="r">${won(r.purchase)}</td>
     <td class="r" style="font-weight:600;color:${r.margin_rate != null && r.margin_rate < 15 ? 'var(--orange)' : 'var(--navy)'}">${r.margin_rate ?? '—'}%</td><td>${pillConf(r.confirmed_at, 'customer', r.party_id, canConfirm)}</td></tr>`).join('')}
   </tbody><tfoot><tr><td>합계</td><td></td><td class="r">${t.trips}</td><td class="r">${num(t.km)} km</td><td class="r">${won(t.sale)}</td><td class="r">${won(t.buy)}</td><td class="r" style="color:var(--navy)">${t.sale ? ((t.sale - t.buy) / t.sale * 100).toFixed(1) : '—'}%</td><td></td></tr></tfoot></table>`;
+}
+
+const TYPE_LABEL = { customer: '고객사', operator: '운영사', carrier: '협력사' };
+/** 청구처(거래처)별 청구 금액과 화주별 내역. 협력사가 청구처여도 매입과 상계하지 않음 */
+function billTable(rows) {
+  if (!rows.length) return '<div class="empty">이 달 청구가 없습니다.</div>';
+  const total = rows.reduce((a, r) => a + r.sale, 0);
+  return `<table class="t"><thead><tr><th>청구처</th><th>구분</th><th>화주</th><th class="r">건수</th><th class="r">청구액</th></tr></thead><tbody>
+  ${rows.map(r => r.shippers.map((sh, i) => `<tr>${i === 0 ? `<td rowspan="${r.shippers.length}"><span class="stack"><b>${esc(r.name)}</b><span class="sub">${esc(r.biz_no || '')}</span><b style="color:var(--navy)">${won(r.sale)}원</b></span></td>
+      <td rowspan="${r.shippers.length}">${r.types.map(t => `<span class="pill">${TYPE_LABEL[t]}</span>`).join(' ') || '—'}</td>` : ''}
+      <td>${esc(sh.name)}</td><td class="r">${sh.trips}</td><td class="r">${won(sh.sale)}</td></tr>`).join('')).join('')}
+  </tbody><tfoot><tr><td>합계</td><td></td><td></td><td class="r">${rows.reduce((a, r) => a + r.trips, 0)}</td><td class="r">${won(total)}</td></tr></tfoot></table>
+  <div class="notice" style="margin:12px 16px"><span>청구처가 협력사여도 매입(지급)과 자동으로 상계하지 않습니다. 확정·마감은 "고객사 정산" 탭에서 화주별로 합니다.</span></div>`;
 }
 
 function buyTable(rows, canConfirm) {

@@ -9,7 +9,7 @@ use App\Core\HttpException;
 use App\Core\Input;
 use App\Core\Request;
 
-/** 수송사(협력사 · 자사 차량) · 차량 */
+/** 수송사(협력사 · 자사 차량) 조회 · 차량. 수송사 자체 정보는 거래처 화면에서 저장 (PartnerController) */
 class CarrierController
 {
     public function index(Request $req): array
@@ -26,25 +26,6 @@ class CarrierController
         $c = Db::one('SELECT * FROM carriers WHERE id = ?', [$req->id()]) ?? throw new HttpException(404, '수송사가 없습니다.');
         $c['vehicles'] = Db::all('SELECT * FROM vehicles WHERE carrier_id = ? ORDER BY active DESC, plate_no', [$c['id']]);
         return $c;
-    }
-
-    public function store(Request $req): array
-    {
-        $data = $this->validate($req->input());
-        $id = Db::insert('carriers', $data);
-        Audit::log('transport', 'carrier', $id, 'create', $data);
-        return ['id' => $id];
-    }
-
-    public function update(Request $req): array
-    {
-        $id = $req->id();
-        $before = Db::one('SELECT * FROM carriers WHERE id = ?', [$id]) ?? throw new HttpException(404, '수송사가 없습니다.');
-        $data = $this->validate($req->input());
-        $data['updated_at'] = date('Y-m-d H:i:s');
-        Db::update('carriers', $data, $id);
-        Audit::log('transport', 'carrier', $id, 'update', Audit::diff($before, $data));
-        return ['ok' => true];
     }
 
     public function storeVehicle(Request $req): array
@@ -67,22 +48,6 @@ class CarrierController
         Db::update('vehicles', $data, $id);
         Audit::log('transport', 'vehicle', $id, 'update', Audit::diff($before, $data));
         return ['ok' => true];
-    }
-
-    private function validate(array $in): array
-    {
-        $data = [
-            'name' => Input::str($in, 'name', 100),
-            'kind' => ($in['kind'] ?? '') === 'own' ? 'own' : 'partner',
-            'biz_no' => Input::str($in, 'biz_no', 20),
-            'contact_name' => Input::str($in, 'contact_name', 50),
-            'contact_phone' => Input::str($in, 'contact_phone', 30),
-            'bank_info' => Input::str($in, 'bank_info', 100),
-            'memo' => Input::str($in, 'memo', 500),
-            'active' => array_key_exists('active', $in) ? Input::bool($in, 'active') : 1,
-        ];
-        Input::required($data, ['name' => '수송사명']);
-        return $data;
     }
 
     private function validateVehicle(array $in): array

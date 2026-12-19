@@ -101,6 +101,12 @@ textarea.inp { height: auto; min-height: 70px; padding: 10px 12px; resize: verti
 .t tbody tr.sel td { background: var(--navy-ll); }
 .t .r { text-align: right; font-variant-numeric: tabular-nums; }
 .t .wrap { white-space: normal; min-width: 96px; }
+/* 거래처 담당자 표: 입력칸이 좁아지지 않게 */
+.t.ct td { padding: 8px 6px; }
+.t.ct .field { margin: 0; }
+.t.ct [data-k=name], .t.ct [data-k=duty] { min-width: 110px; }
+.t.ct [data-k=phone] { min-width: 130px; }
+.t.ct [data-k=email] { min-width: 190px; }
 .t tfoot td { font-weight: 700; background: var(--th); border-top: 1px solid var(--line); }
 .t.mid th, .t.mid td { text-align: center; }
 .stack { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; }

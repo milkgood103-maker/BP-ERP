@@ -15,7 +15,7 @@ class CenterController
     public function index(Request $req): array
     {
         return ['items' => Db::all(
-            'SELECT ce.*, c.name AS customer_name FROM centers ce LEFT JOIN customers c ON c.id = ce.customer_id
+            'SELECT ce.*, op.name AS operator_name FROM centers ce LEFT JOIN partners op ON op.id = ce.operator_id
              ORDER BY ce.active DESC, ce.name'
         )];
     }
@@ -43,7 +43,7 @@ class CenterController
     {
         $data = [
             'name' => Input::str($in, 'name', 100),
-            'customer_id' => Input::int($in, 'customer_id'),
+            'operator_id' => Input::int($in, 'operator_id'),
             'address' => Input::str($in, 'address'),
             'contact_name' => Input::str($in, 'contact_name', 50),
             'contact_phone' => Input::str($in, 'contact_phone', 30),
@@ -53,6 +53,15 @@ class CenterController
         Input::required($data, ['name' => '센터명']);
         if (Db::value('SELECT id FROM centers WHERE name = ? AND id <> ?', [$data['name'], $id])) {
             throw HttpException::validation(['name' => '같은 이름의 센터가 있습니다.']);
+        }
+        // 운영사 = 구분이 운영사인 거래처. 외부 고객사 계정의 센터 범위용으로 연결된 고객사 번호도 맞춰 둠
+        $data['customer_id'] = null;
+        if ($data['operator_id']) {
+            $op = Db::one('SELECT id, customer_id, is_operator FROM partners WHERE id = ?', [$data['operator_id']]);
+            if (!$op || !(int)$op['is_operator']) {
+                throw HttpException::validation(['operator_id' => '운영사로 등록된 거래처를 고르세요.']);
+            }
+            $data['customer_id'] = $op['customer_id'] ? (int)$op['customer_id'] : null;
         }
         return $data;
     }

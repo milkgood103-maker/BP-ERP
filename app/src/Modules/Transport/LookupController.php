@@ -24,9 +24,12 @@ class LookupController
         if ($scope === null) {
             $out['centers'] = Db::all('SELECT id, name, customer_id, address, sido, sigungu, dong, memo FROM centers WHERE active = 1 ORDER BY name');
             $out['customers'] = Db::all('SELECT id, name, center_id FROM customers WHERE active = 1 ORDER BY name');
-            $out['billing_accounts'] = Db::all('SELECT id, customer_id, name, is_default FROM billing_accounts WHERE active = 1 ORDER BY is_default DESC, name');
+            $out['billing_accounts'] = Db::all('SELECT id, customer_id, bill_partner_id, name, is_default FROM billing_accounts WHERE active = 1 ORDER BY is_default DESC, name');
             $out['carriers'] = Db::all('SELECT id, name, kind FROM carriers WHERE active = 1 ORDER BY kind = "own" DESC, name');
             $out['vehicles'] = Db::all('SELECT id, carrier_id, plate_no, vehicle_type, driver_name, driver_phone FROM vehicles WHERE active = 1 ORDER BY plate_no');
+            // 청구처·운영사 고르기용 거래처 목록 (내부 직원만)
+            $out['partners'] = Db::all("SELECT id, name, biz_no, is_customer, is_operator, is_carrier, customer_id, carrier_id FROM partners WHERE status = 'active' ORDER BY name");
+            $out['operators'] = array_values(array_filter($out['partners'], fn($p) => (int)$p['is_operator'] === 1));
         } else {
             [$type, $pid] = $scope;
             // 외부 사용자에게는 다른 고객사의 센터가 보이지 않게, 자기와 관련된 센터만

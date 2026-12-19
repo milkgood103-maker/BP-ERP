@@ -38,6 +38,8 @@ class SettlementController
              GROUP BY x.customer_id, c.name, ce.name ORDER BY sale DESC",
             $p
         );
+        // 청구처(거래처)별 청구 금액 + 화주별 내역. 청구처가 운영사·협력사일 수도 있음 (매입과 자동 상계하지 않음)
+        $billing = $this->billingGroups($base, $p);
         // 수송사별 매입
         $purchases = Db::all(
             "SELECT d.carrier_id AS party_id, ca.name, ca.kind, COUNT(*) AS trips, SUM(d.distance_km) AS distance_km,
@@ -101,9 +103,53 @@ class SettlementController
                 'unconfirmed' => count(array_filter($sales, fn($r) => !$r['confirmed_at'])) + count(array_filter($purchases, fn($r) => !$r['confirmed_at'])),
             ],
             'sales' => $sales,
+            'billing' => $billing,
             'purchases' => $purchases,
             'fault' => $fault,
         ];
+    }
+
+    /** 청구처별 묶음. 청구처가 비어 있는 옛 줄은 화주 본인을 청구처로 봄 */
+    private function billingGroups(string $base, array $p): array
+    {
+        $rows = Db::all(
+            "SELECT COALESCE(b.bill_partner_id, pc.id) AS partner_id, IF(bp.id IS NULL, COALESCE(b.name, c.name), bp.name) AS name,
+                    IF(bp.id IS NULL, COALESCE(b.biz_no, c.biz_no), bp.biz_no) AS biz_no,
+                    bp.is_customer, bp.is_operator, bp.is_carrier,
+                    x.customer_id, c.name AS customer_name,
+                    COUNT(DISTINCT d.id) AS trips, SUM(x.amount) AS sale
+             FROM dispatch_charges x JOIN dispatches d ON d.id = x.dispatch_id
+             JOIN customers c ON c.id = x.customer_id
+             LEFT JOIN billing_accounts b ON b.id = x.billing_account_id
+             LEFT JOIN partners pc ON pc.customer_id = x.customer_id
+             LEFT JOIN partners bp ON bp.id = COALESCE(b.bill_partner_id, pc.id)
+             WHERE $base AND d.billing_type = 'customer'
+             GROUP BY COALESCE(b.bill_partner_id, pc.id), IF(bp.id IS NULL, COALESCE(b.name, c.name), bp.name), IF(bp.id IS NULL, COALESCE(b.biz_no, c.biz_no), bp.biz_no),
+                      bp.is_customer, bp.is_operator, bp.is_carrier, x.customer_id, c.name
+             ORDER BY name, customer_name",
+            $p
+        );
+        $out = [];
+        foreach ($rows as $r) {
+            $k = $r['partner_id'] ?? ('n:' . $r['name']);
+            if (!isset($out[$k])) {
+                $out[$k] = [
+                    'partner_id' => $r['partner_id'] === null ? null : (int)$r['partner_id'],
+                    'name' => $r['name'], 'biz_no' => $r['biz_no'],
+                    'types' => array_keys(array_filter(['customer' => $r['is_customer'], 'operator' => $r['is_operator'], 'carrier' => $r['is_carrier']], fn($v) => (int)$v === 1)),
+                    'trips' => 0, 'sale' => 0, 'shippers' => [],
+                ];
+            }
+            $out[$k]['sale'] += (int)$r['sale'];
+            $out[$k]['shippers'][] = ['customer_id' => (int)$r['customer_id'], 'name' => $r['customer_name'], 'trips' => (int)$r['trips'], 'sale' => (int)$r['sale']];
+        }
+        // 청구처별 운행 수는 화주가 겹쳐도 한 번만
+        foreach ($out as &$g) {
+            $g['trips'] = array_sum(array_column($g['shippers'], 'trips'));
+        }
+        unset($g);
+        usort($out, fn($a, $b) => $b['sale'] <=> $a['sale']);
+        return $out;
     }
 
     public function confirm(Request $req): array
@@ -143,6 +189,17 @@ class SettlementController
         $ym = $this->ym($req);
         [$from, $to] = $this->range($ym);
         $type = $req->query('type', 'detail');
+        if ($type === 'billing') {
+            $T = ['customer' => '고객사', 'operator' => '운영사', 'carrier' => '협력사'];
+            $rows = [];
+            foreach ($this->index($req)['billing'] as $g) {
+                foreach ($g['shippers'] as $sh) {
+                    $rows[] = [$g['name'], $g['biz_no'], implode('·', array_map(fn($t) => $T[$t], $g['types'])), $g['sale'], $sh['name'], $sh['trips'], $sh['sale']];
+                }
+            }
+            Response::csv("청구처별정산_$ym.csv", ['청구처', '사업자번호', '구분', '청구처 합계', '화주', '화주 건수', '화주 청구액'], $rows);
+            return;
+        }
         if ($type === 'sales' || $type === 'purchases') {
             $data = $this->index($req);
             if ($type === 'sales') {
@@ -156,13 +213,13 @@ class SettlementController
         }
         $rows = Db::all(
             "SELECT d.dispatch_no, d.load_at, d.eta_at, d.arrived_at, ce.name AS center, d.origin, d.destination, d.distance_km,
-                    c.name AS customer, xc.name AS bill_customer, b.name AS billing, x.amount AS charge, d.sale_amount,
+                    c.name AS customer, xc.name AS bill_customer, COALESCE(bp.name, b.name) AS billing, x.amount AS charge, d.sale_amount,
                     ca.name AS carrier, d.plate_no, d.purchase_amount, d.billing_type, d.fault_reason, d.split_basis, d.status,
                     (SELECT COUNT(*) FROM dispatch_attachments a WHERE a.dispatch_id = d.id AND a.kind = 'pod') AS pod
              FROM dispatches d JOIN customers c ON c.id = d.customer_id
              LEFT JOIN centers ce ON ce.id = d.center_id LEFT JOIN carriers ca ON ca.id = d.carrier_id
              LEFT JOIN dispatch_charges x ON x.dispatch_id = d.id LEFT JOIN customers xc ON xc.id = x.customer_id
-             LEFT JOIN billing_accounts b ON b.id = x.billing_account_id
+             LEFT JOIN billing_accounts b ON b.id = x.billing_account_id LEFT JOIN partners bp ON bp.id = b.bill_partner_id
              WHERE d.load_at >= ? AND d.load_at < ? ORDER BY d.load_at, d.dispatch_no, x.id",
             [$from, $to]
         );

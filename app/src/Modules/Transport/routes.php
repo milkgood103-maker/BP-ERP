@@ -49,17 +49,20 @@ $router->add('GET', "$t/settlement/export", [SettlementController::class, 'expor
 $router->add('POST', "$t/settlement/confirm", [SettlementController::class, 'confirm'], 'transport.settlement.confirm');
 $router->add('POST', "$t/settlement/close", [SettlementController::class, 'close'], 'transport.settlement.close');
 
-// 기준정보: 고객사·청구처, 수송사·차량
+// 거래처 (고객사·운영사·협력사 통합). 고객사·협력사 자체 정보는 여기서 저장
+$router->add('GET', "$t/partners", [App\Modules\Transport\PartnerController::class, 'index'], 'master.view');
+$router->add('POST', "$t/partners", [App\Modules\Transport\PartnerController::class, 'store'], 'master.edit');
+$router->add('GET', "$t/partners/{id}", [App\Modules\Transport\PartnerController::class, 'show'], 'master.view');
+$router->add('PUT', "$t/partners/{id}", [App\Modules\Transport\PartnerController::class, 'update'], 'master.edit');
+
+// 기준정보: 고객사(조회·빠른 등록)·청구처, 수송사(조회)·차량
 $router->add('GET', "$t/customers", [CustomerController::class, 'index'], 'master.view');
 $router->add('POST', "$t/customers", [CustomerController::class, 'store'], 'master.edit');
 $router->add('GET', "$t/customers/{id}", [CustomerController::class, 'show'], 'master.view');
-$router->add('PUT', "$t/customers/{id}", [CustomerController::class, 'update'], 'master.edit');
 $router->add('POST', "$t/customers/{id}/billing-accounts", [CustomerController::class, 'storeBilling'], 'master.edit');
 $router->add('PUT', "$t/billing-accounts/{id}", [CustomerController::class, 'updateBilling'], 'master.edit');
 $router->add('GET', "$t/carriers", [CarrierController::class, 'index'], 'master.view');
-$router->add('POST', "$t/carriers", [CarrierController::class, 'store'], 'master.edit');
 $router->add('GET', "$t/carriers/{id}", [CarrierController::class, 'show'], 'master.view');
-$router->add('PUT', "$t/carriers/{id}", [CarrierController::class, 'update'], 'master.edit');
 $router->add('POST', "$t/carriers/{id}/vehicles", [CarrierController::class, 'storeVehicle'], 'master.edit');
 $router->add('PUT', "$t/vehicles/{id}", [CarrierController::class, 'updateVehicle'], 'master.edit');
 

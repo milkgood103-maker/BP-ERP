@@ -13,6 +13,9 @@ use App\Core\Request;
 /** 배차 등록 · 현황 */
 class DispatchController
 {
+    /** 청구 줄 x 의 청구처(거래처)가 고객사 번호 ? 와 연결된 거래처인지 */
+    private const BILLED_TO = 'EXISTS (SELECT 1 FROM billing_accounts bb JOIN partners bp ON bp.id = bb.bill_partner_id WHERE bb.id = x.billing_account_id AND bp.customer_id = ?)';
+
     public const STATUSES = [
         'waiting' => '배차 대기',
         'assigned' => '상차 대기',
@@ -193,7 +196,9 @@ class DispatchController
         if ($type === 'carrier') {
             return ['d.carrier_id = ?', [$pid]];
         }
-        return ["d.billing_type = 'customer' AND (d.customer_id = ? OR EXISTS (SELECT 1 FROM dispatch_charges x WHERE x.dispatch_id = d.id AND x.customer_id = ?))", [$pid, $pid]];
+        // 고객사 계정: 자기가 화주이거나 청구처(거래처)인 건
+        return ["d.billing_type = 'customer' AND (d.customer_id = ? OR EXISTS (SELECT 1 FROM dispatch_charges x WHERE x.dispatch_id = d.id AND (x.customer_id = ? OR "
+            . self::BILLED_TO . ')))', [$pid, $pid, $pid]];
     }
 
     private function filters(Request $req): array
@@ -261,7 +266,8 @@ class DispatchController
             if (Auth::user()['role'] === 'customer') {
                 unset($d['fault_reason'], $d['carrier_name'], $d['carrier_id']);
                 // 고객사는 자기 몫의 청구액만
-                $d['sale_amount'] = (int)Db::value('SELECT COALESCE(SUM(amount),0) FROM dispatch_charges WHERE dispatch_id = ? AND customer_id = ?', [$d['id'], Auth::user()['partner_id']]);
+                $pid = (int)Auth::user()['partner_id'];
+                $d['sale_amount'] = (int)Db::value('SELECT COALESCE(SUM(x.amount),0) FROM dispatch_charges x WHERE x.dispatch_id = ? AND (x.customer_id = ? OR ' . self::BILLED_TO . ')', [$d['id'], $pid, $pid]);
             }
         }
         return $d;
@@ -270,15 +276,21 @@ class DispatchController
     private function charges(int $dispatchId): array
     {
         $rows = Db::all(
-            'SELECT x.*, c.name AS customer_name, b.name AS billing_name FROM dispatch_charges x
+            'SELECT x.*, c.name AS customer_name, COALESCE(bp.name, b.name) AS billing_name, b.bill_partner_id, bp.customer_id AS bill_customer_id
+             FROM dispatch_charges x
              JOIN customers c ON c.id = x.customer_id LEFT JOIN billing_accounts b ON b.id = x.billing_account_id
+             LEFT JOIN partners bp ON bp.id = b.bill_partner_id
              WHERE x.dispatch_id = ? ORDER BY x.id',
             [$dispatchId]
         );
         $scope = Auth::scope();
         if ($scope && $scope[0] === 'customer') {
-            $rows = array_values(array_filter($rows, fn($r) => (int)$r['customer_id'] === $scope[1]));
+            $rows = array_values(array_filter($rows, fn($r) => (int)$r['customer_id'] === $scope[1] || (int)$r['bill_customer_id'] === $scope[1]));
         }
+        foreach ($rows as &$r) {
+            unset($r['bill_customer_id']);
+        }
+        unset($r);
         if ($scope && $scope[0] === 'carrier') {
             return [];
         }
@@ -420,6 +432,7 @@ class DispatchController
                 $charges[] = [
                     'customer_id' => $data['customer_id'],
                     'billing_account_id' => Input::int($in, 'billing_account_id'),
+                    'bill_partner_id' => Input::int($in, 'bill_partner_id'),
                     'pallets' => $data['pallets'], 'weight_kg' => $data['weight_kg'], 'cbm' => $data['cbm'],
                     'ratio' => 1,
                     'amount' => $data['sale_amount'],
@@ -433,6 +446,7 @@ class DispatchController
                         $lines[] = [
                             'customer_id' => Input::int($l, 'customer_id'),
                             'billing_account_id' => Input::int($l, 'billing_account_id'),
+                            'bill_partner_id' => Input::int($l, 'bill_partner_id'),
                             'pallets' => Input::num($l, 'pallets'),
                             'weight_kg' => Input::num($l, 'weight_kg'),
                             'cbm' => Input::num($l, 'cbm'),
@@ -453,6 +467,16 @@ class DispatchController
                     $errors["charges.$i.customer_id"] = '청구할 화주를 선택하세요.';
                     continue;
                 }
+                if (!$c['billing_account_id'] && !empty($c['bill_partner_id'])) {
+                    // 청구처를 거래처 목록에서 바로 고른 경우: 이 고객사에 그 거래처 청구처가 있으면 그것, 없으면 저장할 때 추가
+                    if (!Db::value("SELECT id FROM partners WHERE id = ? AND status = 'active'", [$c['bill_partner_id']])) {
+                        $errors["charges.$i.billing_account_id"] = '청구처 거래처가 없거나 거래중이 아닙니다.';
+                        continue;
+                    }
+                    $found = Db::value('SELECT id FROM billing_accounts WHERE customer_id = ? AND bill_partner_id = ? AND active = 1 ORDER BY is_default DESC, id LIMIT 1', [$c['customer_id'], $c['bill_partner_id']]);
+                    $c['billing_account_id'] = $found ? (int)$found : null;
+                    continue;
+                }
                 if ($c['billing_account_id']) {
                     $owner = Db::value('SELECT customer_id FROM billing_accounts WHERE id = ?', [$c['billing_account_id']]);
                     if ((int)$owner !== $c['customer_id']) {
@@ -468,6 +492,13 @@ class DispatchController
         if ($errors) {
             throw HttpException::validation($errors);
         }
+        foreach ($charges as &$c) {
+            if (!$c['billing_account_id'] && !empty($c['bill_partner_id'])) {
+                $c['billing_account_id'] = CustomerController::createBilling((int)$c['customer_id'], ['bill_partner_id' => $c['bill_partner_id'], 'is_default' => 0, 'note' => '배차에서 추가']);
+            }
+            unset($c['bill_partner_id']);
+        }
+        unset($c);
         return [$data, $charges];
     }
 }

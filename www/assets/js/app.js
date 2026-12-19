@@ -3,8 +3,7 @@ import { api, esc, fail, icon, setToken, state, token } from './core.js';
 import * as dashboard from './pages/dashboard.js';
 import * as dispatch from './pages/dispatch.js';
 import * as settlement from './pages/settlement.js';
-import * as customers from './pages/customers.js';
-import * as carriers from './pages/carriers.js';
+import * as partners from './pages/partners.js';
 import * as users from './pages/users.js';
 import * as rates from './pages/rates.js';
 import * as places from './pages/places.js';
@@ -15,8 +14,9 @@ const ROUTES = {
   settlement: { page: settlement, title: '수송 정산', crumb: '수송관리', perm: 'transport.settlement.view' },
   rates: { page: rates, title: '운송 단가표', crumb: '수송관리', perm: 'transport.amount.sale' },
   places: { page: places, title: '센터 등록', crumb: '기준정보', perm: 'master.view' },
-  customers: { page: customers, title: '고객사 · 청구처', crumb: '기준정보', perm: 'master.view' },
-  carriers: { page: carriers, title: '협력사 · 차량', crumb: '기준정보', perm: 'master.view' },
+  partners: { page: partners, title: '거래처 관리', crumb: '기준정보', perm: 'master.view' },
+  customers: { redirect: 'partners' },
+  carriers: { redirect: 'partners' },
   users: { page: users, title: '권한 관리', crumb: '설정', perm: 'users.manage' },
 };
 const app = document.getElementById('app');
@@ -49,8 +49,7 @@ function layout(current) {
     ${u.internal ? `<div class="nav nav-group"><div class="nav-title">견적관리</div>${soon('화주별 단가표', icon.doc)}${soon('견적서 작성', icon.doc)}</div>
     <div class="nav nav-group"><div class="nav-title">근태관리</div>${soon('출퇴근·근태 현황', icon.clock)}</div>` : ''}
     <div class="nav nav-group"><div class="nav-title">기준정보</div>
-      ${navLink('customers', '고객사 · 청구처', icon.bldg, current)}
-      ${navLink('carriers', '협력사 · 차량', icon.truck, current)}
+      ${navLink('partners', '거래처 관리', icon.bldg, current)}
       ${navLink('places', '센터 등록', icon.pin, current)}
     </div>
     ${u.internal ? `<div class="nav nav-group"><div class="nav-title">준비중</div>${soon('비품관리', icon.box)}${soon('지출관리', icon.wallet)}${soon('손익관리', icon.chart)}</div>` : ''}
@@ -128,6 +127,7 @@ async function route() {
     }
   }
   let key = ROUTES[name] ? name : 'dashboard';
+  if (ROUTES[key].redirect) { location.replace('#/' + ROUTES[key].redirect); return; }
   if (!canSee(key)) key = canSee('dispatch') ? 'dispatch' : key;
   const { page, actions } = layout(key);
   try { await ROUTES[key].page.render(page, actions, rest); }

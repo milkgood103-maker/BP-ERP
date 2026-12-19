@@ -261,10 +261,18 @@ async function openPanel(page, id) {
   // 청구 구분 · 합적
   let lines = (v.split_basis ? v.charges : []).map(c => ({ ...c }));
   const billingFor = cid => L.billing_accounts.filter(b => String(b.customer_id) === String(cid));
+  // 청구처 선택: 이 화주의 청구처 + 다른 거래처(고객사·운영사·협력사)도 바로 고를 수 있음 ("p:거래처번호", 저장할 때 청구처로 추가)
+  function billingOptions(cid, sel) {
+    const list = billingFor(cid);
+    const used = new Set(list.map(b => String(b.bill_partner_id)));
+    const others = (L.partners || []).filter(p => !used.has(String(p.id)));
+    return `<option value="">${list.length ? '기본 청구처' : '청구처 미등록 (화주 본인)'}</option>`
+      + (list.length ? `<optgroup label="이 화주의 청구처">${options(list, sel, { label: b => b.name + (b.is_default == 1 ? ' (기본)' : '') })}</optgroup>` : '')
+      + (others.length ? `<optgroup label="다른 거래처를 청구처로">${options(others, sel, { value: p => 'p:' + p.id, label: p => p.name + ' · ' + [p.is_customer == 1 && '고객사', p.is_operator == 1 && '운영사', p.is_carrier == 1 && '협력사'].filter(Boolean).join('·') })}</optgroup>` : '');
+  }
   function fillSingleBilling(sel) {
     if (!form.billing_account_id) return;
-    const list = billingFor(form.customer_id.value);
-    form.billing_account_id.innerHTML = options(list, sel ?? list.find(b => b.is_default == 1)?.id, { empty: list.length ? '기본 청구처' : '청구처 미등록' });
+    form.billing_account_id.innerHTML = billingOptions(form.customer_id.value, sel ?? '');
   }
   function syncBilling() {
     if (!showSale) return;
@@ -288,7 +296,7 @@ async function openPanel(page, id) {
     const basis = form.split_basis.value, f = BASIS_FIELD[basis];
     box.innerHTML = lines.map((l, i) => `<div class="row" data-line="${i}" style="flex-wrap:wrap">
       <select class="inp sm" data-lf="customer_id" style="flex:1 1 130px" aria-label="화주" ${dis}>${options(L.customers, l.customer_id, { empty: '화주 선택' })}</select>
-      <select class="inp sm" data-lf="billing_account_id" style="flex:1 1 130px" aria-label="청구처" ${dis}>${options(billingFor(l.customer_id), l.billing_account_id, { empty: '기본 청구처' })}</select>
+      <select class="inp sm" data-lf="billing_account_id" style="flex:1 1 130px" aria-label="청구처" ${dis}>${billingOptions(l.customer_id, l.billing_account_id)}</select>
       ${f ? `<input class="inp sm num" data-lf="${f}" style="width:80px" inputmode="decimal" placeholder="${BASIS_UNIT[basis]}" aria-label="${BASIS_UNIT[basis]}" value="${esc(l[f] ?? '')}" ${dis}>`
           : `<input class="inp sm num" data-lf="amount" style="width:110px" inputmode="numeric" placeholder="금액" aria-label="금액" value="${l.amount != null ? won(l.amount) : ''}" ${dis}>`}
       <span style="min-width:90px;text-align:right;font-weight:600" data-amt>${l.amount != null ? won(l.amount) : '—'}</span>
@@ -407,7 +415,10 @@ async function openPanel(page, id) {
       body.fault_reason = body.fault_reason_sel === '기타' ? (body.fault_reason_etc || '기타') : body.fault_reason_sel;
       const split = panel.querySelector('[data-split]').checked && body.billing_type === 'customer';
       body.split_basis = split ? body.split_basis : '';
-      body.charges = split ? lines : [];
+      // "p:번호" = 거래처를 청구처로 직접 고름
+      const pick = c => { const v = String(c.billing_account_id ?? ''); return v.startsWith('p:') ? { ...c, billing_account_id: '', bill_partner_id: v.slice(2) } : c; };
+      body.charges = split ? lines.map(pick) : [];
+      Object.assign(body, pick({ billing_account_id: body.billing_account_id }));
     } else if (d) {
       // 매출 권한이 없으면 청구 정보는 그대로 유지
       Object.assign(body, { billing_type: d.billing_type, fault_reason: d.fault_reason, split_basis: d.split_basis || '', charges: d.charges, sale_amount: d.sale_amount, billing_account_id: single?.billing_account_id });
@@ -466,9 +477,8 @@ function quickCustomer(done) {
     <label class="field">물류 담당자<input class="inp" name="contact_name"></label>
     <label class="field">담당자 연락처<input class="inp" name="contact_phone"></label>
     <input type="hidden" name="create_default_billing" value="1">
-    <label class="field">청구처명 (비우면 상호와 같음)<input class="inp" name="billing_name"></label>
-    <label class="field">계산서 이메일<input class="inp" type="email" name="tax_email"></label>
-    <span class="sub" style="grid-column:1/-1">청구처는 기본 청구처로 같이 등록됩니다. 더 넣을 청구처는 기준정보 › 고객사·청구처에서 추가하세요.</span>
+    <label class="field" style="grid-column:1/-1">계산서 이메일<input class="inp" type="email" name="tax_email"></label>
+    <span class="sub" style="grid-column:1/-1">이 고객사가 기본 청구처로 같이 등록됩니다. 청구처가 다른 곳이면 기준정보 › 거래처 관리에서 추가하세요.</span>
   </form>`, { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>등록</button>' });
   const f = m.el.querySelector('[data-f]');
   m.el.querySelector('[data-ok]').onclick = async () => {

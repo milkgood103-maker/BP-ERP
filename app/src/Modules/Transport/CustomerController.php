@@ -9,7 +9,7 @@ use App\Core\HttpException;
 use App\Core\Input;
 use App\Core\Request;
 
-/** 고객사 · 청구처 */
+/** 고객사 · 청구처 (고객사 자체 정보는 거래처 화면에서 관리: PartnerController) */
 class CustomerController
 {
     public function index(Request $req): array
@@ -39,44 +39,23 @@ class CustomerController
         return $c;
     }
 
+    /** 배차 화면의 "새 고객사" 빠른 등록. 거래처(구분: 고객사)로 만들고 고객사 번호를 돌려줌 */
     public function store(Request $req): array
     {
         $in = $req->input();
-        $data = $this->validate($in);
-        $id = Db::transaction(function () use ($data, $in) {
-            $id = Db::insert('customers', $data);
-            // 첫 청구처는 고객사 본인으로 자동 생성 (원치 않으면 수정/추가)
-            // 고객사 등록 화면에서 청구처 정보도 같이 받음
-            if (!empty($in['create_default_billing'])) {
-                $email = Input::str($in, 'tax_email', 150);
-                if ($email && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
-                    throw HttpException::validation(['tax_email' => '이메일 형식이 올바르지 않습니다.']);
-                }
-                Db::insert('billing_accounts', [
-                    'customer_id' => $id,
-                    'name' => Input::str($in, 'billing_name', 100) ?? $data['name'],
-                    'biz_no' => Input::str($in, 'billing_biz_no', 20) ?? $data['biz_no'],
-                    'tax_email' => $email,
-                    'closing_rule' => Input::str($in, 'closing_rule', 50),
-                    'payment_terms' => Input::str($in, 'payment_terms', 50),
-                    'is_default' => 1,
-                ]);
-            }
-            return $id;
-        });
-        Audit::log('transport', 'customer', $id, 'create', $data);
-        return ['id' => $id];
-    }
-
-    public function update(Request $req): array
-    {
-        $id = $req->id();
-        $before = Db::one('SELECT * FROM customers WHERE id = ?', [$id]) ?? throw new HttpException(404, '고객사가 없습니다.');
-        $data = $this->validate($req->input());
-        $data['updated_at'] = date('Y-m-d H:i:s');
-        Db::update('customers', $data, $id);
-        Audit::log('transport', 'customer', $id, 'update', Audit::diff($before, $data));
-        return ['ok' => true];
+        $contacts = [];
+        if (!empty($in['contact_name']) || !empty($in['contact_phone'])) {
+            $contacts[] = ['name' => $in['contact_name'] ?? null, 'phone' => $in['contact_phone'] ?? null, 'is_primary' => 1];
+        }
+        $pid = PartnerController::save([
+            'name' => $in['name'] ?? null, 'biz_no' => $in['biz_no'] ?? null, 'memo' => $in['memo'] ?? null,
+            'is_customer' => 1, 'status' => 'active', 'center_id' => $in['center_id'] ?? null, 'contacts' => $contacts,
+        ]);
+        $cid = (int)Db::value('SELECT customer_id FROM partners WHERE id = ?', [$pid]);
+        if (!empty($in['create_default_billing'])) {
+            self::createBilling($cid, ['bill_partner_id' => $pid, 'is_default' => 1] + $in);
+        }
+        return ['id' => $cid, 'partner_id' => $pid];
     }
 
     public function storeBilling(Request $req): array
@@ -85,7 +64,13 @@ class CustomerController
         if (!Db::value('SELECT id FROM customers WHERE id = ?', [$customerId])) {
             throw new HttpException(404, '고객사가 없습니다.');
         }
-        $data = $this->validateBilling($req->input()) + ['customer_id' => $customerId];
+        return ['id' => self::createBilling($customerId, $req->input())];
+    }
+
+    /** 청구처 추가: 청구 받는 곳은 거래처 중에서 선택 (bill_partner_id) */
+    public static function createBilling(int $customerId, array $in): int
+    {
+        $data = self::validateBilling($in) + ['customer_id' => $customerId];
         $id = Db::transaction(function () use ($data, $customerId) {
             $hasDefault = Db::value('SELECT id FROM billing_accounts WHERE customer_id = ? AND is_default = 1 AND active = 1', [$customerId]);
             if (!$hasDefault) {
@@ -97,14 +82,14 @@ class CustomerController
             return Db::insert('billing_accounts', $data);
         });
         Audit::log('transport', 'billing_account', $id, 'create', $data);
-        return ['id' => $id];
+        return $id;
     }
 
     public function updateBilling(Request $req): array
     {
         $id = $req->id();
         $before = Db::one('SELECT * FROM billing_accounts WHERE id = ?', [$id]) ?? throw new HttpException(404, '청구처가 없습니다.');
-        $data = $this->validateBilling($req->input());
+        $data = self::validateBilling($req->input());
         Db::transaction(function () use ($data, $before, $id) {
             if ($data['is_default']) {
                 Db::query('UPDATE billing_accounts SET is_default = 0 WHERE customer_id = ?', [$before['customer_id']]);
@@ -115,26 +100,17 @@ class CustomerController
         return ['ok' => true];
     }
 
-    private function validate(array $in): array
+    private static function validateBilling(array $in): array
     {
+        $partnerId = Input::int($in, 'bill_partner_id');
+        $partner = $partnerId ? Db::one('SELECT id, name, biz_no FROM partners WHERE id = ?', [$partnerId]) : null;
+        if (!$partner) {
+            throw HttpException::validation(['bill_partner_id' => '청구처를 거래처에서 고르세요.']);
+        }
         $data = [
-            'name' => Input::str($in, 'name', 100),
-            'biz_no' => Input::str($in, 'biz_no', 20),
-            'center_id' => Input::int($in, 'center_id'),
-            'contact_name' => Input::str($in, 'contact_name', 50),
-            'contact_phone' => Input::str($in, 'contact_phone', 30),
-            'memo' => Input::str($in, 'memo', 500),
-            'active' => array_key_exists('active', $in) ? Input::bool($in, 'active') : 1,
-        ];
-        Input::required($data, ['name' => '상호']);
-        return $data;
-    }
-
-    private function validateBilling(array $in): array
-    {
-        $data = [
-            'name' => Input::str($in, 'name', 100),
-            'biz_no' => Input::str($in, 'biz_no', 20),
+            'bill_partner_id' => (int)$partner['id'],
+            'name' => $partner['name'],
+            'biz_no' => $partner['biz_no'],
             'tax_email' => Input::str($in, 'tax_email', 150),
             'closing_rule' => Input::str($in, 'closing_rule', 50),
             'payment_terms' => Input::str($in, 'payment_terms', 50),
@@ -142,7 +118,6 @@ class CustomerController
             'note' => Input::str($in, 'note'),
             'active' => array_key_exists('active', $in) ? Input::bool($in, 'active') : 1,
         ];
-        Input::required($data, ['name' => '청구처명']);
         if ($data['tax_email'] && !filter_var($data['tax_email'], FILTER_VALIDATE_EMAIL)) {
             throw HttpException::validation(['tax_email' => '이메일 형식이 올바르지 않습니다.']);
         }
