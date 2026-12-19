@@ -41,7 +41,7 @@ export async function render(page, actions, [id]) {
     <label class="field inline">센터<select class="inp" name="center_id">${options(L.centers, filters.center_id, { empty: '전체 센터' })}</select></label>
     ${L.customers.length > 1 ? `<label class="field inline">고객사<select class="inp" name="customer_id">${options(L.customers, filters.customer_id, { empty: '전체 고객사' })}</select></label>` : ''}
     ${L.carriers.length > 1 ? `<label class="field inline">수송사<select class="inp" name="carrier_id">${options(L.carriers, filters.carrier_id, { empty: '전체 수송사' })}</select></label>` : ''}
-    <label class="field inline">검색<input class="inp" name="q" placeholder="배차번호·지명·차량·기사" value="${esc(filters.q)}"></label>
+    <label class="field inline" style="flex:0 1 320px">검색<input class="inp" name="q" placeholder="${state.user.internal ? '고객사·운영사·협력사명, 지명, 차량, 기사' : '배차번호·지명·차량·기사'}" value="${esc(filters.q)}"></label>
     <div class="spacer"></div>
     <div class="seg" role="group" aria-label="상태" data-tabs></div>
   </div>

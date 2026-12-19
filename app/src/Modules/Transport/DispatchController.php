@@ -232,8 +232,19 @@ class DispatchController
             $params[] = $v;
         }
         if ($q = $req->query('q')) {
-            $where .= ' AND (d.dispatch_no LIKE ? OR d.origin LIKE ? OR d.destination LIKE ? OR d.plate_no LIKE ? OR d.driver_name LIKE ?)';
-            array_push($params, "%$q%", "%$q%", "%$q%", "%$q%", "%$q%");
+            $or = 'd.dispatch_no LIKE ? OR d.origin LIKE ? OR d.destination LIKE ? OR d.plate_no LIKE ? OR d.driver_name LIKE ?';
+            $n = 5;
+            // 직원은 거래처 이름(상호명·약칭)으로도 찾음: 고객사(합적 화주 포함), 협력사, 센터의 운영사.
+            // 외부 계정은 가려진 이름을 검색으로 알아낼 수 있어 제외
+            if (Auth::isInternal()) {
+                $or .= ' OR d.customer_id IN (SELECT pa.customer_id FROM partners pa WHERE pa.customer_id IS NOT NULL AND (pa.name LIKE ? OR pa.short_name LIKE ?))'
+                    . ' OR EXISTS (SELECT 1 FROM dispatch_charges x JOIN partners pa ON pa.customer_id = x.customer_id WHERE x.dispatch_id = d.id AND (pa.name LIKE ? OR pa.short_name LIKE ?))'
+                    . ' OR d.carrier_id IN (SELECT pa.carrier_id FROM partners pa WHERE pa.carrier_id IS NOT NULL AND (pa.name LIKE ? OR pa.short_name LIKE ?))'
+                    . ' OR d.center_id IN (SELECT ce.id FROM centers ce JOIN partners pa ON pa.id = ce.operator_id WHERE pa.name LIKE ? OR pa.short_name LIKE ?)';
+                $n += 8;
+            }
+            $where .= " AND ($or)";
+            array_push($params, ...array_fill(0, $n, "%$q%"));
         }
         return [$where, $params];
     }
