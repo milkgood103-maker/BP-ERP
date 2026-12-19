@@ -14,7 +14,7 @@ const ROUTES = {
   dispatch: { page: dispatch, title: '배차 관리', crumb: '수송관리', perm: 'transport.dispatch.view' },
   settlement: { page: settlement, title: '수송 정산', crumb: '수송관리', perm: 'transport.settlement.view' },
   rates: { page: rates, title: '운송 단가표', crumb: '수송관리', perm: 'transport.amount.sale' },
-  places: { page: places, title: '센터 · 자주 쓰는 장소', crumb: '기준정보', perm: 'master.view' },
+  places: { page: places, title: '센터 관리', crumb: '기준정보', perm: 'master.view' },
   customers: { page: customers, title: '고객사 · 청구처', crumb: '기준정보', perm: 'master.view' },
   carriers: { page: carriers, title: '협력사 · 차량', crumb: '기준정보', perm: 'master.view' },
   users: { page: users, title: '권한 관리', crumb: '설정', perm: 'users.manage' },
@@ -51,7 +51,7 @@ function layout(current) {
     <div class="nav nav-group"><div class="nav-title">기준정보</div>
       ${navLink('customers', '고객사 · 청구처', icon.bldg, current)}
       ${navLink('carriers', '협력사 · 차량', icon.truck, current)}
-      ${navLink('places', '센터 · 자주 쓰는 장소', icon.pin, current)}
+      ${navLink('places', '센터 관리', icon.pin, current)}
     </div>
     ${u.internal ? `<div class="nav nav-group"><div class="nav-title">준비중</div>${soon('비품관리', icon.box)}${soon('지출관리', icon.wallet)}${soon('손익관리', icon.chart)}</div>` : ''}
     ${canSee('users') ? `<div class="nav nav-group"><div class="nav-title">설정</div>${navLink('users', '권한 관리', icon.shield, current)}</div>` : ''}

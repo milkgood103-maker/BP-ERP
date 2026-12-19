@@ -1,4 +1,4 @@
-// 센터 · 자주 쓰는 장소 (상차지·하차지)
+// 센터 (상차지·하차지). 새 센터는 places 에 저장, centers(우리 센터)는 기존 항목 수정만
 import { api, can, esc, fail, formData, icon, lookups, modal, options, showErrors, toast } from '../core.js';
 import { regionLabel, searchAddress } from '../address.js';
 
@@ -6,29 +6,28 @@ export async function render(page, actions) {
   const editable = can('master.edit');
   const L = await lookups(true);
   if (editable) {
-    actions.innerHTML = `<button type="button" class="btn" data-new-center>${icon.plus}센터 추가</button><button type="button" class="btn primary" data-new-place>${icon.plus}자주 쓰는 장소 추가</button>`;
-    actions.querySelector('[data-new-center]').onclick = () => edit('center', null);
+    actions.innerHTML = `<button type="button" class="btn primary" data-new-place>${icon.plus}센터 등록</button>`;
     actions.querySelector('[data-new-place]').onclick = () => edit('place', null);
   }
   async function load() {
     const [centers, places] = await Promise.all([api('/centers'), api('/transport/places')]);
     page.innerHTML = `
-    <section class="card"><div class="card-h"><h2>우리 센터</h2><span class="sub">배차의 센터·상차지로 씁니다</span></div><div class="scroll-x">
-      ${centers.items.length ? `<table class="t"><thead><tr><th>센터</th><th>주소</th><th>단가 지역</th><th>상태</th></tr></thead><tbody>
+    ${centers.items.length ? `<section class="card"><div class="card-h"><h2>우리 센터</h2><span class="sub">배차의 센터·상차지로 씁니다</span></div><div class="scroll-x">
+      <table class="t"><thead><tr><th>센터</th><th>주소</th><th>단가 지역</th><th>상태</th></tr></thead><tbody>
       ${centers.items.map(c => `<tr class="${editable ? 'click' : ''}" data-c="${c.id}"><td><b>${esc(c.name)}</b></td><td class="wrap">${esc(c.address || '—')}</td><td>${esc(regionLabel(c.sido, c.sigungu, c.dong) || '—')}</td><td>${c.active == 1 ? '<span class="pill green">사용</span>' : '<span class="pill">중지</span>'}</td></tr>`).join('')}
-      </tbody></table>` : '<div class="empty">센터가 없습니다.</div>'}</div></section>
-    <section class="card"><div class="card-h"><h2>자주 쓰는 장소</h2><span class="sub">고객사 물류센터·DC·공장·항만 등. 배차 등록 때 이름만 고르면 주소와 단가 지역이 채워집니다</span></div><div class="scroll-x">
-      ${places.items.length ? `<table class="t"><thead><tr><th>장소</th><th>고객사</th><th>주소</th><th>단가 지역</th><th>연락처</th><th>메모</th></tr></thead><tbody>
+      </tbody></table></div></section>` : ''}
+    <section class="card"><div class="card-h"><h2>등록된 센터</h2><span class="sub">고객사 물류센터·DC·공장·항만 등. 배차 등록 때 이름만 고르면 주소와 단가 지역이 채워집니다</span></div><div class="scroll-x">
+      ${places.items.length ? `<table class="t"><thead><tr><th>센터명</th><th>고객사</th><th>주소</th><th>단가 지역</th><th>연락처</th><th>메모</th></tr></thead><tbody>
       ${places.items.map(p => `<tr class="${editable ? 'click' : ''}" data-p="${p.id}"><td><b style="${p.active == 1 ? '' : 'color:var(--muted)'}">${esc(p.name)}</b></td><td>${esc(p.customer_name || '공통')}</td><td class="wrap">${esc(p.address || '—')}</td><td>${esc(regionLabel(p.sido, p.sigungu, p.dong) || '—')}</td><td>${esc([p.contact_name, p.contact_phone].filter(Boolean).join(' ') || '—')}</td><td class="wrap sub">${esc(p.memo || '')}</td></tr>`).join('')}
-      </tbody></table>` : '<div class="empty">등록된 장소가 없습니다.</div>'}</div></section>`;
+      </tbody></table>` : '<div class="empty">등록된 센터가 없습니다.</div>'}</div></section>`;
     page.querySelectorAll('[data-c]').forEach(tr => editable && (tr.onclick = () => edit('center', centers.items.find(x => String(x.id) === tr.dataset.c))));
     page.querySelectorAll('[data-p]').forEach(tr => editable && (tr.onclick = () => edit('place', places.items.find(x => String(x.id) === tr.dataset.p))));
   }
   function edit(kind, x) {
     x = x || { active: 1 };
     const isPlace = kind === 'place';
-    const m = modal(`${isPlace ? '자주 쓰는 장소' : '센터'} ${x.id ? '수정' : '추가'}`, `<form class="grid g2" data-f>
-      <label class="field">${isPlace ? '장소명' : '센터명'}<input class="inp" name="name" value="${esc(x.name || '')}" placeholder="${isPlace ? '예: 다온 부산 사상 DC' : '예: 이천센터'}"></label>
+    const m = modal(`센터 ${x.id ? '수정' : '등록'}`, `<form class="grid g2" data-f>
+      <label class="field">센터명<input class="inp" name="name" value="${esc(x.name || '')}" placeholder="${isPlace ? '예: 다온 부산 사상 DC' : '예: 이천센터'}"></label>
       ${isPlace ? `<label class="field">고객사<select class="inp" name="customer_id">${options(L.customers, x.customer_id, { empty: '공통' })}</select></label>` : '<span></span>'}
       <div class="field" style="grid-column:1/-1"><span>주소</span><div style="display:flex;gap:6px"><input class="inp" name="address" value="${esc(x.address || '')}" style="flex:1"><button type="button" class="btn" data-search>주소 검색</button></div>
         <input type="hidden" name="sido" value="${esc(x.sido || '')}"><input type="hidden" name="sigungu" value="${esc(x.sigungu || '')}"><input type="hidden" name="dong" value="${esc(x.dong || '')}">

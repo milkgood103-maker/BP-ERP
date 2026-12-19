@@ -1,4 +1,4 @@
-// 주소 입력: 카카오(다음) 우편번호 검색 + 자주 쓰는 장소 선택 → 시도 / 시군구 / 읍면동
+// 주소 입력: 카카오(다음) 우편번호 검색 + 등록된 센터 선택 → 시도 / 시군구 / 읍면동
 import { api, esc } from './core.js';
 
 const POSTCODE_SDK = 'https://t1.kakaocdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js';
@@ -49,12 +49,12 @@ export function addrField(side, label, v, places, dis) {
   return `<div class="field" data-addr="${side}">
     <span>${label}</span>
     <div style="display:flex;gap:6px">
-      <input class="inp" name="${text}" value="${esc(v[text])}" placeholder="장소명 또는 주소" list="pl-${side}" ${dis} style="flex:1">
+      <input class="inp" name="${text}" value="${esc(v[text])}" placeholder="센터명 또는 주소" list="pl-${side}" ${dis} style="flex:1">
       <button type="button" class="btn sm" data-addr-search style="height:40px" ${dis}>주소 검색</button>
     </div>
     <datalist id="pl-${side}">${places.map(p => `<option value="${esc(p.name)}">${esc(p.address || regionLabel(p.sido, p.sigungu, p.dong))}</option>`).join('')}</datalist>
     <input type="hidden" name="${side}_sido" value="${esc(s)}"><input type="hidden" name="${side}_sigungu" value="${esc(g)}"><input type="hidden" name="${side}_dong" value="${esc(d)}">
-    <span class="sub" data-region>${s ? '단가 지역: ' + esc(regionLabel(s, g, d)) : '주소 검색 또는 자주 쓰는 장소를 고르면 단가 지역이 잡힙니다'}</span>
+    <span class="sub" data-region>${s ? '단가 지역: ' + esc(regionLabel(s, g, d)) : '주소 검색 또는 등록된 센터를 고르면 단가 지역이 잡힙니다'}</span>
   </div>`;
 }
 
@@ -92,7 +92,7 @@ export function bindAddr(root, side, places, onChange) {
   });
 }
 
-/** 장소를 고르는 목록: 우리 센터 + 자주 쓰는 장소 */
+/** 장소를 고르는 목록: 우리 센터 + 등록된 센터 */
 export function placeList(L) {
   return [
     ...L.centers.map(c => ({ ...c, name: c.name, kind: 'center' })),

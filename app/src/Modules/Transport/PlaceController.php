@@ -10,7 +10,7 @@ use App\Core\Input;
 use App\Core\Region;
 use App\Core\Request;
 
-/** 자주 쓰는 장소 (상차지·하차지) */
+/** 센터 (상차지·하차지) */
 class PlaceController
 {
     public function index(Request $req): array
@@ -32,7 +32,7 @@ class PlaceController
     public function update(Request $req): array
     {
         $id = $req->id();
-        $before = Db::one('SELECT * FROM places WHERE id = ?', [$id]) ?? throw new HttpException(404, '장소가 없습니다.');
+        $before = Db::one('SELECT * FROM places WHERE id = ?', [$id]) ?? throw new HttpException(404, '센터가 없습니다.');
         $data = self::validate($req->input());
         $data['updated_at'] = date('Y-m-d H:i:s');
         Db::update('places', $data, $id);
@@ -63,7 +63,7 @@ class PlaceController
             'memo' => Input::str($in, 'memo'),
             'active' => array_key_exists('active', $in) ? Input::bool($in, 'active') : 1,
         ] + self::regionFrom($in, '', 'address');
-        Input::required($data, ['name' => '장소명']);
+        Input::required($data, ['name' => '센터명']);
         return $data;
     }
 }
