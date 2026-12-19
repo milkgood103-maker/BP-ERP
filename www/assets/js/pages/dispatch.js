@@ -478,7 +478,7 @@ function quickCustomer(done) {
     <label class="field">담당자 연락처<input class="inp" name="contact_phone"></label>
     <input type="hidden" name="create_default_billing" value="1">
     <label class="field" style="grid-column:1/-1">계산서 이메일<input class="inp" type="email" name="tax_email"></label>
-    <span class="sub" style="grid-column:1/-1">이 고객사가 기본 청구처로 같이 등록됩니다. 청구처가 다른 곳이면 기준정보 › 거래처 관리에서 추가하세요.</span>
+    <span class="sub" style="grid-column:1/-1">이 고객사가 기본 청구처로 같이 등록됩니다. 청구처가 다른 곳이면 배차의 청구처 칸에서 다른 거래처를 고르세요.</span>
   </form>`, { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>등록</button>' });
   const f = m.el.querySelector('[data-f]');
   m.el.querySelector('[data-ok]').onclick = async () => {

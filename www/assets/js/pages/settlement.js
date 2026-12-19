@@ -80,11 +80,11 @@ const pillConf = (c, type, id, canConfirm) => c
 function salesTable(rows, canConfirm) {
   if (!rows.length) return '<div class="empty">이 달 매출이 없습니다.</div>';
   const t = rows.reduce((a, r) => ({ trips: a.trips + r.trips, km: a.km + r.distance_km, sale: a.sale + r.sale, buy: a.buy + r.purchase }), { trips: 0, km: 0, sale: 0, buy: 0 });
-  return `<table class="t"><thead><tr><th>고객사</th><th>주 센터</th><th class="r">건수</th><th class="r">운송거리</th><th class="r">매출</th><th class="r">대응 매입</th><th class="r">마진율</th><th>상태</th></tr></thead><tbody>
+  return `<table class="t"><thead><tr><th>고객사</th><th class="r">건수</th><th class="r">운송거리</th><th class="r">매출</th><th class="r">대응 매입</th><th class="r">마진율</th><th>상태</th></tr></thead><tbody>
   ${rows.map(r => `<tr><td><span class="stack"><b>${esc(r.name)}</b>${r.split_trips ? `<span class="tag">합적 분할 ${r.split_trips}건 포함</span>` : ''}${r.billing_count > 1 ? `<span class="sub">청구처 ${r.billing_count}곳</span>` : ''}</span></td>
-    <td>${esc(r.center_name || '—')}</td><td class="r">${r.trips}</td><td class="r">${num(r.distance_km)} km</td><td class="r"><b>${won(r.sale)}</b></td><td class="r">${won(r.purchase)}</td>
+    <td class="r">${r.trips}</td><td class="r">${num(r.distance_km)} km</td><td class="r"><b>${won(r.sale)}</b></td><td class="r">${won(r.purchase)}</td>
     <td class="r" style="font-weight:600;color:${r.margin_rate != null && r.margin_rate < 15 ? 'var(--orange)' : 'var(--navy)'}">${r.margin_rate ?? '—'}%</td><td>${pillConf(r.confirmed_at, 'customer', r.party_id, canConfirm)}</td></tr>`).join('')}
-  </tbody><tfoot><tr><td>합계</td><td></td><td class="r">${t.trips}</td><td class="r">${num(t.km)} km</td><td class="r">${won(t.sale)}</td><td class="r">${won(t.buy)}</td><td class="r" style="color:var(--navy)">${t.sale ? ((t.sale - t.buy) / t.sale * 100).toFixed(1) : '—'}%</td><td></td></tr></tfoot></table>`;
+  </tbody><tfoot><tr><td>합계</td><td class="r">${t.trips}</td><td class="r">${num(t.km)} km</td><td class="r">${won(t.sale)}</td><td class="r">${won(t.buy)}</td><td class="r" style="color:var(--navy)">${t.sale ? ((t.sale - t.buy) / t.sale * 100).toFixed(1) : '—'}%</td><td></td></tr></tfoot></table>`;
 }
 
 const TYPE_LABEL = { customer: '고객사', operator: '운영사', carrier: '협력사' };

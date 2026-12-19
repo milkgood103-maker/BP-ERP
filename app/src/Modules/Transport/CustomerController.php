@@ -49,7 +49,7 @@ class CustomerController
         }
         $pid = PartnerController::save([
             'name' => $in['name'] ?? null, 'biz_no' => $in['biz_no'] ?? null, 'memo' => $in['memo'] ?? null,
-            'is_customer' => 1, 'status' => 'active', 'center_id' => $in['center_id'] ?? null, 'contacts' => $contacts,
+            'is_customer' => 1, 'status' => 'active', 'contacts' => $contacts,
         ]);
         $cid = (int)Db::value('SELECT customer_id FROM partners WHERE id = ?', [$pid]);
         if (!empty($in['create_default_billing'])) {

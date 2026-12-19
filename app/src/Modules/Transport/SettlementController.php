@@ -203,8 +203,8 @@ class SettlementController
         if ($type === 'sales' || $type === 'purchases') {
             $data = $this->index($req);
             if ($type === 'sales') {
-                $rows = array_map(fn($r) => [$r['name'], $r['center_name'], $r['trips'], $r['distance_km'], $r['sale'], $r['purchase'], $r['margin'], $r['margin_rate'], $r['confirmed_at'] ? '확정' : '미확정'], $data['sales']);
-                Response::csv("고객사정산_$ym.csv", ['고객사', '주 센터', '건수', '운송거리(km)', '매출', '대응 매입', '마진', '마진율(%)', '상태'], $rows);
+                $rows = array_map(fn($r) => [$r['name'], $r['trips'], $r['distance_km'], $r['sale'], $r['purchase'], $r['margin'], $r['margin_rate'], $r['confirmed_at'] ? '확정' : '미확정'], $data['sales']);
+                Response::csv("고객사정산_$ym.csv", ['고객사', '건수', '운송거리(km)', '매출', '대응 매입', '마진', '마진율(%)', '상태'], $rows);
             } else {
                 $rows = array_map(fn($r) => [$r['name'], $r['kind'] === 'own' ? '자사 차량' : '협력 수송사', $r['trips'], $r['distance_km'], $r['purchase'], $r['pod_ok'] . '/' . $r['delivered'], $r['fault_trips'], $r['confirmed_at'] ? '확정' : '미확정'], $data['purchases']);
                 Response::csv("수송사정산_$ym.csv", ['수송사', '구분', '건수', '운송거리(km)', '지급액', '인수증', '당사귀책 건', '상태'], $rows);

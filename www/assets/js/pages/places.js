@@ -1,4 +1,4 @@
-// 센터 등록 (우리 센터, 고객사 물류센터·DC·공장·항만 등). 배차의 센터·상차지·하차지, 고객사의 주 이용 센터, 직원 소속에 같이 씀
+// 센터 등록 (우리 센터, 고객사 물류센터·DC·공장·항만 등). 배차의 센터·상차지·하차지, 직원 소속에 같이 씀
 import { api, can, esc, fail, formData, icon, lookups, modal, options, showErrors, toast } from '../core.js';
 import { regionLabel, searchAddress } from '../address.js';
 

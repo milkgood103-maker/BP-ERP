@@ -26,8 +26,8 @@ class PartnerController
         $where = ['1=1'];
         $params = [];
         if ($q = trim((string)$req->query('q'))) {
-            $where[] = '(p.name LIKE ? OR p.biz_no LIKE ? OR EXISTS (SELECT 1 FROM partner_contacts x WHERE x.partner_id = p.id AND (x.name LIKE ? OR x.phone LIKE ? OR x.email LIKE ?)))';
-            array_push($params, "%$q%", "%$q%", "%$q%", "%$q%", "%$q%");
+            $where[] = '(p.name LIKE ? OR p.biz_no LIKE ? OR p.ceo_name LIKE ? OR EXISTS (SELECT 1 FROM partner_contacts x WHERE x.partner_id = p.id AND (x.name LIKE ? OR x.phone LIKE ? OR x.email LIKE ?)))';
+            array_push($params, ...array_fill(0, 6, "%$q%"));
         }
         $type = (string)$req->query('type');
         if (isset(self::TYPES[$type])) {
@@ -66,7 +66,7 @@ class PartnerController
     {
         $p = Db::one('SELECT * FROM partners WHERE id = ?', [$id]) ?? throw new HttpException(404, '거래처가 없습니다.');
         $p['contacts'] = Db::all('SELECT * FROM partner_contacts WHERE partner_id = ? ORDER BY is_primary DESC, sort, id', [$id]);
-        $p['customer'] = $p['customer_id'] ? Db::one('SELECT id, center_id, active FROM customers WHERE id = ?', [$p['customer_id']]) : null;
+        $p['customer'] = $p['customer_id'] ? Db::one('SELECT id, active FROM customers WHERE id = ?', [$p['customer_id']]) : null;
         $p['carrier'] = $p['carrier_id'] ? Db::one('SELECT id, kind, active FROM carriers WHERE id = ?', [$p['carrier_id']]) : null;
         $p['vehicles'] = $p['carrier_id'] ? Db::all('SELECT * FROM vehicles WHERE carrier_id = ? ORDER BY active DESC, plate_no', [$p['carrier_id']]) : [];
         $p['billing_accounts'] = $p['customer_id'] ? Db::all(
@@ -94,10 +94,7 @@ class PartnerController
         $id = self::save($in);
         // 고객사 등록 때 기본 청구처(본인)도 같이
         if (!empty($in['create_default_billing'])) {
-            $p = Db::one('SELECT customer_id FROM partners WHERE id = ?', [$id]);
-            if ($p && $p['customer_id'] && !Db::value('SELECT id FROM billing_accounts WHERE customer_id = ?', [$p['customer_id']])) {
-                CustomerController::createBilling((int)$p['customer_id'], ['bill_partner_id' => $id, 'is_default' => 1] + $in);
-            }
+            self::ensureSelfBilling($id);
         }
         return ['id' => $id] + self::links($id);
     }
@@ -106,7 +103,19 @@ class PartnerController
     {
         $id = $req->id();
         self::save($req->input(), $id);
+        // 나중에 고객사로 바꾼 거래처: 청구처가 하나도 없으면 본인을 기본 청구처로 (화면에서 청구처를 고칠 곳이 없음)
+        self::ensureSelfBilling($id);
         return ['ok' => true] + self::links($id);
+    }
+
+    /** 고객사인데 청구처가 하나도 없으면(사용 안 함 포함) 본인을 기본 청구처로 만듦. 이미 있으면 손대지 않음 */
+    private static function ensureSelfBilling(int $id): void
+    {
+        $p = Db::one('SELECT customer_id, is_customer, status FROM partners WHERE id = ?', [$id]);
+        if ($p && $p['is_customer'] && $p['customer_id'] && $p['status'] === 'active'
+            && !Db::value('SELECT id FROM billing_accounts WHERE customer_id = ? LIMIT 1', [$p['customer_id']])) {
+            CustomerController::createBilling((int)$p['customer_id'], ['bill_partner_id' => $id, 'is_default' => 1]);
+        }
     }
 
     private static function links(int $id): array
@@ -122,14 +131,20 @@ class PartnerController
         $data = [
             'name' => Input::str($in, 'name', 100),
             'biz_no' => Input::str($in, 'biz_no', 20),
+            'ceo_name' => Input::str($in, 'ceo_name', 50),
+            'biz_type' => Input::str($in, 'biz_type', 100),
+            'biz_item' => Input::str($in, 'biz_item', 100),
             'is_customer' => Input::bool($in, 'is_customer'),
             'is_operator' => Input::bool($in, 'is_operator'),
             'is_carrier' => Input::bool($in, 'is_carrier'),
             'address' => Input::str($in, 'address'),
-            'bank_info' => Input::str($in, 'bank_info', 100),
             'memo' => Input::str($in, 'memo', 1000),
             'status' => isset(self::STATUSES[$in['status'] ?? '']) ? $in['status'] : 'active',
         ] + PlaceController::regionFrom($in, '', 'address');
+        // 지급 계좌는 화면에서 뺐음: 보낸 경우에만 고치고, 아니면 적혀 있던 값 그대로
+        if (array_key_exists('bank_info', $in)) {
+            $data['bank_info'] = Input::str($in, 'bank_info', 100);
+        }
         Input::required($data, ['name' => '상호명']);
         $errors = [];
         if (!$data['is_customer'] && !$data['is_operator'] && !$data['is_carrier']) {
@@ -139,10 +154,10 @@ class PartnerController
         if ($errors) {
             throw HttpException::validation($errors);
         }
-        $centerId = Input::int($in, 'center_id');
-        $kind = ($in['carrier_kind'] ?? '') === 'own' ? 'own' : 'partner';
+        // 협력사 종류(협력 수송사/자사 차량)도 화면에서 뺐음: 보낸 경우에만 고침. 새 협력사는 '협력 수송사'
+        $kind = array_key_exists('carrier_kind', $in) ? (($in['carrier_kind'] ?? '') === 'own' ? 'own' : 'partner') : null;
 
-        return Db::transaction(function () use ($data, $id, $before, $contacts, $centerId, $kind) {
+        return Db::transaction(function () use ($data, $id, $before, $contacts, $kind) {
             if ($id) {
                 $data['updated_at'] = date('Y-m-d H:i:s');
                 Db::update('partners', $data, $id);
@@ -153,7 +168,7 @@ class PartnerController
             foreach ($contacts as $i => $c) {
                 Db::insert('partner_contacts', $c + ['partner_id' => $id, 'sort' => $i]);
             }
-            self::syncLinks($id, $centerId, $kind);
+            self::syncLinks($id, $kind);
             Audit::log('transport', 'partner', $id, $before ? 'update' : 'create', $before ? Audit::diff($before, $data) + ['contacts' => count($contacts)] : $data + ['contacts' => count($contacts)]);
             return $id;
         });
@@ -200,7 +215,7 @@ class PartnerController
     }
 
     /** 연결된 customers / carriers 줄을 거래처 내용에 맞춤 */
-    public static function syncLinks(int $id, ?int $centerId = null, ?string $kind = null): void
+    public static function syncLinks(int $id, ?string $kind = null): void
     {
         $p = Db::one('SELECT * FROM partners WHERE id = ?', [$id]);
         $pc = Db::one('SELECT name, phone FROM partner_contacts WHERE partner_id = ? ORDER BY is_primary DESC, sort, id LIMIT 1', [$id]);
@@ -215,7 +230,7 @@ class PartnerController
 
         // 고객사
         if ($p['is_customer']) {
-            $row = $common + ['active' => (int)($p['status'] === 'active'), 'center_id' => $centerId];
+            $row = $common + ['active' => (int)($p['status'] === 'active')];
             if ($p['customer_id']) {
                 Db::update('customers', $row + ['updated_at' => $now], (int)$p['customer_id']);
             } else {
@@ -228,7 +243,10 @@ class PartnerController
 
         // 협력사
         if ($p['is_carrier']) {
-            $row = $common + ['active' => (int)($p['status'] === 'active'), 'bank_info' => $p['bank_info'], 'kind' => $kind ?? 'partner'];
+            $row = $common + ['active' => (int)($p['status'] === 'active'), 'bank_info' => $p['bank_info']];
+            if ($kind !== null) {
+                $row['kind'] = $kind;
+            }
             if ($p['carrier_id']) {
                 Db::update('carriers', $row + ['updated_at' => $now], (int)$p['carrier_id']);
             } else {
