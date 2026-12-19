@@ -21,8 +21,10 @@ class LookupController
             'fault_reasons' => DispatchController::FAULT_REASONS,
             'vehicle_types' => OptionController::names('ton'),
             'handling_types' => OptionController::names('handling'),
+            'pallet_types' => OptionController::names('pallet'),
         ];
         if ($scope === null) {
+            $out['load_guide'] = OptionController::guide();
             $out['route_enabled'] = RouteController::enabled();
             $out['centers'] = Db::all('SELECT id, name, customer_id, address, sido, sigungu, dong, contact_name, contact_phone, memo FROM centers WHERE active = 1 ORDER BY name');
             $out['customers'] = Db::all('SELECT id, name, center_id FROM customers WHERE active = 1 ORDER BY name');

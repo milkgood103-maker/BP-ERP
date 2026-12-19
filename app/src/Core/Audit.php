@@ -23,7 +23,12 @@ class Audit
     {
         $out = [];
         foreach ($after as $k => $v) {
-            if (array_key_exists($k, $before) && (string)$before[$k] !== (string)$v) {
+            if (!array_key_exists($k, $before)) {
+                continue;
+            }
+            // 숫자는 값으로 비교 ("10.0" 과 10 은 같음)
+            $same = is_numeric($before[$k]) && is_numeric($v) ? (float)$before[$k] === (float)$v : (string)$before[$k] === (string)$v;
+            if (!$same) {
                 $out[$k] = [$before[$k], $v];
             }
         }

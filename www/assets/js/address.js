@@ -60,7 +60,7 @@ export function addrField(side, label, v, places, dis) {
     </div>
     <datalist id="pl-${side}">${places.map(p => `<option value="${esc(p.name)}">${esc(p.address || regionLabel(p.sido, p.sigungu, p.dong))}</option>`).join('')}</datalist>
     <input type="hidden" name="${side}_sido" value="${esc(s)}"><input type="hidden" name="${side}_sigungu" value="${esc(g)}"><input type="hidden" name="${side}_dong" value="${esc(d)}">
-    <span class="sub" data-place style="white-space:pre-line">${esc(placeInfo(places, v[text]).join('\n'))}</span>
+    <div data-place>${placeBox(places, v[text])}</div>
     <span class="sub" data-region>${s ? '단가 지역: ' + esc(regionLabel(s, g, d)) : '주소 검색 또는 등록된 센터를 고르면 단가 지역이 잡힙니다'}</span>
   </div>`;
 }
@@ -71,7 +71,7 @@ export function bindAddr(root, side, places, onChange) {
   const text = box.querySelector('input:not([type=hidden])');
   const [hs, hg, hd] = box.querySelectorAll('input[type=hidden]');
   const chip = box.querySelector('[data-region]');
-  const info = () => { box.querySelector('[data-place]').textContent = placeInfo(places, text.value).join('\n'); };
+  const info = () => { box.querySelector('[data-place]').innerHTML = placeBox(places, text.value); };
   const set = (s, g, d, note = '') => {
     info();
     hs.value = s || ''; hg.value = g || ''; hd.value = d || '';
@@ -91,7 +91,7 @@ export function bindAddr(root, side, places, onChange) {
   let t;
   text.addEventListener('input', () => {
     clearTimeout(t); info();
-    const p = places.find(x => x.name === text.value.trim());
+    const p = findPlace(places, text.value);
     if (p) { set(p.sido, p.sigungu, p.dong, p.memo ? ` · ${p.memo}` : ''); return; }
     t = setTimeout(async () => {
       if (!text.value.trim()) { set('', '', ''); return; }
@@ -99,11 +99,30 @@ export function bindAddr(root, side, places, onChange) {
       set(r.sido, r.sigungu, r.dong);
     }, 400);
   });
+  // 띄어쓰기만 다르게 적었으면 등록된 센터명으로 맞춤
+  text.addEventListener('change', () => { const p = findPlace(places, text.value); if (p) text.value = p.name; });
 }
 
-/** 이름이 같은 등록 센터의 [주소, '담당자명 / 연락처'] (없는 값은 뺌) */
+/** 등록 센터 찾기: 이름이 같은 곳, 없으면 띄어쓰기·대소문자만 다른 곳 */
+export function findPlace(places, name) {
+  const n = String(name || '').trim();
+  if (!n) return null;
+  const key = s => String(s).replace(/\s+/g, '').toLowerCase();
+  return places.find(x => x.name === n) || places.find(x => key(x.name) === key(n)) || null;
+}
+
+/** 배차 폼: 고른 센터의 주소·담당자·연락처 상자 (등록된 센터가 아니면 빈 값) */
+export function placeBox(places, name) {
+  const p = findPlace(places, name);
+  if (!p) return '';
+  const rows = [['주소', p.address || regionLabel(p.sido, p.sigungu, p.dong)]];
+  if ('contact_name' in p) rows.push(['담당자', p.contact_name], ['연락처', p.contact_phone]); // 외부 계정에는 담당자가 오지 않음
+  return `<div style="display:grid;grid-template-columns:auto 1fr;gap:4px 12px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--navy-l);font-size:13px">${rows.map(([k, val]) => `<span style="color:var(--muted)">${k}</span><span style="font-weight:600">${val ? esc(val) : '<span class="sub">센터 등록에 없음</span>'}</span>`).join('')}</div>`;
+}
+
+/** 등록 센터의 [주소, '담당자명 / 연락처'] (없는 값은 뺌) */
 export function placeInfo(places, name) {
-  const p = places.find(x => x.name === String(name || '').trim());
+  const p = findPlace(places, name);
   return p ? [p.address, [p.contact_name, p.contact_phone].filter(Boolean).join(' / ')].filter(Boolean) : [];
 }
 
