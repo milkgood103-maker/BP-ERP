@@ -58,8 +58,7 @@ export async function render(page, actions) {
     opening = true;
     try {
       edit(id ? await api(`/transport/partners/${id}`) : {
-        status: 'active', is_customer: filter.type === 'customer' || !filter.type ? 1 : 0, is_operator: filter.type === 'operator' ? 1 : 0,
-        is_carrier: filter.type === 'carrier' ? 1 : 0, contacts: [], billed_for: [], centers: [],
+        status: 'active', is_customer: 0, is_operator: 0, is_carrier: 0, contacts: [], billed_for: [], centers: [],
       });
     } catch (e) { fail(e); } finally { opening = false; }
   }
