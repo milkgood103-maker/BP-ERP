@@ -117,6 +117,7 @@ class DispatchController
             $old = Db::all('SELECT customer_id, billing_account_id, pallets, weight_kg, cbm, amount FROM dispatch_charges WHERE dispatch_id = ? ORDER BY id', [$before['id']]);
             $in['billing_type'] = $before['billing_type'];
             $in['fault_reason'] = $before['fault_reason'];
+            $in['fault_note'] = $before['fault_note'];
             $in['split_basis'] = $before['split_basis'] ?? '';
             $in['sale_amount'] = $before['sale_amount'];
             $in['charges'] = $before['split_basis'] !== null ? $old : [];
@@ -317,7 +318,7 @@ class DispatchController
             $d['purchase_amount'] = null;
         }
         if (!Auth::isInternal()) {
-            unset($d['memo'], $d['created_by'], $d['updated_by']);
+            unset($d['fault_note'], $d['vehicle_note'], $d['memo'], $d['created_by'], $d['updated_by']);
             if (Auth::user()['role'] === 'customer') {
                 unset($d['fault_reason'], $d['carrier_name'], $d['carrier_id']);
                 // 고객사는 자기 몫의 청구액만
@@ -452,6 +453,8 @@ class DispatchController
             'driver_phone' => Input::str($in, 'driver_phone', 30),
             'billing_type' => ($in['billing_type'] ?? 'customer') === 'company_fault' ? 'company_fault' : 'customer',
             'fault_reason' => Input::str($in, 'fault_reason', 100),
+            'fault_note' => Input::str($in, 'fault_note', 500),
+            'vehicle_note' => Input::str($in, 'vehicle_note', 300),
             'split_basis' => Input::str($in, 'split_basis', 10),
             'sale_amount' => max(0, (int)Input::int($in, 'sale_amount')),
             'purchase_amount' => max(0, (int)Input::int($in, 'purchase_amount')),
@@ -508,11 +511,15 @@ class DispatchController
             if (!$data['fault_reason']) {
                 $errors['fault_reason'] = '당사 귀책 사유를 선택하세요.';
             }
+            if (!$data['fault_note']) {
+                $errors['fault_note'] = '귀책 내용을 적어 주세요.';
+            }
             $data['split_basis'] = null;
             $data['sale_amount'] = 0;
             $data['sale_rate_id'] = null;
         } else {
             $data['fault_reason'] = null;
+            $data['fault_note'] = null;
             if ($data['split_basis'] === null) {
                 $charges[] = [
                     'customer_id' => $data['customer_id'],
@@ -539,7 +546,7 @@ class DispatchController
                         ];
                     }
                     if (count($lines) < 2) {
-                        $errors['charges'] = '합적 분할은 화주가 2곳 이상이어야 합니다.';
+                        $errors['charges'] = '합적은 청구처가 2곳 이상이어야 합니다.';
                     } else {
                         $r = ChargeCalculator::allocate($data['split_basis'], $data['sale_amount'], $lines);
                         $data['sale_amount'] = $r['total'];

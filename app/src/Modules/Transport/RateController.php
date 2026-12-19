@@ -94,6 +94,10 @@ class RateController
                 [$q[$side . '_sido'], $q[$side . '_sigungu'], $q[$side . '_dong']] = Region::parse($q[$side . '_address']);
             }
         }
+        // 외부 계정은 자기 회사 단가만 (다른 거래처 번호를 넣어도 바꿔치기)
+        if ($scope = Auth::scope()) {
+            $q[$scope[0] . '_id'] = $scope[1];
+        }
         $q['date'] = isset($q['date']) ? substr((string)$q['date'], 0, 10) : null;
         $out = [
             'origin' => Region::label($q['origin_sido'] ?? null, $q['origin_sigungu'] ?? null, $q['origin_dong'] ?? null),
@@ -102,6 +106,17 @@ class RateController
             'purchase' => Auth::can('transport.amount.purchase') ? RateService::match(['type' => 'purchase'] + $q) : null,
         ];
         return $out;
+    }
+
+    /** 배차 화면: 구간에 맞는 협력사별 단가. 다른 협력사 단가가 보이므로 내부 직원만 */
+    public function byCarrier(Request $req): array
+    {
+        if (!Auth::isInternal()) {
+            throw new HttpException(403, '권한이 없습니다.');
+        }
+        $q = $_GET;
+        $q['date'] = isset($q['date']) ? substr((string)$q['date'], 0, 10) : null;
+        return ['items' => RateService::byCarrier($q)];
     }
 
     public function parseAddress(Request $req): array

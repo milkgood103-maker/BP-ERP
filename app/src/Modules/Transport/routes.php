@@ -77,6 +77,7 @@ $router->add('PUT', "$t/options/{id}", [App\Modules\Transport\OptionController::
 // 운송 단가표 (주소 기반)
 $router->add('GET', "$t/rates", [App\Modules\Transport\RateController::class, 'index'], 'transport.amount.sale');
 $router->add('GET', "$t/rates/match", [App\Modules\Transport\RateController::class, 'match'], 'transport.dispatch.view');
+$router->add('GET', "$t/rates/by-carrier", [App\Modules\Transport\RateController::class, 'byCarrier'], 'transport.amount.purchase');
 $router->add('GET', "$t/rates/template", [App\Modules\Transport\RateController::class, 'template'], 'master.view');
 $router->add('GET', "$t/address/parse", [App\Modules\Transport\RateController::class, 'parseAddress'], 'transport.dispatch.view');
 $router->add('POST', "$t/rates", [App\Modules\Transport\RateController::class, 'store'], 'transport.rate.edit');
