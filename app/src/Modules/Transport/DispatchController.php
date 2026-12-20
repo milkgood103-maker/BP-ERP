@@ -25,6 +25,8 @@ class DispatchController
     ];
     public const FAULT_REASONS = ['오배송 재배송', '파손 재배송', '지연 보상 운행', '기타'];
 
+    public const BODY_TYPES = ['윙바디', '카고'];
+
     private const LIST_SELECT = "SELECT d.*, c.name AS customer_name, ce.name AS center_name, ca.name AS carrier_name, ca.kind AS carrier_kind,
             (SELECT COUNT(*) FROM dispatch_charges x WHERE x.dispatch_id = d.id) AS charge_count,
             (SELECT GROUP_CONCAT(DISTINCT COALESCE(bp.short_name, bp.name, b.name, xc.name) ORDER BY x.id SEPARATOR ', ')
@@ -485,6 +487,8 @@ class DispatchController
             'destination' => Input::str($in, 'destination', 150),
             'distance_km' => Input::num($in, 'distance_km'),
             'vehicle_type' => Input::str($in, 'vehicle_type', 30),
+            // 차량 구분: 윙바디 / 카고. 안 보내면(예전 화면) 저장된 값 유지
+            'body_type' => array_key_exists('body_type', $in) ? Input::str($in, 'body_type', 20) : ($before['body_type'] ?? null),
             'pallet_type' => array_key_exists('pallet_type', $in) ? Input::str($in, 'pallet_type', 30) : ($before['pallet_type'] ?? null),
             'pallets' => Input::num($in, 'pallets'),
             'handling' => Input::str($in, 'handling', 30),
@@ -534,6 +538,9 @@ class DispatchController
                 $data['driver_name'] ??= $v['driver_name'];
                 $data['driver_phone'] ??= $v['driver_phone'];
             }
+        }
+        if ($data['body_type'] !== null && !in_array($data['body_type'], self::BODY_TYPES, true)) {
+            $errors['body_type'] = '구분은 윙바디 또는 카고로 골라 주세요.';
         }
         if ($data['eta_at'] && $data['eta_at'] < $data['load_at']) {
             $errors['eta_at'] = '도착 예정이 상차보다 빠릅니다.';

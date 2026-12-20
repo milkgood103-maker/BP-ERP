@@ -34,6 +34,7 @@ class PublicLinkController
                 'destination' => $d['destination'],
                 'requested_arrival_at' => $d['requested_arrival_at'],
                 'vehicle_type' => $d['vehicle_type'],
+                'body_type' => $d['body_type'],
                 'pallets' => $d['pallets'],
                 'handling' => $d['handling'],
                 'distance_km' => $d['distance_km'],

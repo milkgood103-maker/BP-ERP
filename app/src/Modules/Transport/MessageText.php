@@ -38,6 +38,7 @@ class MessageText
         }
         $cargo = array_filter([
             $d['vehicle_type'] ?? null,
+            $d['body_type'] ?? null,
             $d['pallets'] ? '파렛트 ' . rtrim(rtrim((string)$d['pallets'], '0'), '.') : null,
             $d['handling'] ?? null,
         ]);
@@ -62,6 +63,7 @@ class MessageText
         $s = "[BP프렌즈 배차 요청] {$d['dispatch_no']}\n"
             . self::when($d['load_at']) . " {$d['origin']} → " . (($w = count(DispatchController::waypointList($d['waypoints'] ?? ''))) ? "경유 {$w}곳 → " : '') . $d['destination']
             . ($d['vehicle_type'] ? " · {$d['vehicle_type']}" : '')
+            . (!empty($d['body_type']) ? " {$d['body_type']}" : '')
             . "\n링크에서 기사명·연락처·차량번호·도착예정·운임을 입력해 주세요.";
         return mb_substr($s, 0, 190);
     }

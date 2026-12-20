@@ -20,6 +20,7 @@ const oneDay = () => filters.from && filters.from === filters.to ? filters.from 
 let selectedId = null;
 let pendingSubs = [];
 
+const BODY_TYPES = ['윙바디', '카고']; // 차량 구분, 첫 번째가 기본값
 const toInt = v => { const n = parseInt(String(v ?? '').replace(/[^\d-]/g, ''), 10); return Number.isFinite(n) ? n : 0; };
 const commaInput = (name, value, attrs = '') => `<input class="inp num" name="${name}" inputmode="numeric" value="${value == null || value === '' ? '' : won(value)}" ${attrs}>`;
 
@@ -115,7 +116,7 @@ async function loadList(page) {
     const tags = [d.is_split && `<span class="tag">합적 · 청구처 ${d.charge_count}곳</span>`, d.billing_type === 'company_fault' && `<span class="tag o">당사 귀책${d.fault_reason ? ' · ' + esc(d.fault_reason) : ''}</span>`].filter(Boolean).join('');
     const car = d.carrier_id || d.carrier_name ? `${esc(d.carrier_name || '')}${d.plate_no ? ' · ' + esc(d.plate_no) : ''}${d.driver_name ? `<br><span class="sub">${esc(d.driver_name)}</span>` : ''}`
       : `<span style="color:var(--orange);font-weight:600">미배정</span>`;
-    const load = [d.vehicle_type, d.handling].filter(Boolean).join(' · ');
+    const load = [d.vehicle_type, d.body_type, d.handling].filter(Boolean).join(' · ');
     const pill = d.pod_missing ? '<span class="pill green">완료 · 인수증 누락</span>' : `<span class="pill ${STATUS_PILL[d.status]}">${esc(d.status_label)}</span>`;
     return `<tr class="click" data-row="${d.id}">
       <td><span class="stack"><b>${esc(d.dispatch_no)}</b>${d.purpose ? `<span class="sub">${esc(d.purpose)}</span>` : ''}${sub ? '<span class="tag o">협력사 입력 도착</span>' : ''}</span></td>
@@ -215,7 +216,7 @@ async function openPanel(page, id, editing = false) {
         </div>
         <div class="grid g2">
           <label class="field">운송 거리 (km)${auto}<input class="inp num" name="distance_km" inputmode="decimal" value="${esc(v.distance_km ?? '')}" ${dis}></label>
-          <label class="field">예상 도착${auto}<input class="inp" type="datetime-local" name="eta_at" value="${esc(toLocalInput(v.eta_at))}" ${dis}></label>
+          <label class="field">예상 도착 (걸리는 시간)${auto}<input class="inp" data-eta-text placeholder="예: 3시간 20분" ${dis}><input type="hidden" name="eta_at" value="${esc(toLocalInput(v.eta_at))}"></label>
         </div>
         ${editable ? `<div class="sub" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span data-route>${L.route_enabled ? '상차지와 하차지를 넣으면 거리, 도착 시간, 하차 일시가 계산됩니다.' : '지도 키를 등록하기 전이라 거리와 도착 시간은 직접 적어 주세요.'}</span>${L.route_enabled ? '<button type="button" class="btn link" data-calc style="height:28px;font-size:12px">다시 계산</button>' : ''}</div>` : ''}
         ${v.status === 'delivered' || v.arrived_at ? `<label class="field">실제 도착<input class="inp" type="datetime-local" name="arrived_at" value="${esc(toLocalInput(v.arrived_at))}" ${dis}></label>` : ''}
@@ -224,6 +225,7 @@ async function openPanel(page, id, editing = false) {
 
     <div class="grid g2">
       <label class="field">톤수<select class="inp" name="vehicle_type" ${dis}>${nameOptions(L.vehicle_types, v.vehicle_type, '선택')}</select></label>
+      <label class="field">구분<select class="inp" name="body_type" ${dis}>${(isNew ? '' : `<option value="" ${v.body_type ? '' : 'selected'}>선택</option>`) + BODY_TYPES.map(x => `<option ${x === (v.body_type || (isNew ? BODY_TYPES[0] : '')) ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
       <label class="field">파렛트 유형<select class="inp" name="pallet_type" ${dis}>${palletOptions(v.pallet_type)}</select></label>
       <label class="field">파렛트 수<input class="inp num" name="pallets" inputmode="decimal" value="${esc(v.pallets ?? '')}" ${dis}></label>
       <label class="field">수작업 여부<select class="inp" name="handling" ${dis}>${nameOptions(L.handling_types, v.handling, '선택')}</select></label>
@@ -565,14 +567,44 @@ async function openPanel(page, id, editing = false) {
     if (gap > 0) minutes = gap;
     if (form.requested_arrival_at.value === form.eta_at.value) autoUnload = form.eta_at.value;
   }
+  // 예상 도착은 상차 일시부터 걸리는 시간으로 보여 줌 (저장은 도착 일시)
+  const etaText = panel.querySelector('[data-eta-text]');
+  function showEta() {
+    if (!etaText) return;
+    const m = form.load_at.value && form.eta_at.value ? Math.round((new Date(form.eta_at.value) - new Date(form.load_at.value)) / 60000) : null;
+    if (m == null || m < 0) { etaText.value = ''; return; }
+    const day = Math.floor(m / 1440), h = Math.floor(m % 1440 / 60), mm = m % 60;
+    etaText.value = [day && `${day}일`, h && `${h}시간`, (mm || (!day && !h)) && `${mm}분`].filter(Boolean).join(' ');
+  }
+  function parseDuration(s) {
+    s = String(s).trim();
+    if (!s) return null;
+    let g = s.match(/^(\d+):(\d{1,2})$/);
+    if (g) return +g[1] * 60 + +g[2];
+    if (/^\d+(\.\d+)?$/.test(s)) return Math.round(parseFloat(s) * 60); // 숫자만 적으면 시간
+    const n = re => +((s.match(re) || [])[1] || 0);
+    const m = n(/(\d+)\s*일/) * 1440 + n(/(\d+)\s*시간/) * 60 + n(/(\d+)\s*분/);
+    return /\d/.test(s) && m > 0 ? m : NaN;
+  }
+  etaText?.addEventListener('change', () => {
+    const m = parseDuration(etaText.value);
+    if (m == null) { form.eta_at.value = ''; autoEta = null; setDirty(); return; }
+    if (Number.isNaN(m) || !form.load_at.value) { toast(form.load_at.value ? '예: 3시간 20분 처럼 적어 주세요.' : '상차 일시를 먼저 넣어 주세요.', true); showEta(); return; }
+    const t = new Date(form.load_at.value); t.setMinutes(t.getMinutes() + m);
+    const at = `${ymd(t)}T${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`;
+    if (!form.requested_arrival_at.value || form.requested_arrival_at.value === autoUnload) autoUnload = form.requested_arrival_at.value = at;
+    minutes = m; autoEta = null; form.eta_at.value = at;
+    setDirty(); showEta();
+  });
   function setEta() {
     if (minutes == null || !form.load_at.value) return;
     const t = new Date(form.load_at.value); t.setMinutes(t.getMinutes() + minutes);
     const at = `${ymd(t)}T${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`;
     // 하차 일시 = 상차 일시 + 이동 시간. 직접 적은 하차 일시는 그대로 둠
     if (!form.requested_arrival_at.value || form.requested_arrival_at.value === autoUnload) autoUnload = form.requested_arrival_at.value = at;
-    if (v.carrier_submitted_at && v.eta_at) return; // 협력사가 알려 준 도착 예정은 그대로 둠
+    if (v.carrier_submitted_at && v.eta_at) { showEta(); return; } // 협력사가 알려 준 도착 예정은 그대로 둠
     autoEta = form.eta_at.value = at;
+    showEta();
   }
   async function calcRoute() {
     if (!editable || !L.route_enabled) return;
@@ -581,7 +613,7 @@ async function openPanel(page, id, editing = false) {
     minutes = null;
     // 자동으로 채웠던 값은 장소가 바뀌면 맞지 않으므로 지움 (직접 적은 값은 둠)
     if (autoKm != null && form.distance_km.value === autoKm) form.distance_km.value = '';
-    if (autoEta && form.eta_at.value === autoEta) form.eta_at.value = '';
+    if (autoEta && form.eta_at.value === autoEta) { form.eta_at.value = ''; showEta(); }
     if (autoUnload && form.requested_arrival_at.value === autoUnload) form.requested_arrival_at.value = '';
     if (!body.origin || !body.destination) { routeMsg.textContent = '상차지와 하차지를 넣으면 거리와 도착 시간이 계산됩니다.'; return; }
     routeMsg.textContent = '거리와 시간을 계산하는 중…';
@@ -597,7 +629,8 @@ async function openPanel(page, id, editing = false) {
   }
   function queueRoute() { routeSeq++; clearTimeout(routeTimer); routeTimer = setTimeout(calcRoute, 800); }
   panel.querySelector('[data-calc]')?.addEventListener('click', calcRoute);
-  if (editable) form.load_at.addEventListener('change', setEta);
+  showEta();
+  if (editable) form.load_at.addEventListener('change', () => { setEta(); showEta(); });
   const onAddr = () => { setDirty(); queueRate(); queueRoute(); };
   bindAddr(form, 'origin', places, onAddr);
   bindAddr(form, 'dest', places, onAddr);
@@ -747,7 +780,7 @@ function setupFiles(panel, d) {
 function actionLabel(a) {
   return { create: '등록', update: '수정', status: '상태 변경', delete: '삭제', attach: '첨부', detach: '첨부 삭제', link: '협력사 링크 생성', carrier_input: '협력사 입력' }[a] || a;
 }
-const FIELD = { origin_address: '상차지 주소', destination_address: '하차지 주소', waypoint_addresses: '경유지 주소', purpose: '배차 목적', center_id: '센터', pallet_type: '파렛트 유형', handling: '수작업', waypoints: '경유지', fault_note: '귀책 내용', vehicle_note: '비고', status: '상태', carrier_id: '수송사', plate_no: '차량번호', driver_name: '기사', driver_phone: '기사 연락처', eta_at: '도착 예정', purchase_amount: '운임 단가', sale_amount: '고객사 운임', vehicle_note: '비고', fault_note: '귀책 내용', charges: '청구', load_at: '상차', origin: '상차지', destination: '하차지', waypoints: '경유지', requested_arrival_at: '하차 일시', billing_type: '청구 구분', fault_reason: '귀책 사유', distance_km: '거리', vehicle_type: '톤수', pallet_type: '파렛트 유형', handling: '수작업', pallets: '파렛트', vehicle_id: '차량', arrived_at: '도착', customer_id: '고객사', by: '입력', kind: '종류', count: '개수', file: '파일', carrier: '수송사', dispatch_no: '배차번호', sale: '매출', purchase: '매입' };
+const FIELD = { body_type: '구분', origin_address: '상차지 주소', destination_address: '하차지 주소', waypoint_addresses: '경유지 주소', purpose: '배차 목적', center_id: '센터', pallet_type: '파렛트 유형', handling: '수작업', waypoints: '경유지', fault_note: '귀책 내용', vehicle_note: '비고', status: '상태', carrier_id: '수송사', plate_no: '차량번호', driver_name: '기사', driver_phone: '기사 연락처', eta_at: '도착 예정', purchase_amount: '운임 단가', sale_amount: '고객사 운임', vehicle_note: '비고', fault_note: '귀책 내용', charges: '청구', load_at: '상차', origin: '상차지', destination: '하차지', waypoints: '경유지', requested_arrival_at: '하차 일시', billing_type: '청구 구분', fault_reason: '귀책 사유', distance_km: '거리', vehicle_type: '톤수', pallet_type: '파렛트 유형', handling: '수작업', pallets: '파렛트', vehicle_id: '차량', arrived_at: '도착', customer_id: '고객사', by: '입력', kind: '종류', count: '개수', file: '파일', carrier: '수송사', dispatch_no: '배차번호', sale: '매출', purchase: '매입' };
 function historyText(detail) {
   if (!detail) return '';
   let o; try { o = JSON.parse(detail); } catch { return detail; }
