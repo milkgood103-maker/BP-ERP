@@ -76,6 +76,10 @@ class DispatchController
             }
         }
         $limit = min(500, max(1, (int)$req->query('limit', 200)));
+        // 지연 우려(차량 정보 없음)·완료 처리 필요 배차는 처리될 때까지 날짜·검색·탭 조건과 상관없이 늘 맨 위에 (12-21 사용자 요청). 볼 수 있는 범위(scope)는 그대로
+        [$scope, $scopeParams] = $this->scopeWhere();
+        $where = "(($where) OR ($scope AND " . self::TOP_SQL . '))';
+        $params = array_merge($params, $scopeParams);
         $rows = Db::all(self::LIST_SELECT . " WHERE $where ORDER BY " . self::NO_CAR_SQL . " DESC, " . self::STUCK_SQL . " DESC, d.status = 'waiting' DESC, d.load_at DESC, d.id DESC LIMIT $limit", $params);
         return [
             'items' => array_map([$this, 'present'], $rows),
