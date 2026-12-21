@@ -75,7 +75,7 @@ $router->add('GET', "$t/options", [App\Modules\Transport\OptionController::class
 $router->add('POST', "$t/options", [App\Modules\Transport\OptionController::class, 'store'], 'master.edit');
 $router->add('PUT', "$t/options/{id}", [App\Modules\Transport\OptionController::class, 'update'], 'master.edit');
 
-// 운송 단가표 (주소 기반)
+// 수송단가 (주소 기반 단가 줄)
 $router->add('GET', "$t/rates", [App\Modules\Transport\RateController::class, 'index'], 'transport.amount.sale');
 $router->add('GET', "$t/rates/match", [App\Modules\Transport\RateController::class, 'match'], 'transport.dispatch.view');
 $router->add('GET', "$t/rates/by-carrier", [App\Modules\Transport\RateController::class, 'byCarrier'], 'transport.amount.purchase');
@@ -85,3 +85,10 @@ $router->add('POST', "$t/rates", [App\Modules\Transport\RateController::class, '
 $router->add('POST', "$t/rates/import", [App\Modules\Transport\RateController::class, 'import'], 'transport.rate.edit');
 $router->add('PUT', "$t/rates/{id}", [App\Modules\Transport\RateController::class, 'update'], 'transport.rate.edit');
 $router->add('DELETE', "$t/rates/{id}", [App\Modules\Transport\RateController::class, 'destroy'], 'transport.rate.edit');
+
+// 수송단가 묶음 (고객사 + 상차·경유·하차 + 1차 협력사 + 수송협력사 + 톤수별 단가, 12-21)
+$router->add('GET', "$t/rate-sets", [App\Modules\Transport\RateSetController::class, 'index'], 'transport.amount.sale');
+$router->add('GET', "$t/rate-sets/{id}", [App\Modules\Transport\RateSetController::class, 'show'], 'transport.amount.sale');
+$router->add('POST', "$t/rate-sets", [App\Modules\Transport\RateSetController::class, 'store'], 'transport.rate.edit');
+$router->add('PUT', "$t/rate-sets/{id}", [App\Modules\Transport\RateSetController::class, 'update'], 'transport.rate.edit');
+$router->add('DELETE', "$t/rate-sets/{id}", [App\Modules\Transport\RateSetController::class, 'destroy'], 'transport.rate.edit');

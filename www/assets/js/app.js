@@ -13,7 +13,7 @@ const ROUTES = {
   dashboard: { page: dashboard, title: '대시보드', crumb: '홈' },
   dispatch: { page: dispatch, title: '배차 관리', crumb: '수송관리', perm: 'transport.dispatch.view' },
   settlement: { page: settlement, title: '수송 정산', crumb: '수송관리', perm: 'transport.settlement.view' },
-  rates: { page: rates, title: '운송 단가표', crumb: '수송관리', perm: 'transport.amount.sale' },
+  rates: { page: rates, title: '수송단가', crumb: '수송관리', perm: 'transport.amount.sale' },
   places: { page: places, title: '센터 등록', crumb: '기준정보', perm: 'master.view' },
   options: { page: optionsPage, title: '배차 기준정보', crumb: '기준정보', perm: 'master.view' },
   partners: { page: partners, title: '거래처 관리', crumb: '기준정보', perm: 'master.view' },
@@ -46,7 +46,7 @@ function layout(current) {
     <div class="nav nav-group"><div class="nav-title">수송관리</div>
       ${navLink('dispatch', '배차 관리', icon.truck, current, '<span class="badge" data-sub-badge hidden></span>')}
       ${navLink('settlement', '수송 정산', icon.chart, current)}
-      ${navLink('rates', '운송 단가표', icon.doc, current)}
+      ${navLink('rates', '수송단가', icon.doc, current)}
     </div>
     ${u.internal ? `<div class="nav nav-group"><div class="nav-title">견적관리</div>${soon('고객사별 단가표', icon.doc)}${soon('견적서 작성', icon.doc)}</div>
     <div class="nav nav-group"><div class="nav-title">근태관리</div>${soon('출퇴근·근태 현황', icon.clock)}</div>` : ''}

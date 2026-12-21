@@ -525,7 +525,7 @@ async function openPanel(page, id, editing = false) {
     const on = r => String(r.carrier_id) === carrierSel.value && String(r.rate_id) === form.purchase_rate_id.value;
     carrierBox.innerHTML = `<div class="bh"><span style="flex:1">협력사별 등록 단가</span>${carrierRates.length ? '<span class="sub">고르면 협력사와 운임 단가가 들어갑니다</span>' : ''}</div>`
       + (carrierRates.length ? `<div style="max-height:230px;overflow-y:auto">${carrierRates.map((r, i) => `<button type="button" class="row" data-pick="${i}" aria-pressed="${on(r)}" style="width:100%;border-left:0;border-right:0;border-top:0;text-align:left;cursor:pointer;background:${on(r) ? 'var(--navy-l)' : '#fff'}">
-        <b style="flex:1 1 110px">${esc(r.carrier_name)}</b><span class="sub" style="flex:2 1 200px">${esc(r.label)}</span><b>${won(r.amount)}원</b>${on(r) ? '<span class="pill navy">선택됨</span>' : ''}</button>`).join('')}</div>`
+        <b style="flex:1 1 110px">${esc(r.carrier_name)}</b><span class="sub" style="flex:2 1 200px">${esc(r.label)}${r.subs?.length ? `<br>수송협력사: ${r.subs.map(x => `${esc(x.carrier_name)} ${won(x.amount)}원`).join(' · ')}` : ''}</span><b>${won(r.amount)}원</b>${on(r) ? '<span class="pill navy">선택됨</span>' : ''}</button>`).join('')}</div>`
         : `<div class="row sub">${esc(msg || '이 구간에 등록된 협력사 단가가 없습니다. 아래에서 협력사를 선택하고 운임 단가를 적어 주세요.')}</div>`);
   }
   async function loadCarrierRates(q) {
@@ -545,7 +545,7 @@ async function openPanel(page, id, editing = false) {
   });
   form.purchase_amount?.addEventListener('input', () => { form.purchase_rate_id.value = ''; drawCarrierRates(); });
 
-  // 운송 단가표: 주소·고객사·수송사·톤수가 바뀌면 맞는 단가를 찾아 제안 (금액이 비어 있으면 바로 채움)
+  // 수송단가: 주소·고객사·수송사·톤수가 바뀌면 맞는 단가를 찾아 제안 (금액이 비어 있으면 바로 채움)
   const rateBox = panel.querySelector('[data-rate]');
   let rateTimer;
   async function findRate(auto) {
@@ -555,6 +555,8 @@ async function openPanel(page, id, editing = false) {
       date: form.load_at.value,
       origin_sido: form.origin_sido.value, origin_sigungu: form.origin_sigungu.value, origin_dong: form.origin_dong.value,
       dest_sido: form.dest_sido.value, dest_sigungu: form.dest_sigungu.value, dest_dong: form.dest_dong.value,
+      // 수송단가: 등록 센터면 그 센터 단가를 먼저, 경유지가 적힌 단가는 경유지가 같을 때만
+      origin_name: form.origin.value.trim(), dest_name: form.destination.value.trim(), waypoints: readVias().map(w => w.name).join('|'),
     };
     loadCarrierRates(q);
     if (!q.dest_sido) { rateBox.hidden = true; return; }
@@ -574,6 +576,7 @@ async function openPanel(page, id, editing = false) {
       if (r.purchase && form.carrier_id.value) {
         const cur = toInt(form.purchase_amount.value);
         if (auto && !cur) { form.purchase_amount.value = won(r.purchase.amount); form.purchase_rate_id.value = r.purchase.rate_id; drawCarrierRates(); }
+        if (r.purchase.subs?.length) parts.push(`<div class="sub">수송협력사 (1차 협력사가 지급, 참고): ${r.purchase.subs.map(x => `${esc(x.carrier_name)} ${won(x.amount)}원`).join(' · ')}</div>`);
         if (r.purchase.common) parts.push(`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>협력사 공통 단가 ${won(r.purchase.amount)}원</b><span class="sub">${esc(r.purchase.label)}</span>${toInt(form.purchase_amount.value) !== r.purchase.amount ? `<button type="button" class="btn sm" data-apply="purchase" data-amt="${r.purchase.amount}" data-rid="${r.purchase.rate_id}">운임 단가에 적용</button>` : '<span class="pill navy">적용됨</span>'}</div>`);
       }
     }
