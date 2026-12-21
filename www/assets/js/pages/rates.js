@@ -217,7 +217,7 @@ export async function render(page, actions) {
     viaBox.addEventListener('click', e => { if (!e.target.closest('[data-via-rm]')) return; readVias(); vias.splice(Number(e.target.closest('[data-via]').dataset.via), 1); renderVias(); });
     // 톤수별 단가 표 (수송협력사마다 칸 하나)
     const nameOf = id => L.carriers.find(c => String(c.id) === String(id))?.name || '';
-    const money = v => (v == null || v === '' ? '' : won(v));
+    const money = v => (v == null || v === '' ? '' : won(Number(String(v).replace(/[^\d]/g, '')) || 0)); // 표를 다시 그릴 때 "340,000" 같은 글자도 받음
     function readTable() {
       form.querySelectorAll('[data-ton]').forEach(tr => {
         const t = tonMap.get(tr.dataset.ton) || { vehicle_type: tr.dataset.ton, subs: {} };
@@ -258,13 +258,18 @@ export async function render(page, actions) {
         <span class="sub">1차→수송 ${top ? w(first - top) : '—'}</span>
         <span>합계 ${w(total)} <span class="sub">(${(total / sale * 100).toFixed(1)}%)</span></span></span>`;
     }
+    const autoVals = new Map();
+    const fmt = n => n ? n.toLocaleString('ko-KR') : '';
+    const numOf = x => Number(String(x || '').replace(/[^\d]/g, '')) || 0;
+    const firstOf = sale => sale ? Math.ceil(sale * 985 / 500000) * 500 : 0; // 정수로 계산 (소수 오차 방지)
+    const topOf = tr => Math.max(0, ...[...tr.querySelectorAll('[data-sub]')].map(x => numOf(x.value)));
     function drawTable() {
       drawChips();
       const cell = (k, v, extra = '') => `<td><input class="inp num sm" data-k="${k}" ${extra} inputmode="numeric" value="${esc(money(v))}" style="height:32px;min-width:110px"></td>`;
       form.querySelector('[data-ton-table]').innerHTML = `<table class="t"><thead><tr><th>톤수</th><th class="r">고객사 단가</th>${canTarget ? '<th class="r" title="다른 고객사가 같은 구간을 문의할 때 안내하는 단가 (내부 직원만)">목표단가</th>' : ''}${canBuy ? `<th class="r">1차 협력사${form.first_carrier_id?.value ? ' · ' + esc(nameOf(form.first_carrier_id.value)) : ''}</th>${hauls.map(h => `<th class="r">수송 · ${esc(nameOf(h))}</th>`).join('')}<th class="r">손익</th>` : ''}</tr></thead><tbody>
         ${tons.filter(vt => shown.has(vt)).map(vt => { const t = tonMap.get(vt) || {}; return `<tr data-ton="${esc(vt)}"><td><b>${esc(vt)}</b></td>${cell('sale', t.sale)}${canTarget ? cell('target', t.target) : ''}${canBuy ? cell('first', t.first) + hauls.map(h => `<td><input class="inp num sm" data-sub="${h}" inputmode="numeric" value="${esc(money(t.subs?.[h]))}" style="height:32px;min-width:110px"></td>`).join('') + '<td class="r" data-pnl style="min-width:130px"></td>' : ''}</tr>`; }).join('')}
       </tbody></table><p class="sub" style="margin:6px 0 0">빈칸과 뺀 톤수는 저장하지 않습니다. 금액은 원, 부가세 별도.${canBuy ? ' 수송협력사 단가를 넣으면 (가장 큰 금액 + 2만 원)이 고객사 단가·목표단가로, 그 금액 × 0.985 를 500원 단위로 올린 값이 1차 협력사 단가로 자동으로 들어갑니다 (직접 고친 칸은 그대로). 손익은 고객사→1차, 1차→수송(가장 큰 금액 기준)과 합계입니다.' : ''}${canTarget ? ' 목표단가는 다른 고객사가 같은 구간을 문의할 때 안내하는 금액으로, 배차 등록에서 구간·톤수에 맞춰 자동으로 나옵니다 (내부 직원만).' : ''}</p>`;
-      form.querySelectorAll('[data-ton]').forEach(drawPnl);
+      form.querySelectorAll('[data-ton]').forEach(tr => { seedAuto(tr); recalc(tr); });
     }
     function drawHauls() {
       const box = form.querySelector('[data-hauls]'); if (!box) return;
@@ -288,37 +293,32 @@ export async function render(page, actions) {
     form.addEventListener('input', e => { if (e.target.matches('.num')) { const n = e.target.value.replace(/[^\d]/g, ''); e.target.value = n ? Number(n).toLocaleString('ko-KR') : ''; } });
     // 수송협력사 단가 → 자동 계산 (그 줄에서 가장 큰 수송협력사 단가 기준)
     //   고객사 단가 = 목표단가 = 수송협력사 + 20,000원, 1차 협력사 = 고객사 단가 × 0.985 를 500원 단위로 올림
-    //   직접 고친 칸은 그대로 두고, 비어 있거나 앞서 자동으로 넣은 칸만 바꿈
-    const autoVals = new Map();
+    //   직접 고친 칸은 그대로 두고, 비어 있거나 앞서 자동으로 넣은 칸만 바꿈. 1차는 그 시점의 고객사 단가 칸 기준
+    function recalc(tr) {
+      const auto = autoVals.get(tr.dataset.ton) || {};
+      const top = topOf(tr), base = top ? top + 20000 : 0;
+      // 직접 고친(지운) 칸은 그대로
+      const put = (k, v) => { const inp = tr.querySelector(`[data-k=${k}]`); if (!inp || auto['m_' + k] || (inp.value !== '' && inp.value !== auto[k])) return; inp.value = fmt(v); auto[k] = inp.value; };
+      put('sale', base); put('target', base);
+      put('first', firstOf(numOf(tr.querySelector('[data-k=sale]')?.value)));
+      autoVals.set(tr.dataset.ton, auto);
+      drawPnl(tr);
+    }
+    // 저장된 단가를 열 때: 식과 맞는 칸은 자동값으로 봄 (수송협력사 금액을 바꾸면 따라 바뀌게)
+    function seedAuto(tr) {
+      if (autoVals.has(tr.dataset.ton)) return;
+      const auto = {}, top = topOf(tr), v = k => tr.querySelector(`[data-k=${k}]`)?.value ?? '';
+      if (top && v('sale') === fmt(top + 20000)) auto.sale = v('sale');
+      if (top && v('target') === fmt(top + 20000)) auto.target = v('target');
+      if (v('first') && v('first') === fmt(firstOf(numOf(v('sale'))))) auto.first = v('first');
+      for (const k of ['sale', 'target', 'first']) if (v(k) !== '' && auto[k] === undefined) auto['m_' + k] = true; // 저장된 다른 값은 직접 적은 값
+      autoVals.set(tr.dataset.ton, auto);
+    }
     form.addEventListener('input', e => {
       const tr = e.target.closest('[data-ton]');
       if (!tr) return;
-      const auto = autoVals.get(tr.dataset.ton) || {};
-      const firstOf = sale => sale ? Math.ceil(sale * 985 / 500000) * 500 : 0; // 0.985 배, 500원 단위 올림 (정수로 계산)
-      const num = x => Number(String(x || '').replace(/[^\d]/g, '')) || 0;
-      if (e.target.matches('[data-k]')) {
-        delete auto[e.target.dataset.k];
-        // 고객사 단가를 직접 고치면 1차 협력사 단가도 (자동값이거나 비어 있으면) 다시 계산
-        const fi = tr.querySelector('[data-k=first]');
-        if (e.target.dataset.k === 'sale' && fi && (fi.value === '' || fi.value === auto.first)) {
-          const f = firstOf(num(e.target.value)); fi.value = f ? f.toLocaleString('ko-KR') : ''; auto.first = fi.value;
-        }
-        autoVals.set(tr.dataset.ton, auto); drawPnl(tr); return;
-      }
-      if (!e.target.matches('[data-sub]')) return;
-      const subs = [...tr.querySelectorAll('[data-sub]')].map(x => Number(x.value.replace(/[^\d]/g, '')) || 0);
-      const top = Math.max(0, ...subs);
-      const sale = top ? top + 20000 : 0;
-      const next = { sale, target: sale, first: firstOf(sale) };
-      for (const k of ['sale', 'target', 'first']) {
-        const inp = tr.querySelector(`[data-k=${k}]`);
-        if (!inp) continue;
-        if (inp.value !== '' && inp.value !== auto[k]) continue; // 직접 적은 값
-        inp.value = next[k] ? next[k].toLocaleString('ko-KR') : '';
-        auto[k] = inp.value;
-      }
-      autoVals.set(tr.dataset.ton, auto);
-      drawPnl(tr);
+      if (e.target.matches('[data-k]')) { const auto = autoVals.get(tr.dataset.ton) || {}; delete auto[e.target.dataset.k]; auto['m_' + e.target.dataset.k] = true; autoVals.set(tr.dataset.ton, auto); }
+      if (e.target.matches('[data-k], [data-sub]')) recalc(tr);
     });
     m.el.querySelector('[data-ok]').onclick = async () => {
       readTable(); readVias(); readOrigins();
