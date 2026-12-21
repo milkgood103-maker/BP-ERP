@@ -300,7 +300,8 @@ export async function render(page, actions) {
       // 직접 고친(지운) 칸은 그대로
       const put = (k, v) => { const inp = tr.querySelector(`[data-k=${k}]`); if (!inp || auto['m_' + k] || (inp.value !== '' && inp.value !== auto[k])) return; inp.value = fmt(v); auto[k] = inp.value; };
       put('sale', base); put('target', base);
-      put('first', firstOf(numOf(tr.querySelector('[data-k=sale]')?.value)));
+      // 1차 협력사 단가는 수송협력사 금액이 있거나 1차 협력사를 골랐을 때만 (매출 단가만 넣을 때 저장 오류가 나지 않게)
+      if (top || form.first_carrier_id?.value) put('first', firstOf(numOf(tr.querySelector('[data-k=sale]')?.value)));
       autoVals.set(tr.dataset.ton, auto);
       drawPnl(tr);
     }
@@ -311,7 +312,9 @@ export async function render(page, actions) {
       if (top && v('sale') === fmt(top + 20000)) auto.sale = v('sale');
       if (top && v('target') === fmt(top + 20000)) auto.target = v('target');
       if (v('first') && v('first') === fmt(firstOf(numOf(v('sale'))))) auto.first = v('first');
-      for (const k of ['sale', 'target', 'first']) if (v(k) !== '' && auto[k] === undefined) auto['m_' + k] = true; // 저장된 다른 값은 직접 적은 값
+      // 값이 하나라도 있는 줄(저장된 단가): 식과 맞은 칸만 자동, 나머지는 빈칸까지 직접 적은 값 (일부러 비운 칸이 열기만 해도 채워지지 않게)
+      const filled = ['sale', 'target', 'first'].some(k => v(k) !== '') || top > 0;
+      if (filled) for (const k of ['sale', 'target', 'first']) if (auto[k] === undefined) auto['m_' + k] = true;
       autoVals.set(tr.dataset.ton, auto);
     }
     form.addEventListener('input', e => {
