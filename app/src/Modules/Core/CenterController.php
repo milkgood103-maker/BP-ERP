@@ -155,6 +155,14 @@ class CenterController
     public function fillAlt(Request $req): array
     {
         set_time_limit(120);
+        // redo: 다른 표기가 저장 주소와 같은 종류(도로명끼리·지번끼리)로 잘못 들어간 곳도 다시 (12-21 정리)
+        if (!empty($req->input()['redo'])) {
+            foreach (Db::all("SELECT id, address, address_alt FROM centers WHERE address_alt IS NOT NULL AND address_alt <> ''") as $r) {
+                if (\App\Modules\Transport\RouteController::isRoad($r['address']) === \App\Modules\Transport\RouteController::isRoad($r['address_alt'])) {
+                    Db::query('UPDATE centers SET address_alt = NULL WHERE id = ?', [$r['id']]);
+                }
+            }
+        }
         $rows = Db::all("SELECT id, address FROM centers WHERE address IS NOT NULL AND address <> '' AND address_alt IS NULL ORDER BY id LIMIT 40");
         $filled = 0;
         foreach ($rows as $r) {

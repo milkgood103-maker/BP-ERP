@@ -76,22 +76,24 @@ class RouteController
         return $g ? [$g['sido'], $g['sigungu'], $g['dong']] : [null, null, null];
     }
 
-    /** 주소의 다른 표기: 도로명이면 지번, 지번이면 도로명. 못 찾으면 null */
+    /** 주소의 다른 표기: 도로명이면 지번, 지번이면 도로명. 못 찾으면 null (같은 종류끼리 표기만 다른 값은 안 씀) */
     public static function altAddress(string $address): ?string
     {
         $g = self::lookup($address);
         if (!$g) {
             return null;
         }
-        $key = Region::addressKey($address);
-        foreach ([$g['road'], $g['jibun']] as $cand) {
-            $ck = $cand ? Region::addressKey($cand) : '';
-            // 같은 도로명에 건물명만 붙은 것은 다른 표기가 아님
-            if ($ck !== '' && $ck !== $key && !str_starts_with($key, $ck) && !str_starts_with($ck, $key)) {
-                return $cand;
-            }
+        $cand = self::isRoad($address) ? $g['jibun'] : $g['road'];
+        if (!$cand || self::isRoad($cand) === self::isRoad($address)) {
+            return null;
         }
-        return null;
+        return Region::addressKey($cand) === Region::addressKey($address) ? null : $cand;
+    }
+
+    /** 도로명 주소인지 ("○○로 12", "○○길 3-4") */
+    public static function isRoad(?string $address): bool
+    {
+        return (bool)preg_match('/[가-힣0-9](로|길)\s*\d/u', preg_replace('/\([^)]*\)/u', '', (string)$address));
     }
 
     private static array $cache = [];
