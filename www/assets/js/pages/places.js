@@ -95,7 +95,7 @@ export function editCenter(x, { L, onSaved } = {}) {
 function addrCell(c) {
   if (!c.address) return '—';
   const [top, below] = roadFirst(c);
-  const noRoad = !/[가-힣0-9](로|길)\s*\d/.test(`${c.address} ${c.address_alt || ''}`.replace(/\([^)]*\)/g, ''));
+  const noRoad = !/[가-힣0-9](로|길)\s*\d+(?:-\d+)?(?![\d가])/.test(`${c.address} ${c.address_alt || ''}`.replace(/\([^)]*\)/g, ''));
   return esc(joinAddress(top, c.address_detail)) + (noRoad ? ' <span class="pill orange" title="센터를 열어 [주소 검색]으로 도로명 주소를 골라 저장하세요">도로명 없음</span>' : '') + (below ? `<br><span class="sub">${esc(below)}</span>` : '');
 }
 

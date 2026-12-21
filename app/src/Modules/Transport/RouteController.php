@@ -90,10 +90,10 @@ class RouteController
         return Region::addressKey($cand) === Region::addressKey($address) ? null : $cand;
     }
 
-    /** 도로명 주소인지 ("○○로 12", "○○길 3-4") */
+    /** 도로명 주소인지 ("○○로 12", "○○길 3-4"). "종로1가"·"을지로3가" 같은 동 이름은 도로명이 아님 */
     public static function isRoad(?string $address): bool
     {
-        return (bool)preg_match('/[가-힣0-9](로|길)\s*\d/u', preg_replace('/\([^)]*\)/u', '', (string)$address));
+        return (bool)preg_match('/[가-힣0-9](로|길)\s*\d+(?:-\d+)?(?![\d가])/u', preg_replace('/\([^)]*\)/u', '', (string)$address));
     }
 
     private static array $cache = [];

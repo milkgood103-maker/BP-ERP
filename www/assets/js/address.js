@@ -201,7 +201,7 @@ const SIDO_LONG = { 서울특별시: '서울', 서울시: '서울', 부산광역
 export const searchText = s => String(s || '').replace(/[가-힣]+(특별시|광역시|특별자치시|특별자치도|도|시)(?=\s|$)/g, m => SIDO_LONG[m] || m).toLowerCase();
 
 // 도로명(신주소)을 위, 지번(구주소)을 아래로 (12-21 사용자 요청). 저장된 주소가 지번이고 다른 표기가 도로명이면 순서만 바꿈
-const isRoad = a => /[가-힣0-9](로|길)\s*\d/.test(String(a || '').replace(/\([^)]*\)/g, ''));
+const isRoad = a => /[가-힣0-9](로|길)\s*\d+(?:-\d+)?(?![\d가])/.test(String(a || '').replace(/\([^)]*\)/g, ''));
 export function roadFirst(p) {
   const swap = p.address_alt && !isRoad(p.address) && isRoad(p.address_alt);
   return swap ? [p.address_alt, p.address] : [p.address, p.address_alt || ''];
