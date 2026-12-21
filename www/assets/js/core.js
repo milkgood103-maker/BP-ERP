@@ -98,6 +98,16 @@ export function toast(msg, err = false) {
 }
 export function fail(e) { toast(e?.message || String(e), true); }
 
+// 글자를 끌어 선택(복사)하려던 동작은 클릭으로 치지 않음: 목록 줄을 누르면 열리는 창 등이 끌기 끝에 열리지 않게 (모든 메뉴 공통)
+{
+  let down = null;
+  document.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY }; }, true);
+  document.addEventListener('click', e => {
+    const dragged = down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5;
+    if (dragged && String(window.getSelection?.() || '').trim() && e.target.closest?.('tr, .click, [data-c], [data-id]')) { e.stopPropagation(); e.preventDefault(); }
+  }, true);
+}
+
 /** 모달 열기. 반환값 close(). canClose: 바깥·×·Esc 로 닫기 전에 물어볼 함수 (false 면 안 닫음). onClose: 닫힌 뒤 할 일 */
 export function modal(title, bodyHtml, { wide = false, footer = '', canClose = () => true, onClose } = {}) {
   const bg = document.createElement('div');
