@@ -164,7 +164,7 @@ class DispatchController
         $out = [];
         foreach (['origin' => '상차지', 'destination' => '하차지'] as $k => $label) {
             $full = trim((string)($data["{$k}_address"] ?? ''));
-            if ($full === '' || Db::value('SELECT id FROM centers WHERE name = ?', [$data[$k]])) {
+            if ($full === '' || \App\Modules\Core\CenterController::idByName((string)$data[$k])) {
                 continue;
             }
             $count = (int)Db::value("SELECT COUNT(*) FROM dispatches WHERE status <> 'cancelled' AND (origin_address = ? OR destination_address = ?)", [$full, $full]);

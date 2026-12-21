@@ -138,7 +138,7 @@ class RouteController
         if ($name === '') {
             throw new HttpException(422, '상차지와 하차지를 입력하세요.');
         }
-        $address = $typed !== '' ? $typed : (Db::value("SELECT address FROM centers WHERE name = ? AND address IS NOT NULL AND address <> '' ORDER BY active DESC LIMIT 1", [$name]) ?: $name);
+        $address = $typed !== '' ? $typed : ((($cid = \App\Modules\Core\CenterController::idByName($name)) ? Db::value('SELECT address FROM centers WHERE id = ?', [$cid]) : null) ?: $name);
         $tries = [$address];
         // 동·층·상호가 붙어 못 찾으면 도로명+건물번호 또는 지번까지만 잘라 다시 찾음
         if (preg_match('/^.*?[가-힣0-9]+(?:로|길|동|리|가)\s+(?:산\s*)?\d+(?:-\d+)?/u', $address, $m)) {

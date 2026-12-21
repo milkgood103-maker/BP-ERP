@@ -114,6 +114,28 @@ class CenterController
         return ['ok' => true];
     }
 
+    /**
+     * 배차에 적힌 센터명 → 센터 id. 같은 센터명이 운영사별로 여럿이면 화면에 "센터명 (운영사)"로 나가므로 그 꼴도 찾음
+     */
+    public static function idByName(string $name): ?int
+    {
+        $name = trim($name);
+        if ($name === '') {
+            return null;
+        }
+        if (preg_match('/^(.+?)\s*\(([^()]+)\)$/u', $name, $m)) {
+            $id = Db::value(
+                'SELECT c.id FROM centers c JOIN partners o ON o.id = c.operator_id WHERE c.name = ? AND (o.short_name = ? OR o.name = ?) ORDER BY c.active DESC LIMIT 1',
+                [trim($m[1]), trim($m[2]), trim($m[2])]
+            );
+            if ($id) {
+                return (int)$id;
+            }
+        }
+        $id = Db::value('SELECT id FROM centers WHERE name = ? ORDER BY active DESC, id LIMIT 1', [$name]);
+        return $id ? (int)$id : null;
+    }
+
     /** 다른 표기(도로명↔지번)가 빈 센터를 한 번에 채움 (40곳씩). 남은 수를 돌려줌 */
     public function fillAlt(Request $req): array
     {
@@ -155,8 +177,9 @@ class CenterController
         if (!$data['sido'] || !$data['dong']) {
             throw HttpException::validation(['address' => '주소구분이 읍면동까지 잡히지 않았습니다. [주소 검색]으로 주소를 다시 골라 주세요.']);
         }
-        if (Db::value('SELECT id FROM centers WHERE name = ? AND id <> ?', [$data['name'], $id])) {
-            throw HttpException::validation(['name' => '같은 이름의 센터가 있습니다.']);
+        // 센터명이 같아도 운영사가 다르면 다른 센터 (12-21 사용자 요청)
+        if (Db::value('SELECT id FROM centers WHERE name = ? AND operator_id <=> ? AND id <> ?', [$data['name'], $data['operator_id'], $id])) {
+            throw HttpException::validation(['name' => '같은 운영사에 같은 이름의 센터가 있습니다.']);
         }
         self::assertNewAddress($data, $id);
         // 운영사 = 구분이 운영사인 거래처. 외부 고객사 계정의 센터 범위용으로 연결된 고객사 번호도 맞춰 둠

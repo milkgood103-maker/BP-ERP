@@ -131,8 +131,9 @@ function fileDuplicates(rows) {
   const addrKey = (a, d) => { const t = `${a || ''} ${d || ''}`.replace(/\([^)]*\)/g, ' ').trim().split(/\s+/); if (SIDO[t[0]]) t[0] = SIDO[t[0]]; return t.join('').replace(/,/g, ''); };
   const names = new Map(), addrs = new Map(), out = new Map();
   for (const x of rows) {
-    const n = (x.name || '').trim(), a = x.address ? addrKey(x.address, x.address_detail) : '';
-    if (n && names.has(n)) out.set(x.row, `파일 안 ${names.get(n)}번 줄과 센터명이 같습니다.`);
+    // 센터명이 같아도 운영사가 다르면 다른 센터
+    const n = (x.name || '').trim() ? `${(x.name || '').trim()}|${(x.operator || '').replace(/\s+/g, '')}` : '', a = x.address ? addrKey(x.address, x.address_detail) : '';
+    if (n && names.has(n)) out.set(x.row, `파일 안 ${names.get(n)}번 줄과 센터명·운영사가 같습니다.`);
     else if (a && addrs.has(a)) out.set(x.row, `파일 안 ${addrs.get(a)}번 줄과 주소·상세 주소가 같습니다. 같은 건물의 다른 센터면 상세 주소(동·층)를 다르게 적어 주세요.`);
     if (n && !names.has(n)) names.set(n, x.row);
     if (a && !addrs.has(a)) addrs.set(a, x.row);
@@ -155,7 +156,7 @@ export function importCenters({ onDone } = {}) {
   const m = modal('센터 엑셀 일괄 등록', `<div style="display:flex;flex-direction:column;gap:12px">
       <div class="sub" style="line-height:1.7">1. [양식 내려받기]로 받은 엑셀에 한 줄에 센터 하나씩 적어 주세요.<br>
         2. 운영사는 거래처 관리에 운영사로 등록된 이름(약칭)을 그대로 적어야 합니다.<br>
-        3. 주소구분이 읍면동까지 잡히지 않거나, 같은 이름·같은 주소(상세 주소까지)의 센터가 있으면 그 줄은 등록되지 않습니다.<br>
+        3. 주소구분이 읍면동까지 잡히지 않거나, 같은 운영사에 같은 이름의 센터 또는 같은 주소(상세 주소까지)의 센터가 있으면 그 줄은 등록되지 않습니다.<br>
         4. 주소마다 읍면동을 찾느라 시간이 걸려, 한 파일에 100줄 이하로 나눠 올리는 것을 권합니다(최대 300줄).</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <button type="button" class="btn" data-tpl>양식 내려받기</button>
@@ -252,8 +253,8 @@ export function importCenters({ onDone } = {}) {
         <b>${committed ? `${r.ok}곳을 등록했습니다.` : `${r.rows.length}줄 중 ${r.ok}줄 등록 가능${bad.length ? `, ${bad.length}줄은 고쳐야 합니다` : ''}`}</b>
         ${!committed && bad.length ? '<span>걸린 줄은 [수정]으로 바로 고치거나 [삭제]로 빼면 다시 검사합니다. 엑셀을 다시 올리지 않아도 됩니다. 운영사가 거래처에 없으면 위쪽 [+ 거래처 등록]을 쓰세요.</span>' : ''}
       </div>
-      <div class="scroll-x" style="max-height:46vh;overflow-y:auto;margin-top:10px"><table class="t mid"><thead><tr><th class="r">엑셀 줄</th><th>센터명</th><th style="text-align:left">결과</th>${committed ? '' : '<th></th>'}</tr></thead><tbody>
-        ${r.rows.map(x => `<tr><td class="r sub">${x.row}</td><td>${esc(x.name || '—')}</td><td class="wrap" style="text-align:left;white-space:normal">${x.ok ? `<span class="pill green">${committed ? '등록됨' : '통과'}</span> <span class="sub">${esc(regionLabel(x.sido, x.sigungu, x.dong))}</span>` : `<span class="pill orange">안 됨</span> <span style="color:var(--orange-d)">${esc(x.error)}</span>${!committed && /(주소를 입력|주소구분)/.test(x.error || '') ? ` <button type="button" class="btn sm" data-fix="${x.row}">주소 검색</button>` : ''}`}</td>${committed ? '' : `<td style="white-space:nowrap"><button type="button" class="btn sm" data-edit-row="${x.row}">수정</button> <button type="button" class="btn sm" data-del-row="${x.row}">삭제</button></td>`}</tr>`).join('')}
+      <div class="scroll-x" style="max-height:46vh;overflow-y:auto;margin-top:10px"><table class="t mid"><thead><tr><th class="r">엑셀 줄</th><th>센터명</th><th>운영사</th><th style="text-align:left">주소</th><th style="text-align:left">결과</th>${committed ? '' : '<th></th>'}</tr></thead><tbody>
+        ${r.rows.map(x => { const src = allRows.find(z => z.row === x.row) || {}; return `<tr><td class="r sub">${x.row}</td><td>${esc(x.name || src.name || '—')}</td><td>${esc(src.operator || '—')}</td><td class="wrap" style="text-align:left;white-space:normal">${esc(joinAddress(src.address, src.address_detail) || '—')}</td><td class="wrap" style="text-align:left;white-space:normal">${x.ok ? `<span class="pill green">${committed ? '등록됨' : '통과'}</span> <span class="sub">${esc(regionLabel(x.sido, x.sigungu, x.dong))}</span>` : `<span class="pill orange">안 됨</span> <span style="color:var(--orange-d)">${esc(x.error)}</span>${!committed && /(주소를 입력|주소구분)/.test(x.error || '') ? ` <button type="button" class="btn sm" data-fix="${x.row}">주소 검색</button>` : ''}`}</td>${committed ? '' : `<td style="white-space:nowrap"><button type="button" class="btn sm" data-edit-row="${x.row}">수정</button> <button type="button" class="btn sm" data-del-row="${x.row}">삭제</button></td>`}</tr>`; }).join('')}
       </tbody></table></div>`;
   };
   $('[data-file]').onchange = async e => {

@@ -80,7 +80,8 @@ class MessageText
         if (trim((string)$address) !== '') {
             return [trim((string)$address), $who($cname, $cphone)];
         }
-        $c = \App\Core\Db::one('SELECT address, address_detail, contact_name, contact_phone FROM centers WHERE name = ? ORDER BY active DESC LIMIT 1', [$name]);
+        $cid = \App\Modules\Core\CenterController::idByName($name);
+        $c = $cid ? \App\Core\Db::one('SELECT address, address_detail, contact_name, contact_phone FROM centers WHERE id = ?', [$cid]) : null;
         if (!$c) {
             return ['', $who($cname, $cphone)];
         }

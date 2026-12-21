@@ -30,6 +30,8 @@ class LookupController
             // operator = 운영사 약칭 (배차 센터명 조회 목록에 함께 표시)
             $out['centers'] = Db::all('SELECT c.id, c.name, c.customer_id, c.address, c.address_detail, c.address_alt, c.sido, c.sigungu, c.dong, c.contact_name, c.contact_phone, c.memo,
                 COALESCE(o.short_name, o.name) AS operator FROM centers c LEFT JOIN partners o ON o.id = c.operator_id WHERE c.active = 1 ORDER BY c.name');
+            // 같은 센터명이 운영사별로 여럿이면 "센터명 (운영사)"로 구분 (배차에서 센터명으로 찾을 때 헷갈리지 않게)
+            $out['centers'] = self::distinct($out['centers'], fn($r) => $r['operator']);
             $out['customers'] = Db::all('SELECT id, name, center_id FROM customers WHERE active = 1 ORDER BY name');
             $out['billing_accounts'] = Db::all('SELECT id, customer_id, bill_partner_id, name, is_default FROM billing_accounts WHERE active = 1 ORDER BY is_default DESC, name');
             $out['carriers'] = Db::all('SELECT id, name, kind FROM carriers WHERE active = 1 ORDER BY kind = "own" DESC, name');
