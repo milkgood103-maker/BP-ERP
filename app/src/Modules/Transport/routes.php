@@ -57,6 +57,7 @@ $router->add('GET', "$t/partners", [App\Modules\Transport\PartnerController::cla
 $router->add('POST', "$t/partners", [App\Modules\Transport\PartnerController::class, 'store'], 'master.edit');
 $router->add('GET', "$t/partners/{id}", [App\Modules\Transport\PartnerController::class, 'show'], 'master.view');
 $router->add('PUT', "$t/partners/{id}", [App\Modules\Transport\PartnerController::class, 'update'], 'master.edit');
+$router->add('POST', "$t/partners/{id}/operator", [App\Modules\Transport\PartnerController::class, 'makeOperator'], 'master.edit');
 
 // 기준정보: 고객사(조회·빠른 등록)·청구처, 수송사(조회)·차량
 $router->add('GET', "$t/customers", [CustomerController::class, 'index'], 'master.view');

@@ -108,6 +108,18 @@ class PartnerController
         return ['ok' => true] + self::links($id);
     }
 
+    /** 운영사 구분만 더함 (센터 일괄 등록에서 고객사로만 등록된 거래처를 운영사로도 지정, 12-21 사용자 요청) */
+    public function makeOperator(Request $req): array
+    {
+        $id = $req->id();
+        $p = Db::one('SELECT id, is_operator FROM partners WHERE id = ?', [$id]) ?? throw new \App\Core\HttpException(404, '거래처가 없습니다.');
+        if (!(int)$p['is_operator']) {
+            Db::query('UPDATE partners SET is_operator = 1, updated_at = NOW() WHERE id = ?', [$id]);
+            \App\Core\Audit::log('transport', 'partner', $id, 'update', ['is_operator' => [0, 1], 'via' => '센터 일괄 등록']);
+        }
+        return ['ok' => true];
+    }
+
     /** 고객사인데 청구처가 하나도 없으면(사용 안 함 포함) 본인을 기본 청구처로 만듦. 이미 있으면 손대지 않음 */
     private static function ensureSelfBilling(int $id): void
     {

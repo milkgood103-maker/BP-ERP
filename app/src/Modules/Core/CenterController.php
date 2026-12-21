@@ -58,6 +58,15 @@ class CenterController
                 }
             }
         }
+        // 운영사 구분은 없지만 거래처에는 있는 이름 (예: 고객사로만 등록) → [운영사로도 지정] 안내용
+        $others = [];
+        foreach (Db::all('SELECT id, name, short_name, is_customer, is_carrier FROM partners WHERE is_operator = 0') as $o) {
+            foreach ([$o['short_name'], $o['name']] as $n) {
+                if ($n !== null && $n !== '') {
+                    $others[$key($n)] ??= $o;
+                }
+            }
+        }
         $out = [];
         $pdo = Db::pdo();
         $pdo->beginTransaction();
@@ -71,6 +80,12 @@ class CenterController
                         throw HttpException::validation(['operator_id' => '운영사가 비어 있습니다.']);
                     }
                     if (!isset($ops[$key($opName)])) {
+                        if ($o = $others[$key($opName)] ?? null) {
+                            $kind = implode('·', array_filter([$o['is_customer'] ? '고객사' : '', $o['is_carrier'] ? '협력사' : ''])) ?: '거래처';
+                            $res['partner_id'] = (int)$o['id'];
+                            $res['partner_name'] = $o['short_name'] ?: $o['name'];
+                            throw HttpException::validation(['operator_id' => "\"$opName\"는 거래처에 {$kind}로만 등록되어 있고 운영사 구분이 없습니다."]);
+                        }
                         throw HttpException::validation(['operator_id' => "운영사 \"$opName\"가 거래처 관리에 운영사로 등록되어 있지 않습니다."]);
                     }
                     $data = $this->validate([
