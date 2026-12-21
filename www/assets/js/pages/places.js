@@ -2,6 +2,8 @@
 import { api, bindPhone, can, esc, fail, formData, icon, lookups, modal, options, showErrors, toast } from '../core.js';
 import { joinAddress, openOnClick, regionLabel, searchAddress } from '../address.js';
 
+const filter = { q: '', op: '', sido: '', active: '' }; // 다른 메뉴에 갔다 와도 검색 조건 유지
+
 export async function render(page, actions) {
   const editable = can('master.edit');
   const L = await lookups(true);
@@ -9,15 +11,44 @@ export async function render(page, actions) {
     actions.innerHTML = `<button type="button" class="btn primary" data-new>${icon.plus}센터 등록</button>`;
     actions.querySelector('[data-new]').onclick = () => edit(null);
   }
-  async function load() {
-    const { items } = await api('/centers');
-    page.innerHTML = `
-    <section class="card"><div class="card-h"><h2>등록된 센터</h2><span class="sub">배차의 센터·상차지·하차지에서 고르면 주소와 주소구분이 채워집니다</span></div><div class="scroll-x">
-      ${items.length ? `<table class="t mid"><thead><tr><th>센터명</th><th>운영사</th><th>주소</th><th>주소구분</th><th>담당자</th><th>연락처</th><th>메모</th><th>상태</th></tr></thead><tbody>
-      ${items.map(c => `<tr class="${editable ? 'click' : ''}" data-c="${c.id}"><td><b style="${c.active == 1 ? '' : 'color:var(--muted)'}">${esc(c.name)}</b></td><td>${esc(c.operator_name || '공통')}</td><td class="wrap">${esc(joinAddress(c.address, c.address_detail) || '—')}</td><td>${esc(regionLabel(c.sido, c.sigungu, c.dong) || '—')}</td><td>${esc(c.contact_name || '—')}</td><td>${esc(c.contact_phone || '—')}</td><td class="wrap sub">${esc(c.memo || '')}</td><td>${c.active == 1 ? '<span class="pill green">사용</span>' : '<span class="pill">중지</span>'}</td></tr>`).join('')}
-      </tbody></table>` : '<div class="empty">등록된 센터가 없습니다.</div>'}</div></section>`;
-    if (editable) page.querySelectorAll('[data-c]').forEach(tr => { tr.onclick = () => edit(items.find(x => String(x.id) === tr.dataset.c)); });
+  // 센터 조회: 센터명·센터코드(메모)·주소·담당자 글자 검색 + 운영사·시도·상태 거르기 (화면 안에서 바로 걸러 보여 줌)
+  let items = [];
+  page.innerHTML = `<section class="card">
+      <div style="padding:14px 16px;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+        <input class="inp" data-q placeholder="센터명, 센터코드, 주소, 담당자 검색" aria-label="센터 검색" value="${esc(filter.q)}" style="flex:1 1 260px;max-width:420px">
+        <select class="inp" data-op aria-label="운영사" style="width:auto"></select>
+        <select class="inp" data-sido aria-label="시도" style="width:auto"></select>
+        <select class="inp" data-active aria-label="상태" style="width:auto">${[['', '모든 상태'], ['1', '사용'], ['0', '중지']].map(([k, l]) => `<option value="${k}"${filter.active === k ? ' selected' : ''}>${l}</option>`).join('')}</select>
+        <span class="sub" data-count style="margin-left:auto"></span>
+      </div>
+      <div class="scroll-x" data-list></div>
+    </section>`;
+  const $ = k => page.querySelector(k);
+  const opName = c => c.operator_name || '공통 (당사)';
+  const pick = (sel, list, all, cur) => { sel.innerHTML = `<option value="">${all}</option>` + list.map(x => `<option${x === cur ? ' selected' : ''}>${esc(x)}</option>`).join(''); };
+  function draw() {
+    const words = filter.q.toLowerCase().split(/\s+/).filter(Boolean);
+    const rows = items.filter(c => (!filter.op || opName(c) === filter.op) && (!filter.sido || c.sido === filter.sido) && (filter.active === '' || String(c.active) === filter.active)
+      && words.every(w => [c.name, c.memo, c.address, c.address_detail, c.contact_name, c.contact_phone, opName(c), regionLabel(c.sido, c.sigungu, c.dong)].join(' ').toLowerCase().includes(w)));
+    $('[data-count]').textContent = rows.length === items.length ? `${items.length}곳` : `${rows.length}곳 / 전체 ${items.length}곳`;
+    $('[data-list]').innerHTML = rows.length ? `<table class="t mid"><thead><tr><th class="r">순번</th><th>센터명</th><th>운영사</th><th>주소</th><th>주소구분</th><th>담당자</th><th>연락처</th><th>메모</th><th>상태</th></tr></thead><tbody>
+      ${rows.map((c, i) => `<tr class="${editable ? 'click' : ''}" data-c="${c.id}"><td class="r sub">${i + 1}</td><td><b style="${c.active == 1 ? '' : 'color:var(--muted)'}">${esc(c.name)}</b></td><td>${esc(c.operator_name || '공통')}</td><td class="wrap">${esc(joinAddress(c.address, c.address_detail) || '—')}</td><td>${esc(regionLabel(c.sido, c.sigungu, c.dong) || '—')}</td><td>${esc(c.contact_name || '—')}</td><td>${esc(c.contact_phone || '—')}</td><td class="wrap sub">${esc(c.memo || '')}</td><td>${c.active == 1 ? '<span class="pill green">사용</span>' : '<span class="pill">중지</span>'}</td></tr>`).join('')}
+      </tbody></table>` : `<div class="empty">${items.length ? '조건에 맞는 센터가 없습니다.' : '등록된 센터가 없습니다.'}</div>`;
+    if (editable) $('[data-list]').querySelectorAll('[data-c]').forEach(tr => { tr.onclick = () => edit(items.find(x => String(x.id) === tr.dataset.c)); });
   }
+  async function load() {
+    ({ items } = await api('/centers'));
+    if (!page.isConnected) return;
+    const uniq = a => [...new Set(a.filter(Boolean))].sort((x, y) => x.localeCompare(y, 'ko'));
+    pick($('[data-op]'), uniq(items.map(opName)), '모든 운영사', filter.op);
+    pick($('[data-sido]'), uniq(items.map(c => c.sido)), '모든 시도', filter.sido);
+    draw();
+  }
+  let t;
+  $('[data-q]').oninput = e => { clearTimeout(t); t = setTimeout(() => { filter.q = e.target.value.trim(); draw(); }, 150); };
+  $('[data-op]').onchange = e => { filter.op = e.target.value; draw(); };
+  $('[data-sido]').onchange = e => { filter.sido = e.target.value; draw(); };
+  $('[data-active]').onchange = e => { filter.active = e.target.value; draw(); };
   const edit = x => editCenter(x, { L, onSaved: load });
   await load().catch(fail);
 }
