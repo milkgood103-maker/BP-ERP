@@ -75,15 +75,18 @@ class PublicLinkController
         if (array_key_exists('eta_at', $in)) {
             $data['eta_at'] = Input::datetime($in, 'eta_at');
         }
-        Input::required($data, [
-            'driver_name' => '기사명', 'driver_phone' => '기사 연락처', 'plate_no' => '차량번호',
-            'purchase_amount' => '안내 단가',
-        ]);
+        // 차량번호만 필수 (12-21 사용자 요청). 나머지 칸을 비워 보내면 저장돼 있던 값은 그대로 둠(빈칸으로 지우지 않음)
+        Input::required($data, ['plate_no' => '차량번호']);
+        foreach (['driver_name', 'driver_phone', 'carrier_note', 'purchase_amount'] as $k) {
+            if ($data[$k] === null) {
+                unset($data[$k]);
+            }
+        }
         $errors = [];
-        if (!preg_match('/^0\d{1,2}-?\d{3,4}-?\d{4}$/', preg_replace('/\s/', '', $data['driver_phone']))) {
+        if (isset($data['driver_phone']) && !preg_match('/^0\d{1,2}-?\d{3,4}-?\d{4}$/', preg_replace('/\s/', '', $data['driver_phone']))) {
             $errors['driver_phone'] = '연락처를 확인하세요 (예: 010-1234-5678).';
         }
-        if ($data['purchase_amount'] < 0 || $data['purchase_amount'] > 100000000) {
+        if (isset($data['purchase_amount']) && ($data['purchase_amount'] < 0 || $data['purchase_amount'] > 100000000)) {
             $errors['purchase_amount'] = '안내 단가를 확인하세요.';
         }
         if (!empty($data['eta_at']) && $data['eta_at'] < $d['load_at']) {

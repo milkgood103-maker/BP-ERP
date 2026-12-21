@@ -56,11 +56,11 @@
       '</div></section>' +
       '<form class="card" novalidate><div class="card-b">' +
         (x.vehicles.length ? '<div class="field">등록 차량에서 고르기<div class="chips">' + x.vehicles.map(function (c, i) { return '<button type="button" data-v="' + i + '">' + esc(c.plate_no) + (c.driver_name ? ' · ' + esc(c.driver_name) : '') + '</button>'; }).join('') + '</div></div>' : '') +
-        '<label class="field">차량번호<input class="inp" name="plate_no" required value="' + esc(v.plate_no) + '" placeholder="예: 경기81바6610"></label>' +
-        '<label class="field">기사명<input class="inp" name="driver_name" required value="' + esc(v.driver_name) + '"></label>' +
-        '<label class="field">기사 연락처<input class="inp" name="driver_phone" type="tel" inputmode="tel" required value="' + esc(v.driver_phone) + '" placeholder="010-0000-0000"></label>' +
-        '<label class="field">비고<textarea class="inp" name="note" rows="2" maxlength="300" placeholder="전달할 내용이 있으면 적어 주세요">' + esc(v.note) + '</textarea></label>' +
-        '<label class="field">안내 단가 (원, 부가세 별도)<input class="inp num" name="amount" inputmode="numeric" required value="' + (v.amount ? Number(v.amount).toLocaleString() : '') + '"></label>' +
+        '<label class="field">차량번호 (필수)<input class="inp" name="plate_no" required value="' + esc(v.plate_no) + '" placeholder="예: 경기81바6610"></label>' +
+        '<label class="field">기사명<input class="inp" name="driver_name" value="' + esc(v.driver_name) + '" placeholder="기재 필수 아님"></label>' +
+        '<label class="field">기사 연락처<input class="inp" name="driver_phone" type="tel" inputmode="tel" value="' + esc(v.driver_phone) + '" placeholder="010-0000-0000 (기재 필수 아님)"></label>' +
+        '<label class="field">비고<textarea class="inp" name="note" rows="2" maxlength="300" placeholder="기재 필수 아님. 전달할 내용이 있으면 적어 주세요">' + esc(v.note) + '</textarea></label>' +
+        '<label class="field">안내 단가 (원, 부가세 별도)<input class="inp num" name="amount" inputmode="numeric" value="' + (v.amount ? Number(v.amount).toLocaleString() : '') + '" placeholder="기재 필수 아님"></label>' +
         '<button class="btn primary lg">등록하기</button>' +
         '<span class="sub">입력하신 정보는 BP프렌즈 배차 담당자에게 바로 전달됩니다.</span>' +
       '</div></form>';

@@ -56,7 +56,7 @@ class MessageText
         }
         $extra = [];
         if ($audience !== 'driver' && ($d['plate_no'] || $d['driver_name'])) {
-            $extra[] = '* 차량 : ' . trim(($d['plate_no'] ?? '') . ' ' . ($d['driver_name'] ?? '') . ' 기사') . ($d['driver_phone'] ? ' / ' . $d['driver_phone'] : '');
+            $extra[] = '* 차량 : ' . trim(($d['plate_no'] ?? '') . ($d['driver_name'] ? ' ' . $d['driver_name'] . ' 기사' : '')) . ($d['driver_phone'] ? ' / ' . $d['driver_phone'] : '');
         }
         if ($audience === 'carrier' && isset($d['purchase_amount']) && $d['purchase_amount']) {
             $extra[] = '* 운임 : ' . number_format((int)$d['purchase_amount']) . '원';

@@ -217,7 +217,7 @@ async function openPanel(page, id, editing = false) {
   <form class="pb" data-form novalidate>
     ${d?.locked ? '<div class="notice">정산이 마감된 달의 배차라 수정할 수 없습니다.</div>' : ''}
     ${pending ? `<div class="notice navy" style="flex-direction:column">
-      <b>협력사 입력이 도착했습니다</b><span>${esc(v.carrier_name)} · ${esc(v.plate_no)} ${esc(v.driver_name)} ${esc(v.driver_phone)} ${v.eta_at ? ` · 도착예정 ${esc(mdhm(v.eta_at))}` : ''}${showBuy ? ' · 안내 단가 ' + won(v.purchase_amount) + '원' : ''}${v.carrier_note ? `<br>비고: ${esc(v.carrier_note)}` : ''}</span>
+      <b>협력사 입력이 도착했습니다</b><span>${esc(v.carrier_name)} · ${esc(v.plate_no)} ${esc(v.driver_name)} ${esc(v.driver_phone)} ${v.eta_at ? ` · 도착예정 ${esc(mdhm(v.eta_at))}` : ''}${showBuy && Number(v.purchase_amount) ? ' · 안내 단가 ' + won(v.purchase_amount) + '원' : ''}${v.carrier_note ? `<br>비고: ${esc(v.carrier_note)}` : ''}</span>
       ${viewing ? `<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn kakao sm" data-share-customer>${icon.chat}고객사 단톡방에 공유</button><button type="button" class="btn sm" data-check>확인 완료</button></div>` : ''}
     </div>` : ''}
 
