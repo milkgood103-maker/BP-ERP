@@ -192,7 +192,7 @@ class RateSetController
                 Db::insert('transport_rates', $base + ['rate_type' => 'sale', 'customer_id' => $set['customer_id'], 'carrier_id' => null, 'vehicle_type' => $t['vehicle_type'], 'amount' => $t['sale']]);
             }
             if ($purchase && $t['first'] !== null && $set['first_carrier_id']) {
-                $rid = Db::insert('transport_rates', $base + ['rate_type' => 'purchase', 'customer_id' => null, 'carrier_id' => $set['first_carrier_id'], 'vehicle_type' => $t['vehicle_type'], 'amount' => $t['first']]);
+                $rid = Db::insert('transport_rates', $base + ['rate_type' => 'purchase', 'customer_id' => $set['customer_id'], 'carrier_id' => $set['first_carrier_id'], 'vehicle_type' => $t['vehicle_type'], 'amount' => $t['first']]);
                 foreach ($t['subs'] as $cid => $amt) {
                     Db::insert('transport_rate_subs', ['rate_id' => $rid, 'carrier_id' => (int)$cid, 'amount' => $amt]);
                 }
