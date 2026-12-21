@@ -559,7 +559,13 @@ async function openPanel(page, id, editing = false) {
     setDirty(); drawCarrierRates(); drawPnl(); queueRate();
   });
   form.purchase_amount?.addEventListener('input', () => { form.purchase_rate_id.value = ''; drawCarrierRates(); });
-  form.haul_carrier_id?.addEventListener('change', () => { fillVehicles(''); drawCarrierRates(); drawPnl(); });
+  // 수송협력사를 직접 바꾸면 수송 운임은 그 업체의 등록 단가(같은 1차 협력사 묶음 우선), 없으면 빈칸. "없음"이면 비움
+  form.haul_carrier_id?.addEventListener('change', () => {
+    const id = form.haul_carrier_id.value;
+    const hit = id ? (carrierRates.find(r => r.haul && String(r.haul.carrier_id) === id && String(r.carrier_id) === carrierSel.value) || carrierRates.find(r => r.haul && String(r.haul.carrier_id) === id)) : null;
+    form.haul_amount.value = hit ? won(hit.haul.amount) : '';
+    setDirty(); fillVehicles(''); drawCarrierRates(); drawPnl();
+  });
   // 손익 (내부·매입 권한): 고객사→1차 협력사, 1차→수송협력사 각각 금액과 손익률(받는 단가 대비)
   function drawPnl() {
     const box = panel.querySelector('[data-pnl]'); if (!box) return;
@@ -806,7 +812,9 @@ async function openPanel(page, id, editing = false) {
       await openPanel(page, isNew ? r.id : d.id);
       for (const x of r.suggest_centers || []) await suggestCenter(x);
       // 새로 등록했거나 협력사를 새로 골랐으면 협력사에 보낼 배차 요청서를 바로 띄움
-      const newCarrier = body.carrier_id && String(body.carrier_id) !== String(d?.carrier_id ?? '');
+      // 받는 협력사(수송협력사가 있으면 수송협력사)가 바뀌었으면 발송 창
+      const sendTo = x => String(x?.haul_carrier_id || x?.carrier_id || '');
+      const newCarrier = body.carrier_id && sendTo(body) !== sendTo(d);
       if (state.user.internal && (isNew || newCarrier)) openSendModal({ id: isNew ? r.id : d.id }, 'carrier', () => { loadList(page); openPanel(page, isNew ? r.id : d.id); });
     } catch (e) { showErrors(form, e); saveBtn.disabled = false; }
   });
