@@ -5,7 +5,7 @@ import { addrField, addressRow, bindAddr, bindPlace, boxAddress, boxContact, cen
 import { editPartner } from './partners.js';
 import { editCenter } from './places.js';
 
-const TABS = [['', '전체'], ['waiting', '배차 대기'], ['assigned', '상차 대기'], ['delivered', '완료'], ['delayed', '지연 우려'], ['no_pod', '인수증 누락'], ['cancelled', '취소']];
+const TABS = [['', '전체'], ['waiting', '배차 대기'], ['assigned', '상차 대기'], ['delivered', '완료'], ['delayed', '지연 우려'], ['cancelled', '취소']];
 const BASIS_FIELD = { pallet: 'pallets', weight: 'weight_kg', cbm: 'cbm' };
 const BASIS_UNIT = { pallet: '파렛트', weight: 'kg', cbm: 'CBM' };
 
@@ -125,7 +125,7 @@ async function loadList(page) {
     const car = d.carrier_id || d.carrier_name ? `${esc(d.carrier_name || '')}${d.plate_no ? ' · ' + esc(d.plate_no) : ''}${d.driver_name ? `<br><span class="sub">${esc(d.driver_name)}</span>` : ''}`
       : `<span style="color:var(--orange);font-weight:600">미배정</span>`;
     const load = [d.vehicle_type, d.body_type, d.handling].filter(Boolean).join(' · ');
-    const pill = d.pod_missing ? '<span class="pill green">완료 · 인수증 누락</span>' : `<span class="pill ${STATUS_PILL[d.status]}">${esc(d.status_label)}</span>`;
+    const pill = `<span class="pill ${STATUS_PILL[d.status]}">${esc(d.status_label)}</span>`; // 인수증 누락 표시는 뺌 (12-21 사용자)
     return `<tr class="click" data-row="${d.id}">
       <td class="r sub">${no}</td>
       <td><span class="stack"><b>${esc(d.dispatch_no)}</b>${d.purpose ? `<span class="sub">${esc(d.purpose)}</span>` : ''}${sub ? '<span class="tag o">협력사 입력 도착</span>' : ''}</span></td>

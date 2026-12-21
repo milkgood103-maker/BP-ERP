@@ -29,13 +29,11 @@ class DashboardController
                     CASE WHEN " . DispatchController::NO_CAR_SQL . " THEN 'no_car'
                          WHEN " . DispatchController::STUCK_SQL . " THEN 'stuck'
                          WHEN d.carrier_id IS NULL THEN 'unassigned'
-                         WHEN d.status = 'delivered' THEN 'no_pod'
                          ELSE 'late' END AS issue
              FROM dispatches d JOIN customers c ON c.id = d.customer_id
              WHERE d.status <> 'cancelled' AND d.load_at >= ? - INTERVAL 7 DAY AND d.load_at < ? + INTERVAL 1 DAY AND (
                    (d.carrier_id IS NULL) OR " . DispatchController::TOP_SQL . "
-                OR " . DispatchController::LATE_ETA_SQL . "
-                OR (d.status = 'delivered' AND " . DispatchController::POD_DUE_SQL . " AND NOT EXISTS (SELECT 1 FROM dispatch_attachments a WHERE a.dispatch_id = d.id AND a.kind = 'pod')))
+                OR " . DispatchController::LATE_ETA_SQL . ")
              ORDER BY " . DispatchController::NO_CAR_SQL . " DESC, " . DispatchController::STUCK_SQL . " DESC, d.load_at LIMIT 30",
             [$date, $date]
         );

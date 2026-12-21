@@ -25,7 +25,7 @@ export async function render(page, actions) {
     </section>` : ''}
     <div class="split">
       <section class="card list">
-        <div class="card-h"><h2>확인 필요</h2><span class="sub">최근 7일 · 미배정, 도착 지연 우려, 인수증 누락</span></div>
+        <div class="card-h"><h2>확인 필요</h2><span class="sub">최근 7일 · 미배정, 지연 우려, 완료 처리 필요</span></div>
         ${r.attention.length ? `<div class="scroll-x"><table class="t"><thead><tr><th>배차번호</th><th>상차</th><th>고객사</th><th>구간</th><th>확인 사항</th></tr></thead><tbody>
         ${r.attention.map(a => `<tr class="click" data-go="${a.id}"><td><b>${esc(a.dispatch_no)}</b></td><td>${esc(mdhm(a.load_at))}</td><td>${esc(a.customer_name)}</td><td class="wrap">${esc(a.origin)} → ${esc(a.destination)}</td><td><span class="pill ${ISSUE[a.issue][0]}">${ISSUE[a.issue][1]}</span></td></tr>`).join('')}
         </tbody></table></div>` : '<div class="empty">확인할 배차가 없습니다.</div>'}
