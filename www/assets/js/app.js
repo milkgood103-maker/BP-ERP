@@ -48,7 +48,7 @@ function layout(current) {
       ${navLink('settlement', '수송 정산', icon.chart, current)}
       ${navLink('rates', '운송 단가표', icon.doc, current)}
     </div>
-    ${u.internal ? `<div class="nav nav-group"><div class="nav-title">견적관리</div>${soon('화주별 단가표', icon.doc)}${soon('견적서 작성', icon.doc)}</div>
+    ${u.internal ? `<div class="nav nav-group"><div class="nav-title">견적관리</div>${soon('고객사별 단가표', icon.doc)}${soon('견적서 작성', icon.doc)}</div>
     <div class="nav nav-group"><div class="nav-title">근태관리</div>${soon('출퇴근·근태 현황', icon.clock)}</div>` : ''}
     <div class="nav nav-group"><div class="nav-title">기준정보</div>
       ${navLink('partners', '거래처 관리', icon.bldg, current)}

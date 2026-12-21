@@ -258,7 +258,7 @@ class DispatchController
         if ($type === 'carrier') {
             return ['d.carrier_id = ?', [$pid]];
         }
-        // 고객사 계정: 자기가 화주이거나 청구처(거래처)인 건
+        // 고객사 계정: 자기가 고객사이거나 청구처(거래처)인 건
         return ["d.billing_type = 'customer' AND (d.customer_id = ? OR EXISTS (SELECT 1 FROM dispatch_charges x WHERE x.dispatch_id = d.id AND (x.customer_id = ? OR "
             . self::BILLED_TO . ')))', [$pid, $pid, $pid]];
     }
@@ -297,7 +297,7 @@ class DispatchController
             $or = 'd.dispatch_no LIKE ? OR d.origin LIKE ? OR d.destination LIKE ? OR d.waypoints LIKE ? OR d.plate_no LIKE ? OR d.driver_name LIKE ?'
                 . ' OR d.origin_address LIKE ? OR d.destination_address LIKE ? OR d.waypoint_addresses LIKE ?';
             $n = 9;
-            // 직원은 거래처 이름(상호명·약칭)으로도 찾음: 고객사(합적 화주 포함), 협력사, 센터의 운영사.
+            // 직원은 거래처 이름(상호명·약칭)으로도 찾음: 고객사(합적 고객사 포함), 협력사, 센터의 운영사.
             // 외부 계정은 가려진 이름을 검색으로 알아낼 수 있어 제외
             if (Auth::isInternal()) {
                 $or .= ' OR d.customer_id IN (SELECT pa.customer_id FROM partners pa WHERE pa.customer_id IS NOT NULL AND (pa.name LIKE ? OR pa.short_name LIKE ?))'
@@ -414,7 +414,7 @@ class DispatchController
             $d['purchase_amount'] = null;
         }
         if (!Auth::isInternal()) {
-            unset($d['fault_note'], $d['vehicle_note'], $d['purpose'], $d['memo'], $d['created_by'], $d['updated_by']);
+            unset($d['fault_note'], $d['vehicle_note'], $d['carrier_note'], $d['purpose'], $d['memo'], $d['created_by'], $d['updated_by']);
             if (Auth::user()['role'] === 'customer') {
                 unset($d['fault_reason'], $d['carrier_name'], $d['carrier_id']);
                 // 고객사는 자기 몫의 청구액만
@@ -497,7 +497,7 @@ class DispatchController
         return (bool)Db::value('SELECT ym FROM settlement_closings WHERE ym = ?', [substr($loadAt, 0, 7)]);
     }
 
-    /** 이 배차가 들어간 정산(고객사·합적 화주·수송사)이 그 달에 확정돼 있으면 막음 */
+    /** 이 배차가 들어간 정산(고객사·합적 고객사·수송사)이 그 달에 확정돼 있으면 막음 */
     private function assertNotConfirmed(array $d): void
     {
         $names = Db::all(
@@ -698,7 +698,7 @@ class DispatchController
             }
             foreach ($charges as $i => &$c) {
                 if (!$c['customer_id'] || !Db::value('SELECT id FROM customers WHERE id = ?', [$c['customer_id']])) {
-                    $errors["charges.$i.customer_id"] = '청구할 화주를 선택하세요.';
+                    $errors["charges.$i.customer_id"] = '청구할 고객사를 선택하세요.';
                     continue;
                 }
                 if (!$c['billing_account_id'] && !empty($c['bill_partner_id'])) {

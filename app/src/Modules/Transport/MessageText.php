@@ -27,7 +27,7 @@ class MessageText
         $lines = [$audience === 'customer' ? '[배차 안내]' : '[배차 요청서]', ''];
         $lines[] = '* 배차번호 : ' . $d['dispatch_no'];
         if ($audience === 'customer' && !empty($d['customer_name'])) {
-            $lines[] = '* 화주 : ' . $d['customer_name'];
+            $lines[] = '* 고객사 : ' . $d['customer_name'];
         }
         $lines[] = '* 상차일 : ' . self::when($d['load_at'], !empty($d['load_now']) ? '즉시상차' : null);
         $lines[] = '* 하차일 : ' . ($d['requested_arrival_at'] ? self::when($d['requested_arrival_at'], !empty($d['unload_now']) ? '즉시하차' : null) : '협의');
@@ -57,9 +57,6 @@ class MessageText
         $extra = [];
         if ($audience !== 'driver' && ($d['plate_no'] || $d['driver_name'])) {
             $extra[] = '* 차량 : ' . trim(($d['plate_no'] ?? '') . ' ' . ($d['driver_name'] ?? '') . ' 기사') . ($d['driver_phone'] ? ' / ' . $d['driver_phone'] : '');
-        }
-        if ($d['eta_at'] && $audience !== 'carrier') {
-            $extra[] = '* 도착 예정 : ' . self::when($d['eta_at']);
         }
         if ($audience === 'carrier' && isset($d['purchase_amount']) && $d['purchase_amount']) {
             $extra[] = '* 운임 : ' . number_format((int)$d['purchase_amount']) . '원';
@@ -97,7 +94,7 @@ class MessageText
             . self::when($d['load_at'], !empty($d['load_now']) ? '즉시상차' : null) . " {$d['origin']} → " . (($w = count(DispatchController::waypointList($d['waypoints'] ?? ''))) ? "경유 {$w}곳 → " : '') . $d['destination']
             . ($d['vehicle_type'] ? " · {$d['vehicle_type']}" : '')
             . (!empty($d['body_type']) ? " {$d['body_type']}" : '')
-            . "\n링크에서 기사명·연락처·차량번호·도착예정·운임을 입력해 주세요.";
+            . "\n링크에서 차량번호·기사명·기사 연락처·비고·안내 단가를 입력해 주세요.";
         return mb_substr($s, 0, 190);
     }
 }

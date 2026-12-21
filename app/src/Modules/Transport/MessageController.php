@@ -28,9 +28,14 @@ class MessageController
         $c = Db::one('SELECT contact_name, contact_phone FROM customers WHERE id = ?', [$d['customer_id']]);
         $ca = $d['carrier_id'] ? Db::one('SELECT contact_name, contact_phone FROM carriers WHERE id = ?', [$d['carrier_id']]) : null;
         $phones = $audience === 'carrier' ? self::carrierPhones($d['carrier_id'] ? (int)$d['carrier_id'] : null, $ca['contact_phone'] ?? null) : [];
+        $text = MessageText::build($d, $audience);
+        // 협력사 요청서 맨 아래에 입력 링크 (차량번호·기사명·연락처·비고·안내 단가 → 이 배차에 바로 등록)
+        if ($audience === 'carrier' && $d['carrier_id'] && !in_array($d['status'], ['delivered', 'cancelled'], true)) {
+            $text .= "\n\n* 입력 링크 (차량번호·기사명·연락처·비고·안내 단가)\n" . self::linkUrl(self::ensureLink($d, (int)$d['carrier_id']));
+        }
         return [
             'audience' => $audience,
-            'text' => MessageText::build($d, $audience),
+            'text' => $text,
             // 문자 받을 번호 기본값
             'phones' => array_values(array_filter([[
                 'customer' => $c['contact_phone'] ?? null,
@@ -99,6 +104,30 @@ class MessageController
     }
 
     /** 협력사 입력 링크 만들기 (이전 링크는 무효화) */
+    /** 그 협력사에 쓸 수 있는 링크가 있으면 그대로, 없으면 새로 만듦 (토큰 반환) */
+    private static function ensureLink(array $d, int $carrierId): string
+    {
+        $token = Db::value(
+            'SELECT token FROM dispatch_links WHERE dispatch_id = ? AND carrier_id = ? AND revoked = 0 AND expires_at > NOW() ORDER BY id DESC LIMIT 1',
+            [$d['id'], $carrierId]
+        );
+        if ($token) {
+            return (string)$token;
+        }
+        $token = rtrim(strtr(base64_encode(random_bytes(18)), '+/', '-_'), '=');
+        Db::transaction(function () use ($d, $carrierId, $token) {
+            Db::query('UPDATE dispatch_links SET revoked = 1 WHERE dispatch_id = ? AND revoked = 0', [$d['id']]);
+            Db::insert('dispatch_links', [
+                'dispatch_id' => $d['id'],
+                'carrier_id' => $carrierId,
+                'token' => $token,
+                'expires_at' => date('Y-m-d H:i:s', time() + 86400 * (int)config('link_days', 3)),
+                'created_by' => Auth::id(),
+            ]);
+        });
+        return $token;
+    }
+
     public function createCarrierLink(Request $req): array
     {
         $d = (new DispatchController())->find($req->id());
