@@ -184,9 +184,11 @@ export function importCenters({ onDone } = {}) {
   }
   async function editRow(src) {
     const L = await lookups().catch(() => state.lookups || {});
+    // 엑셀에 약칭이나 상호명 어느 쪽을 적어도 같은 운영사로 고름 (값은 상호명: 약칭이 겹쳐 "약칭 (상호명)"으로 보일 때도 서버가 찾게)
+    const ops = L.operators || [], opHit = ops.find(o => o.name === src.operator || o.full_name === src.operator);
     const em = modal(`엑셀 ${src.row}번 줄 고치기`, `<form class="grid g2" data-rf>
       <label class="field">센터명<input class="inp" name="name" value="${esc(src.name || '')}"></label>
-      <label class="field">운영사<select class="inp" name="operator">${(L.operators || []).some(o => o.name === src.operator) || !src.operator ? '' : `<option value="${esc(src.operator)}" selected>${esc(src.operator)} (거래처에 없음)</option>`}${options((L.operators || []).map(o => ({ id: o.name, name: o.name })), src.operator, { empty: '선택' })}</select></label>
+      <label class="field">운영사<select class="inp" name="operator">${opHit || !src.operator ? '' : `<option value="${esc(src.operator)}" selected>${esc(src.operator)} (거래처에 없음)</option>`}${options(ops.map(o => ({ id: o.full_name || o.name, name: o.name })), opHit ? (opHit.full_name || opHit.name) : src.operator, { empty: '선택' })}</select></label>
       <div class="field" style="grid-column:1/-1"><span>주소</span><div style="display:flex;gap:6px"><input class="inp" name="address" value="${esc(src.address || '')}" style="flex:1"><button type="button" class="btn" data-as>주소 검색</button></div></div>
       <label class="field" style="grid-column:1/-1">상세 주소<input class="inp" name="address_detail" value="${esc(src.address_detail || '')}"></label>
       <label class="field">담당자<input class="inp" name="contact_name" value="${esc(src.contact_name || '')}"></label>
