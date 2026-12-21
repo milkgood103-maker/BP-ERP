@@ -11,7 +11,7 @@ use App\Core\Request;
 
 /**
  * 협력사 입력 링크 (로그인 없음, 링크 토큰으로만 접근)
- * 협력사가 기사명·연락처·차량번호·도착예정·운임을 입력 → 배차에 바로 반영
+ * 협력사가 차량번호·기사명·기사 연락처·비고·안내 단가를 입력 → 배차에 바로 반영
  * → 직원 화면에 "협력사 입력 도착" 알림 → 직원이 고객사 단톡방에 공유
  */
 class PublicLinkController
@@ -50,7 +50,7 @@ class PublicLinkController
                 'driver_name' => $d['driver_name'],
                 'driver_phone' => $d['driver_phone'],
                 'plate_no' => $d['plate_no'],
-                'eta_at' => $d['eta_at'],
+                'note' => $d['carrier_note'] ?? null,
                 'amount' => (int)$d['purchase_amount'],
             ] : null,
             'vehicles' => Db::all('SELECT plate_no, vehicle_type, driver_name, driver_phone FROM vehicles WHERE carrier_id = ? AND active = 1 ORDER BY plate_no', [$link['carrier_id']]),
@@ -68,21 +68,25 @@ class PublicLinkController
             'driver_name' => Input::str($in, 'driver_name', 50),
             'driver_phone' => Input::str($in, 'driver_phone', 30),
             'plate_no' => Input::str($in, 'plate_no', 30),
-            'eta_at' => Input::datetime($in, 'eta_at'),
+            'carrier_note' => Input::str($in, 'note', 300),
             'purchase_amount' => Input::int($in, 'amount'),
         ];
+        // 도착 예정은 예전 링크 화면에서만 옴 (지금 화면은 차량번호·기사명·연락처·비고·안내 단가)
+        if (array_key_exists('eta_at', $in)) {
+            $data['eta_at'] = Input::datetime($in, 'eta_at');
+        }
         Input::required($data, [
             'driver_name' => '기사명', 'driver_phone' => '기사 연락처', 'plate_no' => '차량번호',
-            'eta_at' => '도착 예정 시간', 'purchase_amount' => '운임',
+            'purchase_amount' => '안내 단가',
         ]);
         $errors = [];
         if (!preg_match('/^0\d{1,2}-?\d{3,4}-?\d{4}$/', preg_replace('/\s/', '', $data['driver_phone']))) {
             $errors['driver_phone'] = '연락처를 확인하세요 (예: 010-1234-5678).';
         }
         if ($data['purchase_amount'] < 0 || $data['purchase_amount'] > 100000000) {
-            $errors['purchase_amount'] = '운임을 확인하세요.';
+            $errors['purchase_amount'] = '안내 단가를 확인하세요.';
         }
-        if ($data['eta_at'] < $d['load_at']) {
+        if (!empty($data['eta_at']) && $data['eta_at'] < $d['load_at']) {
             $errors['eta_at'] = '도착 예정이 상차 시간보다 빠릅니다.';
         }
         if ($errors) {

@@ -12,7 +12,7 @@ use App\Core\Response;
 
 /**
  * 수송 정산 (월 단위, 상차일 기준)
- *  - 고객사 정산(매출): 청구 라인을 고객사·청구처별로 합산. 합적 분할분은 각 화주에게 나뉘어 잡힘
+ *  - 고객사 정산(매출): 청구 라인을 고객사·청구처별로 합산. 합적 분할분은 각 고객사에게 나뉘어 잡힘
  *  - 수송사 정산(매입): 배차별 매입을 수송사별로 합산
  *  - 당사 귀책: 매출 0, 매입은 당사 비용으로 따로 집계
  */
@@ -38,7 +38,7 @@ class SettlementController
              GROUP BY x.customer_id, c.name, ce.name ORDER BY sale DESC",
             $p
         );
-        // 청구처(거래처)별 청구 금액 + 화주별 내역. 청구처가 운영사·협력사일 수도 있음 (매입과 자동 상계하지 않음)
+        // 청구처(거래처)별 청구 금액 + 고객사별 내역. 청구처가 운영사·협력사일 수도 있음 (매입과 자동 상계하지 않음)
         $billing = $this->billingGroups($base, $p);
         // 수송사별 매입
         $purchases = Db::all(
@@ -109,7 +109,7 @@ class SettlementController
         ];
     }
 
-    /** 청구처별 묶음. 청구처가 비어 있는 옛 줄은 화주 본인을 청구처로 봄 */
+    /** 청구처별 묶음. 청구처가 비어 있는 옛 줄은 고객사 본인을 청구처로 봄 */
     private function billingGroups(string $base, array $p): array
     {
         $rows = Db::all(
@@ -143,7 +143,7 @@ class SettlementController
             $out[$k]['sale'] += (int)$r['sale'];
             $out[$k]['shippers'][] = ['customer_id' => (int)$r['customer_id'], 'name' => $r['customer_name'], 'trips' => (int)$r['trips'], 'sale' => (int)$r['sale']];
         }
-        // 청구처별 운행 수는 화주가 겹쳐도 한 번만
+        // 청구처별 운행 수는 고객사가 겹쳐도 한 번만
         foreach ($out as &$g) {
             $g['trips'] = array_sum(array_column($g['shippers'], 'trips'));
         }
@@ -197,7 +197,7 @@ class SettlementController
                     $rows[] = [$g['name'], $g['biz_no'], implode('·', array_map(fn($t) => $T[$t], $g['types'])), $g['sale'], $sh['name'], $sh['trips'], $sh['sale']];
                 }
             }
-            Response::csv("청구처별정산_$ym.csv", ['청구처', '사업자번호', '구분', '청구처 합계', '화주', '화주 건수', '화주 청구액'], $rows);
+            Response::csv("청구처별정산_$ym.csv", ['청구처', '사업자번호', '구분', '청구처 합계', '고객사', '고객사 건수', '고객사 청구액'], $rows);
             return;
         }
         if ($type === 'sales' || $type === 'purchases') {
@@ -229,7 +229,7 @@ class SettlementController
             $r['bill_customer'], $r['billing'], $r['charge'] ?? 0, $r['sale_amount'], $r['carrier'], $r['plate_no'], $r['purchase_amount'],
             $r['fault_reason'], DispatchController::STATUSES[$r['status']] ?? $r['status'], $r['pod'] > 0 ? 'O' : 'X',
         ], $rows);
-        Response::csv("배차상세_$ym.csv", ['배차번호', '상차일시', '도착예정', '도착', '센터', '상차지', '하차지', '거리(km)', '고객사', '청구구분', '청구 화주', '청구처', '청구액', '배차 총매출', '수송사', '차량번호', '매입', '귀책사유', '상태', '인수증'], $out);
+        Response::csv("배차상세_$ym.csv", ['배차번호', '상차일시', '도착예정', '도착', '센터', '상차지', '하차지', '거리(km)', '고객사', '청구구분', '청구 고객사', '청구처', '청구액', '배차 총매출', '수송사', '차량번호', '매입', '귀책사유', '상태', '인수증'], $out);
     }
 
     private function ym(Request $req, bool $body = false): string

@@ -7,7 +7,7 @@ use App\Core\HttpException;
 
 /**
  * 합적 분할 청구 계산
- *  - pallet / weight / cbm : 총 매출을 각 화주의 수량 비율로 나눔. 원 단위 반올림 차액은 가장 큰 줄에 붙여 합계를 맞춤
+ *  - pallet / weight / cbm : 총 매출을 각 고객사의 수량 비율로 나눔. 원 단위 반올림 차액은 가장 큰 줄에 붙여 합계를 맞춤
  *  - fixed                 : 줄마다 입력한 금액 그대로, 총 매출 = 합계
  */
 class ChargeCalculator
@@ -22,7 +22,7 @@ class ChargeCalculator
     public static function allocate(string $basis, int $total, array $lines): array
     {
         if (!$lines) {
-            throw HttpException::validation(['charges' => '분할 청구할 화주를 1곳 이상 넣으세요.']);
+            throw HttpException::validation(['charges' => '분할 청구할 고객사를 1곳 이상 넣으세요.']);
         }
         if ($basis === 'fixed') {
             $sum = 0;
@@ -50,7 +50,7 @@ class ChargeCalculator
             $qtySum += $q;
         }
         if ($qtySum <= 0) {
-            throw HttpException::validation(['charges' => self::LABELS[$basis] . ' 값을 화주별로 입력하세요.']);
+            throw HttpException::validation(['charges' => self::LABELS[$basis] . ' 값을 고객사별로 입력하세요.']);
         }
         $allocated = 0;
         $maxIdx = 0;

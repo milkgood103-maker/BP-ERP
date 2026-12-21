@@ -217,7 +217,7 @@ async function openPanel(page, id, editing = false) {
   <form class="pb" data-form novalidate>
     ${d?.locked ? '<div class="notice">정산이 마감된 달의 배차라 수정할 수 없습니다.</div>' : ''}
     ${pending ? `<div class="notice navy" style="flex-direction:column">
-      <b>협력사 입력이 도착했습니다</b><span>${esc(v.carrier_name)} · ${esc(v.plate_no)} ${esc(v.driver_name)} ${esc(v.driver_phone)} · 도착예정 ${esc(mdhm(v.eta_at))}${showBuy ? ' · 운임 ' + won(v.purchase_amount) + '원' : ''}</span>
+      <b>협력사 입력이 도착했습니다</b><span>${esc(v.carrier_name)} · ${esc(v.plate_no)} ${esc(v.driver_name)} ${esc(v.driver_phone)} ${v.eta_at ? ` · 도착예정 ${esc(mdhm(v.eta_at))}` : ''}${showBuy ? ' · 안내 단가 ' + won(v.purchase_amount) + '원' : ''}${v.carrier_note ? `<br>비고: ${esc(v.carrier_note)}` : ''}</span>
       ${viewing ? `<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn kakao sm" data-share-customer>${icon.chat}고객사 단톡방에 공유</button><button type="button" class="btn sm" data-check>확인 완료</button></div>` : ''}
     </div>` : ''}
 
@@ -317,6 +317,7 @@ async function openPanel(page, id, editing = false) {
         ${showSale ? `<label class="field" data-sale-wrap>고객사 운임 (안내 단가)${commaInput('sale_amount', v.sale_amount, dis)}</label>` : ''}
         ${showBuy ? `<label class="field">운임 단가 (협력사 지급)${commaInput('purchase_amount', v.purchase_amount, dis)}</label>` : ''}
         ${state.user.internal ? `<label class="field">비고<input class="inp" name="vehicle_note" maxlength="300" value="${esc(v.vehicle_note)}" ${dis}></label>` : ''}
+        ${v.carrier_note ? `<div class="field">협력사 비고 <span class="sub" style="font-weight:400;white-space:pre-wrap">${esc(v.carrier_note)}</span></div>` : ''}
       </div>
       ${v.carrier_submitted_at ? `<span class="sub">협력사 링크 입력: ${esc(mdhm(v.carrier_submitted_at))}</span>` : ''}
     </div>
@@ -397,7 +398,7 @@ async function openPanel(page, id, editing = false) {
   });
 
   // 청구 구분 · 합적
-  // 합적 줄 = 청구처(거래처) 하나. 예전에 저장한 줄은 화주·청구처 연결을 그대로 둠
+  // 합적 줄 = 청구처(거래처) 하나. 예전에 저장한 줄은 고객사·청구처 연결을 그대로 둠
   const partnerOf = cid => (L.partners || []).find(p => String(p.customer_id) === String(cid) && p.is_customer == 1);
   let lines = (v.split_basis ? v.charges : []).map(c => {
     const pid = String(c.bill_partner_id || partnerOf(c.customer_id)?.id || '');
@@ -417,13 +418,13 @@ async function openPanel(page, id, editing = false) {
     return { ...rest, customer_id: p?.is_customer == 1 && p.customer_id ? p.customer_id : form.customer_id.value, billing_account_id: '', bill_partner_id: pid || '' };
   }
   const billingFor = cid => L.billing_accounts.filter(b => String(b.customer_id) === String(cid));
-  // 청구처 선택: 이 화주의 청구처 + 다른 거래처(고객사·운영사·협력사)도 바로 고를 수 있음 ("p:거래처번호", 저장할 때 청구처로 추가)
+  // 청구처 선택: 이 고객사의 청구처 + 다른 거래처(고객사·운영사·협력사)도 바로 고를 수 있음 ("p:거래처번호", 저장할 때 청구처로 추가)
   function billingOptions(cid, sel) {
     const list = billingFor(cid);
     const used = new Set(list.map(b => String(b.bill_partner_id)));
     const others = (L.partners || []).filter(p => !used.has(String(p.id)));
-    return `<option value="">${list.length ? '기본 청구처' : '청구처 미등록 (화주 본인)'}</option>`
-      + (list.length ? `<optgroup label="이 화주의 청구처">${options(list, sel, { label: b => b.name + (b.is_default == 1 ? ' (기본)' : '') })}</optgroup>` : '')
+    return `<option value="">${list.length ? '기본 청구처' : '청구처 미등록 (고객사 본인)'}</option>`
+      + (list.length ? `<optgroup label="이 고객사의 청구처">${options(list, sel, { label: b => b.name + (b.is_default == 1 ? ' (기본)' : '') })}</optgroup>` : '')
       + (others.length ? `<optgroup label="다른 거래처를 청구처로">${options(others, sel, { value: p => 'p:' + p.id, label: p => p.name + ' · ' + [p.is_customer == 1 && '고객사', p.is_operator == 1 && '운영사', p.is_carrier == 1 && '협력사'].filter(Boolean).join('·') })}</optgroup>` : '');
   }
   function fillSingleBilling(sel) {
@@ -867,7 +868,7 @@ function nowField(name, flag, title, label, value, on, extra, dis, editable) {
   return `<div class="field"><span class="now-head">${title}${extra}${editable ? `<button type="button" class="now-btn" data-now="${flag}" aria-pressed="${on}">${label}</button>` : on ? `<b class="now-tag">${label}</b>` : ''}</span>
     <input class="inp" type="${on ? 'date' : 'datetime-local'}" name="${name}" aria-label="${title}" value="${esc(val)}" ${dis}><input type="hidden" name="${flag}" value="${on ? 1 : 0}"></div>`;
 }
-const FIELD = { load_now: '즉시 상차', unload_now: '즉시 하차',  dispatch_note: '배차 비고', body_type: '구분', origin_address: '상차지 주소', destination_address: '하차지 주소', waypoint_addresses: '경유지 주소', purpose: '배차 목적', center_id: '센터', pallet_type: '파렛트 유형', handling: '수작업', waypoints: '경유지', fault_note: '귀책 내용', vehicle_note: '비고', status: '상태', carrier_id: '수송사', plate_no: '차량번호', driver_name: '기사', driver_phone: '기사 연락처', eta_at: '도착 예정', purchase_amount: '운임 단가', sale_amount: '고객사 운임', vehicle_note: '비고', fault_note: '귀책 내용', charges: '청구', load_at: '상차', origin: '상차지', destination: '하차지', waypoints: '경유지', requested_arrival_at: '하차 일시', billing_type: '청구 구분', fault_reason: '귀책 사유', distance_km: '거리', vehicle_type: '톤수', pallet_type: '파렛트 유형', handling: '수작업', pallets: '파렛트', vehicle_id: '차량', arrived_at: '도착', customer_id: '고객사', by: '입력', kind: '종류', count: '개수', file: '파일', carrier: '수송사', dispatch_no: '배차번호', sale: '매출', purchase: '매입' };
+const FIELD = { carrier_note: '협력사 비고', load_now: '즉시 상차', unload_now: '즉시 하차',  dispatch_note: '배차 비고', body_type: '구분', origin_address: '상차지 주소', destination_address: '하차지 주소', waypoint_addresses: '경유지 주소', purpose: '배차 목적', center_id: '센터', pallet_type: '파렛트 유형', handling: '수작업', waypoints: '경유지', fault_note: '귀책 내용', vehicle_note: '비고', status: '상태', carrier_id: '수송사', plate_no: '차량번호', driver_name: '기사', driver_phone: '기사 연락처', eta_at: '도착 예정', purchase_amount: '운임 단가', sale_amount: '고객사 운임', vehicle_note: '비고', fault_note: '귀책 내용', charges: '청구', load_at: '상차', origin: '상차지', destination: '하차지', waypoints: '경유지', requested_arrival_at: '하차 일시', billing_type: '청구 구분', fault_reason: '귀책 사유', distance_km: '거리', vehicle_type: '톤수', pallet_type: '파렛트 유형', handling: '수작업', pallets: '파렛트', vehicle_id: '차량', arrived_at: '도착', customer_id: '고객사', by: '입력', kind: '종류', count: '개수', file: '파일', carrier: '수송사', dispatch_no: '배차번호', sale: '매출', purchase: '매입' };
 function historyText(detail) {
   if (!detail) return '';
   let o; try { o = JSON.parse(detail); } catch { return detail; }

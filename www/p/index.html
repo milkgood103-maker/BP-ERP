@@ -59,8 +59,8 @@
         '<label class="field">차량번호<input class="inp" name="plate_no" required value="' + esc(v.plate_no) + '" placeholder="예: 경기81바6610"></label>' +
         '<label class="field">기사명<input class="inp" name="driver_name" required value="' + esc(v.driver_name) + '"></label>' +
         '<label class="field">기사 연락처<input class="inp" name="driver_phone" type="tel" inputmode="tel" required value="' + esc(v.driver_phone) + '" placeholder="010-0000-0000"></label>' +
-        '<label class="field">도착 예정 시간<input class="inp" name="eta_at" type="datetime-local" required value="' + esc(local(v.eta_at)) + '"></label>' +
-        '<label class="field">운임 (원, 부가세 별도)<input class="inp num" name="amount" inputmode="numeric" required value="' + (v.amount ? Number(v.amount).toLocaleString() : '') + '"></label>' +
+        '<label class="field">비고<textarea class="inp" name="note" rows="2" maxlength="300" placeholder="전달할 내용이 있으면 적어 주세요">' + esc(v.note) + '</textarea></label>' +
+        '<label class="field">안내 단가 (원, 부가세 별도)<input class="inp num" name="amount" inputmode="numeric" required value="' + (v.amount ? Number(v.amount).toLocaleString() : '') + '"></label>' +
         '<button class="btn primary lg">등록하기</button>' +
         '<span class="sub">입력하신 정보는 BP프렌즈 배차 담당자에게 바로 전달됩니다.</span>' +
       '</div></form>';
@@ -74,7 +74,7 @@
     f.onsubmit = function (e) {
       e.preventDefault();
       f.querySelectorAll('.err').forEach(function (el) { el.remove(); });
-      var body = { plate_no: f.plate_no.value, driver_name: f.driver_name.value, driver_phone: f.driver_phone.value, eta_at: f.eta_at.value, amount: f.amount.value.replace(/[^\d]/g, '') };
+      var body = { plate_no: f.plate_no.value, driver_name: f.driver_name.value, driver_phone: f.driver_phone.value, note: f.note.value, amount: f.amount.value.replace(/[^\d]/g, '') };
       var btn = f.querySelector('button.primary'); btn.disabled = true;
       fetch(api, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
         .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
