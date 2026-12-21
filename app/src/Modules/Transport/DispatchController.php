@@ -609,6 +609,7 @@ class DispatchController
         }
         Input::required($data, [
             'customer_id' => '고객사', 'load_at' => '상차 일시', 'origin' => '상차지', 'destination' => '하차지',
+            'carrier_id' => '협력사', // 12-21 사용자: 협력사 선택 필수 (자사 차량도 협력사 목록에서 고름)
         ]);
         $errors = [];
         if (!isset(self::STATUSES[$data['status']])) {

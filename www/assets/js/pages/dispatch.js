@@ -252,8 +252,7 @@ async function openPanel(page, id, editing = false) {
       </div>
     </div>` : ''}
 
-    ${state.user.internal ? `<label class="field">배차 비고 <span class="sub">배차 정보 보내기 문구 맨 아래 "비고"로 들어갑니다</span><textarea class="inp" name="dispatch_note" rows="2" maxlength="500" ${dis}>${esc(v.dispatch_note)}</textarea></label>` : ''}
-    ${state.user.internal ? `<label class="field">메모 <span class="sub">내부용, 밖으로 보내지 않음</span><textarea class="inp" name="memo" rows="2" ${dis}>${esc(v.memo)}</textarea></label>` : ''}
+    ${state.user.internal ? `<label class="field">메모<textarea class="inp" name="memo" rows="2" ${dis}>${esc(v.memo)}</textarea></label>` : ''}
     ${!isNew ? `<div style="display:flex;flex-direction:column;gap:10px" data-files-sec>
       <div class="sec-t">사진 · 인수증 <span class="sub">카톡·문자로 받은 사진을 끌어다 놓거나 붙여넣기(Ctrl+V)</span></div>
       ${can('transport.attachment.upload') ? `<div class="drop" data-drop>
@@ -302,10 +301,11 @@ async function openPanel(page, id, editing = false) {
     <input type="hidden" name="sale_rate_id" value="${esc(v.sale_rate_id ?? '')}"><input type="hidden" name="purchase_rate_id" value="${esc(v.purchase_rate_id ?? '')}">
 
     <div style="display:flex;flex-direction:column;gap:10px">
+    ${state.user.internal ? `<label class="field">배차 비고 <span class="sub">배차 정보 보내기 문구 맨 아래 "비고"로 들어갑니다</span><textarea class="inp" name="dispatch_note" rows="2" maxlength="500" ${dis}>${esc(v.dispatch_note)}</textarea></label>` : ''}
       <div class="sec-t" style="justify-content:space-between"><span>차량 배정</span>${viewing ? `<button type="button" class="btn sm" data-link>${icon.link}협력사 입력 링크</button>` : ''}</div>
       ${editable && showBuy ? '<div class="box" data-carrier-rates></div>' : ''}
       <div class="grid g2">
-        <label class="field">협력사<select class="inp" name="carrier_id" ${dis}>${options(L.carriers, v.carrier_id, { empty: '선택', label: c => c.kind === 'own' ? `${c.name} (자사)` : c.name })}</select></label>
+        <label class="field">협력사 (필수)<select class="inp" name="carrier_id" ${dis}>${options(L.carriers, v.carrier_id, { empty: '선택', label: c => c.kind === 'own' ? `${c.name} (자사)` : c.name })}</select></label>
         <label class="field" data-veh>등록 차량<select class="inp" name="vehicle_id" ${dis}></select></label>
       </div>
       <div class="grid g3">
