@@ -29,7 +29,7 @@ class CenterController
     }
 
     /** 엑셀 일괄 등록은 한 번에 이만큼까지 */
-    private const IMPORT_MAX = 300;
+    private const IMPORT_MAX = 50; // 줄마다 지도 검색을 해서 한 번에 많이 보내면 서버 시간 제한에 걸림. 화면이 50줄씩 나눠 보냄
 
     /**
      * 엑셀 일괄 등록 (12-21 사용자 요청). rows: [{name, operator, address, address_detail, contact_name, contact_phone, memo, active}]
@@ -47,6 +47,7 @@ class CenterController
             throw HttpException::validation(['rows' => '한 번에 ' . self::IMPORT_MAX . '줄까지 올릴 수 있습니다.'], '한 번에 ' . self::IMPORT_MAX . '줄까지 올릴 수 있습니다.');
         }
         $commit = !empty($in['commit']);
+        @set_time_limit(120);
         // 운영사 이름(약칭 또는 상호명, 띄어쓰기 무시) → 번호
         $key = fn($v) => mb_strtolower(preg_replace('/\s+/u', '', (string)$v));
         $ops = [];
@@ -78,6 +79,8 @@ class CenterController
                         'address' => $r['address'] ?? null, 'address_detail' => $r['address_detail'] ?? null,
                         'contact_name' => $r['contact_name'] ?? null, 'contact_phone' => $r['contact_phone'] ?? null,
                         'memo' => $r['memo'] ?? null, 'active' => !in_array($active, ['N', 'n', '중지', '0', 'X', 'x'], true),
+                        // 확인 단계에서 찾은 주소구분을 등록 때 다시 받아 지도 검색을 한 번만 함
+                        'sido' => $r['sido'] ?? null, 'sigungu' => $r['sigungu'] ?? null, 'dong' => $r['dong'] ?? null,
                     ]);
                     $id = Db::insert('centers', $data);
                     if ($commit) {

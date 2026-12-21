@@ -117,11 +117,23 @@ function sheetRows(sheet) {
   return out;
 }
 
+/** 서버 시간 제한에 안 걸리게 50줄씩 나눠 보내고 결과를 합침 */
+async function sendChunks(rows, commit, progress) {
+  const all = { ok: 0, failed: 0, rows: [] };
+  for (let i = 0; i < rows.length; i += 50) {
+    progress?.(i);
+    const r = await api('/centers/import', { method: 'POST', body: { rows: rows.slice(i, i + 50), commit } });
+    all.ok += r.ok; all.failed += r.failed; all.rows.push(...r.rows);
+  }
+  return all;
+}
+
 export function importCenters({ onDone } = {}) {
   const m = modal('센터 엑셀 일괄 등록', `<div style="display:flex;flex-direction:column;gap:12px">
       <div class="sub" style="line-height:1.7">1. [양식 내려받기]로 받은 엑셀에 한 줄에 센터 하나씩 적어 주세요.<br>
         2. 운영사는 거래처 관리에 운영사로 등록된 이름(약칭)을 그대로 적어야 합니다.<br>
-        3. 주소구분이 읍면동까지 잡히지 않거나, 같은 이름·같은 주소(상세 주소까지)의 센터가 있으면 그 줄은 등록되지 않습니다.</div>
+        3. 주소구분이 읍면동까지 잡히지 않거나, 같은 이름·같은 주소(상세 주소까지)의 센터가 있으면 그 줄은 등록되지 않습니다.<br>
+        4. 주소마다 읍면동을 찾느라 시간이 걸려, 한 파일에 100줄 이하로 나눠 올리는 것을 권합니다(최대 300줄).</div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <button type="button" class="btn" data-tpl>양식 내려받기</button>
         <label class="btn primary">엑셀 파일 고르기<input type="file" accept=".xlsx,.csv" data-file hidden></label>
@@ -131,7 +143,7 @@ export function importCenters({ onDone } = {}) {
     </div>`, { wide: true, footer: '<button type="button" class="btn" data-close>닫기</button><button type="button" class="btn primary" data-commit hidden>등록</button>' });
   const $ = k => m.el.querySelector(k);
   let okRows = [];
-  $('[data-tpl]').onclick = () => download(makeXlsx([IMPORT_COLS.map(c => c[1])], { sheet: '센터', widths: IMPORT_COLS.map(c => c[2]) }), '센터_일괄등록_양식.xlsx');
+  $('[data-tpl]').onclick = () => download(makeXlsx([IMPORT_COLS.map(c => c[1])], { sheet: '센터', widths: IMPORT_COLS.map(c => c[2]) }), 'BP_center_upload.xlsx');
   const show = (r, committed) => {
     const bad = r.rows.filter(x => !x.ok);
     $('[data-result]').innerHTML = `<div class="notice ${bad.length ? '' : 'navy'}" style="flex-direction:column;gap:4px">
@@ -150,8 +162,10 @@ export function importCenters({ onDone } = {}) {
     try {
       const rows = sheetRows(await readSheet(f));
       if (!rows.length) throw new Error('적힌 줄이 없습니다.');
-      const r = await api('/centers/import', { method: 'POST', body: { rows, commit: false } });
-      okRows = rows.filter(x => r.rows.find(y => y.row === x.row)?.ok);
+      if (rows.length > 300) throw new Error(`한 번에 300줄까지 올릴 수 있습니다. 지금 ${rows.length}줄입니다. 파일을 나눠 주세요.`);
+      const r = await sendChunks(rows, false, n => { $('[data-result]').innerHTML = `<div class="sub">확인하는 중입니다 (${n}/${rows.length}줄). 주소마다 읍면동을 찾느라 시간이 걸립니다.</div>`; });
+      // 확인 때 찾은 주소구분을 등록 때 그대로 보냄 (지도 검색을 다시 하지 않게)
+      okRows = rows.map(x => { const y = r.rows.find(z => z.row === x.row); return y?.ok ? { ...x, sido: y.sido, sigungu: y.sigungu, dong: y.dong } : null; }).filter(Boolean);
       show(r, false);
       const btn = $('[data-commit]');
       btn.hidden = !okRows.length; btn.disabled = false;
@@ -161,7 +175,7 @@ export function importCenters({ onDone } = {}) {
   $('[data-commit]').onclick = async () => {
     const btn = $('[data-commit]'); btn.disabled = true;
     try {
-      const r = await api('/centers/import', { method: 'POST', body: { rows: okRows, commit: true } });
+      const r = await sendChunks(okRows, true, n => { btn.textContent = `등록하는 중 (${n}/${okRows.length})`; });
       show(r, true); btn.hidden = true; okRows = [];
       toast(`센터 ${r.ok}곳을 등록했습니다.`); onDone?.();
     } catch (err) { fail(err); btn.disabled = false; }
