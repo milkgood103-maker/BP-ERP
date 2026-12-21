@@ -95,12 +95,12 @@ class RateSetController
             Db::update('rate_sets', $set + ['updated_at' => date('Y-m-d H:i:s')], $id);
             $this->clearRates($id, $canBuy);
             $this->writeRates($id, $set, $tons, $canBuy);
-            if (!$canBuy) {
-                // 남겨 둔 매입 줄도 고객사·구간·기간은 새 값으로
+            if (!$canBuy || !self::canTarget()) {
+                // 남겨 둔 매입·목표단가 줄도 고객사·구간·기간은 새 값으로 (새로 쓴 줄은 이미 같은 값)
                 Db::query(
                     "UPDATE transport_rates SET customer_id = ?, origin_center_id = ?, dest_center_id = ?, origin_sido = ?, origin_sigungu = ?, origin_dong = ?,
                        dest_sido = ?, dest_sigungu = ?, dest_dong = ?, waypoints = ?, valid_from = ?, valid_to = ?, updated_at = NOW()
-                     WHERE set_id = ? AND rate_type = 'purchase' AND active = 1",
+                     WHERE set_id = ? AND rate_type IN ('purchase', 'target') AND active = 1",
                     [$set['customer_id'], $set['origin_center_id'], $set['dest_center_id'], $set['origin_sido'], $set['origin_sigungu'], $set['origin_dong'],
                         $set['dest_sido'], $set['dest_sigungu'], $set['dest_dong'], $set['waypoints'], $set['valid_from'], $set['valid_to'], $id]
                 );
@@ -119,6 +119,7 @@ class RateSetController
         }
         Db::transaction(function () use ($id) {
             $this->clearRates($id, true);
+            Db::query('UPDATE transport_rates SET active = 0, updated_at = NOW() WHERE set_id = ? AND active = 1', [$id]); // 남은 줄(목표단가 등)도 사용 중지
             Db::query('UPDATE rate_sets SET active = 0, updated_at = NOW() WHERE id = ?', [$id]);
         });
         Audit::log('transport', 'rate_set', $id, 'delete', null);
