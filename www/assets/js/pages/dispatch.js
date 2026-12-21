@@ -534,7 +534,7 @@ async function openPanel(page, id, editing = false) {
       && (!form.haul_carrier_id || String(r.haul?.carrier_id ?? '') === form.haul_carrier_id.value);
     carrierBox.innerHTML = `<div class="bh"><span style="flex:1">협력사별 등록 단가</span>${carrierRates.length ? '<span class="sub">고르면 협력사·수송협력사와 운임이 들어갑니다</span>' : ''}</div>`
       + (carrierRates.length ? `<div style="max-height:230px;overflow-y:auto">${carrierRates.map((r, i) => `<button type="button" class="row" data-pick="${i}" aria-pressed="${on(r)}" style="width:100%;border-left:0;border-right:0;border-top:0;text-align:left;cursor:pointer;background:${on(r) ? 'var(--navy-l)' : '#fff'}">
-        ${r.haul ? `<span class="stack" style="flex:1 1 130px"><b>${esc(r.haul.carrier_name)} ${won(r.haul.amount)}원</b><span class="sub">1차 ${esc(r.carrier_name)}</span></span>` : `<b style="flex:1 1 130px">${esc(r.carrier_name)}</b>`}<span class="sub" style="flex:2 1 200px">${esc(r.label)}</span><span class="stack" style="align-items:flex-end">${r.haul ? '<span class="sub">1차 단가</span>' : ''}<b>${won(r.amount)}원</b></span>${on(r) ? '<span class="pill navy">선택됨</span>' : ''}</button>`).join('')}</div>`
+        ${r.haul ? `<span class="stack" style="flex:1 1 130px"><b>${esc(r.haul.carrier_name)}</b><span class="sub">1차 ${esc(r.carrier_name)}</span></span>` : `<b style="flex:1 1 130px">${esc(r.carrier_name)}</b>`}<span class="sub" style="flex:2 1 200px">${esc(r.label)}</span><b>${won(r.haul ? r.haul.amount : r.amount)}원</b>${on(r) ? '<span class="pill navy">선택됨</span>' : ''}</button>`).join('')}</div>`
         : `<div class="row sub">${esc(msg || '이 구간에 등록된 협력사 단가가 없습니다. 아래에서 협력사를 선택하고 운임 단가를 적어 주세요.')}</div>`);
   }
   async function loadCarrierRates(q) {
