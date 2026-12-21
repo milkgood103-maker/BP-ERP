@@ -42,7 +42,7 @@ class RateSetController
         }
         $sets = Db::all(
             "SELECT s.*, c.name AS customer_name, fc.name AS first_carrier_name FROM rate_sets s
-             JOIN customers c ON c.id = s.customer_id LEFT JOIN carriers fc ON fc.id = s.first_carrier_id
+             LEFT JOIN customers c ON c.id = s.customer_id LEFT JOIN carriers fc ON fc.id = s.first_carrier_id
              WHERE $where ORDER BY c.name, s.origin, s.destination, s.id LIMIT 1000",
             $p
         );
@@ -57,7 +57,7 @@ class RateSetController
 
     public function show(Request $req): array
     {
-        $s = Db::one('SELECT s.*, c.name AS customer_name FROM rate_sets s JOIN customers c ON c.id = s.customer_id WHERE s.id = ?', [$req->id()])
+        $s = Db::one('SELECT s.*, c.name AS customer_name FROM rate_sets s LEFT JOIN customers c ON c.id = s.customer_id WHERE s.id = ?', [$req->id()])
             ?? throw new HttpException(404, '단가가 없습니다.');
         if (($scope = Auth::scope()) && ($scope[0] !== 'customer' || (int)$s['customer_id'] !== (int)$scope[1])) {
             throw new HttpException(404, '단가가 없습니다.');
@@ -143,13 +143,23 @@ class RateSetController
     }
 
     /** 톤수별 [vehicle_type, sale, first, subs{carrier_id: amount}] */
+    /** 목표단가(다른 고객사 문의 때 안내할 금액): 내부 직원·매출 권한만 */
+    public static function canTarget(): bool
+    {
+        return Auth::isInternal() && Auth::can('transport.amount.sale');
+    }
+
     private function tonRows(int $setId, bool $canBuy): array
     {
         $out = [];
         foreach (Db::all("SELECT id, rate_type, vehicle_type, amount FROM transport_rates WHERE set_id = ? AND active = 1", [$setId]) as $r) {
             $t = (string)$r['vehicle_type'];
-            $out[$t] ??= ['vehicle_type' => $t, 'sale' => null, 'first' => null, 'subs' => (object)[]];
-            if ($r['rate_type'] === 'sale') {
+            $out[$t] ??= ['vehicle_type' => $t, 'sale' => null, 'first' => null, 'subs' => (object)[]] + (self::canTarget() ? ['target' => null] : []);
+            if ($r['rate_type'] === 'target') {
+                if (self::canTarget()) {
+                    $out[$t]['target'] = (int)$r['amount'];
+                }
+            } elseif ($r['rate_type'] === 'sale') {
                 $out[$t]['sale'] = (int)$r['amount'];
             } elseif ($canBuy) {
                 $out[$t]['first'] = (int)$r['amount'];
@@ -166,7 +176,7 @@ class RateSetController
     /** 묶음의 단가 줄 지우기. 배차에 쓰인 줄은 기록을 위해 사용 중지만 (purchase = false 면 매출 줄만) */
     private function clearRates(int $setId, bool $purchase): void
     {
-        $types = $purchase ? "('sale','purchase')" : "('sale')";
+        $types = "('sale'" . ($purchase ? ",'purchase'" : '') . (self::canTarget() ? ",'target'" : '') . ')';
         foreach (Db::all("SELECT id FROM transport_rates WHERE set_id = ? AND active = 1 AND rate_type IN $types", [$setId]) as $r) {
             $rid = (int)$r['id'];
             if (Db::value('SELECT id FROM dispatches WHERE sale_rate_id = ? OR purchase_rate_id = ? LIMIT 1', [$rid, $rid])) {
@@ -188,6 +198,9 @@ class RateSetController
             'memo' => $set['memo'], 'active' => 1, 'created_by' => Auth::id(),
         ];
         foreach ($tons as $t) {
+            if (self::canTarget() && ($t['target'] ?? null) !== null) {
+                Db::insert('transport_rates', $base + ['rate_type' => 'target', 'customer_id' => $set['customer_id'], 'carrier_id' => null, 'vehicle_type' => $t['vehicle_type'], 'amount' => $t['target']]);
+            }
             if ($t['sale'] !== null) {
                 Db::insert('transport_rates', $base + ['rate_type' => 'sale', 'customer_id' => $set['customer_id'], 'carrier_id' => null, 'vehicle_type' => $t['vehicle_type'], 'amount' => $t['sale']]);
             }
@@ -239,8 +252,9 @@ class RateSetController
             'memo' => Input::str($in, 'memo', 255),
             'active' => 1,
         ];
-        if (!$set['customer_id'] || !Db::value('SELECT id FROM customers WHERE id = ?', [$set['customer_id']])) {
-            $errors['customer_id'] = '고객사를 고르세요.';
+        // 고객사를 비우면 모든 고객사 공통 단가
+        if ($set['customer_id'] && !Db::value('SELECT id FROM customers WHERE id = ?', [$set['customer_id']])) {
+            $errors['customer_id'] = '고객사를 다시 고르세요.';
         }
         if (!$on) {
             $errors['origin'] = '상차지를 넣으세요.';
@@ -274,8 +288,9 @@ class RateSetController
                     $subs[(int)$cid] = $a;
                 }
             }
-            $row = ['vehicle_type' => mb_substr($vt, 0, 30), 'sale' => $amt($t['sale'] ?? null), 'first' => $amt($t['first'] ?? null), 'subs' => $subs];
-            if ($row['sale'] === null && $row['first'] === null && !$subs) {
+            $row = ['vehicle_type' => mb_substr($vt, 0, 30), 'sale' => $amt($t['sale'] ?? null), 'first' => $amt($t['first'] ?? null), 'subs' => $subs,
+                'target' => self::canTarget() ? $amt($t['target'] ?? null) : null];
+            if ($row['sale'] === null && $row['first'] === null && $row['target'] === null && !$subs) {
                 continue;
             }
             if ($subs && $row['first'] === null) {

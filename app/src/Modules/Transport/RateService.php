@@ -127,6 +127,20 @@ class RateService
         ];
     }
 
+    /** 목표단가: 고객사와 상관없이 구간·톤수가 맞는 것 (같은 점수면 고른 고객사 묶음 → 최근 적용 시작일) */
+    public static function target(array $q): ?array
+    {
+        $q = self::normalize($q);
+        $vt = (string)($q['vehicle_type'] ?? '');
+        if ($vt === '') {
+            return null;
+        }
+        $rows = self::candidates($q, "r.rate_type = 'target' AND r.vehicle_type = :vt",
+            ['vt' => $vt, 'cust' => (int)($q['customer_id'] ?? 0)], '(r.customer_id = :cust)');
+        $r = $rows[0] ?? null;
+        return $r ? ['rate_id' => (int)$r['id'], 'amount' => (int)$r['amount'], 'label' => self::label($r) . ' · ' . $r['vehicle_type']] : null;
+    }
+
     /**
      * 구간·톤수에 맞는 협력사별 매입 단가 (협력사가 지정된 단가만, 싼 순서)
      * 톤수를 아직 안 골랐으면 협력사·톤수마다 한 줄씩

@@ -1,6 +1,6 @@
 // 수송단가: 고객사 + 상차지·경유지·하차지(센터 조회) + 1차 협력사 + 수송협력사(여러 곳) + 톤수별 단가 (12-21 사용자 요청)
 // 예전 한 줄 단가(엑셀 일괄 등록)는 아래 "개별 단가"에 그대로 보임
-import { api, can, esc, fail, formData, icon, lookups, modal, nameOptions, options, showErrors, toast, today, won } from '../core.js';
+import { api, can, state, esc, fail, formData, icon, lookups, modal, nameOptions, options, showErrors, toast, today, won } from '../core.js';
 import { addrField, addressRow, bindAddr, bindPlace, placeList, regionLabel, searchAddress } from '../address.js';
 
 let f = { rate_type: '', customer_id: '', dest_sido: '', q: '' };
@@ -118,6 +118,7 @@ export async function render(page, actions) {
 
   // ── 수송단가 묶음 ──
   const canBuy = can('transport.amount.purchase');
+  const canTarget = can('transport.amount.sale') && state.user.internal; // 목표단가: 내부 직원만
   const places = placeList(L);
   const tonList = () => L.vehicle_types || [];
   async function loadSets() {
@@ -125,15 +126,15 @@ export async function render(page, actions) {
     let rows; try { rows = (await api('/transport/rate-sets', { query: sf })).items; } catch (e) { fail(e); return; }
     if (!rows.length) { box.innerHTML = '<div class="empty">등록된 수송단가가 없습니다. 오른쪽 위 [단가 추가]로 넣어 주세요.</div>'; return; }
     const range = (t, k) => { const v = t.map(x => x[k]).filter(x => x != null); return v.length ? (Math.min(...v) === Math.max(...v) ? won(v[0]) : `${won(Math.min(...v))} ~ ${won(Math.max(...v))}`) : '—'; };
-    box.innerHTML = `<table class="t"><thead><tr><th class="r">순번</th><th>고객사</th><th>상차지</th><th>경유지</th><th>하차지</th>${canBuy ? '<th>1차 협력사</th><th>수송협력사</th>' : ''}<th>톤수</th><th class="r">고객사 단가</th>${canBuy ? '<th class="r">1차 협력사 단가</th>' : ''}<th>적용 기간</th><th>메모</th></tr></thead><tbody>
+    box.innerHTML = `<table class="t"><thead><tr><th class="r">순번</th><th>고객사</th><th>상차지</th><th>경유지</th><th>하차지</th>${canBuy ? '<th>1차 협력사</th><th>수송협력사</th>' : ''}<th>톤수</th><th class="r">고객사 단가</th>${canTarget ? '<th class="r">목표단가</th>' : ''}${canBuy ? '<th class="r">1차 협력사 단가</th>' : ''}<th>적용 기간</th><th>메모</th></tr></thead><tbody>
     ${rows.map((r, i) => `<tr class="${editable ? 'click' : ''}" data-set="${r.id}">
-      <td class="r sub">${i + 1}</td><td><b>${esc(r.customer_name)}</b></td>
+      <td class="r sub">${i + 1}</td><td>${r.customer_id ? `<b>${esc(r.customer_name)}</b>` : '<span class="pill">공통</span>'}</td>
       <td class="wrap"><span class="stack"><b>${esc(r.origin || '')}</b><span class="sub">${esc(regionLabel(r.origin_sido, r.origin_sigungu, r.origin_dong))}</span></span></td>
       <td class="wrap">${r.waypoints.length ? esc(r.waypoints.join(' → ')) : '<span class="sub">—</span>'}</td>
       <td class="wrap"><span class="stack"><b>${esc(r.destination)}</b><span class="sub">${esc(regionLabel(r.dest_sido, r.dest_sigungu, r.dest_dong))}</span></span></td>
       ${canBuy ? `<td>${esc(r.first_carrier_name || '—')}</td><td class="wrap">${r.haul_carriers.length ? esc(r.haul_carriers.map(c => c.name).join(', ')) : '<span class="sub">—</span>'}</td>` : ''}
       <td class="wrap">${esc(r.tons.map(t => t.vehicle_type).join(', '))}</td>
-      <td class="r">${range(r.tons, 'sale')}</td>${canBuy ? `<td class="r">${range(r.tons, 'first')}</td>` : ''}
+      <td class="r">${range(r.tons, 'sale')}</td>${canTarget ? `<td class="r">${range(r.tons, 'target')}</td>` : ''}${canBuy ? `<td class="r">${range(r.tons, 'first')}</td>` : ''}
       <td>${esc(r.valid_from)}${r.valid_to ? ' ~ ' + esc(r.valid_to) : ' ~'}</td><td class="wrap sub">${esc(r.memo || '')}</td></tr>`).join('')}
     </tbody></table>`;
     if (editable) box.querySelectorAll('[data-set]').forEach(tr => tr.onclick = async () => { try { editSet(await api(`/transport/rate-sets/${tr.dataset.set}`)); } catch (e) { fail(e); } });
@@ -148,7 +149,7 @@ export async function render(page, actions) {
     const carrierOpts = sel => options(L.carriers, sel, { empty: '선택' });
     const m = modal(r.id ? '수송단가 수정' : '수송단가 추가', `<form data-f data-no-contact-edit>
       <div class="grid g3">
-        <label class="field">고객사<select class="inp" name="customer_id">${options(L.customers, r.customer_id, { empty: '선택' })}</select></label>
+        <label class="field">고객사 <span class="sub">비우면 모든 고객사 공통</span><select class="inp" name="customer_id">${options(L.customers, r.customer_id, { empty: '공통 (모든 고객사)' })}</select></label>
         <label class="field">적용 시작<input class="inp" type="date" name="valid_from" value="${esc(r.valid_from || '')}"></label>
         <label class="field">적용 종료 (비우면 계속)<input class="inp" type="date" name="valid_to" value="${esc(r.valid_to || '')}"></label>
       </div>
@@ -193,6 +194,7 @@ export async function render(page, actions) {
       form.querySelectorAll('[data-ton]').forEach(tr => {
         const t = tonMap.get(tr.dataset.ton) || { vehicle_type: tr.dataset.ton, subs: {} };
         t.sale = tr.querySelector('[data-k=sale]')?.value ?? t.sale;
+        if (canTarget) t.target = tr.querySelector('[data-k=target]')?.value ?? t.target;
         if (canBuy) {
           t.first = tr.querySelector('[data-k=first]').value;
           t.subs = Object.fromEntries([...tr.querySelectorAll('[data-sub]')].map(x => [x.dataset.sub, x.value]));
@@ -202,9 +204,9 @@ export async function render(page, actions) {
     }
     function drawTable() {
       const cell = (k, v, extra = '') => `<td><input class="inp num sm" data-k="${k}" ${extra} inputmode="numeric" value="${esc(money(v))}" style="height:32px;min-width:110px"></td>`;
-      form.querySelector('[data-ton-table]').innerHTML = `<table class="t"><thead><tr><th>톤수</th><th class="r">고객사 단가</th>${canBuy ? `<th class="r">1차 협력사${form.first_carrier_id?.value ? ' · ' + esc(nameOf(form.first_carrier_id.value)) : ''}</th>${hauls.map(h => `<th class="r">수송 · ${esc(nameOf(h))}</th>`).join('')}` : ''}</tr></thead><tbody>
-        ${tons.map(vt => { const t = tonMap.get(vt) || {}; return `<tr data-ton="${esc(vt)}"><td><b>${esc(vt)}</b></td>${cell('sale', t.sale)}${canBuy ? cell('first', t.first) + hauls.map(h => `<td><input class="inp num sm" data-sub="${h}" inputmode="numeric" value="${esc(money(t.subs?.[h]))}" style="height:32px;min-width:110px"></td>`).join('') : ''}</tr>`; }).join('')}
-      </tbody></table><p class="sub" style="margin:6px 0 0">빈칸은 저장하지 않습니다. 금액은 원, 부가세 별도.</p>`;
+      form.querySelector('[data-ton-table]').innerHTML = `<table class="t"><thead><tr><th>톤수</th><th class="r">고객사 단가</th>${canTarget ? '<th class="r" title="다른 고객사가 같은 구간을 문의할 때 안내하는 단가 (내부 직원만)">목표단가</th>' : ''}${canBuy ? `<th class="r">1차 협력사${form.first_carrier_id?.value ? ' · ' + esc(nameOf(form.first_carrier_id.value)) : ''}</th>${hauls.map(h => `<th class="r">수송 · ${esc(nameOf(h))}</th>`).join('')}` : ''}</tr></thead><tbody>
+        ${tons.map(vt => { const t = tonMap.get(vt) || {}; return `<tr data-ton="${esc(vt)}"><td><b>${esc(vt)}</b></td>${cell('sale', t.sale)}${canTarget ? cell('target', t.target) : ''}${canBuy ? cell('first', t.first) + hauls.map(h => `<td><input class="inp num sm" data-sub="${h}" inputmode="numeric" value="${esc(money(t.subs?.[h]))}" style="height:32px;min-width:110px"></td>`).join('') : ''}</tr>`; }).join('')}
+      </tbody></table><p class="sub" style="margin:6px 0 0">빈칸은 저장하지 않습니다. 금액은 원, 부가세 별도.${canTarget ? ' 목표단가는 다른 고객사가 같은 구간을 문의할 때 안내하는 금액으로, 배차 등록에서 구간·톤수에 맞춰 자동으로 나옵니다 (내부 직원만).' : ''}</p>`;
     }
     function drawHauls() {
       const box = form.querySelector('[data-hauls]'); if (!box) return;
@@ -235,7 +237,7 @@ export async function render(page, actions) {
         destination: form.destination.value.trim(), dest_sido: form.dest_sido.value, dest_sigungu: form.dest_sigungu.value, dest_dong: form.dest_dong.value,
         waypoints: vias.map(w => w.name).filter(Boolean),
         first_carrier_id: form.first_carrier_id?.value || '', haul_carrier_ids: hauls,
-        tons: [...tonMap.values()].map(t => ({ vehicle_type: t.vehicle_type, sale: amt(t.sale), first: amt(t.first), subs: Object.fromEntries(Object.entries(t.subs || {}).map(([k, v]) => [k, amt(v)])) })),
+        tons: [...tonMap.values()].map(t => ({ vehicle_type: t.vehicle_type, sale: amt(t.sale), target: canTarget ? amt(t.target) : null, first: amt(t.first), subs: Object.fromEntries(Object.entries(t.subs || {}).map(([k, v]) => [k, amt(v)])) })),
       };
       try {
         if (r.id) await api(`/transport/rate-sets/${r.id}`, { method: 'PUT', body });

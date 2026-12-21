@@ -322,6 +322,7 @@ async function openPanel(page, id, editing = false) {
       </div>
       <div class="grid" style="grid-template-columns:repeat(auto-fit, minmax(150px, 1fr))">
         ${showSale ? `<label class="field" data-sale-wrap>고객사 운임 (안내 단가)${commaInput('sale_amount', v.sale_amount, dis)}</label>` : ''}
+        ${showSale && state.user.internal ? `<label class="field" title="다른 고객사가 같은 구간을 문의할 때 안내하는 단가 (내부 직원만, 정산에는 안 들어감)">목표단가 (내부)${commaInput('target_amount', v.target_amount, dis)}</label>` : ''}
         ${showBuy ? `<label class="field">운임 단가 (협력사 지급)${commaInput('purchase_amount', v.purchase_amount, dis)}</label>` : ''}
         ${state.user.internal ? `<label class="field">비고<input class="inp" name="vehicle_note" maxlength="300" value="${esc(v.vehicle_note)}" ${dis}></label>` : ''}
         ${v.carrier_note ? `<div class="field">협력사 비고 <span class="sub" style="font-weight:400;white-space:pre-wrap">${esc(v.carrier_note)}</span></div>` : ''}
@@ -580,12 +581,26 @@ async function openPanel(page, id, editing = false) {
         if (r.purchase.common) parts.push(`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>협력사 공통 단가 ${won(r.purchase.amount)}원</b><span class="sub">${esc(r.purchase.label)}</span>${toInt(form.purchase_amount.value) !== r.purchase.amount ? `<button type="button" class="btn sm" data-apply="purchase" data-amt="${r.purchase.amount}" data-rid="${r.purchase.rate_id}">운임 단가에 적용</button>` : '<span class="pill navy">적용됨</span>'}</div>`);
       }
     }
+    // 목표단가: 구간·톤수에 맞는 값을 자동으로 (직접 고친 값은 그대로, 앞서 자동으로 넣은 값만 바꾸거나 비움)
+    if (form.target_amount) {
+      const cur = form.target_amount.value;
+      if (auto && (cur === '' || cur === autoTarget)) {
+        const next = r.target ? won(r.target.amount) : '';
+        if (next !== cur) { form.target_amount.value = next; setDirty(); }
+        autoTarget = r.target ? next : null;
+      }
+      if (r.target) parts.push(`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>목표단가 ${won(r.target.amount)}원</b><span class="sub">${esc(r.target.label)} · 내부 참고</span>${toInt(form.target_amount.value) !== r.target.amount ? `<button type="button" class="btn sm" data-apply-target="${r.target.amount}">목표단가에 적용</button>` : '<span class="pill navy">적용됨</span>'}</div>`);
+    }
     rateBox.innerHTML = parts.join('');
     rateBox.hidden = !parts.length;
     if (split) preview();
   }
   const queueRate = () => { clearTimeout(rateTimer); rateTimer = setTimeout(() => findRate(true), 300); };
+  let autoTarget = null;
+  form.target_amount?.addEventListener('input', () => { autoTarget = null; });
   rateBox?.addEventListener('click', e => {
+    const tb = e.target.closest('[data-apply-target]');
+    if (tb) { setDirty(); form.target_amount.value = won(tb.dataset.applyTarget); autoTarget = null; findRate(false); return; }
     const b = e.target.closest('[data-apply]'); if (!b) return;
     const k = b.dataset.apply;
     setDirty();
@@ -736,7 +751,7 @@ async function openPanel(page, id, editing = false) {
     Object.assign(body, viaBody());
     body.center_contacts = centerContacts(panel); // 고친 센터 담당자 → 센터 등록 정보에도
     body.origin_address = sideAddress('origin')[1]; body.destination_address = sideAddress('dest')[1]; // 상세 주소를 붙여 저장
-    for (const k of ['sale_amount', 'purchase_amount']) if (k in body) body[k] = toInt(body[k]);
+    for (const k of ['sale_amount', 'purchase_amount', 'target_amount']) if (k in body) body[k] = toInt(body[k]);
     if (showSale) {
       const split = panel.querySelector('[data-split]').checked && body.billing_type === 'customer';
       body.split_basis = split ? body.split_basis : '';
@@ -940,7 +955,7 @@ function bindDateTime(form, name, flag) {
   timeEl.addEventListener('change', sync);
   return { setNow(on) { box.classList.toggle('is-now', on); if (!on && !timeEl.value) timeEl.value = '09:00'; desc.set.call(hid, compose()); } };
 }
-const FIELD = { carrier_note: '협력사 비고', load_now: '즉시 상차', unload_now: '즉시 하차',  dispatch_note: '배차 비고', body_type: '구분', origin_address: '상차지 주소', destination_address: '하차지 주소', waypoint_addresses: '경유지 주소', purpose: '배차 목적', center_id: '센터', pallet_type: '파렛트 유형', handling: '수작업', waypoints: '경유지', fault_note: '귀책 내용', vehicle_note: '비고', status: '상태', carrier_id: '수송사', plate_no: '차량번호', driver_name: '기사', driver_phone: '기사 연락처', eta_at: '도착 예정', purchase_amount: '운임 단가', sale_amount: '고객사 운임', vehicle_note: '비고', fault_note: '귀책 내용', charges: '청구', load_at: '상차', origin: '상차지', destination: '하차지', waypoints: '경유지', requested_arrival_at: '하차 일시', billing_type: '청구 구분', fault_reason: '귀책 사유', distance_km: '거리', vehicle_type: '톤수', pallet_type: '파렛트 유형', handling: '수작업', pallets: '파렛트', vehicle_id: '차량', arrived_at: '도착', customer_id: '고객사', by: '입력', kind: '종류', count: '개수', file: '파일', carrier: '수송사', dispatch_no: '배차번호', sale: '매출', purchase: '매입' };
+const FIELD = { carrier_note: '협력사 비고', load_now: '즉시 상차', unload_now: '즉시 하차',  dispatch_note: '배차 비고', body_type: '구분', origin_address: '상차지 주소', destination_address: '하차지 주소', waypoint_addresses: '경유지 주소', purpose: '배차 목적', center_id: '센터', pallet_type: '파렛트 유형', handling: '수작업', waypoints: '경유지', fault_note: '귀책 내용', vehicle_note: '비고', status: '상태', carrier_id: '수송사', plate_no: '차량번호', driver_name: '기사', driver_phone: '기사 연락처', eta_at: '도착 예정', purchase_amount: '운임 단가', target_amount: '목표단가', sale_amount: '고객사 운임', vehicle_note: '비고', fault_note: '귀책 내용', charges: '청구', load_at: '상차', origin: '상차지', destination: '하차지', waypoints: '경유지', requested_arrival_at: '하차 일시', billing_type: '청구 구분', fault_reason: '귀책 사유', distance_km: '거리', vehicle_type: '톤수', pallet_type: '파렛트 유형', handling: '수작업', pallets: '파렛트', vehicle_id: '차량', arrived_at: '도착', customer_id: '고객사', by: '입력', kind: '종류', count: '개수', file: '파일', carrier: '수송사', dispatch_no: '배차번호', sale: '매출', purchase: '매입' };
 function historyText(detail) {
   if (!detail) return '';
   let o; try { o = JSON.parse(detail); } catch { return detail; }

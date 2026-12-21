@@ -487,6 +487,10 @@ class DispatchController
         if (!$canSale || !Auth::isInternal()) {
             unset($d['billing_names']);
         }
+        $d['target_amount'] = isset($d['target_amount']) ? (int)$d['target_amount'] : null;
+        if (!$canSale || !Auth::isInternal()) {
+            unset($d['target_amount']);
+        }
         if (!$canBuy) {
             $d['purchase_amount'] = null;
         }
@@ -665,6 +669,9 @@ class DispatchController
             'split_basis' => Input::str($in, 'split_basis', 10),
             'sale_amount' => max(0, (int)Input::int($in, 'sale_amount')),
             'purchase_amount' => max(0, (int)Input::int($in, 'purchase_amount')),
+            // 목표단가: 다른 고객사가 같은 구간을 물을 때 안내할 참고 금액 (내부 직원·매출 권한만, 계산에는 안 씀)
+            'target_amount' => Auth::can('transport.amount.sale') && Auth::isInternal() && array_key_exists('target_amount', $in)
+                ? (($t = Input::int($in, 'target_amount')) > 0 ? $t : null) : ($before['target_amount'] ?? null),
             'status' => str_replace('in_transit', 'assigned', Input::str($in, 'status', 20) ?? ($before['status'] ?? 'waiting')), // 운행중은 없앰
             'memo' => Input::str($in, 'memo', 1000),
             // 배차 비고: 보내기 문구에 들어감. 안 보내면(예전 화면) 적혀 있던 값 유지

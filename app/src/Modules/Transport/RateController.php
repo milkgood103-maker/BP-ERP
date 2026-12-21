@@ -19,7 +19,7 @@ class RateController
 
     public function index(Request $req): array
     {
-        $where = '1=1';
+        $where = "r.rate_type <> 'target'"; // 목표단가는 수송단가 묶음에서만
         if (!Auth::can('transport.amount.purchase')) {
             $where .= " AND r.rate_type = 'sale'";
         }
@@ -112,6 +112,8 @@ class RateController
             'dest' => Region::label($q['dest_sido'] ?? null, $q['dest_sigungu'] ?? null, $q['dest_dong'] ?? null),
             'sale' => Auth::can('transport.amount.sale') ? RateService::match(['type' => 'sale'] + $q) : null,
             'purchase' => Auth::can('transport.amount.purchase') ? RateService::match(['type' => 'purchase'] + $q) : null,
+            // 목표단가: 고객사와 상관없이 구간·톤수로 (내부 직원·매출 권한만)
+            'target' => RateSetController::canTarget() ? RateService::target($q) : null,
         ];
         // 수송협력사 단가는 다른 업체 금액이므로 내부 직원만
         if ($out['purchase'] && !Auth::isInternal()) {
