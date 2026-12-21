@@ -5,11 +5,12 @@ import { addrField, addressRow, bindAddr, bindPlace, placeList, regionLabel, sea
 
 let f = { rate_type: '', customer_id: '', dest_sido: '', q: '' };
 let sf = { customer_id: '', q: '' }; // 수송단가 묶음 조회
+let editSetOpen = () => {}; // 점검 창에서 단가 열기
 
 export async function render(page, actions) {
   const L = await lookups(true); // 기준정보(톤수 등)를 방금 고쳤어도 바로 반영
   const editable = can('transport.rate.edit');
-  actions.innerHTML = `<button type="button" class="btn" data-tpl>${icon.down}양식 받기</button>
+  actions.innerHTML = `${can('transport.amount.purchase') && state.user.internal ? '<button type="button" class="btn" data-check>협력사 운임 점검</button>' : ''}<button type="button" class="btn" data-tpl>${icon.down}양식 받기</button>
     ${editable ? `<label class="btn">엑셀(CSV) 일괄 등록<input type="file" accept=".csv,text/csv" data-import hidden></label><button type="button" class="btn primary" data-new>${icon.plus}단가 추가</button>` : ''}`;
   page.innerHTML = `
   <div class="notice navy"><span>고객사와 상차지·경유지·하차지를 고르고, 톤수마다 <b>고객사 단가(매출)</b>, <b>1차 협력사 단가(매입)</b>, <b>수송협력사 단가(1차 협력사가 지급, 참고)</b>를 넣습니다. 배차를 등록하면 같은 센터 단가를 먼저, 없으면 같은 읍면동·시군구 단가를 찾고, 상차지와 하차지가 바뀐 역방향 배차에도 적용합니다.</span></div>
@@ -38,6 +39,21 @@ export async function render(page, actions) {
       const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(await res.blob()), download: '수송단가_양식.csv' }); a.click();
     } catch (e) { fail(e); }
   };
+  // 같은 구간·톤수·수송협력사인데 고객사 단가마다 운임이 다른 곳
+  actions.querySelector('[data-check]')?.addEventListener('click', async () => {
+    let items; try { items = (await api('/transport/rate-sets/conflicts')).items; } catch (e) { fail(e); return; }
+    const m = modal('협력사 운임 점검', items.length
+      ? `<p class="sub" style="margin:0 0 8px">같은 구간(역방향 포함)·톤수·수송협력사인데 고객사 단가마다 운임이 다른 곳 ${items.length}건입니다. 줄을 누르면 그 단가가 열립니다.</p>
+        <div class="scroll-x"><table class="t"><thead><tr><th>구간</th><th>톤수</th><th>수송협력사</th><th>고객사별 운임</th></tr></thead><tbody>
+        ${items.map(c => `<tr><td class="wrap">${esc(c.route)}</td><td>${esc(c.vehicle_type)}</td><td><b>${esc(c.carrier_name)}</b></td>
+          <td class="wrap">${c.items.map(x => `<button type="button" class="btn link sm" data-open="${x.set_id}" style="height:24px">${esc(x.customer_name)} ${won(x.amount)}원</button>`).join(' ')}</td></tr>`).join('')}
+        </tbody></table></div>`
+      : '<div class="empty">고객사마다 다르게 적힌 수송협력사 운임이 없습니다.</div>', { wide: true });
+    m.el.addEventListener('click', async e => {
+      const b = e.target.closest('[data-open]'); if (!b) return;
+      m.close(); try { editSetOpen(await api(`/transport/rate-sets/${b.dataset.open}`)); } catch (er) { fail(er); }
+    });
+  });
   actions.querySelector('[data-import]')?.addEventListener('change', async e => {
     const file = e.target.files[0]; e.target.value = '';
     if (!file) return;
@@ -175,12 +191,13 @@ export async function render(page, actions) {
       </div>` : ''}
       <div data-ton-chips style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:12px"></div>
       <div class="scroll-x" style="margin-top:8px" data-ton-table></div>
+      <p class="sub" data-known-note style="margin:4px 0 0"></p>
       <label class="field" style="margin-top:10px">메모<input class="inp" name="memo" value="${esc(r.memo || '')}"></label>
     </form>`, { wide: true, footer: `${r.id && canBuy ? '<button type="button" class="btn warn" data-del style="margin-right:auto">삭제</button>' : ''}<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>저장</button>` });
     m.el.classList.add('xwide');
     const form = m.el.querySelector('[data-f]');
-    bindAddr(form, 'origin', places, () => {});
-    bindAddr(form, 'dest', places, () => {});
+    bindAddr(form, 'origin', places, () => knownSoon());
+    bindAddr(form, 'dest', places, () => knownSoon());
     // 경유지 (센터 조회)
     const viaBox = form.querySelector('[data-vias]'), addVia = form.querySelector('[data-add-via]');
     const readVias = () => { vias = [...viaBox.querySelectorAll('[data-via]')].map(x => ({ name: x.querySelector('[data-pl-name]').value.trim() })); };
@@ -193,6 +210,9 @@ export async function render(page, actions) {
       addVia.hidden = vias.length >= 5;
     }
     renderVias();
+    viaBox.addEventListener('change', () => knownSoon());
+    viaBox.addEventListener('click', e => { if (e.target.closest('[data-via-rm]')) knownSoon(); });
+    addVia.addEventListener('click', () => knownSoon());
     // 상차지 여러 곳 (새로 넣을 때만): 상차지마다 묶음 하나씩 저장
     let origins = [];
     const orgBox = form.querySelector('[data-origins]'), addOrg = form.querySelector('[data-add-origin]');
@@ -264,6 +284,41 @@ export async function render(page, actions) {
     const numOf = x => Number(String(x || '').replace(/[^\d]/g, '')) || 0;
     const firstOf = sale => sale ? Math.ceil(sale * 985 / 500000) * 500 : 0; // 정수로 계산 (소수 오차 방지)
     const topOf = tr => Math.max(0, ...[...tr.querySelectorAll('[data-sub]')].map(x => numOf(x.value)));
+    // 같은 구간(역방향 포함)에 다른 고객사 단가로 이미 적힌 수송협력사 운임: 빈칸은 채우고, 다르면 표시 (협력사 운임은 고객사가 달라도 같아야 함)
+    let known = [], knownTimer;
+    const knownOf = (cid, vt) => known.filter(k => k.kind === 'haul' && String(k.carrier_id) === String(cid) && k.vehicle_type === vt);
+    async function loadKnown() {
+      if (!canBuy) return;
+      const q = {
+        origin: form.origin.value.trim(), origin_sido: form.origin_sido.value, origin_sigungu: form.origin_sigungu.value, origin_dong: form.origin_dong.value,
+        destination: form.destination.value.trim(), dest_sido: form.dest_sido.value, dest_sigungu: form.dest_sigungu.value, dest_dong: form.dest_dong.value,
+        waypoints: [...form.querySelectorAll('[data-via] [data-pl-name]')].map(x => x.value.trim()).filter(Boolean).join('|'), exclude: r.id || '',
+      };
+      if (!q.origin || !q.destination) { known = []; markKnown(); return; }
+      try { known = (await api('/transport/rate-sets/carrier-prices', { query: q })).items; } catch { known = []; }
+      form.querySelectorAll('[data-ton] [data-sub]').forEach(inp => {
+        // 여러 금액이 있으면 가장 많이 쓰인 금액으로
+        const cnt = new Map(); knownOf(inp.dataset.sub, inp.closest('[data-ton]').dataset.ton).forEach(k => cnt.set(k.amount, (cnt.get(k.amount) || 0) + 1));
+        const best = [...cnt.entries()].sort((x, y) => y[1] - x[1])[0]?.[0];
+        if (best && inp.value === '') { inp.value = won(best); inp.dispatchEvent(new Event('input', { bubbles: true })); }
+      });
+      markKnown();
+    }
+    const knownSoon = () => { clearTimeout(knownTimer); knownTimer = setTimeout(loadKnown, 300); };
+    function markKnown() {
+      let n = 0;
+      form.querySelectorAll('[data-ton] [data-sub]').forEach(inp => {
+        const ks = knownOf(inp.dataset.sub, inp.closest('[data-ton]').dataset.ton);
+        const v = Number(inp.value.replace(/[^\d]/g, '')) || 0;
+        const diff = v && ks.some(k => k.amount !== v);
+        inp.style.outline = diff ? '2px solid var(--orange,#C2410C)' : '';
+        inp.title = ks.length ? '같은 구간 다른 단가: ' + ks.map(k => `${k.customer_name} ${won(k.amount)}원`).join(', ') : '';
+        if (diff) n++;
+      });
+      const note = form.querySelector('[data-known-note]');
+      if (note) note.innerHTML = n ? `<span style="color:var(--orange,#C2410C)">주황색 칸 ${n}곳: 같은 구간·톤수의 수송협력사 운임이 다른 고객사 단가와 다릅니다. 칸에 마우스를 올리면 금액이 보입니다.</span>` : (known.some(k => k.kind === 'haul') ? '같은 구간에 이미 적힌 수송협력사 운임을 빈칸에 채웠습니다.' : '');
+      return n;
+    }
     const contractName = () => (L.partners || []).find(x => String(x.id) === form.contract_partner_id?.value)?.name || '';
     function drawTable() {
       drawChips();
@@ -272,17 +327,18 @@ export async function render(page, actions) {
         ${tons.filter(vt => shown.has(vt)).map(vt => { const t = tonMap.get(vt) || {}; return `<tr data-ton="${esc(vt)}"><td><b>${esc(vt)}</b></td>${cell('sale', t.sale)}${canTarget ? cell('target', t.target) : ''}${canBuy ? cell('first', t.first) + hauls.map(h => `<td><input class="inp num sm" data-sub="${h}" inputmode="numeric" value="${esc(money(t.subs?.[h]))}" style="height:32px;min-width:110px"></td>`).join('') + '<td class="r" data-pnl style="min-width:130px"></td>' : ''}</tr>`; }).join('')}
       </tbody></table><p class="sub" style="margin:6px 0 0">빈칸과 뺀 톤수는 저장하지 않습니다. 금액은 원, 부가세 별도.${canBuy ? ' 수송협력사 단가를 넣으면 (가장 큰 금액 + 2만 원)이 고객사 단가·목표단가로, 그 금액 × 0.985 를 500원 단위로 올린 값이 1차 협력사 단가로 자동으로 들어갑니다 (직접 고친 칸은 그대로). 손익은 고객사→1차, 1차→수송(가장 큰 금액 기준)과 합계입니다.' : ''}${canTarget ? ' 목표단가는 다른 고객사가 같은 구간을 문의할 때 안내하는 금액으로, 배차 등록에서 구간·톤수에 맞춰 자동으로 나옵니다 (내부 직원만).' : ''}</p>`;
       form.querySelectorAll('[data-ton]').forEach(tr => { seedAuto(tr); recalc(tr); });
+      markKnown();
     }
     function drawHauls() {
       const box = form.querySelector('[data-hauls]'); if (!box) return;
       box.innerHTML = hauls.length ? hauls.map(h => `<span class="tag">${esc(nameOf(h))} <button type="button" class="x-btn" data-haul-rm="${h}" aria-label="빼기" style="width:18px;height:18px">×</button></span>`).join('') : '<span class="sub">아직 없음</span>';
     }
-    drawHauls(); drawTable();
+    drawHauls(); drawTable(); loadKnown();
     form.querySelector('[data-haul-add]')?.addEventListener('click', () => {
       const v = form.querySelector('[data-haul-pick]').value;
       if (!v) return;
       if (v === form.first_carrier_id.value) { toast('1차 협력사와 같은 업체는 수송협력사로 넣을 수 없습니다.', true); return; }
-      if (!hauls.includes(v)) { readTable(); hauls.push(v); drawHauls(); drawTable(); }
+      if (!hauls.includes(v)) { readTable(); hauls.push(v); drawHauls(); drawTable(); loadKnown(); }
     });
     form.querySelector('[data-hauls]')?.addEventListener('click', e => {
       const b = e.target.closest('[data-haul-rm]'); if (!b) return;
@@ -338,8 +394,10 @@ export async function render(page, actions) {
       if (!tr) return;
       if (e.target.matches('[data-k]')) { const auto = autoVals.get(tr.dataset.ton) || {}; delete auto[e.target.dataset.k]; auto['m_' + e.target.dataset.k] = true; autoVals.set(tr.dataset.ton, auto); }
       if (e.target.matches('[data-k], [data-sub]')) recalc(tr);
+      if (e.target.matches('[data-sub]')) markKnown();
     });
     m.el.querySelector('[data-ok]').onclick = async () => {
+      if (canBuy && markKnown() && !confirm('같은 구간·톤수의 수송협력사 운임이 다른 고객사 단가와 다른 칸이 있습니다 (주황색). 그대로 저장할까요?')) return;
       readTable(); readVias(); readOrigins();
       const amt = v => String(v ?? '').replace(/[^\d]/g, '');
       const body = {
@@ -362,6 +420,7 @@ export async function render(page, actions) {
       try { await api(`/transport/rate-sets/${r.id}`, { method: 'DELETE' }); m.close(); toast('삭제했습니다.'); loadSets(); } catch (e) { fail(e); }
     });
   }
+  editSetOpen = editSet;
   await loadSets();
   await load();
 }

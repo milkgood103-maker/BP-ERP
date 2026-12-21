@@ -88,6 +88,8 @@ $router->add('DELETE', "$t/rates/{id}", [App\Modules\Transport\RateController::c
 
 // 수송단가 묶음 (고객사 + 상차·경유·하차 + 1차 협력사 + 수송협력사 + 톤수별 단가, 12-21)
 $router->add('GET', "$t/rate-sets", [App\Modules\Transport\RateSetController::class, 'index'], 'transport.amount.sale');
+$router->add('GET', "$t/rate-sets/carrier-prices", [App\Modules\Transport\RateSetController::class, 'carrierPrices'], 'transport.amount.purchase');
+$router->add('GET', "$t/rate-sets/conflicts", [App\Modules\Transport\RateSetController::class, 'conflicts'], 'transport.amount.purchase');
 $router->add('GET', "$t/rate-sets/{id}", [App\Modules\Transport\RateSetController::class, 'show'], 'transport.amount.sale');
 $router->add('POST', "$t/rate-sets", [App\Modules\Transport\RateSetController::class, 'store'], 'transport.rate.edit');
 $router->add('PUT', "$t/rate-sets/{id}", [App\Modules\Transport\RateSetController::class, 'update'], 'transport.rate.edit');

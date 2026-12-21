@@ -56,6 +56,102 @@ class RateSetController
         return ['items' => $sets];
     }
 
+    /**
+     * 같은 구간(상차지·경유지·하차지, 역방향 포함)에 이미 적힌 협력사 운임 (고객사 상관없이)
+     * 협력사 운임은 고객사가 달라도 구간·톤수별로 같아야 하므로, 입력 때 채우고 다르면 알려 주는 데 씀
+     */
+    public function carrierPrices(Request $req): array
+    {
+        if (!Auth::isInternal()) {
+            throw new HttpException(403, '권한이 없습니다.');
+        }
+        $in = $_GET;
+        [, $oc, $os, $osg, $od] = $this->place($in, 'origin', 'origin_');
+        [, $dc, $ds, $dsg, $dd] = $this->place($in, 'destination', 'dest_');
+        $vias = array_values(array_filter(array_map('trim', explode('|', (string)($in['waypoints'] ?? ''))), 'strlen'));
+        $key = self::routeKey(['origin_center_id' => $oc, 'origin_sido' => $os, 'origin_sigungu' => $osg, 'origin_dong' => $od,
+            'dest_center_id' => $dc, 'dest_sido' => $ds, 'dest_sigungu' => $dsg, 'dest_dong' => $dd, 'waypoints' => $vias ? implode('|', $vias) : null]);
+        $skip = array_map('intval', array_filter(explode(',', (string)($in['exclude'] ?? ''))));
+        $out = [];
+        foreach (self::carrierEntries() as $e) {
+            if ($e['key'] === $key && !in_array($e['set_id'], $skip, true)) {
+                unset($e['key']);
+                $out[] = $e;
+            }
+        }
+        return ['items' => $out];
+    }
+
+    /** 같은 구간·톤수·협력사인데 금액이 다른 것 (고객사별로 다르게 적힌 협력사 운임) */
+    public function conflicts(Request $req): array
+    {
+        if (!Auth::isInternal()) {
+            throw new HttpException(403, '권한이 없습니다.');
+        }
+        $groups = [];
+        foreach (self::carrierEntries() as $e) {
+            if ($e['kind'] !== 'haul') {
+                continue; // 1차 협력사 단가는 고객사 단가 × 0.985 라 고객사마다 다를 수 있음
+            }
+            $groups[$e['key'] . '#' . $e['kind'] . '#' . $e['carrier_id'] . '#' . $e['vehicle_type']][] = $e;
+        }
+        $out = [];
+        foreach ($groups as $g) {
+            if (count(array_unique(array_column($g, 'amount'))) < 2) {
+                continue;
+            }
+            usort($g, fn($a, $b) => $a['amount'] <=> $b['amount']);
+            $out[] = ['kind' => $g[0]['kind'], 'carrier_name' => $g[0]['carrier_name'], 'vehicle_type' => $g[0]['vehicle_type'], 'route' => $g[0]['route'],
+                'items' => array_map(fn($e) => ['set_id' => $e['set_id'], 'customer_name' => $e['customer_name'], 'amount' => $e['amount']], $g)];
+        }
+        return ['items' => $out];
+    }
+
+    /** 구간 열쇠: 센터면 센터 번호, 아니면 시도·시군구·읍면동. 역방향도 같은 열쇠 (양 끝을 정렬하고 경유지 순서도 뒤집음) */
+    private static function routeKey(array $s): string
+    {
+        $end = fn($p) => $s[$p . '_center_id'] ? 'c' . (int)$s[$p . '_center_id'] : 'r' . implode('/', [$s[$p . '_sido'] ?? '', $s[$p . '_sigungu'] ?? '', $s[$p . '_dong'] ?? '']);
+        $a = $end('origin');
+        $b = $end('dest');
+        $w = array_values(array_filter(explode('|', (string)($s['waypoints'] ?? '')), 'strlen'));
+        if (strcmp($a, $b) > 0) {
+            [$a, $b] = [$b, $a];
+            $w = array_reverse($w);
+        }
+        return $a . '>' . implode('|', $w) . '>' . $b;
+    }
+
+    /** 모든 묶음의 1차 협력사(first)·수송협력사(haul) 운임 */
+    private static function carrierEntries(): array
+    {
+        $sets = Db::all("SELECT s.*, c.name AS customer_name FROM rate_sets s LEFT JOIN customers c ON c.id = s.customer_id
+                         WHERE s.active = 1 AND (s.valid_to IS NULL OR s.valid_to >= CURDATE())");
+        if (!$sets) {
+            return [];
+        }
+        $byId = array_column($sets, null, 'id');
+        $names = array_column(Db::all('SELECT id, name FROM carriers'), 'name', 'id');
+        $out = [];
+        $rows = Db::all("SELECT id, set_id, carrier_id, vehicle_type, amount FROM transport_rates
+                         WHERE rate_type = 'purchase' AND active = 1 AND set_id IN (" . implode(',', array_map('intval', array_keys($byId))) . ')');
+        $subs = [];
+        if ($rows) {
+            foreach (Db::all('SELECT rate_id, carrier_id, amount FROM transport_rate_subs WHERE rate_id IN (' . implode(',', array_map(fn($r) => (int)$r['id'], $rows)) . ')') as $x) {
+                $subs[(int)$x['rate_id']][] = $x;
+            }
+        }
+        foreach ($rows as $r) {
+            $s = $byId[$r['set_id']];
+            $base = ['key' => self::routeKey($s), 'set_id' => (int)$s['id'], 'customer_name' => $s['customer_name'] ?? '공통',
+                'vehicle_type' => (string)$r['vehicle_type'], 'route' => trim($s['origin'] . ' → ' . ($s['waypoints'] ? str_replace('|', ' → ', $s['waypoints']) . ' → ' : '') . $s['destination'])];
+            $out[] = $base + ['kind' => 'first', 'carrier_id' => (int)$r['carrier_id'], 'carrier_name' => $names[$r['carrier_id']] ?? '', 'amount' => (int)$r['amount']];
+            foreach ($subs[(int)$r['id']] ?? [] as $x) {
+                $out[] = $base + ['kind' => 'haul', 'carrier_id' => (int)$x['carrier_id'], 'carrier_name' => $names[$x['carrier_id']] ?? '', 'amount' => (int)$x['amount']];
+            }
+        }
+        return $out;
+    }
+
     public function show(Request $req): array
     {
         $s = Db::one('SELECT s.*, c.name AS customer_name, (SELECT COALESCE(cp.short_name, cp.name) FROM partners cp WHERE cp.id = s.contract_partner_id) AS contract_name FROM rate_sets s LEFT JOIN customers c ON c.id = s.customer_id WHERE s.id = ?', [$req->id()])
