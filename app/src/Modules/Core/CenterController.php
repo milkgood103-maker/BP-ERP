@@ -55,6 +55,7 @@ class CenterController
         if (Db::value('SELECT id FROM centers WHERE name = ? AND id <> ?', [$data['name'], $id])) {
             throw HttpException::validation(['name' => '같은 이름의 센터가 있습니다.']);
         }
+        self::assertNewAddress($data, $id);
         // 운영사 = 구분이 운영사인 거래처. 외부 고객사 계정의 센터 범위용으로 연결된 고객사 번호도 맞춰 둠
         $data['customer_id'] = null;
         if ($data['operator_id']) {
@@ -65,5 +66,27 @@ class CenterController
             $data['customer_id'] = $op['customer_id'] ? (int)$op['customer_id'] : null;
         }
         return $data;
+    }
+
+    /**
+     * 같은 주소에 다른 센터명이 또 등록되지 않게 막음 (사용자 요청 12-21).
+     * 주소 + 상세 주소가 모두 같으면 거절. 한 건물에 센터가 여럿이면 상세 주소(동·층)를 달리 적어야 함
+     */
+    private static function assertNewAddress(array $data, int $id): void
+    {
+        $key = \App\Core\Region::addressKey($data['address'] ?? '');
+        if ($key === '') {
+            return;
+        }
+        $detail = preg_replace('/\s+/u', '', (string)($data['address_detail'] ?? ''));
+        $rows = Db::all("SELECT id, name, address, address_detail FROM centers WHERE id <> ? AND address IS NOT NULL AND address <> ''", [$id]);
+        $same = array_filter($rows, fn($r) => \App\Core\Region::addressKey($r['address']) === $key
+            && preg_replace('/\s+/u', '', (string)$r['address_detail']) === $detail);
+        if ($same) {
+            $names = implode(', ', array_column($same, 'name'));
+            throw HttpException::validation([
+                $detail === '' ? 'address' : 'address_detail' => "같은 주소에 이미 등록된 센터가 있습니다: $names. 같은 건물의 다른 센터면 상세 주소(동·층)를 다르게 적어 주세요.",
+            ]);
+        }
     }
 }

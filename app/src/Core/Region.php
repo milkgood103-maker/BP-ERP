@@ -71,6 +71,17 @@ class Region
         return [$sido, $sigungu ? implode(' ', $sigungu) : null, $dong];
     }
 
+    /** 같은 주소인지 비교용 열쇠: 시도 이름을 짧게 맞추고 괄호(건물명)·띄어쓰기·쉼표를 뺌. 예: "서울특별시 송파구 송파대로 55 (서울복합물류)" = "서울 송파구 송파대로55" */
+    public static function addressKey(?string $address): string
+    {
+        $a = trim(preg_replace('/\([^)]*\)/u', ' ', (string)$address));
+        $tokens = preg_split('/\s+/u', $a, 2);
+        if ($tokens && ($short = self::sido($tokens[0]))) {
+            $a = $short . ' ' . ($tokens[1] ?? '');
+        }
+        return preg_replace('/[\s,]+/u', '', $a);
+    }
+
     public static function label(?string $sido, ?string $sigungu, ?string $dong): string
     {
         $parts = array_filter([$sido, $sigungu, $dong]);
