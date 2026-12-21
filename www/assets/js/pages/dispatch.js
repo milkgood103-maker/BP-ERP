@@ -1,7 +1,7 @@
 // 배차 관리: 목록(필터·상태) + 배차 등록/상세/수정 팝업
 import { api, bindPhone, can, esc, fail, formData, icon, lookups, md, mdhm, modal, nameOptions, num, options, showErrors, state, STATUS_PILL, toast, today, toLocalInput, won } from '../core.js';
 import { openCarrierLinkModal, openSendModal, shareKakao } from '../share.js';
-import { addrField, addressRow, bindAddr, bindPlace, boxAddress, boxContact, findPlace, placeInfo, placeList, regionLabel, splitAddress } from '../address.js';
+import { addrField, addressRow, bindAddr, bindPlace, boxAddress, boxContact, centerContacts, findPlace, placeInfo, placeList, regionLabel, splitAddress } from '../address.js';
 import { editPartner } from './partners.js';
 import { editCenter } from './places.js';
 
@@ -707,6 +707,7 @@ async function openPanel(page, id, editing = false) {
     // 센터는 따로 고르지 않고 상차지의 등록 센터로 정함 (목록의 센터 조회에 씀). 상차지를 안 바꿨으면 저장된 값 그대로
     body.center_id = d && form.origin.value.trim() === v.origin ? v.center_id : findPlace(places, form.origin.value)?.id ?? '';
     Object.assign(body, viaBody());
+    body.center_contacts = centerContacts(panel); // 고친 센터 담당자 → 센터 등록 정보에도
     body.origin_address = sideAddress('origin')[1]; body.destination_address = sideAddress('dest')[1]; // 상세 주소를 붙여 저장
     for (const k of ['sale_amount', 'purchase_amount']) if (k in body) body[k] = toInt(body[k]);
     if (showSale) {
@@ -729,7 +730,8 @@ async function openPanel(page, id, editing = false) {
     try {
       const r = isNew ? await api('/transport/dispatches', { method: 'POST', body })
         : await api(`/transport/dispatches/${d.id}`, { method: 'PUT', body });
-      toast(isNew ? `${r.dispatch_no} 등록했습니다.` : '저장했습니다.');
+      toast((isNew ? `${r.dispatch_no} 등록했습니다.` : '저장했습니다.') + (r.center_contacts_saved ? ' 바꾼 담당자는 센터 등록 정보에도 저장했습니다.' : ''));
+      if (r.center_contacts_saved) L = await lookups(true);
       dirty = false;
       await loadList(page);
       await openPanel(page, isNew ? r.id : d.id);
