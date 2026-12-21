@@ -211,7 +211,7 @@ export async function render(page, actions) {
     if (addOrg) {
       addOrg.onclick = () => { readOrigins(); origins.push({ name: '' }); renderOrigins(); orgBox.querySelector('[data-org]:last-child input').focus(); };
       orgBox.addEventListener('click', e => { if (!e.target.closest('[data-org-rm]')) return; readOrigins(); origins.splice(Number(e.target.closest('[data-org]').dataset.org), 1); renderOrigins(); });
-      orgBox.addEventListener('input', e => { const x = e.target.closest('[data-org]'); if (x && e.target.matches('[data-pl-name]')) Object.assign(origins[Number(x.dataset.org)], { sido: '', sigungu: '', dong: '' }); });
+      orgBox.addEventListener('input', e => { const x = e.target.closest('[data-org]'); if (x && e.target.matches('[data-pl-name]') && !x.querySelector('[data-pl-ad] input:not([data-pl-detail])')?.value) Object.assign(origins[Number(x.dataset.org)], { sido: '', sigungu: '', dong: '' }); }); // 주소 검색으로 넣은 주소가 있으면 지역은 그대로
     }
     addVia.onclick = () => { readVias(); vias.push({ name: '' }); renderVias(); viaBox.querySelector('[data-via]:last-child input').focus(); };
     viaBox.addEventListener('click', e => { if (!e.target.closest('[data-via-rm]')) return; readVias(); vias.splice(Number(e.target.closest('[data-via]').dataset.via), 1); renderVias(); });
