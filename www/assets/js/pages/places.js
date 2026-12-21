@@ -24,7 +24,7 @@ export async function render(page, actions) {
       <div class="scroll-x" data-list></div>
     </section>`;
   const $ = k => page.querySelector(k);
-  const opName = c => c.operator_name || '공통 (당사)';
+  const opName = c => c.operator_name || '운영사 없음';
   const pick = (sel, list, all, cur) => { sel.innerHTML = `<option value="">${all}</option>` + list.map(x => `<option${x === cur ? ' selected' : ''}>${esc(x)}</option>`).join(''); };
   function draw() {
     const words = filter.q.toLowerCase().split(/\s+/).filter(Boolean);
@@ -32,7 +32,7 @@ export async function render(page, actions) {
       && words.every(w => [c.name, c.memo, c.address, c.address_detail, c.contact_name, c.contact_phone, opName(c), regionLabel(c.sido, c.sigungu, c.dong)].join(' ').toLowerCase().includes(w)));
     $('[data-count]').textContent = rows.length === items.length ? `${items.length}곳` : `${rows.length}곳 / 전체 ${items.length}곳`;
     $('[data-list]').innerHTML = rows.length ? `<table class="t mid"><thead><tr><th class="r">순번</th><th>센터명</th><th>운영사</th><th>주소</th><th>주소구분</th><th>담당자</th><th>연락처</th><th>메모</th><th>상태</th></tr></thead><tbody>
-      ${rows.map((c, i) => `<tr class="${editable ? 'click' : ''}" data-c="${c.id}"><td class="r sub">${i + 1}</td><td><b style="${c.active == 1 ? '' : 'color:var(--muted)'}">${esc(c.name)}</b></td><td>${esc(c.operator_name || '공통')}</td><td class="wrap">${esc(joinAddress(c.address, c.address_detail) || '—')}</td><td>${esc(regionLabel(c.sido, c.sigungu, c.dong) || '—')}</td><td>${esc(c.contact_name || '—')}</td><td>${esc(c.contact_phone || '—')}</td><td class="wrap sub">${esc(c.memo || '')}</td><td>${c.active == 1 ? '<span class="pill green">사용</span>' : '<span class="pill">중지</span>'}</td></tr>`).join('')}
+      ${rows.map((c, i) => `<tr class="${editable ? 'click' : ''}" data-c="${c.id}"><td class="r sub">${i + 1}</td><td><b style="${c.active == 1 ? '' : 'color:var(--muted)'}">${esc(c.name)}</b></td><td>${c.operator_name ? esc(c.operator_name) : '<span class="pill orange">운영사 없음</span>'}</td><td class="wrap">${esc(joinAddress(c.address, c.address_detail) || '—')}</td><td>${esc(regionLabel(c.sido, c.sigungu, c.dong) || '—')}</td><td>${esc(c.contact_name || '—')}</td><td>${esc(c.contact_phone || '—')}</td><td class="wrap sub">${esc(c.memo || '')}</td><td>${c.active == 1 ? '<span class="pill green">사용</span>' : '<span class="pill">중지</span>'}</td></tr>`).join('')}
       </tbody></table>` : `<div class="empty">${items.length ? '조건에 맞는 센터가 없습니다.' : '등록된 센터가 없습니다.'}</div>`;
     if (editable) $('[data-list]').querySelectorAll('[data-c]').forEach(tr => { tr.onclick = () => edit(items.find(x => String(x.id) === tr.dataset.c)); });
   }
@@ -58,10 +58,10 @@ export function editCenter(x, { L, onSaved } = {}) {
   x = x || { active: 1 };
   const m = modal(`센터 ${x.id ? '수정' : '등록'}`, `<form class="grid g2" data-f>
     <label class="field">센터명<input class="inp" name="name" value="${esc(x.name || '')}" placeholder="예: 이천센터, 다온 부산 사상 DC"></label>
-    <label class="field">운영사<select class="inp" name="operator_id">${options(L.operators, x.operator_id, { empty: '공통 (당사)' })}</select><span class="sub">거래처 관리에서 구분을 '운영사'로 등록한 곳</span></label>
+    <label class="field">운영사 (필수)<select class="inp" name="operator_id">${options(L.operators, x.operator_id, { empty: '선택' })}</select><span class="sub">거래처 관리에서 구분을 '운영사'로 등록한 곳</span></label>
     <div class="field" style="grid-column:1/-1"><span>주소</span><div style="display:flex;gap:6px"><input class="inp" name="address" value="${esc(x.address || '')}" style="flex:1"><button type="button" class="btn" data-search>주소 검색</button></div>
       <input type="hidden" name="sido" value="${esc(x.sido || '')}"><input type="hidden" name="sigungu" value="${esc(x.sigungu || '')}"><input type="hidden" name="dong" value="${esc(x.dong || '')}">
-      <span class="sub" data-region>${x.sido ? '주소구분: ' + esc(regionLabel(x.sido, x.sigungu, x.dong)) : '주소 검색을 쓰면 주소구분(시도·시군구·읍면동)이 정확히 잡힙니다'}</span></div>
+      <span class="sub" data-region>${x.sido ? '주소구분: ' + esc(regionLabel(x.sido, x.sigungu, x.dong)) : '주소 검색으로 고르세요. 주소구분이 읍면동까지 잡혀야 등록됩니다'}</span></div>
     <label class="field" style="grid-column:1/-1">상세 주소<input class="inp" name="address_detail" maxlength="100" value="${esc(x.address_detail || '')}" placeholder="동·층·호수 등 (예: B동 2층 3번 도크)"></label>
     <label class="field">담당자<input class="inp" name="contact_name" value="${esc(x.contact_name || '')}"></label>
     <label class="field">연락처<input class="inp" name="contact_phone" value="${esc(x.contact_phone || '')}"></label>

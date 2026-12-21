@@ -8,6 +8,7 @@ use App\Core\Auth;
 use App\Core\Db;
 use App\Core\HttpException;
 use App\Core\Input;
+use App\Core\Region;
 use App\Core\Request;
 
 /** 배차 등록 · 현황 */
@@ -105,7 +106,7 @@ class DispatchController
             Audit::log('transport', 'dispatch', $id, 'create', ['dispatch_no' => $data['dispatch_no'], 'sale' => $data['sale_amount'], 'purchase' => $data['purchase_amount']]);
             return $id;
         });
-        return ['id' => $id, 'dispatch_no' => Db::value('SELECT dispatch_no FROM dispatches WHERE id = ?', [$id])];
+        return ['id' => $id, 'dispatch_no' => Db::value('SELECT dispatch_no FROM dispatches WHERE id = ?', [$id]), 'suggest_centers' => $this->suggestCenters($data)];
     }
 
     public function update(Request $req): array
@@ -145,7 +146,42 @@ class DispatchController
                 Audit::log('transport', 'dispatch', $id, 'update', $diff);
             }
         });
-        return ['ok' => true];
+        return ['ok' => true, 'suggest_centers' => $this->suggestCenters($data)];
+    }
+
+    /** 같은 주소로 배차가 이만큼 쌓이면 센터 등록을 권함 (12-21 사용자 요청) */
+    private const SUGGEST_CENTER_AT = 3;
+
+    /**
+     * 등록 센터가 아닌 상차지·하차지 주소가 배차에 SUGGEST_CENTER_AT 번 이상 나오면 센터로 등록하자고 알려 줄 목록.
+     * 같은 주소(주소+상세)의 센터가 이미 있으면 뺌
+     */
+    private function suggestCenters(array $data): array
+    {
+        $out = [];
+        foreach (['origin' => '상차지', 'destination' => '하차지'] as $k => $label) {
+            $full = trim((string)($data["{$k}_address"] ?? ''));
+            if ($full === '' || Db::value('SELECT id FROM centers WHERE name = ?', [$data[$k]])) {
+                continue;
+            }
+            $count = (int)Db::value("SELECT COUNT(*) FROM dispatches WHERE status <> 'cancelled' AND (origin_address = ? OR destination_address = ?)", [$full, $full]);
+            if ($count < self::SUGGEST_CENTER_AT) {
+                continue;
+            }
+            $key = Region::addressKey($full);
+            foreach (Db::all("SELECT address, address_detail FROM centers WHERE address IS NOT NULL AND address <> ''") as $c) {
+                if (Region::addressKey(trim($c['address'] . ' ' . $c['address_detail'])) === $key) {
+                    continue 2;
+                }
+            }
+            $p = $k === 'origin' ? 'origin_' : 'dest_';
+            $out[] = [
+                'side' => $label, 'name' => $data[$k], 'address' => $full, 'count' => $count,
+                'contact_name' => $data["{$k}_contact_name"] ?? null, 'contact_phone' => $data["{$k}_contact_phone"] ?? null,
+                'sido' => $data[$p . 'sido'] ?? null, 'sigungu' => $data[$p . 'sigungu'] ?? null, 'dong' => $data[$p . 'dong'] ?? null,
+            ];
+        }
+        return $out;
     }
 
     /** 상태만 빠르게 변경 (앱 / 목록에서) */
@@ -293,6 +329,24 @@ class DispatchController
     }
 
     /** 경유지마다 짝이 되는 주소 목록 (없으면 빈 글자). 이름이 빈 줄은 waypointList 와 똑같이 뺌 */
+    /** 경유지 이름 순서대로 [['name'=>, 'phone'=>], ...]. 저장 값은 줄마다 "이름<TAB>연락처" */
+    public static function waypointContacts($names, $contacts): array
+    {
+        $names = is_array($names) ? array_values($names) : explode("\n", (string)$names);
+        $contacts = is_array($contacts) ? array_values($contacts) : explode("\n", (string)$contacts);
+        $clean = fn($v, $len) => is_scalar($v) ? mb_substr(trim((string)preg_replace('/\s+/u', ' ', (string)$v)), 0, $len) : '';
+        $out = [];
+        foreach ($names as $i => $n) {
+            if (!is_scalar($n) || trim((string)$n) === '') {
+                continue;
+            }
+            $c = $contacts[$i] ?? '';
+            [$name, $phone] = is_array($c) ? [$c['name'] ?? '', $c['phone'] ?? ''] : array_pad(explode("\t", is_scalar($c) ? (string)$c : ''), 2, '');
+            $out[] = ['name' => $clean($name, 50), 'phone' => $clean($phone, 30)];
+        }
+        return $out;
+    }
+
     public static function waypointAddresses($names, $addresses): array
     {
         $names = is_array($names) ? array_values($names) : explode("\n", (string)$names);
@@ -331,6 +385,7 @@ class DispatchController
             $d[$k] = (int)$d[$k];
         }
         $d['status_label'] = self::STATUSES[$d['status']] ?? $d['status'];
+        $d['waypoint_contacts'] = self::waypointContacts($d['waypoints'] ?? '', $d['waypoint_contacts'] ?? '');
         $d['waypoint_addresses'] = self::waypointAddresses($d['waypoints'] ?? '', $d['waypoint_addresses'] ?? '');
         $d['waypoints'] = self::waypointList($d['waypoints'] ?? '');
         $d['is_split'] = $d['split_basis'] !== null;
@@ -471,7 +526,20 @@ class DispatchController
                 $wpAddr = null;
             }
         }
+        $wpContacts = $before['waypoint_contacts'] ?? null;
+        if (array_key_exists('waypoints', $in)) {
+            $list = array_key_exists('waypoint_contacts', $in) ? self::waypointContacts($in['waypoints'], $in['waypoint_contacts']) : [];
+            $wpContacts = implode('', array_map(fn($c) => $c['name'] . $c['phone'], $list)) === '' ? null
+                : implode("\n", array_map(fn($c) => $c['name'] . "\t" . $c['phone'], $list));
+        }
+        // 일회성 장소의 현장 담당자·연락처. 안 보내면(예전 화면) 적혀 있던 값 유지
+        $contact = fn(string $k, int $len) => array_key_exists($k, $in) ? Input::str($in, $k, $len) : ($before[$k] ?? null);
         $data = [
+            'origin_contact_name' => $contact('origin_contact_name', 50),
+            'origin_contact_phone' => $contact('origin_contact_phone', 30),
+            'destination_contact_name' => $contact('destination_contact_name', 50),
+            'destination_contact_phone' => $contact('destination_contact_phone', 30),
+            'waypoint_contacts' => $wpContacts,
             'origin_address' => $address('origin'),
             'destination_address' => $address('destination'),
             'waypoint_addresses' => $wpAddr,

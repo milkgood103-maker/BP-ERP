@@ -52,6 +52,17 @@ class CenterController
             'active' => array_key_exists('active', $in) ? Input::bool($in, 'active') : 1,
         ] + \App\Modules\Transport\PlaceController::regionFrom($in, '', 'address', true);
         Input::required($data, ['name' => '센터명']);
+        // 주소구분은 읍면동까지 잡혀야 등록 (12-21 사용자 요청). 도로명 주소는 저장할 때 지도로 읍면동을 찾아 채움
+        // 운영사도 꼭 지정 (12-21 사용자 요청)
+        if (!$data['operator_id']) {
+            throw HttpException::validation(['operator_id' => '운영사를 선택하세요. 목록에 없으면 거래처 관리에서 구분을 \'운영사\'로 등록하세요.']);
+        }
+        if (!$data['address']) {
+            throw HttpException::validation(['address' => '주소를 입력하세요. 주소 검색으로 고르면 주소구분(시도·시군구·읍면동)이 잡힙니다.']);
+        }
+        if (!$data['sido'] || !$data['dong']) {
+            throw HttpException::validation(['address' => '주소구분이 읍면동까지 잡히지 않았습니다. [주소 검색]으로 주소를 다시 골라 주세요.']);
+        }
         if (Db::value('SELECT id FROM centers WHERE name = ? AND id <> ?', [$data['name'], $id])) {
             throw HttpException::validation(['name' => '같은 이름의 센터가 있습니다.']);
         }

@@ -1,7 +1,7 @@
 // 배차 관리: 목록(필터·상태) + 배차 등록/상세/수정 팝업
 import { api, bindPhone, can, esc, fail, formData, icon, lookups, mdhm, modal, nameOptions, num, options, showErrors, state, STATUS_PILL, toast, today, toLocalInput, won } from '../core.js';
 import { openCarrierLinkModal, openSendModal, shareKakao } from '../share.js';
-import { addrField, addressRow, bindAddr, bindPlace, boxAddress, findPlace, placeInfo, placeList, regionLabel } from '../address.js';
+import { addrField, addressRow, bindAddr, bindPlace, boxAddress, boxContact, findPlace, placeInfo, placeList, regionLabel, splitAddress } from '../address.js';
 import { editPartner } from './partners.js';
 import { editCenter } from './places.js';
 
@@ -136,6 +136,24 @@ async function loadList(page) {
 }
 
 // ───────────── 배차 팝업 (등록 · 상세 · 수정) ─────────────
+/**
+ * 같은 주소로 배차가 여러 번 쌓인 일회성 장소: 센터로 등록할지 묻고, 누르면 주소·담당자를 채운 센터 등록 창을 엶 (12-21 사용자 요청)
+ */
+function suggestCenter(x) {
+  return new Promise(resolve => {
+    const m = modal('센터로 등록할까요?', `<p style="margin:0;line-height:1.6">${esc(x.side)} <b>${esc(x.address)}</b> 주소로 배차가 <b>${x.count}번</b> 있었습니다.<br>센터로 등록해 두면 다음부터 센터명으로 바로 고를 수 있습니다.</p>`,
+      { footer: '<button type="button" class="btn" data-close>나중에</button><button type="button" class="btn primary" data-ok>센터 등록</button>', onClose: () => resolve() });
+    m.el.querySelector('[data-ok]').onclick = async () => {
+      m.close();
+      const [address, address_detail] = splitAddress(x.address);
+      const L2 = await lookups(true).catch(() => null);
+      if (!L2) return;
+      editCenter({ active: 1, name: '', address, address_detail, contact_name: x.contact_name || '', contact_phone: x.contact_phone || '', sido: x.sido, sigungu: x.sigungu, dong: x.dong },
+        { L: L2, onSaved: () => toast('센터로 등록했습니다. 다음 배차부터 센터명으로 고를 수 있습니다.') });
+    };
+  });
+}
+
 let popup = null;    // 열려 있는 팝업
 let dirty = false;   // 저장하지 않은 입력이 있는지
 let openSeq = 0;
@@ -545,18 +563,18 @@ async function openPanel(page, id, editing = false) {
   });
   // 경유지 (들르는 순서대로, 최대 5곳)
   const VIA_MAX = 5;
-  let vias = (v.waypoints || []).map((name, i) => ({ name, address: v.waypoint_addresses?.[i] || '' }));
+  let vias = (v.waypoints || []).map((name, i) => ({ name, address: v.waypoint_addresses?.[i] || '', contact: v.waypoint_contacts?.[i] || {} }));
   const viaBox = panel.querySelector('[data-vias]'), addVia = panel.querySelector('[data-add-via]');
   // 화면에 적힌 값을 vias 로 읽음
   // address = 상세 주소까지 붙인 주소(저장용), road = 주소 검색으로 넣은 주소(거리 계산용)
-  const readVias = () => { vias = [...viaBox.querySelectorAll('[data-via]')].map(r => { const [road, address] = boxAddress(r); return { name: r.querySelector('[data-pl-name]').value.trim(), address, road }; }); return vias.filter(w => w.name); };
-  const viaBody = (forRoute = false) => { const list = readVias(); return { waypoints: list.map(w => w.name), waypoint_addresses: list.map(w => forRoute ? w.road : w.address) }; };
+  const readVias = () => { vias = [...viaBox.querySelectorAll('[data-via]')].map(r => { const [road, address] = boxAddress(r), [cname, cphone] = boxContact(r); return { name: r.querySelector('[data-pl-name]').value.trim(), address, road, contact: { name: cname, phone: cphone } }; }); return vias.filter(w => w.name); };
+  const viaBody = (forRoute = false) => { const list = readVias(); return { waypoints: list.map(w => w.name), waypoint_addresses: list.map(w => forRoute ? w.road : w.address), ...(forRoute ? {} : { waypoint_contacts: list.map(w => w.contact) }) }; };
   const sideAddress = side => boxAddress(form.querySelector(`[data-addr="${side}"]`));
   function renderVias() {
     viaBox.innerHTML = vias.map((w, i) => `<div class="field" data-via="${i}"><span>경유지${vias.length > 1 ? ' ' + (i + 1) : ''} 센터명</span>
       <div style="display:flex;gap:6px"><input class="inp" data-pl-name value="${esc(w.name)}" placeholder="센터명 또는 주소" autocomplete="off" aria-label="경유지 ${i + 1}" ${dis} style="flex:1">
         ${editable ? '<button type="button" class="btn sm" data-addr-search style="height:40px">주소 검색</button><button type="button" class="x-btn" data-via-rm aria-label="경유지 빼기">×</button>' : ''}</div>
-      ${addressRow(places, w.name, w.address, dis)}</div>`).join('');
+      ${addressRow(places, w.name, w.address, dis, '', w.contact)}</div>`).join('');
     viaBox.querySelectorAll('[data-via]').forEach(r => bindPlace(r, places, { onChange: () => { setDirty(); queueRoute(); } }));
     if (addVia) addVia.hidden = vias.length >= VIA_MAX;
   }
@@ -680,7 +698,8 @@ async function openPanel(page, id, editing = false) {
       toast(isNew ? `${r.dispatch_no} 등록했습니다.` : '저장했습니다.');
       dirty = false;
       await loadList(page);
-      openPanel(page, isNew ? r.id : d.id);
+      await openPanel(page, isNew ? r.id : d.id);
+      for (const x of r.suggest_centers || []) await suggestCenter(x);
     } catch (e) { showErrors(form, e); saveBtn.disabled = false; }
   });
   panel.querySelector('[data-del]')?.addEventListener('click', async () => {

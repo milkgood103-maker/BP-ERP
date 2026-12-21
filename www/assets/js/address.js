@@ -1,5 +1,5 @@
 // 주소 입력: 카카오(다음) 우편번호 검색 + 등록된 센터 선택 → 시도 / 시군구 / 읍면동
-import { api, esc, fail } from './core.js';
+import { api, bindPhone, esc, fail } from './core.js';
 
 const POSTCODE_SDK = 'https://t1.kakaocdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js';
 let sdk = null;
@@ -63,7 +63,7 @@ export function addrField(side, label, v, places, dis) {
       <button type="button" class="btn sm" data-addr-search style="height:40px" ${dis}>주소 검색</button>
     </div>
     <input type="hidden" name="${side}_sido" value="${esc(s)}"><input type="hidden" name="${side}_sigungu" value="${esc(g)}"><input type="hidden" name="${side}_dong" value="${esc(d)}">
-    ${addressRow(places, v[text], v[`${text}_address`], dis, `${text}_address`)}
+    ${addressRow(places, v[text], v[`${text}_address`], dis, `${text}_address`, { name: v[`${text}_contact_name`], phone: v[`${text}_contact_phone`] })}
     <span class="sub" data-region>${s ? '주소구분: ' + esc(regionLabel(s, g, d)) : '주소 검색 또는 등록된 센터를 고르면 주소구분이 잡힙니다'}</span>
   </div>`;
 }
@@ -86,14 +86,24 @@ const IS_REGION = /^(서울|부산|대구|인천|광주|대전|울산|세종|경
 const regionName = r => [r.sido, r.sigungu, r.dong].filter(Boolean).join(' ');
 
 /** 센터명 아래 칸: 등록 센터면 주소·담당자 상자, 아니면 따로 저장하는 주소 칸 */
-export function addressRow(places, name, address, dis, inputName = '') {
+export function addressRow(places, name, address, dis, inputName = '', contact = {}) {
   const known = findPlace(places, name);
   const [road, detail] = known ? ['', ''] : splitAddress(address);
+  const base = inputName.replace(/_address$/, ''); // origin / destination (경유지는 이름 없음)
+  const nm = k => base ? `name="${base}_contact_${k}"` : '';
   return `<div data-place>${placeBox(places, name)}</div>
     <div class="grid g2" data-pl-ad ${known || !address ? 'hidden' : ''}>
       <label class="field">주소<input class="inp" ${inputName ? `name="${inputName}"` : ''} maxlength="200" value="${esc(road)}" ${dis}></label>
       <label class="field">상세 주소<input class="inp" data-pl-detail maxlength="100" value="${esc(detail)}" placeholder="동·층·호수 등" ${dis}></label>
+      <label class="field">현장 담당자<input class="inp" data-pl-cname ${nm('name')} maxlength="50" value="${esc(known ? '' : contact.name || '')}" placeholder="이름" ${dis}></label>
+      <label class="field">현장 연락처<input class="inp" data-pl-cphone ${nm('phone')} maxlength="30" inputmode="tel" value="${esc(known ? '' : contact.phone || '')}" placeholder="숫자만 입력" ${dis}></label>
     </div>`;
+}
+/** 센터명 칸 묶음(box)의 일회성 장소 [담당자, 연락처] (등록 센터면 빈 값) */
+export function boxContact(box) {
+  const wrap = box.querySelector('[data-pl-ad]');
+  if (!wrap || wrap.hidden) return ['', ''];
+  return [wrap.querySelector('[data-pl-cname]')?.value.trim() || '', wrap.querySelector('[data-pl-cphone]')?.value.trim() || ''];
 }
 
 /** 주소 + 상세 주소 → 한 줄 */
@@ -101,7 +111,8 @@ export const joinAddress = (address, detail) => [address, detail].map(x => Strin
 /** 저장된 한 줄 주소를 [도로명 주소(건물번호까지), 상세 주소] 로 나눔. 못 나누면 통째로 주소 */
 export function splitAddress(s) {
   s = String(s ?? '').trim();
-  const m = s.match(/^(.*?\S(?:로|길)\s*\d+(?:-\d+)?(?:\s*\([^)]*\))?)(?=$|[\s,(])[\s,]*(.*)$/); // 건물명 괄호는 주소 쪽
+  // 도로명(…로·길 + 건물번호) 또는 지번(…동·리·가 + 번지)까지가 주소, 나머지는 상세 주소. 건물명 괄호는 주소 쪽
+  const m = s.match(/^(.*?\S(?:로|길|동|리|가)\s*(?:산\s*)?\d+(?:-\d+)?(?:\s*\([^)]*\))?)(?=$|[\s,(])[\s,]*(.*)$/);
   return m ? [m[1], m[2].trim()] : [s, ''];
 }
 /** 센터명 칸 묶음(box)의 [주소, 상세 주소를 붙인 주소] */
@@ -117,9 +128,11 @@ export function boxAddress(box) {
  */
 export function bindPlace(box, places, { onChange, onRegion, region } = {}) {
   const text = box.querySelector('[data-pl-name]'), adWrap = box.querySelector('[data-pl-ad]'), ad = adWrap.querySelector('input:not([data-pl-detail])'), det = adWrap.querySelector('[data-pl-detail]');
+  const cn = adWrap.querySelector('[data-pl-cname]'), cp = adWrap.querySelector('[data-pl-cphone]');
+  if (!cp.disabled) bindPhone(cp);
   const show = () => {
     const p = findPlace(places, text.value);
-    if (p) { ad.value = ''; det.value = ''; }
+    if (p) { ad.value = ''; det.value = ''; cn.value = ''; cp.value = ''; }
     box.querySelector('[data-place]').innerHTML = placeBox(places, text.value);
     adWrap.hidden = !!p || !ad.value.trim();
   };
