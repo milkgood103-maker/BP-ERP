@@ -24,7 +24,9 @@ export async function searchAddress() {
     const done = v => { bg.remove(); document.removeEventListener('keydown', onKey, true); resolve(v); };
     // 아래에 깔린 입력 창까지 같이 닫히지 않도록 여기서 멈춤
     const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); done(null); } };
-    bg.addEventListener('click', e => { if (e.target === bg || e.target.closest('[data-x]')) done(null); });
+    let downOut = false; // 바깥에서 누르고 바깥에서 뗐을 때만 닫음
+    bg.addEventListener('pointerdown', e => { downOut = e.target === bg; });
+    bg.addEventListener('click', e => { if ((e.target === bg && downOut) || e.target.closest('[data-x]')) done(null); });
     document.addEventListener('keydown', onKey, true);
     document.body.appendChild(bg);
     new window.daum.Postcode({

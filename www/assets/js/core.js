@@ -108,7 +108,10 @@ export function modal(title, bodyHtml, { wide = false, footer = '', canClose = (
   const close = () => { if (!bg.isConnected) return; bg.remove(); document.removeEventListener('keydown', onKey); onClose?.(); };
   // 창이 겹쳐 있으면 맨 위 창만 닫음
   const onKey = e => { if (e.key === 'Escape' && [...document.querySelectorAll('.modal-bg, .lightbox')].pop() === bg && canClose()) close(); };
-  bg.addEventListener('click', e => { if ((e.target === bg || e.target.closest('[data-close]')) && canClose()) close(); });
+  // 바깥을 눌러 닫기: 누른 곳과 뗀 곳이 모두 바깥일 때만 (입력 칸에서 글자를 끌어 선택하다 바깥에서 떼도 안 닫힘)
+  let downOut = false;
+  bg.addEventListener('pointerdown', e => { downOut = e.target === bg; });
+  bg.addEventListener('click', e => { if (((e.target === bg && downOut) || e.target.closest('[data-close]')) && canClose()) close(); });
   document.addEventListener('keydown', onKey);
   document.body.appendChild(bg);
   bg.querySelector('input,select,textarea,button:not(.x-btn)')?.focus();
