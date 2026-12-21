@@ -136,6 +136,10 @@ class PublicLinkController
         if (!$d || in_array($d['status'], ['delivered', 'cancelled'], true)) {
             throw new HttpException(410, '이미 완료되었거나 취소된 배차입니다.');
         }
+        // 링크를 보낸 뒤 다른 협력사로 배정이 바뀌면 이 링크는 못 씀 (다른 협력사 정보가 보이거나 배정이 바뀌지 않게)
+        if ($d['carrier_id'] && (int)$d['carrier_id'] !== (int)$link['carrier_id']) {
+            throw new HttpException(410, '다른 협력사로 배정된 배차입니다. 담당자에게 확인해 주세요.');
+        }
         return [$link, $d];
     }
 }
