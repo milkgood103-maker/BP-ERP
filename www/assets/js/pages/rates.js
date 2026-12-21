@@ -287,7 +287,8 @@ export async function render(page, actions) {
     // 같은 구간(역방향 포함)에 다른 고객사 단가로 이미 적힌 수송협력사 운임: 빈칸은 채우고, 다르면 표시 (협력사 운임은 고객사가 달라도 같아야 함)
     let known = [], knownTimer;
     const knownOf = (cid, vt) => known.filter(k => k.kind === 'haul' && String(k.carrier_id) === String(cid) && k.vehicle_type === vt);
-    async function loadKnown() {
+    let filledN = 0;
+    async function loadKnown(fill = true) { // fill: 빈 수송협력사 칸 채우기 (저장된 단가를 처음 열 때는 표시만)
       if (!canBuy) return;
       const q = {
         origin: form.origin.value.trim(), origin_sido: form.origin_sido.value, origin_sigungu: form.origin_sigungu.value, origin_dong: form.origin_dong.value,
@@ -300,7 +301,7 @@ export async function render(page, actions) {
         // 여러 금액이 있으면 가장 많이 쓰인 금액으로
         const cnt = new Map(); knownOf(inp.dataset.sub, inp.closest('[data-ton]').dataset.ton).forEach(k => cnt.set(k.amount, (cnt.get(k.amount) || 0) + 1));
         const best = [...cnt.entries()].sort((x, y) => y[1] - x[1])[0]?.[0];
-        if (best && inp.value === '') { inp.value = won(best); inp.dispatchEvent(new Event('input', { bubbles: true })); }
+        if (fill && best && inp.value === '') { inp.value = won(best); filledN++; inp.dispatchEvent(new Event('input', { bubbles: true })); }
       });
       markKnown();
     }
@@ -316,7 +317,7 @@ export async function render(page, actions) {
         if (diff) n++;
       });
       const note = form.querySelector('[data-known-note]');
-      if (note) note.innerHTML = n ? `<span style="color:var(--orange,#C2410C)">주황색 칸 ${n}곳: 같은 구간·톤수의 수송협력사 운임이 다른 고객사 단가와 다릅니다. 칸에 마우스를 올리면 금액이 보입니다.</span>` : (known.some(k => k.kind === 'haul') ? '같은 구간에 이미 적힌 수송협력사 운임을 빈칸에 채웠습니다.' : '');
+      if (note) note.innerHTML = n ? `<span style="color:var(--orange,#C2410C)">주황색 칸 ${n}곳: 같은 구간·톤수의 수송협력사 운임이 다른 고객사 단가와 다릅니다. 칸에 마우스를 올리면 금액이 보입니다.</span>` : (filledN ? `같은 구간에 이미 적힌 수송협력사 운임으로 빈칸 ${filledN}곳을 채웠습니다. 견적 없는 톤수는 톤수 버튼으로 빼 주세요.` : '');
       return n;
     }
     const contractName = () => (L.partners || []).find(x => String(x.id) === form.contract_partner_id?.value)?.name || '';
@@ -333,7 +334,7 @@ export async function render(page, actions) {
       const box = form.querySelector('[data-hauls]'); if (!box) return;
       box.innerHTML = hauls.length ? hauls.map(h => `<span class="tag">${esc(nameOf(h))} <button type="button" class="x-btn" data-haul-rm="${h}" aria-label="빼기" style="width:18px;height:18px">×</button></span>`).join('') : '<span class="sub">아직 없음</span>';
     }
-    drawHauls(); drawTable(); loadKnown();
+    drawHauls(); drawTable(); loadKnown(!r.id); // 저장된 단가는 열기만 해서 새 금액이 생기지 않게 (구간·수송협력사를 바꿀 때만 채움)
     form.querySelector('[data-haul-add]')?.addEventListener('click', () => {
       const v = form.querySelector('[data-haul-pick]').value;
       if (!v) return;

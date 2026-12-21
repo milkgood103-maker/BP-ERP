@@ -129,6 +129,15 @@ class RateSetController
         if (!$sets) {
             return [];
         }
+        // 같은 고객사·구간을 새 적용 시작일로 다시 넣었으면 가장 최근 것만 비교
+        $latest = [];
+        foreach ($sets as $s) {
+            $k = ($s['customer_id'] ?? 0) . '@' . self::routeKey($s);
+            if (!isset($latest[$k]) || [$s['valid_from'], $s['id']] > [$latest[$k]['valid_from'], $latest[$k]['id']]) {
+                $latest[$k] = $s;
+            }
+        }
+        $sets = array_values($latest);
         $byId = array_column($sets, null, 'id');
         $names = array_column(Db::all('SELECT id, name FROM carriers'), 'name', 'id');
         $out = [];
