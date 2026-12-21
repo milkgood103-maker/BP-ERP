@@ -38,7 +38,7 @@ export async function render(page, actions) {
       <div class="kpi"><span class="l">수송사 매입</span><span class="v">${won(s.purchase)}<small> 원</small></span><span class="sub">수송사 ${s.carriers}곳 · 자사차량 포함</span></div>
       <div class="kpi dark"><span class="l">수송 마진</span><span class="v">${won(s.margin)}<small> 원</small></span><span class="sub">마진율 ${s.margin_rate ?? '—'}%</span></div>
       <div class="kpi"><span class="l">당사 귀책 비용 (청구 없음)</span><span class="v" style="color:var(--orange)">${won(s.fault_cost)}<small> 원</small></span><span class="sub">${s.fault_trips}건${r.fault.length ? ' · ' + r.fault.map(f => `${esc(f.reason)} ${f.trips}`).join(' · ') : ''}</span></div>
-      <div class="kpi${s.unconfirmed || s.pod_missing || s.unassigned ? ' warn' : ''}"><span class="l">마감 전 확인</span><span class="v">${s.unconfirmed}<small> 곳 미확정</small></span><span class="sub">인수증 누락 ${s.pod_missing}건 · 미배정 ${s.unassigned}건</span></div>
+      <div class="kpi${s.unconfirmed || s.unassigned ? ' warn' : ''}"><span class="l">마감 전 확인</span><span class="v">${s.unconfirmed}<small> 곳 미확정</small></span><span class="sub">미배정 ${s.unassigned}건</span></div>
     </section>
     <section class="card">
       <div class="card-h">
@@ -106,6 +106,6 @@ function buyTable(rows, canConfirm) {
   return `<table class="t"><thead><tr><th>수송사</th><th>구분</th><th class="r">건수</th><th class="r">운송거리</th><th class="r">지급액</th><th>인수증 확인</th><th>상태</th></tr></thead><tbody>
   ${rows.map(r => `<tr><td><span class="stack"><b>${esc(r.name)}</b>${r.fault_trips ? `<span class="tag o">당사 귀책 운행 ${r.fault_trips}건</span>` : ''}</span></td>
     <td>${r.kind === 'own' ? '직영 (유류·톨비)' : '협력 수송사'}</td><td class="r">${r.trips}</td><td class="r">${num(r.distance_km)} km</td><td class="r"><b>${won(r.purchase)}</b></td>
-    <td style="font-weight:600;color:${r.pod_missing ? 'var(--orange)' : 'var(--green)'}">${r.pod_ok} / ${r.delivered}${r.pod_missing ? ` · ${r.pod_missing}건 누락` : ''}</td><td>${pillConf(r.confirmed_at, 'carrier', r.party_id, canConfirm)}</td></tr>`).join('')}
+    <td>${r.pod_ok} / ${r.delivered}</td><td>${pillConf(r.confirmed_at, 'carrier', r.party_id, canConfirm)}</td></tr>`).join('')}
   </tbody><tfoot><tr><td>합계</td><td></td><td class="r">${t.trips}</td><td class="r">${num(t.km)} km</td><td class="r">${won(t.buy)}</td><td style="color:${t.miss ? 'var(--orange)' : 'inherit'}">${t.miss ? `누락 ${t.miss}건` : '모두 확인'}</td><td></td></tr></tfoot></table>`;
 }
