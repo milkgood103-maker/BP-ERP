@@ -168,6 +168,7 @@ export function importCenters({ onDone } = {}) {
       <div data-result></div>
     </div>`, { wide: true, footer: '<button type="button" class="btn" data-close>닫기</button><button type="button" class="btn primary" data-commit hidden>등록</button>' });
   const $ = k => m.el.querySelector(k);
+  m.el.classList.add('xwide'); // 주소가 한 줄로 보이게 넓게 (12-21 사용자 요청)
   let okRows = [], allRows = [], last = null;
   // 검사 결과에서 바로 고치고(수정·주소 검색) 빼고(삭제) 다시 검사 → 엑셀을 다시 올리지 않아도 됨 (12-21 사용자 요청)
   async function recheck(src) {
@@ -195,7 +196,7 @@ export function importCenters({ onDone } = {}) {
       <label class="field">담당자<input class="inp" name="contact_name" value="${esc(src.contact_name || '')}"></label>
       <label class="field">연락처<input class="inp" name="contact_phone" value="${esc(src.contact_phone || '')}"></label>
       <label class="field" style="grid-column:1/-1">메모<input class="inp" name="memo" value="${esc(src.memo || '')}"></label>
-    </form>`, { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-rok>고치고 다시 검사</button>' });
+    </form>`, { wide: true, footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-rok>고치고 다시 검사</button>' });
     const f = em.el.querySelector('[data-rf]');
     bindPhone(f.contact_phone);
     let picked = null; // 주소 검색으로 고른 주소구분
@@ -254,7 +255,7 @@ export function importCenters({ onDone } = {}) {
         ${!committed && bad.length ? '<span>걸린 줄은 [수정]으로 바로 고치거나 [삭제]로 빼면 다시 검사합니다. 엑셀을 다시 올리지 않아도 됩니다. 운영사가 거래처에 없으면 위쪽 [+ 거래처 등록]을 쓰세요.</span>' : ''}
       </div>
       <div class="scroll-x" style="max-height:46vh;overflow-y:auto;margin-top:10px"><table class="t mid"><thead><tr><th class="r">엑셀 줄</th><th>센터명</th><th>운영사</th><th style="text-align:left">주소</th><th style="text-align:left">결과</th>${committed ? '' : '<th></th>'}</tr></thead><tbody>
-        ${r.rows.map(x => { const src = allRows.find(z => z.row === x.row) || {}; return `<tr><td class="r sub">${x.row}</td><td>${esc(x.name || src.name || '—')}</td><td>${esc(src.operator || '—')}</td><td class="wrap" style="text-align:left;white-space:normal">${esc(joinAddress(src.address, src.address_detail) || '—')}</td><td class="wrap" style="text-align:left;white-space:normal">${x.ok ? `<span class="pill green">${committed ? '등록됨' : '통과'}</span> <span class="sub">${esc(regionLabel(x.sido, x.sigungu, x.dong))}</span>` : `<span class="pill orange">안 됨</span> <span style="color:var(--orange-d)">${esc(x.error)}</span>${!committed && /(주소를 입력|주소구분)/.test(x.error || '') ? ` <button type="button" class="btn sm" data-fix="${x.row}">주소 검색</button>` : ''}`}</td>${committed ? '' : `<td style="white-space:nowrap"><button type="button" class="btn sm" data-edit-row="${x.row}">수정</button> <button type="button" class="btn sm" data-del-row="${x.row}">삭제</button></td>`}</tr>`; }).join('')}
+        ${r.rows.map(x => { const src = allRows.find(z => z.row === x.row) || {}; return `<tr><td class="r sub">${x.row}</td><td>${esc(x.name || src.name || '—')}</td><td>${esc(src.operator || '—')}</td><td style="text-align:left;white-space:nowrap">${esc(joinAddress(src.address, src.address_detail) || '—')}</td><td class="wrap" style="text-align:left;white-space:normal">${x.ok ? `<span class="pill green">${committed ? '등록됨' : '통과'}</span> <span class="sub">${esc(regionLabel(x.sido, x.sigungu, x.dong))}</span>` : `<span class="pill orange">안 됨</span> <span style="color:var(--orange-d)">${esc(x.error)}</span>${!committed && /(주소를 입력|주소구분)/.test(x.error || '') ? ` <button type="button" class="btn sm" data-fix="${x.row}">주소 검색</button>` : ''}`}</td>${committed ? '' : `<td style="white-space:nowrap"><button type="button" class="btn sm" data-edit-row="${x.row}">수정</button> <button type="button" class="btn sm" data-del-row="${x.row}">삭제</button></td>`}</tr>`; }).join('')}
       </tbody></table></div>`;
   };
   $('[data-file]').onchange = async e => {
