@@ -126,9 +126,9 @@ export async function render(page, actions) {
     let rows; try { rows = (await api('/transport/rate-sets', { query: sf })).items; } catch (e) { fail(e); return; }
     if (!rows.length) { box.innerHTML = '<div class="empty">등록된 수송단가가 없습니다. 오른쪽 위 [단가 추가]로 넣어 주세요.</div>'; return; }
     const range = (t, k) => { const v = t.map(x => x[k]).filter(x => x != null); return v.length ? (Math.min(...v) === Math.max(...v) ? won(v[0]) : `${won(Math.min(...v))} ~ ${won(Math.max(...v))}`) : '—'; };
-    box.innerHTML = `<table class="t"><thead><tr><th class="r">순번</th><th>고객사</th><th>상차지</th><th>경유지</th><th>하차지</th>${canBuy ? '<th>1차 협력사</th><th>수송협력사</th>' : ''}<th>톤수</th><th class="r">고객사 단가</th>${canTarget ? '<th class="r">목표단가</th>' : ''}${canBuy ? '<th class="r">1차 협력사 단가</th><th class="r" title="고객사 단가 − 수송협력사(없으면 1차 협력사) 단가">손익 합계</th>' : ''}<th>적용 기간</th><th>메모</th></tr></thead><tbody>
+    box.innerHTML = `<table class="t"><thead><tr><th class="r">순번</th><th>고객사</th><th>계약사</th><th>상차지</th><th>경유지</th><th>하차지</th>${canBuy ? '<th>1차 협력사</th><th>수송협력사</th>' : ''}<th>톤수</th><th class="r">고객사 단가</th>${canTarget ? '<th class="r">목표단가</th>' : ''}${canBuy ? '<th class="r">1차 협력사 단가</th><th class="r" title="고객사 단가 − 수송협력사(없으면 1차 협력사) 단가">손익 합계</th>' : ''}<th>적용 기간</th><th>메모</th></tr></thead><tbody>
     ${rows.map((r, i) => `<tr class="${editable ? 'click' : ''}" data-set="${r.id}">
-      <td class="r sub">${i + 1}</td><td>${r.customer_id ? `<b>${esc(r.customer_name)}</b>` : '<span class="pill">공통</span>'}</td>
+      <td class="r sub">${i + 1}</td><td>${r.customer_id ? `<b>${esc(r.customer_name)}</b>` : '<span class="pill">공통</span>'}</td><td>${esc(r.contract_name || '—')}</td>
       <td class="wrap"><span class="stack"><b>${esc(r.origin || '')}</b><span class="sub">${esc(regionLabel(r.origin_sido, r.origin_sigungu, r.origin_dong))}</span></span></td>
       <td class="wrap">${r.waypoints.length ? esc(r.waypoints.join(' → ')) : '<span class="sub">—</span>'}</td>
       <td class="wrap"><span class="stack"><b>${esc(r.destination)}</b><span class="sub">${esc(regionLabel(r.dest_sido, r.dest_sigungu, r.dest_dong))}</span></span></td>
@@ -150,8 +150,9 @@ export async function render(page, actions) {
     const shown = new Set(tons);
     const carrierOpts = sel => options(L.carriers, sel, { empty: '선택' });
     const m = modal(r.id ? '수송단가 수정' : '수송단가 추가', `<form data-f data-no-contact-edit>
-      <div class="grid g3">
+      <div class="grid" style="grid-template-columns:repeat(4, minmax(0, 1fr))">
         <label class="field">고객사 <span class="sub">비우면 모든 고객사 공통</span><select class="inp" name="customer_id">${options(L.customers, r.customer_id, { empty: '공통 (모든 고객사)' })}</select></label>
+        <label class="field">계약사 <span class="sub">고객사와 계약한 곳 (있을 때만)</span><select class="inp" name="contract_partner_id">${options(L.partners || [], r.contract_partner_id, { empty: '없음' })}</select></label>
         <label class="field">적용 시작<input class="inp" type="date" name="valid_from" value="${esc(r.valid_from || '')}"></label>
         <label class="field">적용 종료 (비우면 계속)<input class="inp" type="date" name="valid_to" value="${esc(r.valid_to || '')}"></label>
       </div>
@@ -254,7 +255,7 @@ export async function render(page, actions) {
       const w = v => `<b style="color:${v < 0 ? 'var(--orange,#C2410C)' : 'var(--navy)'}">${v.toLocaleString('ko-KR')}원</b>`;
       const ours = sale - first, total = top ? sale - top : ours;
       cell.innerHTML = `<span class="stack" style="align-items:flex-end;gap:1px">
-        <span class="sub">고객사→1차 ${w(ours)}</span>
+        <span class="sub">${form.contract_partner_id?.value ? '계약사' : '고객사'}→1차 ${w(ours)}</span>
         <span class="sub">1차→수송 ${top ? w(first - top) : '—'}</span>
         <span>합계 ${w(total)} <span class="sub">(${(total / sale * 100).toFixed(1)}%)</span></span></span>`;
     }
@@ -263,10 +264,11 @@ export async function render(page, actions) {
     const numOf = x => Number(String(x || '').replace(/[^\d]/g, '')) || 0;
     const firstOf = sale => sale ? Math.ceil(sale * 985 / 500000) * 500 : 0; // 정수로 계산 (소수 오차 방지)
     const topOf = tr => Math.max(0, ...[...tr.querySelectorAll('[data-sub]')].map(x => numOf(x.value)));
+    const contractName = () => (L.partners || []).find(x => String(x.id) === form.contract_partner_id?.value)?.name || '';
     function drawTable() {
       drawChips();
       const cell = (k, v, extra = '') => `<td><input class="inp num sm" data-k="${k}" ${extra} inputmode="numeric" value="${esc(money(v))}" style="height:32px;min-width:110px"></td>`;
-      form.querySelector('[data-ton-table]').innerHTML = `<table class="t"><thead><tr><th>톤수</th><th class="r">고객사 단가</th>${canTarget ? '<th class="r" title="다른 고객사가 같은 구간을 문의할 때 안내하는 단가 (내부 직원만)">목표단가</th>' : ''}${canBuy ? `<th class="r">1차 협력사${form.first_carrier_id?.value ? ' · ' + esc(nameOf(form.first_carrier_id.value)) : ''}</th>${hauls.map(h => `<th class="r">수송 · ${esc(nameOf(h))}</th>`).join('')}<th class="r">손익</th>` : ''}</tr></thead><tbody>
+      form.querySelector('[data-ton-table]').innerHTML = `<table class="t"><thead><tr><th>톤수</th><th class="r">고객사 단가${form.contract_partner_id?.value ? ` <span class="sub">(계약사 ${esc(contractName())})</span>` : ''}</th>${canTarget ? '<th class="r" title="다른 고객사가 같은 구간을 문의할 때 안내하는 단가 (내부 직원만)">목표단가</th>' : ''}${canBuy ? `<th class="r">1차 협력사${form.first_carrier_id?.value ? ' · ' + esc(nameOf(form.first_carrier_id.value)) : ''}</th>${hauls.map(h => `<th class="r">수송 · ${esc(nameOf(h))}</th>`).join('')}<th class="r">손익</th>` : ''}</tr></thead><tbody>
         ${tons.filter(vt => shown.has(vt)).map(vt => { const t = tonMap.get(vt) || {}; return `<tr data-ton="${esc(vt)}"><td><b>${esc(vt)}</b></td>${cell('sale', t.sale)}${canTarget ? cell('target', t.target) : ''}${canBuy ? cell('first', t.first) + hauls.map(h => `<td><input class="inp num sm" data-sub="${h}" inputmode="numeric" value="${esc(money(t.subs?.[h]))}" style="height:32px;min-width:110px"></td>`).join('') + '<td class="r" data-pnl style="min-width:130px"></td>' : ''}</tr>`; }).join('')}
       </tbody></table><p class="sub" style="margin:6px 0 0">빈칸과 뺀 톤수는 저장하지 않습니다. 금액은 원, 부가세 별도.${canBuy ? ' 수송협력사 단가를 넣으면 (가장 큰 금액 + 2만 원)이 고객사 단가·목표단가로, 그 금액 × 0.985 를 500원 단위로 올린 값이 1차 협력사 단가로 자동으로 들어갑니다 (직접 고친 칸은 그대로). 손익은 고객사→1차, 1차→수송(가장 큰 금액 기준)과 합계입니다.' : ''}${canTarget ? ' 목표단가는 다른 고객사가 같은 구간을 문의할 때 안내하는 금액으로, 배차 등록에서 구간·톤수에 맞춰 자동으로 나옵니다 (내부 직원만).' : ''}</p>`;
       form.querySelectorAll('[data-ton]').forEach(tr => { seedAuto(tr); recalc(tr); });
@@ -288,6 +290,15 @@ export async function render(page, actions) {
       const has = [...tonMap.values()].some(t => t.subs?.[b.dataset.haulRm]);
       if (has && !confirm(`${nameOf(b.dataset.haulRm)}의 단가도 함께 지워집니다. 뺄까요?`)) return;
       hauls = hauls.filter(h => h !== b.dataset.haulRm); drawHauls(); drawTable();
+    });
+    form.contract_partner_id?.addEventListener('change', () => { readTable(); drawTable(); });
+    // 고객사를 고르면 그 고객사의 다른 단가에 적힌 계약사를 기본으로 (계약사가 비어 있을 때만)
+    form.customer_id.addEventListener('change', async () => {
+      if (!form.contract_partner_id || form.contract_partner_id.value || !form.customer_id.value) return;
+      try {
+        const hit = (await api('/transport/rate-sets', { query: { customer_id: form.customer_id.value } })).items.find(x => x.contract_partner_id);
+        if (hit && !form.contract_partner_id.value) { form.contract_partner_id.value = String(hit.contract_partner_id); readTable(); drawTable(); }
+      } catch { /* 없으면 그대로 */ }
     });
     form.first_carrier_id?.addEventListener('change', () => { readTable(); hauls = hauls.filter(h => h !== form.first_carrier_id.value); drawHauls(); drawTable(); });
     form.addEventListener('input', e => { if (e.target.matches('.num')) { const n = e.target.value.replace(/[^\d]/g, ''); e.target.value = n ? Number(n).toLocaleString('ko-KR') : ''; } });
@@ -327,7 +338,7 @@ export async function render(page, actions) {
       readTable(); readVias(); readOrigins();
       const amt = v => String(v ?? '').replace(/[^\d]/g, '');
       const body = {
-        customer_id: form.customer_id.value, valid_from: form.valid_from.value, valid_to: form.valid_to.value, memo: form.memo.value,
+        customer_id: form.customer_id.value, contract_partner_id: form.contract_partner_id?.value || '', valid_from: form.valid_from.value, valid_to: form.valid_to.value, memo: form.memo.value,
         origin: form.origin.value.trim(), origin_sido: form.origin_sido.value, origin_sigungu: form.origin_sigungu.value, origin_dong: form.origin_dong.value,
         destination: form.destination.value.trim(), dest_sido: form.dest_sido.value, dest_sigungu: form.dest_sigungu.value, dest_dong: form.dest_dong.value,
         waypoints: vias.map(w => w.name).filter(Boolean),

@@ -41,7 +41,8 @@ class RateSetController
             $p[] = "%$q%";
         }
         $sets = Db::all(
-            "SELECT s.*, c.name AS customer_name, fc.name AS first_carrier_name FROM rate_sets s
+            "SELECT s.*, c.name AS customer_name, fc.name AS first_carrier_name, COALESCE(cp.short_name, cp.name) AS contract_name FROM rate_sets s
+             LEFT JOIN partners cp ON cp.id = s.contract_partner_id
              LEFT JOIN customers c ON c.id = s.customer_id LEFT JOIN carriers fc ON fc.id = s.first_carrier_id
              WHERE $where ORDER BY c.name, s.origin, s.destination, s.id LIMIT 1000",
             $p
@@ -57,7 +58,7 @@ class RateSetController
 
     public function show(Request $req): array
     {
-        $s = Db::one('SELECT s.*, c.name AS customer_name FROM rate_sets s LEFT JOIN customers c ON c.id = s.customer_id WHERE s.id = ?', [$req->id()])
+        $s = Db::one('SELECT s.*, c.name AS customer_name, (SELECT COALESCE(cp.short_name, cp.name) FROM partners cp WHERE cp.id = s.contract_partner_id) AS contract_name FROM rate_sets s LEFT JOIN customers c ON c.id = s.customer_id WHERE s.id = ?', [$req->id()])
             ?? throw new HttpException(404, '단가가 없습니다.');
         if (($scope = Auth::scope()) && ($scope[0] !== 'customer' || (int)$s['customer_id'] !== (int)$scope[1])) {
             throw new HttpException(404, '단가가 없습니다.');
@@ -196,6 +197,9 @@ class RateSetController
             $s['first_carrier_name'] ??= $s['first_carrier_id'] ? ($names[(int)$s['first_carrier_id']] ?? null) : null;
         }
         unset($s['haul_carrier_ids']);
+        if (!Auth::isInternal()) {
+            unset($s['contract_partner_id'], $s['contract_name']);
+        }
         return $s;
     }
 
@@ -299,6 +303,7 @@ class RateSetController
         $hauls = array_values(array_filter($hauls, fn($h) => $h !== $first)); // 1차와 같은 업체는 뺌
         $set = [
             'customer_id' => Input::int($in, 'customer_id'),
+            'contract_partner_id' => Input::int($in, 'contract_partner_id'), // 계약사 (고객사 단가 = 계약사 단가)
             'origin' => $on, 'origin_center_id' => $oc, 'origin_sido' => $os, 'origin_sigungu' => $osg, 'origin_dong' => $od,
             'destination' => $dn, 'dest_center_id' => $dc, 'dest_sido' => $ds, 'dest_sigungu' => $dsg, 'dest_dong' => $dd,
             'waypoints' => $vias ? mb_substr(implode('|', array_slice($vias, 0, 5)), 0, 500) : null,
@@ -309,6 +314,9 @@ class RateSetController
             'memo' => Input::str($in, 'memo', 255),
             'active' => 1,
         ];
+        if ($set['contract_partner_id'] && !Db::value('SELECT id FROM partners WHERE id = ?', [$set['contract_partner_id']])) {
+            $errors['contract_partner_id'] = '계약사를 다시 고르세요.';
+        }
         // 고객사를 비우면 모든 고객사 공통 단가
         if ($set['customer_id'] && !Db::value('SELECT id FROM customers WHERE id = ?', [$set['customer_id']])) {
             $errors['customer_id'] = '고객사를 다시 고르세요.';
