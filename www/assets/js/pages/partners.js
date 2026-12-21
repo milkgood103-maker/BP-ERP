@@ -1,5 +1,5 @@
 // 거래처 관리: 고객사 · 운영사 · 협력사 통합 목록 + 등록/수정 팝업 (입력 칸 동일, 담당자 여러 명). 청구처·차량은 배차에서 다룸
-import { api, bindBizNo, bindPhone, bizNo, can, esc, fail, formData, icon, lookups, modal, phoneNo, showErrors, state, toast } from '../core.js';
+import { api, bindBizNo, bindPhone, bizNo, can, esc, fail, formData, icon, lookups, modal, phoneNo, showErrors, toast } from '../core.js';
 import { openOnClick, regionLabel, searchAddress } from '../address.js';
 
 const TYPES = [['customer', '고객사'], ['operator', '운영사'], ['carrier', '협력사']];
@@ -12,7 +12,7 @@ const statusPill = s => `<span class="pill ${(STATUS[s] || STATUS.active)[1]}">$
 export async function render(page, actions) {
   const editable = can('master.edit');
   if (editable) {
-    actions.innerHTML = `${state.user?.internal ? '<a class="btn" href="https://wpps.logisall.net/login" target="_blank" rel="noopener noreferrer" style="text-decoration:none">파레트</a>' : ''}<button type="button" class="btn primary" data-new>${icon.plus}거래처 등록</button>`;
+    actions.innerHTML = `<button type="button" class="btn primary" data-new>${icon.plus}거래처 등록</button>`;
     actions.querySelector('[data-new]').onclick = () => open(null);
   }
   page.innerHTML = `<section class="card">

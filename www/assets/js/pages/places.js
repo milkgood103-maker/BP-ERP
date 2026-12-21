@@ -1,12 +1,12 @@
 // 센터 등록 (우리 센터, 고객사 물류센터·DC·공장·항만 등). 배차의 센터·상차지·하차지, 직원 소속에 같이 씀
-import { api, bindPhone, can, esc, fail, formData, icon, lookups, modal, options, showErrors, state, toast } from '../core.js';
+import { api, bindPhone, can, esc, fail, formData, icon, lookups, modal, options, showErrors, toast } from '../core.js';
 import { openOnClick, regionLabel, searchAddress } from '../address.js';
 
 export async function render(page, actions) {
   const editable = can('master.edit');
   const L = await lookups(true);
   if (editable) {
-    actions.innerHTML = `${state.user?.internal ? '<a class="btn" href="https://wpps.logisall.net/login" target="_blank" rel="noopener noreferrer" style="text-decoration:none">파레트</a>' : ''}<button type="button" class="btn primary" data-new>${icon.plus}센터 등록</button>`;
+    actions.innerHTML = `<button type="button" class="btn primary" data-new>${icon.plus}센터 등록</button>`;
     actions.querySelector('[data-new]').onclick = () => edit(null);
   }
   async function load() {
