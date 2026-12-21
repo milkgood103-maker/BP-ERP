@@ -117,6 +117,21 @@ function sheetRows(sheet) {
   return out;
 }
 
+/** 파일 안 중복: 같은 센터명, 같은 주소+상세 주소 → Map(엑셀 줄 → 이유). 먼저 나온 줄은 그대로 두고 뒤 줄을 뺌 */
+function fileDuplicates(rows) {
+  const SIDO = { 서울특별시: '서울', 부산광역시: '부산', 대구광역시: '대구', 인천광역시: '인천', 광주광역시: '광주', 대전광역시: '대전', 울산광역시: '울산', 세종특별자치시: '세종', 경기도: '경기', 강원도: '강원', 강원특별자치도: '강원', 충청북도: '충북', 충청남도: '충남', 전라북도: '전북', 전북특별자치도: '전북', 전라남도: '전남', 경상북도: '경북', 경상남도: '경남', 제주특별자치도: '제주' };
+  const addrKey = (a, d) => { const t = `${a || ''} ${d || ''}`.replace(/\([^)]*\)/g, ' ').trim().split(/\s+/); if (SIDO[t[0]]) t[0] = SIDO[t[0]]; return t.join('').replace(/,/g, ''); };
+  const names = new Map(), addrs = new Map(), out = new Map();
+  for (const x of rows) {
+    const n = (x.name || '').trim(), a = x.address ? addrKey(x.address, x.address_detail) : '';
+    if (n && names.has(n)) out.set(x.row, `파일 안 ${names.get(n)}번 줄과 센터명이 같습니다.`);
+    else if (a && addrs.has(a)) out.set(x.row, `파일 안 ${addrs.get(a)}번 줄과 주소·상세 주소가 같습니다. 같은 건물의 다른 센터면 상세 주소(동·층)를 다르게 적어 주세요.`);
+    if (n && !names.has(n)) names.set(n, x.row);
+    if (a && !addrs.has(a)) addrs.set(a, x.row);
+  }
+  return out;
+}
+
 /** 서버 시간 제한에 안 걸리게 50줄씩 나눠 보내고 결과를 합침 */
 async function sendChunks(rows, commit, progress) {
   const all = { ok: 0, failed: 0, rows: [] };
@@ -163,8 +178,12 @@ export function importCenters({ onDone } = {}) {
       const rows = sheetRows(await readSheet(f));
       if (!rows.length) throw new Error('적힌 줄이 없습니다.');
       if (rows.length > 300) throw new Error(`한 번에 300줄까지 올릴 수 있습니다. 지금 ${rows.length}줄입니다. 파일을 나눠 주세요.`);
-      const r = await sendChunks(rows, false, n => { $('[data-result]').innerHTML = `<div class="sub">확인하는 중입니다 (${n}/${rows.length}줄). 주소마다 읍면동을 찾느라 시간이 걸립니다.</div>`; });
+      // 파일 안에서 겹치는 줄은 보내기 전에 걸러 표시 (50줄씩 나눠 보내면 서버가 묶음 사이 중복을 못 봄)
+      const dupe = fileDuplicates(rows);
+      const r = await sendChunks(rows.filter(x => !dupe.has(x.row)), false, n => { $('[data-result]').innerHTML = `<div class="sub">확인하는 중입니다 (${n}/${rows.length}줄). 주소마다 읍면동을 찾느라 시간이 걸립니다.</div>`; });
       // 확인 때 찾은 주소구분을 등록 때 그대로 보냄 (지도 검색을 다시 하지 않게)
+      for (const [row, error] of dupe) { r.rows.push({ row, name: rows.find(x => x.row === row).name, ok: false, error }); r.failed++; }
+      r.rows.sort((a, b) => a.row - b.row);
       okRows = rows.map(x => { const y = r.rows.find(z => z.row === x.row); return y?.ok ? { ...x, sido: y.sido, sigungu: y.sigungu, dong: y.dong } : null; }).filter(Boolean);
       show(r, false);
       const btn = $('[data-commit]');
