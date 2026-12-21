@@ -32,7 +32,7 @@ class CenterController
     private const IMPORT_MAX = 50; // 줄마다 지도 검색을 해서 한 번에 많이 보내면 서버 시간 제한에 걸림. 화면이 50줄씩 나눠 보냄
 
     /**
-     * 엑셀 일괄 등록 (12-21 사용자 요청). rows: [{name, operator, address, address_detail, contact_name, contact_phone, memo, active}]
+     * 엑셀 일괄 등록 (12-21 사용자 요청). rows: [{name, operator, address, address_detail, contact_name, contact_phone, memo}]
      * 한 줄 등록과 같은 검사(운영사·주소·읍면동 필수, 같은 이름·같은 주소 막기)를 줄마다 하고 실패한 줄은 이유를 돌려줌.
      * commit 이 false 면 확인만 하고 되돌림(파일 안에서 겹치는 줄도 잡기 위해 실제로 넣어 본 뒤 취소)
      */
@@ -73,12 +73,11 @@ class CenterController
                     if (!isset($ops[$key($opName)])) {
                         throw HttpException::validation(['operator_id' => "운영사 \"$opName\"가 거래처 관리에 운영사로 등록되어 있지 않습니다."]);
                     }
-                    $active = trim((string)($r['active'] ?? ''));
                     $data = $this->validate([
                         'name' => $r['name'] ?? null, 'operator_id' => $ops[$key($opName)],
                         'address' => $r['address'] ?? null, 'address_detail' => $r['address_detail'] ?? null,
                         'contact_name' => $r['contact_name'] ?? null, 'contact_phone' => $r['contact_phone'] ?? null,
-                        'memo' => $r['memo'] ?? null, 'active' => !in_array($active, ['N', 'n', '중지', '0', 'X', 'x'], true),
+                        'memo' => $r['memo'] ?? null, 'active' => 1, // 엑셀로 올린 센터는 모두 사용
                         // 확인 단계에서 찾은 주소구분을 등록 때 다시 받아 지도 검색을 한 번만 함
                         'sido' => $r['sido'] ?? null, 'sigungu' => $r['sigungu'] ?? null, 'dong' => $r['dong'] ?? null,
                     ]);

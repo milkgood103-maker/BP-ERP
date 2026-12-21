@@ -94,9 +94,9 @@ export function editCenter(x, { L, onSaved } = {}) {
 // 한 줄 등록과 같은 검사(운영사·주소·읍면동 필수, 같은 이름·같은 주소 막기)를 서버가 줄마다 함. 먼저 확인만 하고, 통과한 줄만 등록
 const IMPORT_COLS = [
   ['name', '센터명(필수)', 18], ['operator', '운영사(필수)', 14], ['address', '주소(필수)', 40], ['address_detail', '상세 주소', 18],
-  ['contact_name', '담당자', 10], ['contact_phone', '연락처', 15], ['memo', '메모', 30], ['active', '사용(Y/N)', 10],
-];
-const HEAD_KEY = { 센터명: 'name', 센터: 'name', 운영사: 'operator', 주소: 'address', 상세주소: 'address_detail', 세부주소: 'address_detail', 담당자: 'contact_name', 연락처: 'contact_phone', 전화번호: 'contact_phone', 메모: 'memo', 비고: 'memo', 사용: 'active', 상태: 'active' };
+  ['contact_name', '담당자', 10], ['contact_phone', '연락처', 15], ['memo', '메모', 30],
+]; // 사용 여부 칸은 없음: 엑셀로 올린 센터는 모두 '사용' (12-21 사용자)
+const HEAD_KEY = { 센터명: 'name', 센터: 'name', 운영사: 'operator', 주소: 'address', 상세주소: 'address_detail', 세부주소: 'address_detail', 담당자: 'contact_name', 연락처: 'contact_phone', 전화번호: 'contact_phone', 메모: 'memo', 비고: 'memo' };
 const headKey = h => HEAD_KEY[String(h || '').replace(/\(.*?\)|\s|\*/g, '')];
 
 /** 시트 → [{row(엑셀 줄 번호), name, operator, ...}] */
