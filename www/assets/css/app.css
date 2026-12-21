@@ -205,3 +205,6 @@ pre.msg { white-space: pre-wrap; font-family: inherit; margin: 0; padding: 12px;
 }
 @media (prefers-reduced-motion: reduce) { .side { transition: none; } }
 .bh svg, .sec-t svg, .notice svg { width: 16px; height: 16px; flex: 0 0 16px; }
+/* 배차 팝업 맨 위 [거래처 등록]·[센터 등록]·[파레트 등록] */
+.panel .ph-tools { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; align-self: center; }
+@media (max-width: 640px) { .panel .ph { flex-wrap: wrap; } .panel .ph-tools { order: 3; width: 100%; justify-content: flex-start; } }

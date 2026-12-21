@@ -1,12 +1,15 @@
 // 배차 관리: 목록(필터·상태) + 배차 등록/상세/수정 팝업
 import { api, bindPhone, can, esc, fail, formData, icon, lookups, mdhm, modal, nameOptions, num, options, showErrors, state, STATUS_PILL, toast, today, toLocalInput, won } from '../core.js';
 import { openCarrierLinkModal, openSendModal, shareKakao } from '../share.js';
-import { addrField, addressRow, bindAddr, bindPlace, findPlace, placeInfo, placeList } from '../address.js';
+import { addrField, addressRow, bindAddr, bindPlace, findPlace, placeInfo, placeList, regionLabel } from '../address.js';
+import { editPartner } from './partners.js';
+import { editCenter } from './places.js';
 
 const TABS = [['', '전체'], ['waiting', '배차 대기'], ['assigned', '상차 대기'], ['in_transit', '운행중'], ['delivered', '완료'], ['delayed', '지연 우려'], ['no_pod', '인수증 누락'], ['cancelled', '취소']];
 const BASIS_FIELD = { pallet: 'pallets', weight: 'weight_kg', cbm: 'cbm' };
 const BASIS_UNIT = { pallet: '파렛트', weight: 'kg', cbm: 'CBM' };
 
+const PALLET_URL = 'https://wpps.logisall.net/login'; // 한국파렛트풀 (거래처 관리·센터 등록의 [파레트]와 같은 곳)
 let L; // 기준정보
 const LIST_MAX = 500; // 서버가 한 번에 주는 최대 건수
 let filters = { from: today(), to: today(), center_id: '', customer_id: '', carrier_id: '', status: '', q: '' };
@@ -185,6 +188,8 @@ async function openPanel(page, id, editing = false) {
   <div class="ph"><div style="flex:1;display:flex;flex-direction:column;gap:4px">
     <span class="sub">${isNew ? '새 배차' : esc(v.dispatch_no) + ' · ' + esc(v.customer_name)}</span>
     <h2>${isNew ? '배차 등록' : editable ? '배차 수정' : '배차 상세'}</h2></div>
+    ${editable ? `<div class="ph-tools">${can('master.edit') ? `<button type="button" class="btn sm" data-reg-partner>${icon.plus}거래처 등록</button><button type="button" class="btn sm" data-reg-center>${icon.plus}센터 등록</button>` : ''}
+      <a class="btn sm" href="${PALLET_URL}" target="_blank" rel="noopener noreferrer" title="한국파렛트풀 사이트가 새 창으로 열립니다" style="text-decoration:none">파레트 등록</a></div>` : ''}
     ${!isNew ? `<span class="pill ${STATUS_PILL[v.status]}">${esc(v.status_label)}</span>` : ''}
     <button type="button" class="x-btn" data-close aria-label="닫기">×</button>
   </div>
@@ -696,6 +701,25 @@ async function openPanel(page, id, editing = false) {
       pendingSubs = pendingSubs.filter(s => s.id !== d.id);
       loadList(page); openPanel(page, d.id);
     } catch (e) { fail(e); }
+  });
+
+  // 팝업 맨 위 [거래처 등록]·[센터 등록]: 배차 입력을 그대로 둔 채 위에 등록 창을 띄우고, 저장하면 선택 목록만 새로 채움
+  async function refreshLists() {
+    L = await lookups(true);
+    const names = [...panel.querySelectorAll('[data-pl-name]')], before = names.map(i => !!findPlace(places, i.value));
+    places.splice(0, places.length, ...placeList(L));
+    panel.querySelectorAll('datalist').forEach(dl => { dl.innerHTML = places.map(p => `<option value="${esc(p.name)}">${esc(p.address || regionLabel(p.sido, p.sigungu, p.dong))}</option>`).join(''); });
+    const refill = (sel, html) => { if (!sel) return; const was = sel.value; sel.innerHTML = html; sel.value = was; };
+    refill(form.customer_id, options(L.customers, form.customer_id.value, { empty: '선택' }));
+    refill(form.carrier_id, options(L.carriers, form.carrier_id.value, { empty: '선택', label: c => c.kind === 'own' ? `${c.name} (자사)` : c.name }));
+    if (showSale) { refill(form.billing_account_id, billingOptions(form.customer_id.value, form.billing_account_id.value)); renderLines(); }
+    // 적어 둔 이름이 방금 등록한 센터면 주소·담당자·주소구분을 채움
+    names.forEach((i, k) => { if (!before[k] && i.isConnected && findPlace(places, i.value)) i.dispatchEvent(new Event('input')); });
+  }
+  const afterReg = () => refreshLists().catch(fail);
+  panel.querySelector('[data-reg-partner]')?.addEventListener('click', () => editPartner(undefined, { onSaved: afterReg }));
+  panel.querySelector('[data-reg-center]')?.addEventListener('click', async () => {
+    try { editCenter(null, { L: await lookups(true), onSaved: afterReg }); } catch (e) { fail(e); }
   });
 
   if (d) setupFiles(panel, d);
