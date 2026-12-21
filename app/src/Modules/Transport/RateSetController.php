@@ -65,49 +65,101 @@ class RateSetController
         $canBuy = Auth::can('transport.amount.purchase');
         $out = $this->present($s, array_column(Db::all('SELECT id, name FROM carriers'), 'name', 'id'), $canBuy);
         $out['tons'] = $this->tonRows((int)$s['id'], $canBuy);
+        $out['group_origins'] = $s['group_id']
+            ? array_column(Db::all('SELECT origin FROM rate_sets WHERE group_id = ? AND id <> ? AND active = 1 ORDER BY id', [$s['group_id'], $s['id']]), 'origin')
+            : [];
         return $out;
     }
 
     public function store(Request $req): array
     {
-        [$set, $tons] = $this->validate($req->input(), null);
-        $id = Db::transaction(function () use ($set, $tons) {
-            $id = Db::insert('rate_sets', $set + ['created_by' => Auth::id()]);
-            $this->writeRates($id, $set, $tons, true);
-            return $id;
+        $in = $req->input();
+        [$set, $tons] = $this->validate($in, null);
+        $all = [[$set, $tons]];
+        // 상차지 여러 곳: 같은 하차지·단가로 상차지마다 묶음 하나씩
+        $seen = [mb_strtolower((string)$set['origin'])];
+        foreach (array_slice(is_array($in['extra_origins'] ?? null) ? $in['extra_origins'] : [], 0, 19) as $o) {
+            $name = trim((string)($o['origin'] ?? ''));
+            if ($name === '' || in_array(mb_strtolower($name), $seen, true)) {
+                continue;
+            }
+            $seen[] = mb_strtolower($name);
+            $x = ['origin' => $name, 'origin_sido' => $o['origin_sido'] ?? '', 'origin_sigungu' => $o['origin_sigungu'] ?? '', 'origin_dong' => $o['origin_dong'] ?? ''] + $in;
+            try {
+                $all[] = $this->validate($x, null);
+            } catch (HttpException $e) {
+                throw HttpException::validation(['extra_origins' => "상차지 '{$name}': " . ($e->fields['origin'] ?? reset($e->fields) ?: $e->getMessage())]);
+            }
+        }
+        $ids = Db::transaction(function () use ($all) {
+            $ids = [];
+            foreach ($all as [$set, $tons]) {
+                $id = Db::insert('rate_sets', $set + ['created_by' => Auth::id()]);
+                $this->writeRates($id, $set, $tons, true);
+                $ids[] = $id;
+            }
+            if (count($ids) > 1) {
+                Db::query('UPDATE rate_sets SET group_id = ? WHERE id IN (' . implode(',', array_map('intval', $ids)) . ')', [$ids[0]]);
+            }
+            return $ids;
         });
-        Audit::log('transport', 'rate_set', $id, 'create', $set + ['tons' => $tons]);
-        return ['id' => $id];
+        foreach ($all as $i => [$set, $tons]) {
+            Audit::log('transport', 'rate_set', $ids[$i], 'create', $set + ['tons' => $tons]);
+        }
+        return ['id' => $ids[0], 'ids' => $ids];
     }
 
     public function update(Request $req): array
     {
         $id = $req->id();
         $before = Db::one('SELECT * FROM rate_sets WHERE id = ?', [$id]) ?? throw new HttpException(404, '단가가 없습니다.');
-        [$set, $tons] = $this->validate($req->input(), $before);
-        // 매입 권한이 없으면 협력사·매입 단가는 저장돼 있던 그대로
+        $in = $req->input();
         $canBuy = Auth::can('transport.amount.purchase');
-        if (!$canBuy) {
-            $set['first_carrier_id'] = $before['first_carrier_id'];
-            $set['haul_carrier_ids'] = $before['haul_carrier_ids'];
+        // 상차지 여러 곳을 한 번에 넣은 묶음: 금액·하차지·협력사 등은 묶인 상차지에도 함께 (상차지는 각자 그대로)
+        $members = [[$before, $in]];
+        if ($before['group_id']) {
+            foreach (Db::all('SELECT * FROM rate_sets WHERE group_id = ? AND id <> ? AND active = 1', [$before['group_id'], $id]) as $sib) {
+                $members[] = [$sib, ['origin' => $sib['origin'], 'origin_sido' => $sib['origin_sido'], 'origin_sigungu' => $sib['origin_sigungu'], 'origin_dong' => $sib['origin_dong']] + $in];
+            }
         }
-        Db::transaction(function () use ($id, $set, $tons, $canBuy) {
-            Db::update('rate_sets', $set + ['updated_at' => date('Y-m-d H:i:s')], $id);
-            $this->clearRates($id, $canBuy);
-            $this->writeRates($id, $set, $tons, $canBuy);
-            if (!$canBuy || !self::canTarget()) {
-                // 남겨 둔 매입·목표단가 줄도 고객사·구간·기간은 새 값으로 (새로 쓴 줄은 이미 같은 값)
-                Db::query(
-                    "UPDATE transport_rates SET customer_id = ?, origin_center_id = ?, dest_center_id = ?, origin_sido = ?, origin_sigungu = ?, origin_dong = ?,
-                       dest_sido = ?, dest_sigungu = ?, dest_dong = ?, waypoints = ?, valid_from = ?, valid_to = ?, updated_at = NOW()
-                     WHERE set_id = ? AND rate_type IN ('purchase', 'target') AND active = 1",
-                    [$set['customer_id'], $set['origin_center_id'], $set['dest_center_id'], $set['origin_sido'], $set['origin_sigungu'], $set['origin_dong'],
-                        $set['dest_sido'], $set['dest_sigungu'], $set['dest_dong'], $set['waypoints'], $set['valid_from'], $set['valid_to'], $id]
-                );
+        $todo = [];
+        foreach ($members as $i => [$b, $x]) {
+            try {
+                [$set, $tons] = $this->validate($x, $b);
+            } catch (HttpException $e) {
+                if ($i === 0) {
+                    throw $e;
+                }
+                throw HttpException::validation(['tons' => "함께 묶인 상차지 '{$b['origin']}': " . (reset($e->fields) ?: $e->getMessage())]);
+            }
+            // 매입 권한이 없으면 협력사·매입 단가는 저장돼 있던 그대로
+            if (!$canBuy) {
+                $set['first_carrier_id'] = $b['first_carrier_id'];
+                $set['haul_carrier_ids'] = $b['haul_carrier_ids'];
+            }
+            $todo[] = [(int)$b['id'], $b, $set, $tons];
+        }
+        Db::transaction(function () use ($todo, $canBuy) {
+            foreach ($todo as [$sid, , $set, $tons]) {
+                Db::update('rate_sets', $set + ['updated_at' => date('Y-m-d H:i:s')], $sid);
+                $this->clearRates($sid, $canBuy);
+                $this->writeRates($sid, $set, $tons, $canBuy);
+                if (!$canBuy || !self::canTarget()) {
+                    // 남겨 둔 매입·목표단가 줄도 고객사·구간·기간은 새 값으로 (새로 쓴 줄은 이미 같은 값)
+                    Db::query(
+                        "UPDATE transport_rates SET customer_id = ?, origin_center_id = ?, dest_center_id = ?, origin_sido = ?, origin_sigungu = ?, origin_dong = ?,
+                           dest_sido = ?, dest_sigungu = ?, dest_dong = ?, waypoints = ?, valid_from = ?, valid_to = ?, updated_at = NOW()
+                         WHERE set_id = ? AND rate_type IN ('purchase', 'target') AND active = 1",
+                        [$set['customer_id'], $set['origin_center_id'], $set['dest_center_id'], $set['origin_sido'], $set['origin_sigungu'], $set['origin_dong'],
+                            $set['dest_sido'], $set['dest_sigungu'], $set['dest_dong'], $set['waypoints'], $set['valid_from'], $set['valid_to'], $sid]
+                    );
+                }
             }
         });
-        Audit::log('transport', 'rate_set', $id, 'update', Audit::diff($before, $set) + ['tons' => $tons]);
-        return ['ok' => true];
+        foreach ($todo as [$sid, $b, $set, $tons]) {
+            Audit::log('transport', 'rate_set', $sid, 'update', Audit::diff($b, $set) + ['tons' => $tons]);
+        }
+        return ['ok' => true, 'count' => count($todo)];
     }
 
     public function destroy(Request $req): array
