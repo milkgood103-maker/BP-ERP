@@ -154,7 +154,7 @@ function showPopup() {
   });
   window.addEventListener('hashchange', leave); // 다른 메뉴로 가면 닫음
   popup.el.classList.add('panel');
-  popup.el.style.maxWidth = '860px';
+  popup.el.classList.add('dispatch-pop'); // 화면 가득 3단 (12-21 사용자 결정: 스크롤 없이 한눈에)
   return popup.el;
 }
 async function openPanel(page, id, editing = false) {
@@ -200,6 +200,7 @@ async function openPanel(page, id, editing = false) {
       ${viewing ? `<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn kakao sm" data-share-customer>${icon.chat}고객사 단톡방에 공유</button><button type="button" class="btn sm" data-check>확인 완료</button></div>` : ''}
     </div>` : ''}
 
+    <div class="dcols"><div class="dcol">
     <div class="grid g3">
       <label class="field">고객사명<select class="inp" name="customer_id" ${dis}>${options(L.customers, v.customer_id, { empty: '선택' })}</select></label>
       ${showSale ? `<label class="field" data-single-billing>청구처명<select class="inp" name="billing_account_id" ${dis}></select></label>
@@ -215,6 +216,8 @@ async function openPanel(page, id, editing = false) {
         <div data-vias style="display:flex;flex-direction:column;gap:10px"></div>
         ${editable ? '<button type="button" class="btn link" data-add-via style="align-self:flex-start;height:30px">+ 경유지 추가</button>' : ''}
         ${addrField('dest', '하차지', v, places, dis)}
+      </div>
+    </div>
         <div class="grid g2">
           <label class="field">상차 일시<input class="inp" type="datetime-local" name="load_at" value="${esc(toLocalInput(v.load_at))}" ${dis}></label>
           <label class="field">하차 일시${auto}<input class="inp" type="datetime-local" name="requested_arrival_at" value="${esc(toLocalInput(v.requested_arrival_at))}" ${dis}></label>
@@ -225,10 +228,9 @@ async function openPanel(page, id, editing = false) {
         </div>
         ${editable ? `<div class="sub" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span data-route>${L.route_enabled ? '상차지와 하차지를 넣으면 거리, 도착 시간, 하차 일시가 계산됩니다.' : '지도 키를 등록하기 전이라 거리와 도착 시간은 직접 적어 주세요.'}</span>${L.route_enabled ? '<button type="button" class="btn link" data-calc style="height:28px;font-size:12px">다시 계산</button>' : ''}</div>` : ''}
         ${v.status === 'delivered' || v.arrived_at ? `<label class="field">실제 도착<input class="inp" type="datetime-local" name="arrived_at" value="${esc(toLocalInput(v.arrived_at))}" ${dis}></label>` : ''}
-      </div>
-    </div>
 
-    <div class="grid g2">
+    </div><div class="dcol">
+    <div class="grid g3">
       <label class="field">톤수<select class="inp" name="vehicle_type" ${dis}>${nameOptions(L.vehicle_types, v.vehicle_type, '선택')}</select></label>
       <label class="field">구분<select class="inp" name="body_type" ${dis}>${(isNew ? '' : `<option value="" ${v.body_type ? '' : 'selected'}>선택</option>`) + BODY_TYPES.map(x => `<option ${x === (v.body_type || (isNew ? BODY_TYPES[0] : '')) ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
       <label class="field">파렛트 유형<select class="inp" name="pallet_type" ${dis}>${palletOptions(v.pallet_type)}</select></label>
@@ -259,6 +261,7 @@ async function openPanel(page, id, editing = false) {
       ${v.carrier_submitted_at ? `<span class="sub">협력사 링크 입력: ${esc(mdhm(v.carrier_submitted_at))}</span>` : ''}
     </div>
 
+    </div><div class="dcol">
     ${showSale ? `<div style="display:flex;flex-direction:column;gap:10px">
       <span class="sec-t">청구</span>
       <div class="choice" role="group" aria-label="청구 구분">
@@ -299,6 +302,7 @@ async function openPanel(page, id, editing = false) {
     </div>` : ''}
 
     ${d?.history?.length ? `<details><summary class="sec-t" style="cursor:pointer">변경 이력 ${d.history.length}</summary><div class="hist" style="margin-top:8px">${d.history.map(h => `<div><b>${esc(h.user_name || '협력사 링크')}</b> · ${esc(mdhm(h.created_at))} · ${esc(actionLabel(h.action))}<br><span>${esc(historyText(h.detail))}</span></div>`).join('')}</div></details>` : ''}
+    </div></div>
   </form>
   <div class="pf">
     ${viewing && can('transport.dispatch.delete') ? '<button type="button" class="btn lg" data-del>삭제</button>' : ''}

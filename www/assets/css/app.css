@@ -225,3 +225,17 @@ pre.msg { white-space: pre-wrap; font-family: inherit; margin: 0; padding: 12px;
 .unit-wrap { position: relative; display: block; }
 .unit-wrap .inp { padding-right: 44px; }
 .unit-wrap i { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); font-style: normal; font-size: 14px; color: #6B7280; pointer-events: none; }
+
+/* 배차 등록 창: 화면 가득 3단 (왼쪽 고객사·경로 / 가운데 일시·차량 / 오른쪽 청구·사진) */
+.modal.dispatch-pop { max-width: min(1680px, calc(100vw - 32px)); }
+.dcols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; align-items: start; }
+.dcol { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.dcol + .dcol { border-left: 1px solid var(--line); padding-left: 24px; }
+@media (max-width: 1280px) {
+  .dcols { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dcol:nth-child(3) { grid-column: 1 / -1; border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: 16px; }
+}
+@media (max-width: 860px) {
+  .dcols { grid-template-columns: 1fr; }
+  .dcol + .dcol { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: 16px; }
+}
