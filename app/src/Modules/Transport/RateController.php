@@ -92,6 +92,9 @@ class RateController
         foreach (['origin', 'dest'] as $side) {
             if (empty($q[$side . '_sido']) && !empty($q[$side . '_address'])) {
                 [$q[$side . '_sido'], $q[$side . '_sigungu'], $q[$side . '_dong']] = Region::parse($q[$side . '_address']);
+            } elseif (!empty($q[$side . '_sido'])) {
+                // "전남광주통합특별시"·"경기도"처럼 길게 온 시도는 단가표 이름으로 (화면 표시도 같게)
+                $q[$side . '_sido'] = Region::sido((string)$q[$side . '_sido'], (string)($q[$side . '_sigungu'] ?? '')) ?? $q[$side . '_sido'];
             }
         }
         // 외부 계정은 자기 회사 단가만 (다른 거래처 번호를 넣어도 바꿔치기)

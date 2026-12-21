@@ -9,12 +9,24 @@ use App\Core\Region;
 /** 배차 조건에 맞는 운송 단가 찾기 */
 class RateService
 {
+    /** 화면에서 온 시도("전남광주통합특별시"·"경기도" 등)를 단가표의 짧은 이름으로 맞춤 */
+    private static function normalize(array $q): array
+    {
+        foreach (['origin', 'dest'] as $side) {
+            if (!empty($q[$side . '_sido'])) {
+                $q[$side . '_sido'] = Region::sido((string)$q[$side . '_sido'], isset($q[$side . '_sigungu']) ? (string)$q[$side . '_sigungu'] : null) ?? $q[$side . '_sido'];
+            }
+        }
+        return $q;
+    }
+
     /**
      * @param array $q type(sale|purchase), customer_id, carrier_id, vehicle_type, date,
      *                 origin_sido/sigungu/dong, dest_sido/sigungu/dong
      */
     public static function match(array $q): ?array
     {
+        $q = self::normalize($q);
         $type = $q['type'] === 'purchase' ? 'purchase' : 'sale';
         $party = $type === 'sale' ? 'customer_id' : 'carrier_id';
         $partyId = $q[$party] ?? null;
@@ -64,6 +76,7 @@ class RateService
      */
     public static function byCarrier(array $q): array
     {
+        $q = self::normalize($q);
         if (empty($q['dest_sido'])) {
             return [];
         }
