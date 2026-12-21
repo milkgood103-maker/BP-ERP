@@ -196,6 +196,10 @@ export function bindPlace(box, places, { onChange, onRegion, region } = {}) {
  * 센터명 칸 조회 목록: 적은 글자와 비슷한 센터를 "센터명 · 운영사 · 주소"로 보여 주고 골라 넣음 (12-21 사용자 요청)
  * 띄어쓰기·대소문자 무시, 여러 낱말은 모두 들어간 센터만(센터명·운영사·주소·메모에서 찾음). 센터명 앞부분이 맞는 순으로
  */
+// 조회용 글자 맞추기: "경기도"·"서울특별시"처럼 시도를 길게 적어도 짧은 이름("경기")과 같게 봄 (12-21 사용자 요청)
+const SIDO_LONG = { 서울특별시: '서울', 서울시: '서울', 부산광역시: '부산', 대구광역시: '대구', 인천광역시: '인천', 광주광역시: '광주', 대전광역시: '대전', 울산광역시: '울산', 세종특별자치시: '세종', 경기도: '경기', 강원특별자치도: '강원', 강원도: '강원', 충청북도: '충북', 충청남도: '충남', 전북특별자치도: '전북', 전라북도: '전북', 전라남도: '전남', 경상북도: '경북', 경상남도: '경남', 제주특별자치도: '제주' };
+export const searchText = s => String(s || '').replace(/[가-힣]+(특별시|광역시|특별자치시|특별자치도|도|시)(?=\s|$)/g, m => SIDO_LONG[m] || m).toLowerCase();
+
 // 도로명(신주소)을 위, 지번(구주소)을 아래로 (12-21 사용자 요청). 저장된 주소가 지번이고 다른 표기가 도로명이면 순서만 바꿈
 const isRoad = a => /[가-힣0-9](로|길)\s*\d/.test(String(a || '').replace(/\([^)]*\)/g, ''));
 export function roadFirst(p) {
@@ -204,7 +208,7 @@ export function roadFirst(p) {
 }
 
 export function matchPlaces(places, q, limit = 30) {
-  const key = s => String(s || '').replace(/\s+/g, '').toLowerCase();
+  const key = s => searchText(s).replace(/\s+/g, '');
   const words = String(q || '').trim().split(/\s+/).map(key).filter(Boolean);
   if (!words.length) return [];
   const all = key(q);

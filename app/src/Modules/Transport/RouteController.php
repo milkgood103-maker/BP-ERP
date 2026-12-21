@@ -85,7 +85,9 @@ class RouteController
         }
         $key = Region::addressKey($address);
         foreach ([$g['road'], $g['jibun']] as $cand) {
-            if ($cand && Region::addressKey($cand) !== $key && !str_starts_with($key, Region::addressKey($cand))) {
+            $ck = $cand ? Region::addressKey($cand) : '';
+            // 같은 도로명에 건물명만 붙은 것은 다른 표기가 아님
+            if ($ck !== '' && $ck !== $key && !str_starts_with($key, $ck) && !str_starts_with($ck, $key)) {
                 return $cand;
             }
         }
