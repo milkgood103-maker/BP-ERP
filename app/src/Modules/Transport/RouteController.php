@@ -108,8 +108,10 @@ class RouteController
         if (array_key_exists($address, self::$cache)) {
             return self::$cache[$address];
         }
-        $tries = [$address];
-        if (preg_match('/^.*?[가-힣0-9]+(?:로|길|동|리|가)\s+(?:산\s*)?\d+(?:-\d+)?/u', $address, $m)) {
+        // "양일로 18번길 24"처럼 번길을 띄워 적은 주소는 붙여서("양일로18번길 24") 먼저 물음
+        $norm = preg_replace('/([가-힣0-9]+(?:로|길))\s+(\d+(?:번길|길|가))(?=\s|$)/u', '$1$2', $address);
+        $tries = [$norm, $address];
+        if (preg_match('/^.*?[가-힣0-9]+(?:로|길|동|리|가)\s+(?:산\s*)?\d+(?:-\d+)?/u', $norm, $m)) {
             $tries[] = $m[0];
         }
         $out = null;
@@ -124,7 +126,7 @@ class RouteController
                 }
                 if (($el['DONGMYUN'] ?? '') !== '') {
                     $out = [
-                        'sido' => Region::sido($el['SIDO'] ?? ''), 'sigungu' => ($el['SIGUGUN'] ?? '') ?: null, 'dong' => $el['DONGMYUN'],
+                        'sido' => Region::sido($el['SIDO'] ?? '', $el['SIGUGUN'] ?? null), 'sigungu' => ($el['SIGUGUN'] ?? '') ?: null, 'dong' => $el['DONGMYUN'],
                         'road' => trim((string)($a['roadAddress'] ?? '')) ?: null, 'jibun' => trim((string)($a['jibunAddress'] ?? '')) ?: null,
                     ];
                     break;

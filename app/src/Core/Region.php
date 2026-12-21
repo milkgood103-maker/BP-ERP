@@ -32,11 +32,22 @@ class Region
         '제주' => ['제주특별자치도', '제주도', '제주'],
     ];
 
-    public static function sido(?string $s): ?string
+    /** 광주광역시였던 구 (통합특별시 주소에서 광주/전남을 가르는 기준) */
+    public const GWANGJU_GU = ['동구', '서구', '남구', '북구', '광산구'];
+
+    /**
+     * 시도 이름 → 짧은 이름. 광주·전남 통합특별시(예: "전남광주통합특별시")는 단가표·주소구분이 광주/전남으로 되어 있어
+     * 시군구로 갈라 맞춤: 광주의 5개 구면 광주, 나머지는 전남
+     */
+    public static function sido(?string $s, ?string $sigungu = null): ?string
     {
         $s = trim((string)$s);
         if ($s === '') {
             return null;
+        }
+        if (self::isMergedGwangju($s)) {
+            $first = preg_split('/\s+/u', trim((string)$sigungu))[0] ?? '';
+            return in_array($first, self::GWANGJU_GU, true) ? '광주' : ($first === '' ? null : '전남');
         }
         foreach (self::SIDO as $short => $names) {
             if (in_array($s, $names, true)) {
@@ -44,6 +55,12 @@ class Region
             }
         }
         return null;
+    }
+
+    /** 광주·전남 통합 시도 이름인지 ("전남광주통합특별시", "광주전남통합특별시" 등) */
+    public static function isMergedGwangju(string $s): bool
+    {
+        return (bool)preg_match('/^(전남광주|광주전남)[가-힣]*특별시$/u', $s);
     }
 
     /** @return array{0:?string,1:?string,2:?string} */
@@ -54,7 +71,7 @@ class Region
         if (!$tokens) {
             return [null, null, null];
         }
-        $sido = self::sido($tokens[0]);
+        $sido = self::sido($tokens[0], $tokens[1] ?? null);
         $i = $sido ? 1 : 0;
         // 광주는 광주광역시와 경기 광주시가 겹침: "광주시"는 경기로
         if (!$sido && preg_match('/^광주시$/u', $tokens[0])) {
@@ -76,7 +93,7 @@ class Region
     {
         $a = trim(preg_replace('/\([^)]*\)/u', ' ', (string)$address));
         $tokens = preg_split('/\s+/u', $a, 2);
-        if ($tokens && ($short = self::sido($tokens[0]))) {
+        if ($tokens && ($short = self::sido($tokens[0], $tokens[1] ?? null))) {
             $a = $short . ' ' . ($tokens[1] ?? '');
         }
         return preg_replace('/[\s,]+/u', '', $a);

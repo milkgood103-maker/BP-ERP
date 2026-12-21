@@ -12,8 +12,8 @@ class PlaceController
     /** 주소 칸 + (주소 검색으로 받은) 시도·시군구·읍면동. 비어 있으면 주소에서 읽어 냄 */
     public static function regionFrom(array $in, string $prefix, string $addressKey, bool $lookupDong = false): array
     {
-        $sido = Region::sido(Input::str($in, $prefix . 'sido', 20));
         $sigungu = Input::str($in, $prefix . 'sigungu', 40);
+        $sido = Region::sido(Input::str($in, $prefix . 'sido', 20), $sigungu);
         $dong = Input::str($in, $prefix . 'dong', 40);
         if (!$sido) {
             [$sido, $sigungu, $dong] = Region::parse(Input::str($in, $addressKey));
