@@ -102,10 +102,10 @@ function billTable(rows) {
 
 function buyTable(rows, canConfirm) {
   if (!rows.length) return '<div class="empty">이 달 매입이 없습니다.</div>';
-  const t = rows.reduce((a, r) => ({ trips: a.trips + r.trips, km: a.km + r.distance_km, buy: a.buy + r.purchase, miss: a.miss + r.pod_missing }), { trips: 0, km: 0, buy: 0, miss: 0 });
+  const t = rows.reduce((a, r) => ({ trips: a.trips + r.trips, km: a.km + r.distance_km, buy: a.buy + r.purchase, ok: a.ok + r.pod_ok, done: a.done + r.delivered }), { trips: 0, km: 0, buy: 0, ok: 0, done: 0 });
   return `<table class="t"><thead><tr><th>수송사</th><th>구분</th><th class="r">건수</th><th class="r">운송거리</th><th class="r">지급액</th><th>인수증 확인</th><th>상태</th></tr></thead><tbody>
   ${rows.map(r => `<tr><td><span class="stack"><b>${esc(r.name)}</b>${r.fault_trips ? `<span class="tag o">당사 귀책 운행 ${r.fault_trips}건</span>` : ''}</span></td>
     <td>${r.kind === 'own' ? '직영 (유류·톨비)' : '협력 수송사'}</td><td class="r">${r.trips}</td><td class="r">${num(r.distance_km)} km</td><td class="r"><b>${won(r.purchase)}</b></td>
     <td>${r.pod_ok} / ${r.delivered}</td><td>${pillConf(r.confirmed_at, 'carrier', r.party_id, canConfirm)}</td></tr>`).join('')}
-  </tbody><tfoot><tr><td>합계</td><td></td><td class="r">${t.trips}</td><td class="r">${num(t.km)} km</td><td class="r">${won(t.buy)}</td><td style="color:${t.miss ? 'var(--orange)' : 'inherit'}">${t.miss ? `누락 ${t.miss}건` : '모두 확인'}</td><td></td></tr></tfoot></table>`;
+  </tbody><tfoot><tr><td>합계</td><td></td><td class="r">${t.trips}</td><td class="r">${num(t.km)} km</td><td class="r">${won(t.buy)}</td><td>${t.ok} / ${t.done}</td><td></td></tr></tfoot></table>`;
 }
