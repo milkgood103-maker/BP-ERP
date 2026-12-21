@@ -629,7 +629,7 @@ async function openPanel(page, id, editing = false) {
     if (Number.isNaN(m) || !form.load_at.value) { toast(form.load_at.value ? '예: 3시간 20분 처럼 적어 주세요.' : '상차 일시를 먼저 넣어 주세요.', true); showEta(); return; }
     const t = new Date(form.load_at.value); t.setMinutes(t.getMinutes() + m);
     const at = `${ymd(t)}T${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`;
-    if (!isNow('unload_now') && (!form.requested_arrival_at.value || form.requested_arrival_at.value === autoUnload)) autoUnload = form.requested_arrival_at.value = at;
+    if (!isNow('unload_now') && (!form.requested_arrival_at.value || form.requested_arrival_at.value === autoUnload)) { form.requested_arrival_at.value = at; autoUnload = form.requested_arrival_at.value; }
     minutes = m; autoEta = null; form.eta_at.value = at;
     setDirty(); showEta();
   });
@@ -638,7 +638,7 @@ async function openPanel(page, id, editing = false) {
     const t = new Date(form.load_at.value); t.setMinutes(t.getMinutes() + minutes);
     const at = `${ymd(t)}T${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`;
     // 하차 일시 = 상차 일시 + 이동 시간. 직접 적은 하차 일시는 그대로 둠
-    if (!isNow('unload_now') && (!form.requested_arrival_at.value || form.requested_arrival_at.value === autoUnload)) autoUnload = form.requested_arrival_at.value = at;
+    if (!isNow('unload_now') && (!form.requested_arrival_at.value || form.requested_arrival_at.value === autoUnload)) { form.requested_arrival_at.value = at; autoUnload = form.requested_arrival_at.value; }
     if (v.carrier_submitted_at && v.eta_at) { showEta(); return; } // 협력사가 알려 준 도착 예정은 그대로 둠
     autoEta = form.eta_at.value = at;
     showEta();
@@ -668,24 +668,28 @@ async function openPanel(page, id, editing = false) {
   panel.querySelector('[data-calc]')?.addEventListener('click', calcRoute);
   showEta();
   if (editable) form.load_at.addEventListener('change', () => { setEta(); showEta(); });
-  // [즉시 상차]·[즉시 하차]: 켜면 시간 칸이 날짜만 남고, 끄면 시간을 다시 고름
+  // [즉시 상차]·[즉시 하차]: 켜면 시간 칸이 빠지고 날짜만, 끄면 시간을 다시 고름
+  const dt = { load_now: bindDateTime(form, 'load_at', 'load_now'), unload_now: bindDateTime(form, 'requested_arrival_at', 'unload_now') };
   panel.querySelectorAll('[data-now]').forEach(b => b.addEventListener('click', () => {
-    const f = b.dataset.now, inp = f === 'load_now' ? form.load_at : form.requested_arrival_at;
+    const f = b.dataset.now;
     const on = !isNow(f);
-    const date = inp.value.slice(0, 10) || form.load_at.value.slice(0, 10) || today();
     form[f].value = on ? '1' : '0';
     b.setAttribute('aria-pressed', String(on));
+    dt[f].setNow(on);
     if (on) {
-      inp.dataset.time = inp.value.slice(11, 16);
-      inp.type = 'date'; inp.value = date;
       if (f === 'unload_now') autoUnload = null;
       if (f === 'load_now' && autoEta && form.eta_at.value === autoEta) { form.eta_at.value = ''; autoEta = null; }
-    } else {
-      inp.type = 'datetime-local'; inp.value = `${date}T${inp.dataset.time || '09:00'}`;
-      if (f === 'load_now') setEta();
-    }
+    } else if (f === 'load_now') setEta();
     showEta(); setDirty();
   }));
+  // [익일 하차]: 상차일 다음 날 오전 6시
+  panel.querySelector('[data-next-day]')?.addEventListener('click', () => {
+    const base = form.load_at.value.slice(0, 10) || today();
+    const n = new Date(`${base}T00:00`); n.setDate(n.getDate() + 1);
+    if (isNow('unload_now')) { form.unload_now.value = '0'; panel.querySelector('[data-now=unload_now]')?.setAttribute('aria-pressed', 'false'); dt.unload_now.setNow(false); }
+    form.requested_arrival_at.value = `${ymd(n)}T06:00`;
+    autoUnload = null; setDirty();
+  });
   const onAddr = () => { setDirty(); queueRate(); queueRoute(); };
   bindAddr(form, 'origin', places, onAddr);
   bindAddr(form, 'dest', places, onAddr);
@@ -862,11 +866,47 @@ function actionLabel(a) {
 function nowText(at, label, base) {
   return base && String(at).slice(0, 10) === String(base).slice(0, 10) ? label : `${md(at)} ${label}`;
 }
+// 상차·하차 일시: 날짜 + 시간(00분·30분만 고름). 실제 값은 숨은 칸(name)에 "YYYY-MM-DDTHH:MM", 즉시면 날짜만
+const HALF_HOURS = Array.from({ length: 48 }, (_, i) => `${String(i >> 1).padStart(2, '0')}:${i % 2 ? '30' : '00'}`);
 function nowField(name, flag, title, label, value, on, extra, dis, editable) {
   on = Number(on) === 1;
-  const val = on ? String(value || '').slice(0, 10) : toLocalInput(value);
-  return `<div class="field"><span class="now-head">${title}${extra}${editable ? `<button type="button" class="now-btn" data-now="${flag}" aria-pressed="${on}">${label}</button>` : on ? `<b class="now-tag">${label}</b>` : ''}</span>
-    <input class="inp" type="${on ? 'date' : 'datetime-local'}" name="${name}" aria-label="${title}" value="${esc(val)}" ${dis}><input type="hidden" name="${flag}" value="${on ? 1 : 0}"></div>`;
+  const full = toLocalInput(value), date = String(on ? value || '' : full).slice(0, 10), time = on ? '' : full.slice(11, 16);
+  // 예전에 저장된 00·30분이 아닌 시간은 그대로 보이게 목록에 더함 (바꾸지 않으면 그대로 저장)
+  const times = time && !HALF_HOURS.includes(time) ? [...HALF_HOURS, time].sort() : HALF_HOURS;
+  const next = name === 'requested_arrival_at' && editable ? '<button type="button" class="now-btn" data-next-day>익일 하차</button>' : '';
+  return `<div class="field"><span class="now-head">${title}${extra}${editable ? `<span class="now-btns">${next}<button type="button" class="now-btn" data-now="${flag}" aria-pressed="${on}">${label}</button></span>` : on ? `<b class="now-tag">${label}</b>` : ''}</span>
+    <div class="dt-wrap${on ? ' is-now' : ''}"><input class="inp" type="date" data-dt-date aria-label="${title} 날짜" value="${esc(date)}" ${dis}><select class="inp" data-dt-time aria-label="${title} 시간" ${dis}><option value="">시간</option>${times.map(t => `<option${t === time ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
+    <input type="hidden" name="${name}" value="${esc(on ? date : full)}"><input type="hidden" name="${flag}" value="${on ? 1 : 0}"></div>`;
+}
+// 숨은 칸의 value 를 바꾸면 날짜·시간 칸도 같이 바뀌게 함 (계산으로 들어온 시간은 00·30분으로 올림)
+function bindDateTime(form, name, flag) {
+  const hid = form[name], box = hid.previousElementSibling, dateEl = box.querySelector('[data-dt-date]'), timeEl = box.querySelector('[data-dt-time]');
+  const desc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+  const isNowOn = () => form[flag].value === '1';
+  const compose = () => !dateEl.value ? '' : isNowOn() ? dateEl.value : `${dateEl.value}T${timeEl.value || '09:00'}`;
+  Object.defineProperty(hid, 'value', {
+    configurable: true,
+    get: () => desc.get.call(hid),
+    set: v => {
+      v = String(v || '');
+      dateEl.value = v.slice(0, 10);
+      if (v.length >= 16) {
+        const [h, m] = v.slice(11, 16).split(':').map(Number);
+        const t = new Date(2000, 0, 1, h, Math.ceil(m / 30) * 30); // 30분 단위로 올림. 자정을 넘으면 날짜도 넘김
+        if (t.getDate() === 2) { const d = new Date(dateEl.value); d.setDate(d.getDate() + 1); dateEl.value = ymd(d); }
+        timeEl.value = `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`;
+      }
+      desc.set.call(hid, compose());
+    },
+  });
+  const sync = () => {
+    if (dateEl.value && !timeEl.value && !isNowOn()) timeEl.value = '09:00';
+    desc.set.call(hid, compose());
+    hid.dispatchEvent(new Event('change'));
+  };
+  dateEl.addEventListener('change', sync);
+  timeEl.addEventListener('change', sync);
+  return { setNow(on) { box.classList.toggle('is-now', on); if (!on && !timeEl.value) timeEl.value = '09:00'; desc.set.call(hid, compose()); } };
 }
 const FIELD = { carrier_note: '협력사 비고', load_now: '즉시 상차', unload_now: '즉시 하차',  dispatch_note: '배차 비고', body_type: '구분', origin_address: '상차지 주소', destination_address: '하차지 주소', waypoint_addresses: '경유지 주소', purpose: '배차 목적', center_id: '센터', pallet_type: '파렛트 유형', handling: '수작업', waypoints: '경유지', fault_note: '귀책 내용', vehicle_note: '비고', status: '상태', carrier_id: '수송사', plate_no: '차량번호', driver_name: '기사', driver_phone: '기사 연락처', eta_at: '도착 예정', purchase_amount: '운임 단가', sale_amount: '고객사 운임', vehicle_note: '비고', fault_note: '귀책 내용', charges: '청구', load_at: '상차', origin: '상차지', destination: '하차지', waypoints: '경유지', requested_arrival_at: '하차 일시', billing_type: '청구 구분', fault_reason: '귀책 사유', distance_km: '거리', vehicle_type: '톤수', pallet_type: '파렛트 유형', handling: '수작업', pallets: '파렛트', vehicle_id: '차량', arrived_at: '도착', customer_id: '고객사', by: '입력', kind: '종류', count: '개수', file: '파일', carrier: '수송사', dispatch_no: '배차번호', sale: '매출', purchase: '매입' };
 function historyText(detail) {
