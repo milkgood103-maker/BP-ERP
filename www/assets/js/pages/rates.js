@@ -309,11 +309,13 @@ export async function render(page, actions) {
       const subs = [...tr.querySelectorAll('[data-sub]')].map(x => Number(x.value.replace(/[^\d]/g, '')) || 0);
       const top = Math.max(0, ...subs);
       const sale = top ? top + 20000 : 0;
-      const next = { sale, target: sale, first: firstOf(sale) };
+      const next = { sale, target: sale };
       for (const k of ['sale', 'target', 'first']) {
         const inp = tr.querySelector(`[data-k=${k}]`);
         if (!inp) continue;
         if (inp.value !== '' && inp.value !== auto[k]) continue; // 직접 적은 값
+        // 1차 협력사는 칸에 실제로 있는 고객사 단가 기준 (고객사 단가를 직접 고쳤으면 그 금액 × 0.985)
+        if (k === 'first') next.first = firstOf(num(tr.querySelector('[data-k=sale]')?.value) || sale);
         inp.value = next[k] ? next[k].toLocaleString('ko-KR') : '';
         auto[k] = inp.value;
       }
