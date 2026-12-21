@@ -717,9 +717,7 @@ class DispatchController
         if (!$data['carrier_id'] && in_array($data['status'], ['assigned', 'delivered'], true)) {
             $errors['carrier_id'] = '운행 상태로 바꾸려면 수송사를 배정하세요.';
         }
-        if ($data['carrier_id'] && $data['status'] === 'waiting') {
-            $data['status'] = 'assigned';
-        }
+        // 협력사가 정해져도 배차 대기로 둠: 협력사에 요청서를 보내면 상차 대기로 넘어감 (12-21 사용자 흐름. 협력사가 필수가 되어 자동으로 올리면 대기 단계가 없어짐)
 
         $charges = [];
         if ($data['billing_type'] === 'company_fault') {
