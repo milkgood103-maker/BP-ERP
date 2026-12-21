@@ -24,6 +24,14 @@ class RateSetController
     {
         $where = 's.active = 1';
         $p = [];
+        // 외부 고객사 계정은 자기 회사 묶음만
+        if ($scope = Auth::scope()) {
+            if ($scope[0] !== 'customer') {
+                return ['items' => []];
+            }
+            $where .= ' AND s.customer_id = ?';
+            $p[] = $scope[1];
+        }
         if ($cid = Input::int($_GET, 'customer_id')) {
             $where .= ' AND s.customer_id = ?';
             $p[] = $cid;
@@ -51,6 +59,9 @@ class RateSetController
     {
         $s = Db::one('SELECT s.*, c.name AS customer_name FROM rate_sets s JOIN customers c ON c.id = s.customer_id WHERE s.id = ?', [$req->id()])
             ?? throw new HttpException(404, '단가가 없습니다.');
+        if (($scope = Auth::scope()) && ($scope[0] !== 'customer' || (int)$s['customer_id'] !== (int)$scope[1])) {
+            throw new HttpException(404, '단가가 없습니다.');
+        }
         $canBuy = Auth::can('transport.amount.purchase');
         $out = $this->present($s, array_column(Db::all('SELECT id, name FROM carriers'), 'name', 'id'), $canBuy);
         $out['tons'] = $this->tonRows((int)$s['id'], $canBuy);

@@ -24,6 +24,11 @@ class RateController
             $where .= " AND r.rate_type = 'sale'";
         }
         $p = [];
+        // 외부 계정은 자기 회사 단가만 (다른 고객사·협력사 단가가 보이지 않게)
+        if ($scope = Auth::scope()) {
+            $where .= " AND r.{$scope[0]}_id = ?";
+            $p[] = $scope[1];
+        }
         foreach (['rate_type', 'customer_id', 'carrier_id', 'dest_sido', 'vehicle_type'] as $f) {
             if (($v = $req->query($f)) !== null) {
                 if (in_array($f, ['customer_id', 'carrier_id'], true) && $v === 'common') {
@@ -108,6 +113,10 @@ class RateController
             'sale' => Auth::can('transport.amount.sale') ? RateService::match(['type' => 'sale'] + $q) : null,
             'purchase' => Auth::can('transport.amount.purchase') ? RateService::match(['type' => 'purchase'] + $q) : null,
         ];
+        // 수송협력사 단가는 다른 업체 금액이므로 내부 직원만
+        if ($out['purchase'] && !Auth::isInternal()) {
+            $out['purchase']['subs'] = [];
+        }
         return $out;
     }
 

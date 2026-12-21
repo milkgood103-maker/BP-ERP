@@ -44,7 +44,9 @@ class RateService
                   AND (r.origin_sido IS NULL OR r.origin_sido = :{$k}os)
                   AND (r.origin_sigungu IS NULL OR :{$k}osg LIKE CONCAT(r.origin_sigungu, '%'))
                   AND (r.origin_dong IS NULL OR r.origin_dong = :{$k}od)
-                  AND (r.waypoints IS NULL OR r.waypoints = :{$k}wp)";
+                  AND (r.waypoints IS NULL OR r.waypoints = :{$k}wp)"
+                  // 역방향은 상차지가 적힌 단가만 ("어디서든 → 광주" 단가를 "광주 → 어디든" 으로 쓰지 않게)
+                  . ($reverse ? ' AND r.origin_sido IS NOT NULL' : '');
         $params = [
             "{$k}oc" => $oc ?? 0, "{$k}dc" => $dc ?? 0, "{$k}wp" => implode('|', $vias),
             "{$k}ds" => (string)($q[$d . '_sido'] ?? ''), "{$k}dsg" => (string)($q[$d . '_sigungu'] ?? ''), "{$k}dd" => (string)($q[$d . '_dong'] ?? ''),
