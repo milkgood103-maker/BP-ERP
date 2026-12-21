@@ -256,3 +256,4 @@ pre.msg { white-space: pre-wrap; font-family: inherit; margin: 0; padding: 12px;
 .now-btn { margin-left: auto; height: 22px; padding: 0 8px; border: 1px solid var(--line, #D9DDE3); border-radius: 11px; background: #fff; color: var(--text-2); font: inherit; font-size: 11px; font-weight: 600; cursor: pointer; }
 .now-btn[aria-pressed="true"] { background: #0B2F6B; border-color: #0B2F6B; color: #fff; }
 .now-tag { margin-left: auto; font-size: 11px; color: #0B2F6B; }
+.modal.xwide { max-width: min(1480px, calc(100vw - 32px)); }
