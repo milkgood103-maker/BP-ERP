@@ -32,7 +32,7 @@ export async function render(page, actions) {
   function draw() {
     const words = searchText(filter.q).split(/\s+/).filter(Boolean);
     const rows = items.filter(c => (!filter.op || opName(c) === filter.op) && (!filter.sido || c.sido === filter.sido) && (filter.active === '' || String(c.active) === filter.active)
-      && words.every(w => [c.name, c.memo, c.address, c.address_alt, c.address_detail, c.contact_name, c.contact_phone, opName(c), regionLabel(c.sido, c.sigungu, c.dong)].map(searchText).join(' ').includes(w)));
+      && words.every(w => [c.name, c.memo, c.address, c.address_alt, c.address_detail, c.contact_name, c.contact_phone, opName(c), regionLabel(c.sido, c.sigungu, c.dong)].map(searchText).join('|').replace(/\s+/g, '').includes(w)));
     $('[data-count]').textContent = rows.length === items.length ? `${items.length}곳` : `${rows.length}곳 / 전체 ${items.length}곳`;
     $('[data-list]').innerHTML = rows.length ? `<table class="t mid"><thead><tr><th class="r">순번</th><th>센터명</th><th>운영사</th><th>주소</th><th>주소구분</th><th>담당자</th><th>연락처</th><th>메모</th><th>상태</th></tr></thead><tbody>
       ${rows.map((c, i) => `<tr class="${editable ? 'click' : ''}" data-c="${c.id}"><td class="r sub">${i + 1}</td><td><b style="${c.active == 1 ? '' : 'color:var(--muted)'}">${esc(c.name)}</b></td><td>${c.operator_name ? esc(c.operator_name) : '<span class="pill orange">운영사 없음</span>'}</td><td class="wrap">${addrCell(c)}</td><td>${esc(regionLabel(c.sido, c.sigungu, c.dong) || '—')}</td><td>${esc(c.contact_name || '—')}</td><td>${esc(c.contact_phone || '—')}</td><td class="wrap sub">${esc(c.memo || '')}</td><td>${c.active == 1 ? '<span class="pill green">사용</span>' : '<span class="pill">중지</span>'}</td></tr>`).join('')}
