@@ -141,8 +141,10 @@ export async function render(page, actions) {
     const box = page.querySelector('[data-sets]');
     let rows; try { rows = (await api('/transport/rate-sets', { query: sf })).items; } catch (e) { fail(e); return; }
     if (!rows.length) { box.innerHTML = '<div class="empty">등록된 수송단가가 없습니다. 오른쪽 위 [단가 추가]로 넣어 주세요.</div>'; return; }
+    // 손익 금액 범위 + 손익률 범위 (받는 단가 대비)
+    const pnlRange = list => { const v = list.filter(x => x.p != null && x.b); if (!v.length) return '—'; const r = v.map(x => x.p / x.b * 100); const lo = Math.min(...r).toFixed(1), hi = Math.max(...r).toFixed(1); return `${range(v, 'p')}<br><span class="sub">${lo === hi ? lo : lo + ' ~ ' + hi}%</span>`; };
     const range = (t, k) => { const v = t.map(x => x[k]).filter(x => x != null); return v.length ? (Math.min(...v) === Math.max(...v) ? won(v[0]) : `${won(Math.min(...v))} ~ ${won(Math.max(...v))}`) : '—'; };
-    box.innerHTML = `<table class="t"><thead><tr><th class="r">순번</th><th>고객사</th><th>계약사</th><th>상차지</th><th>경유지</th><th>하차지</th>${canBuy ? '<th>1차 협력사</th><th>수송협력사</th>' : ''}<th>톤수</th><th class="r">고객사 단가</th>${canTarget ? '<th class="r">목표단가</th>' : ''}${canBuy ? '<th class="r">1차 협력사 단가</th><th class="r" title="고객사 단가 − 수송협력사(없으면 1차 협력사) 단가">손익 합계</th>' : ''}<th>적용 기간</th><th>메모</th></tr></thead><tbody>
+    box.innerHTML = `<table class="t"><thead><tr><th class="r">순번</th><th>고객사</th><th>계약사</th><th>상차지</th><th>경유지</th><th>하차지</th>${canBuy ? '<th>1차 협력사</th><th>수송협력사</th>' : ''}<th>톤수</th><th class="r">고객사 단가</th>${canTarget ? '<th class="r">목표단가</th>' : ''}${canBuy ? '<th class="r">1차 협력사 단가</th><th class="r" title="고객사(계약사) 단가 − 1차 협력사 단가">계약사 손익</th><th class="r" title="1차 협력사 단가 − 수송협력사 단가 (업체별, 최소 ~ 최대)">1차 손익</th>' : ''}<th>적용 기간</th><th>메모</th></tr></thead><tbody>
     ${rows.map((r, i) => `<tr class="${editable ? 'click' : ''}" data-set="${r.id}">
       <td class="r sub">${i + 1}</td><td>${r.customer_id ? `<b>${esc(r.customer_name)}</b>` : '<span class="pill">공통</span>'}</td><td>${esc(r.contract_name || '—')}</td>
       <td class="wrap"><span class="stack"><b>${esc(r.origin || '')}</b><span class="sub">${esc(regionLabel(r.origin_sido, r.origin_sigungu, r.origin_dong))}</span></span></td>
@@ -150,7 +152,7 @@ export async function render(page, actions) {
       <td class="wrap"><span class="stack"><b>${esc(r.destination)}</b><span class="sub">${esc(regionLabel(r.dest_sido, r.dest_sigungu, r.dest_dong))}</span></span></td>
       ${canBuy ? `<td>${esc(r.first_carrier_name || '—')}</td><td class="wrap">${r.haul_carriers.length ? esc(r.haul_carriers.map(c => c.name).join(', ')) : '<span class="sub">—</span>'}</td>` : ''}
       <td class="wrap">${esc(r.tons.map(t => t.vehicle_type).join(', '))}</td>
-      <td class="r">${range(r.tons, 'sale')}</td>${canTarget ? `<td class="r">${range(r.tons, 'target')}</td>` : ''}${canBuy ? `<td class="r">${range(r.tons, 'first')}</td><td class="r">${range(r.tons.map(t => { const top = Math.max(0, ...Object.values(t.subs || {}).map(Number)); const c = top || t.first; return { p: t.sale != null && c != null ? t.sale - c : null }; }), 'p')}</td>` : ''}
+      <td class="r">${range(r.tons, 'sale')}</td>${canTarget ? `<td class="r">${range(r.tons, 'target')}</td>` : ''}${canBuy ? `<td class="r">${range(r.tons, 'first')}</td><td class="r">${pnlRange(r.tons.map(t => ({ p: t.sale != null && t.first != null ? t.sale - t.first : null, b: t.sale })))}</td><td class="r">${pnlRange(r.tons.flatMap(t => Object.values(t.subs || {}).map(Number).filter(v => v > 0).map(v => ({ p: t.first != null ? t.first - v : null, b: t.first }))))}</td>` : ''}
       <td>${esc(r.valid_from)}${r.valid_to ? ' ~ ' + esc(r.valid_to) : ' ~'}</td><td class="wrap sub">${esc(r.memo || '')}</td></tr>`).join('')}
     </tbody></table>`;
     if (editable) box.querySelectorAll('[data-set]').forEach(tr => tr.onclick = async () => { try { editSet(await api(`/transport/rate-sets/${tr.dataset.set}`)); } catch (e) { fail(e); } });
@@ -265,19 +267,19 @@ export async function render(page, actions) {
       if (none) shown.clear();
       drawChips(); drawTable();
     });
-    // 손익: 고객사→1차 (고객사 − 1차), 1차→수송 (1차 − 가장 큰 수송협력사), 합계
+    // 손익(각각): 고객사→1차 (고객사 − 1차, % 는 고객사 단가 대비), 1차→수송협력사 업체별 (1차 − 그 업체, % 는 1차 단가 대비)
     function drawPnl(tr) {
       const cell = tr.querySelector('[data-pnl]'); if (!cell) return;
       const n = k => Number((tr.querySelector(`[data-k=${k}]`)?.value || '').replace(/[^\d]/g, '')) || 0;
       const sale = n('sale'), first = n('first');
-      const top = Math.max(0, ...[...tr.querySelectorAll('[data-sub]')].map(x => Number(x.value.replace(/[^\d]/g, '')) || 0));
       if (!sale || !first) { cell.innerHTML = '<span class="sub">—</span>'; return; }
       const w = v => `<b style="color:${v < 0 ? 'var(--orange,#C2410C)' : 'var(--navy)'}">${v.toLocaleString('ko-KR')}원</b>`;
-      const ours = sale - first, total = top ? sale - top : ours;
-      cell.innerHTML = `<span class="stack" style="align-items:flex-end;gap:1px">
-        <span class="sub">${form.contract_partner_id?.value ? '계약사' : '고객사'}→1차 ${w(ours)}</span>
-        <span class="sub">1차→수송 ${top ? w(first - top) : '—'}</span>
-        <span>합계 ${w(total)} <span class="sub">(${(total / sale * 100).toFixed(1)}%)</span></span></span>`;
+      const pct = (v, base) => `<span class="sub">(${(v / base * 100).toFixed(1)}%)</span>`;
+      const ours = sale - first;
+      const hauls = [...tr.querySelectorAll('[data-sub]')].map(x => ({ id: x.dataset.sub, v: Number(x.value.replace(/[^\d]/g, '')) || 0 })).filter(h => h.v);
+      cell.innerHTML = `<span class="stack" style="align-items:flex-end;gap:2px">
+        <span style="white-space:nowrap">${form.contract_partner_id?.value ? '계약사' : '고객사'}→1차 ${w(ours)} ${pct(ours, sale)}</span>
+        ${hauls.length ? hauls.map(h => `<span style="white-space:nowrap">1차→${esc(nameOf(h.id) || '수송')} ${w(first - h.v)} ${pct(first - h.v, first)}</span>`).join('') : '<span class="sub">1차→수송 —</span>'}</span>`;
     }
     const autoVals = new Map();
     const fmt = n => n ? n.toLocaleString('ko-KR') : '';
@@ -326,7 +328,7 @@ export async function render(page, actions) {
       const cell = (k, v, extra = '') => `<td><input class="inp num sm" data-k="${k}" ${extra} inputmode="numeric" value="${esc(money(v))}" style="height:32px;min-width:110px"></td>`;
       form.querySelector('[data-ton-table]').innerHTML = `<table class="t"><thead><tr><th>톤수</th><th class="r">고객사 단가${form.contract_partner_id?.value ? ` <span class="sub">(계약사 ${esc(contractName())})</span>` : ''}</th>${canTarget ? '<th class="r" title="다른 고객사가 같은 구간을 문의할 때 안내하는 단가 (내부 직원만)">목표단가</th>' : ''}${canBuy ? `<th class="r">1차 협력사${form.first_carrier_id?.value ? ' · ' + esc(nameOf(form.first_carrier_id.value)) : ''}</th>${hauls.map(h => `<th class="r">수송 · ${esc(nameOf(h))}</th>`).join('')}<th class="r">손익</th>` : ''}</tr></thead><tbody>
         ${tons.filter(vt => shown.has(vt)).map(vt => { const t = tonMap.get(vt) || {}; return `<tr data-ton="${esc(vt)}"><td><b>${esc(vt)}</b></td>${cell('sale', t.sale)}${canTarget ? cell('target', t.target) : ''}${canBuy ? cell('first', t.first) + hauls.map(h => `<td><input class="inp num sm" data-sub="${h}" inputmode="numeric" value="${esc(money(t.subs?.[h]))}" style="height:32px;min-width:110px"></td>`).join('') + '<td class="r" data-pnl style="min-width:130px"></td>' : ''}</tr>`; }).join('')}
-      </tbody></table><p class="sub" style="margin:6px 0 0">빈칸과 뺀 톤수는 저장하지 않습니다. 금액은 원, 부가세 별도.${canBuy ? ' 수송협력사 단가를 넣으면 (가장 큰 금액 + 2만 원)이 고객사 단가·목표단가로, 그 금액 × 0.985 를 500원 단위로 올린 값이 1차 협력사 단가로 자동으로 들어갑니다 (직접 고친 칸은 그대로). 손익은 고객사→1차, 1차→수송(가장 큰 금액 기준)과 합계입니다.' : ''}${canTarget ? ' 목표단가는 다른 고객사가 같은 구간을 문의할 때 안내하는 금액으로, 배차 등록에서 구간·톤수에 맞춰 자동으로 나옵니다 (내부 직원만).' : ''}</p>`;
+      </tbody></table><p class="sub" style="margin:6px 0 0">빈칸과 뺀 톤수는 저장하지 않습니다. 금액은 원, 부가세 별도.${canBuy ? ' 수송협력사 단가를 넣으면 (가장 큰 금액 + 2만 원)이 고객사 단가·목표단가로, 그 금액 × 0.985 를 500원 단위로 올린 값이 1차 협력사 단가로 자동으로 들어갑니다 (직접 고친 칸은 그대로). 손익은 계약사(고객사)→1차, 1차→수송협력사(업체별)를 각각 금액과 손익률(받는 단가 대비)로 보여 줍니다.' : ''}${canTarget ? ' 목표단가는 다른 고객사가 같은 구간을 문의할 때 안내하는 금액으로, 배차 등록에서 구간·톤수에 맞춰 자동으로 나옵니다 (내부 직원만).' : ''}</p>`;
       form.querySelectorAll('[data-ton]').forEach(tr => { seedAuto(tr); recalc(tr); });
       markKnown();
     }
