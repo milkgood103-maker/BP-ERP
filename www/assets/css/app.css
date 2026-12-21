@@ -220,3 +220,8 @@ pre.msg { white-space: pre-wrap; font-family: inherit; margin: 0; padding: 12px;
 .pl-opt .pl-op { font-size: 12px; color: #0F766E; background: #E6F4F2; border-radius: 10px; padding: 1px 8px; align-self: center; white-space: nowrap; }
 .pl-opt .pl-ad { grid-column: 1 / -1; font-size: 12px; color: #6B7280; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pl-opt .pl-op.none { color: #6B7280; background: #F0F2F5; }
+
+/* 입력칸 안 오른쪽 단위 (예: 운송 거리 43 km) */
+.unit-wrap { position: relative; display: block; }
+.unit-wrap .inp { padding-right: 44px; }
+.unit-wrap i { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); font-style: normal; font-size: 14px; color: #6B7280; pointer-events: none; }

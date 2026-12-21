@@ -220,7 +220,7 @@ async function openPanel(page, id, editing = false) {
           <label class="field">하차 일시${auto}<input class="inp" type="datetime-local" name="requested_arrival_at" value="${esc(toLocalInput(v.requested_arrival_at))}" ${dis}></label>
         </div>
         <div class="grid g2">
-          <label class="field">운송 거리 (km)${auto}<input class="inp num" name="distance_km" inputmode="decimal" value="${esc(v.distance_km ?? '')}" ${dis}></label>
+          <label class="field">운송 거리${auto}<span class="unit-wrap"><input class="inp num" name="distance_km" inputmode="decimal" value="${esc(v.distance_km ?? '')}" ${dis}><i>km</i></span></label>
           <label class="field">예상 도착 (걸리는 시간)${auto}<input class="inp" data-eta-text placeholder="예: 3시간 20분" ${dis}><input type="hidden" name="eta_at" value="${esc(toLocalInput(v.eta_at))}"></label>
         </div>
         ${editable ? `<div class="sub" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span data-route>${L.route_enabled ? '상차지와 하차지를 넣으면 거리, 도착 시간, 하차 일시가 계산됩니다.' : '지도 키를 등록하기 전이라 거리와 도착 시간은 직접 적어 주세요.'}</span>${L.route_enabled ? '<button type="button" class="btn link" data-calc style="height:28px;font-size:12px">다시 계산</button>' : ''}</div>` : ''}
