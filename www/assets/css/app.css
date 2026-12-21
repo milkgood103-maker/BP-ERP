@@ -239,3 +239,12 @@ pre.msg { white-space: pre-wrap; font-family: inherit; margin: 0; padding: 12px;
   .dcols { grid-template-columns: 1fr; }
   .dcol + .dcol { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: 16px; }
 }
+/* 노트북처럼 세로가 낮은 화면: 배차 창 간격을 줄여 한 화면에 */
+@media (max-height: 820px) {
+  .dispatch-pop .ph, .dispatch-pop .pb { padding-top: 12px; padding-bottom: 12px; }
+  .dispatch-pop .pf { padding-top: 10px; padding-bottom: 12px; }
+  .dispatch-pop .dcol { gap: 10px; }
+  .dispatch-pop .dcol .inp:not(textarea) { height: 36px; }
+  .dispatch-pop .route > div { gap: 6px !important; }
+  .dispatch-pop .drop { padding: 10px; }
+}

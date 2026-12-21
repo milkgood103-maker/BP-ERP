@@ -235,6 +235,19 @@ async function openPanel(page, id, editing = false) {
     </div>` : ''}
 
     ${state.user.internal ? `<label class="field">메모<textarea class="inp" name="memo" rows="2" ${dis}>${esc(v.memo)}</textarea></label>` : ''}
+    ${!isNew ? `<div style="display:flex;flex-direction:column;gap:10px" data-files-sec>
+      <div class="sec-t">사진 · 인수증 <span class="sub">카톡·문자로 받은 사진을 끌어다 놓거나 붙여넣기(Ctrl+V)</span></div>
+      ${can('transport.attachment.upload') ? `<div class="drop" data-drop>
+        <div style="display:flex;gap:8px;justify-content:center;align-items:center;flex-wrap:wrap">
+          <select class="inp sm" data-kind style="width:auto" aria-label="첨부 종류"><option value="pod">인수증</option><option value="photo">사진</option><option value="other">기타</option></select>
+          <label class="btn sm">파일 선택<input type="file" multiple accept="image/*,application/pdf" data-file hidden></label>
+        </div>
+        <div>여기로 끌어다 놓거나, 카톡 PC에서 이미지 복사 후 이 화면에서 Ctrl+V</div>
+      </div>` : ''}
+      <div class="files" data-files></div>
+    </div>` : ''}
+
+    ${d?.history?.length ? `<details><summary class="sec-t" style="cursor:pointer">변경 이력 ${d.history.length}</summary><div class="hist" style="margin-top:8px">${d.history.map(h => `<div><b>${esc(h.user_name || '협력사 링크')}</b> · ${esc(mdhm(h.created_at))} · ${esc(actionLabel(h.action))}<br><span>${esc(historyText(h.detail))}</span></div>`).join('')}</div></details>` : ''}
     </div><div class="dcol">
     <div class="route">
       <div class="dots"><i></i><s></s><i class="f"></i></div>
@@ -289,19 +302,6 @@ async function openPanel(page, id, editing = false) {
     </div>
 
 
-    ${!isNew ? `<div style="display:flex;flex-direction:column;gap:10px" data-files-sec>
-      <div class="sec-t">사진 · 인수증 <span class="sub">카톡·문자로 받은 사진을 끌어다 놓거나 붙여넣기(Ctrl+V)</span></div>
-      ${can('transport.attachment.upload') ? `<div class="drop" data-drop>
-        <div style="display:flex;gap:8px;justify-content:center;align-items:center;flex-wrap:wrap">
-          <select class="inp sm" data-kind style="width:auto" aria-label="첨부 종류"><option value="pod">인수증</option><option value="photo">사진</option><option value="other">기타</option></select>
-          <label class="btn sm">파일 선택<input type="file" multiple accept="image/*,application/pdf" data-file hidden></label>
-        </div>
-        <div>여기로 끌어다 놓거나, 카톡 PC에서 이미지 복사 후 이 화면에서 Ctrl+V</div>
-      </div>` : ''}
-      <div class="files" data-files></div>
-    </div>` : ''}
-
-    ${d?.history?.length ? `<details><summary class="sec-t" style="cursor:pointer">변경 이력 ${d.history.length}</summary><div class="hist" style="margin-top:8px">${d.history.map(h => `<div><b>${esc(h.user_name || '협력사 링크')}</b> · ${esc(mdhm(h.created_at))} · ${esc(actionLabel(h.action))}<br><span>${esc(historyText(h.detail))}</span></div>`).join('')}</div></details>` : ''}
     </div></div>
   </form>
   <div class="pf">
