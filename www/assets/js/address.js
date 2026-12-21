@@ -31,7 +31,9 @@ export async function searchAddress() {
       width: '100%',
       height: '100%',
       oncomplete(r) {
-        const address = r.roadAddress || r.jibunAddress || r.address;
+        // 도로명 주소를 고르면 검색 화면처럼 건물명을 괄호로 붙임 (예: 서울 송파구 송파대로 55 (서울복합물류))
+        const road = r.userSelectedType !== 'J' && r.roadAddress;
+        const address = road ? road + (r.buildingName ? ` (${r.buildingName})` : '') : r.jibunAddress || r.address;
         done({ address, sido: r.sido, sigungu: r.sigungu || '', dong: r.bname1 || r.bname || '' });
       },
     }).embed(bg.querySelector('[data-post]'), { autoClose: false });
@@ -98,7 +100,7 @@ export const joinAddress = (address, detail) => [address, detail].map(x => Strin
 /** 저장된 한 줄 주소를 [도로명 주소(건물번호까지), 상세 주소] 로 나눔. 못 나누면 통째로 주소 */
 export function splitAddress(s) {
   s = String(s ?? '').trim();
-  const m = s.match(/^(.*?\S(?:로|길)\s*\d+(?:-\d+)?)(?=$|[\s,(])[\s,]*(.*)$/);
+  const m = s.match(/^(.*?\S(?:로|길)\s*\d+(?:-\d+)?(?:\s*\([^)]*\))?)(?=$|[\s,(])[\s,]*(.*)$/); // 건물명 괄호는 주소 쪽
   return m ? [m[1], m[2].trim()] : [s, ''];
 }
 /** 센터명 칸 묶음(box)의 [주소, 상세 주소를 붙인 주소] */
