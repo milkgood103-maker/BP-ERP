@@ -28,6 +28,9 @@ class DispatchController
 
     public const BODY_TYPES = ['윙바디', '카고'];
 
+    /** 하차 기한 (SQL). 즉시 하차는 그 날 끝까지 */
+    public const DUE_SQL = "IF(d.unload_now = 1, DATE(d.requested_arrival_at) + INTERVAL 86399 SECOND, d.requested_arrival_at)";
+
     private const LIST_SELECT = "SELECT d.*, c.name AS customer_name, ce.name AS center_name, ca.name AS carrier_name, ca.kind AS carrier_kind,
             (SELECT COUNT(*) FROM dispatch_charges x WHERE x.dispatch_id = d.id) AS charge_count,
             (SELECT GROUP_CONCAT(DISTINCT COALESCE(bp.short_name, bp.name, b.name, xc.name) ORDER BY x.id SEPARATOR ', ')
@@ -50,7 +53,7 @@ class DispatchController
         }
         if ($status = $req->query('status')) {
             if ($status === 'delayed') {
-                $where .= " AND d.status IN ('assigned','in_transit') AND d.eta_at IS NOT NULL AND d.requested_arrival_at IS NOT NULL AND d.eta_at > d.requested_arrival_at";
+                $where .= " AND d.status IN ('assigned','in_transit') AND d.eta_at IS NOT NULL AND d.requested_arrival_at IS NOT NULL AND d.eta_at > " . self::DUE_SQL;
             } elseif ($status === 'no_pod') {
                 $where .= " AND d.status = 'delivered' AND NOT EXISTS (SELECT 1 FROM dispatch_attachments a WHERE a.dispatch_id = d.id AND a.kind = 'pod')";
             } else {
@@ -634,7 +637,9 @@ class DispatchController
         if ($data['eta_at'] && $data['eta_at'] < $data['load_at']) {
             $errors['eta_at'] = '도착 예정이 상차보다 빠릅니다.';
         }
-        if ($data['requested_arrival_at'] && $data['requested_arrival_at'] < $data['load_at']) {
+        // 즉시 하차는 날짜만 있으므로(00:00 저장) 같은 날이면 통과
+        $unloadBy = $data['requested_arrival_at'] && $data['unload_now'] ? substr($data['requested_arrival_at'], 0, 10) . ' 23:59:59' : $data['requested_arrival_at'];
+        if ($unloadBy && $unloadBy < $data['load_at']) {
             $errors['requested_arrival_at'] = '하차 일시가 상차보다 빠릅니다.';
         }
         // 수송사 배정 여부로 상태 자동 보정

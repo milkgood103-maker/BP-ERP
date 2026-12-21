@@ -115,7 +115,9 @@ async function loadList(page) {
     const sub = pendingSubs.some(s => s.id === d.id);
     let eta = d.status === 'delivered' && d.arrived_at ? `<span class="sub g">${esc(mdhm(d.arrived_at, d.load_at))} 도착</span>`
       : d.eta_at ? `<span class="sub${d.late_risk ? ' o' : ''}">${esc(mdhm(d.eta_at, d.load_at))} 예정${d.late_risk ? ' · 하차시간 초과' : ''}</span>`
-      : d.requested_arrival_at ? `<span class="sub">${esc(d.unload_now ? nowText(d.requested_arrival_at, '즉시하차', d.load_at) : mdhm(d.requested_arrival_at, d.load_at) + ' 하차')}</span>` : '';
+      : d.requested_arrival_at && !Number(d.unload_now) ? `<span class="sub">${esc(mdhm(d.requested_arrival_at, d.load_at) + ' 하차')}</span>` : '';
+    // 즉시 하차는 도착 예정이 있어도 함께 표시
+    if (Number(d.unload_now) && d.requested_arrival_at && d.status !== 'delivered') eta += `<span class="sub">${esc(nowText(d.requested_arrival_at, '즉시하차', d.load_at))}</span>`;
     const tags = [d.is_split && `<span class="tag">합적 · 청구처 ${d.charge_count}곳</span>`, d.billing_type === 'company_fault' && `<span class="tag o">당사 귀책${d.fault_reason ? ' · ' + esc(d.fault_reason) : ''}</span>`].filter(Boolean).join('');
     const car = d.carrier_id || d.carrier_name ? `${esc(d.carrier_name || '')}${d.plate_no ? ' · ' + esc(d.plate_no) : ''}${d.driver_name ? `<br><span class="sub">${esc(d.driver_name)}</span>` : ''}`
       : `<span style="color:var(--orange);font-weight:600">미배정</span>`;

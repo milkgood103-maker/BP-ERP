@@ -32,7 +32,7 @@ class DashboardController
              FROM dispatches d JOIN customers c ON c.id = d.customer_id
              WHERE d.status <> 'cancelled' AND d.load_at >= ? - INTERVAL 7 DAY AND d.load_at < ? + INTERVAL 1 DAY AND (
                    (d.carrier_id IS NULL)
-                OR (d.status IN ('assigned','in_transit') AND d.eta_at IS NOT NULL AND d.requested_arrival_at IS NOT NULL AND d.eta_at > d.requested_arrival_at)
+                OR (d.status IN ('assigned','in_transit') AND d.eta_at IS NOT NULL AND d.requested_arrival_at IS NOT NULL AND d.eta_at > " . DispatchController::DUE_SQL . ")
                 OR (d.status = 'delivered' AND NOT EXISTS (SELECT 1 FROM dispatch_attachments a WHERE a.dispatch_id = d.id AND a.kind = 'pod')))
              ORDER BY d.load_at LIMIT 30",
             [$date, $date]
