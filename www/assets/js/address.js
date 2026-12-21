@@ -203,11 +203,11 @@ function bindSuggest(text, places) {
   list.className = 'pl-suggest';
   list.hidden = true;
   wrap.appendChild(list);
-  let items = [], on = -1;
+  let items = [], on = -1, picking = false;
   const close = () => { list.hidden = true; on = -1; };
   const mark = i => { on = i; list.querySelectorAll('[data-i]').forEach((el, k) => el.classList.toggle('on', k === on)); list.querySelector('.on')?.scrollIntoView({ block: 'nearest' }); };
   const open = () => {
-    if (text.disabled || text.readOnly) return;
+    if (picking || text.disabled || text.readOnly) return; // 고른 직후의 input 이벤트로 목록이 다시 열리지 않게
     items = matchPlaces(places, text.value);
     // 이미 등록 센터명을 정확히 적었고 비슷한 센터가 그것뿐이면 목록을 띄우지 않음
     if (!items.length || (items.length === 1 && items[0].name === text.value.trim())) { close(); return; }
@@ -219,8 +219,11 @@ function bindSuggest(text, places) {
     const p = items[i];
     if (!p) return;
     text.value = p.name; close();
-    text.dispatchEvent(new Event('input', { bubbles: true }));
-    text.dispatchEvent(new Event('change', { bubbles: true }));
+    picking = true;
+    try {
+      text.dispatchEvent(new Event('input', { bubbles: true }));
+      text.dispatchEvent(new Event('change', { bubbles: true }));
+    } finally { picking = false; }
   };
   text.addEventListener('input', open);
   text.addEventListener('focus', () => { if (text.value.trim() && !findPlace(places, text.value)) open(); });
