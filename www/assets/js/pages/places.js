@@ -1,6 +1,7 @@
 // 센터 등록 (우리 센터, 고객사 물류센터·DC·공장·항만 등). 배차의 센터·상차지·하차지, 직원 소속에 같이 씀
-import { api, bindPhone, can, esc, fail, formData, icon, lookups, modal, options, showErrors, toast } from '../core.js';
+import { api, bindPhone, can, esc, fail, formData, icon, lookups, modal, options, phoneNo, showErrors, toast } from '../core.js';
 import { joinAddress, openOnClick, regionLabel, searchAddress } from '../address.js';
+import { download, makeXlsx, readSheet } from '../xlsx.js';
 
 const filter = { q: '', op: '', sido: '', active: '' }; // 다른 메뉴에 갔다 와도 검색 조건 유지
 
@@ -8,8 +9,9 @@ export async function render(page, actions) {
   const editable = can('master.edit');
   const L = await lookups(true);
   if (editable) {
-    actions.innerHTML = `<button type="button" class="btn primary" data-new>${icon.plus}센터 등록</button>`;
+    actions.innerHTML = `<button type="button" class="btn" data-import>엑셀 일괄 등록</button><button type="button" class="btn primary" data-new>${icon.plus}센터 등록</button>`;
     actions.querySelector('[data-new]').onclick = () => edit(null);
+    actions.querySelector('[data-import]').onclick = () => importCenters({ onDone: () => load() });
   }
   // 센터 조회: 센터명·센터코드(메모)·주소·담당자 글자 검색 + 운영사·시도·상태 거르기 (화면 안에서 바로 걸러 보여 줌)
   let items = [];
@@ -85,5 +87,83 @@ export function editCenter(x, { L, onSaved } = {}) {
       else await api('/centers', { method: 'POST', body: formData(form) });
       m.close(); toast('저장했습니다.'); await lookups(true); await onSaved?.();
     } catch (e) { showErrors(form, e); }
+  };
+}
+
+// ---- 엑셀 일괄 등록 (12-21 사용자 요청) ----
+// 한 줄 등록과 같은 검사(운영사·주소·읍면동 필수, 같은 이름·같은 주소 막기)를 서버가 줄마다 함. 먼저 확인만 하고, 통과한 줄만 등록
+const IMPORT_COLS = [
+  ['name', '센터명(필수)', 18], ['operator', '운영사(필수)', 14], ['address', '주소(필수)', 40], ['address_detail', '상세 주소', 18],
+  ['contact_name', '담당자', 10], ['contact_phone', '연락처', 15], ['memo', '메모', 30], ['active', '사용(Y/N)', 10],
+];
+const HEAD_KEY = { 센터명: 'name', 센터: 'name', 운영사: 'operator', 주소: 'address', 상세주소: 'address_detail', 세부주소: 'address_detail', 담당자: 'contact_name', 연락처: 'contact_phone', 전화번호: 'contact_phone', 메모: 'memo', 비고: 'memo', 사용: 'active', 상태: 'active' };
+const headKey = h => HEAD_KEY[String(h || '').replace(/\(.*?\)|\s|\*/g, '')];
+
+/** 시트 → [{row(엑셀 줄 번호), name, operator, ...}] */
+function sheetRows(sheet) {
+  const hi = sheet.findIndex(r => r.some(c => headKey(c) === 'name'));
+  if (hi < 0) throw new Error('첫 줄에 "센터명" 제목이 있는 양식을 써 주세요. [양식 내려받기]로 받은 파일에 적으면 됩니다.');
+  const keys = sheet[hi].map(headKey);
+  for (const need of ['name', 'operator', 'address']) if (!keys.includes(need)) throw new Error(`"${IMPORT_COLS.find(c => c[0] === need)[1].replace('(필수)', '')}" 열이 없습니다.`);
+  const out = [];
+  sheet.slice(hi + 1).forEach((r, i) => {
+    const o = { row: hi + i + 2 };
+    keys.forEach((k, j) => { if (k) o[k] = String(r[j] ?? '').trim(); });
+    // 엑셀이 숫자로 바꿔 맨 앞 0이 빠진 전화번호 되살림 (예: 1012345678 → 01012345678)
+    if (/^[1-9]\d{8,9}$/.test(o.contact_phone || '')) o.contact_phone = '0' + o.contact_phone;
+    if (/^0\d{8,10}$/.test(o.contact_phone || '')) o.contact_phone = phoneNo(o.contact_phone);
+    if (Object.entries(o).some(([k, v]) => k !== 'row' && v)) out.push(o);
+  });
+  return out;
+}
+
+export function importCenters({ onDone } = {}) {
+  const m = modal('센터 엑셀 일괄 등록', `<div style="display:flex;flex-direction:column;gap:12px">
+      <div class="sub" style="line-height:1.7">1. [양식 내려받기]로 받은 엑셀에 한 줄에 센터 하나씩 적어 주세요.<br>
+        2. 운영사는 거래처 관리에 운영사로 등록된 이름(약칭)을 그대로 적어야 합니다.<br>
+        3. 주소구분이 읍면동까지 잡히지 않거나, 같은 이름·같은 주소(상세 주소까지)의 센터가 있으면 그 줄은 등록되지 않습니다.</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <button type="button" class="btn" data-tpl>양식 내려받기</button>
+        <label class="btn primary">엑셀 파일 고르기<input type="file" accept=".xlsx,.csv" data-file hidden></label>
+        <span class="sub" data-fname></span>
+      </div>
+      <div data-result></div>
+    </div>`, { wide: true, footer: '<button type="button" class="btn" data-close>닫기</button><button type="button" class="btn primary" data-commit hidden>등록</button>' });
+  const $ = k => m.el.querySelector(k);
+  let okRows = [];
+  $('[data-tpl]').onclick = () => download(makeXlsx([IMPORT_COLS.map(c => c[1])], { sheet: '센터', widths: IMPORT_COLS.map(c => c[2]) }), '센터_일괄등록_양식.xlsx');
+  const show = (r, committed) => {
+    const bad = r.rows.filter(x => !x.ok);
+    $('[data-result]').innerHTML = `<div class="notice ${bad.length ? '' : 'navy'}" style="flex-direction:column;gap:4px">
+        <b>${committed ? `${r.ok}곳을 등록했습니다.` : `${r.rows.length}줄 중 ${r.ok}줄 등록 가능${bad.length ? `, ${bad.length}줄은 고쳐야 합니다` : ''}`}</b>
+        ${!committed && bad.length ? '<span>고칠 줄은 엑셀에서 고친 뒤 파일을 다시 고르거나, 통과한 줄만 먼저 등록할 수 있습니다.</span>' : ''}
+      </div>
+      <div class="scroll-x" style="max-height:46vh;overflow-y:auto;margin-top:10px"><table class="t mid"><thead><tr><th class="r">엑셀 줄</th><th>센터명</th><th style="text-align:left">결과</th></tr></thead><tbody>
+        ${r.rows.map(x => `<tr><td class="r sub">${x.row}</td><td>${esc(x.name || '—')}</td><td class="wrap" style="text-align:left;white-space:normal">${x.ok ? `<span class="pill green">${committed ? '등록됨' : '통과'}</span> <span class="sub">${esc(regionLabel(x.sido, x.sigungu, x.dong))}</span>` : `<span class="pill orange">안 됨</span> <span style="color:var(--orange-d)">${esc(x.error)}</span>`}</td></tr>`).join('')}
+      </tbody></table></div>`;
+  };
+  $('[data-file]').onchange = async e => {
+    const f = e.target.files[0]; e.target.value = '';
+    if (!f) return;
+    $('[data-fname]').textContent = f.name; $('[data-commit]').hidden = true;
+    $('[data-result]').innerHTML = '<div class="sub">확인하는 중입니다. 주소마다 읍면동을 찾느라 몇십 초 걸릴 수 있습니다.</div>';
+    try {
+      const rows = sheetRows(await readSheet(f));
+      if (!rows.length) throw new Error('적힌 줄이 없습니다.');
+      const r = await api('/centers/import', { method: 'POST', body: { rows, commit: false } });
+      okRows = rows.filter(x => r.rows.find(y => y.row === x.row)?.ok);
+      show(r, false);
+      const btn = $('[data-commit]');
+      btn.hidden = !okRows.length; btn.disabled = false;
+      btn.textContent = r.failed ? `통과한 ${okRows.length}곳만 등록` : `${okRows.length}곳 등록`;
+    } catch (err) { $('[data-result]').innerHTML = `<div class="notice">${esc(err.message || '파일을 읽지 못했습니다.')}</div>`; }
+  };
+  $('[data-commit]').onclick = async () => {
+    const btn = $('[data-commit]'); btn.disabled = true;
+    try {
+      const r = await api('/centers/import', { method: 'POST', body: { rows: okRows, commit: true } });
+      show(r, true); btn.hidden = true; okRows = [];
+      toast(`센터 ${r.ok}곳을 등록했습니다.`); onDone?.();
+    } catch (err) { fail(err); btn.disabled = false; }
   };
 }

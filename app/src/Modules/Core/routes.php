@@ -15,6 +15,7 @@ $router->add('PUT', '/users/{id}', [UserController::class, 'update'], 'users.man
 
 $router->add('GET', '/centers', [CenterController::class, 'index'], 'master.view');
 $router->add('POST', '/centers', [CenterController::class, 'store'], 'master.edit');
+$router->add('POST', '/centers/import', [CenterController::class, 'import'], 'master.edit');
 $router->add('PUT', '/centers/{id}', [CenterController::class, 'update'], 'master.edit');
 
 // 화면에서 쓰는 공개 설정 (비밀값 없음)

@@ -28,6 +28,78 @@ class CenterController
         return ['id' => $id];
     }
 
+    /** 엑셀 일괄 등록은 한 번에 이만큼까지 */
+    private const IMPORT_MAX = 300;
+
+    /**
+     * 엑셀 일괄 등록 (12-21 사용자 요청). rows: [{name, operator, address, address_detail, contact_name, contact_phone, memo, active}]
+     * 한 줄 등록과 같은 검사(운영사·주소·읍면동 필수, 같은 이름·같은 주소 막기)를 줄마다 하고 실패한 줄은 이유를 돌려줌.
+     * commit 이 false 면 확인만 하고 되돌림(파일 안에서 겹치는 줄도 잡기 위해 실제로 넣어 본 뒤 취소)
+     */
+    public function import(Request $req): array
+    {
+        $in = $req->input();
+        $rows = is_array($in['rows'] ?? null) ? array_values($in['rows']) : [];
+        if (!$rows) {
+            throw HttpException::validation(['rows' => '등록할 줄이 없습니다.'], '등록할 줄이 없습니다.');
+        }
+        if (count($rows) > self::IMPORT_MAX) {
+            throw HttpException::validation(['rows' => '한 번에 ' . self::IMPORT_MAX . '줄까지 올릴 수 있습니다.'], '한 번에 ' . self::IMPORT_MAX . '줄까지 올릴 수 있습니다.');
+        }
+        $commit = !empty($in['commit']);
+        // 운영사 이름(약칭 또는 상호명, 띄어쓰기 무시) → 번호
+        $key = fn($v) => mb_strtolower(preg_replace('/\s+/u', '', (string)$v));
+        $ops = [];
+        foreach (Db::all('SELECT id, name, short_name FROM partners WHERE is_operator = 1') as $o) {
+            foreach ([$o['short_name'], $o['name']] as $n) {
+                if ($n !== null && $n !== '') {
+                    $ops[$key($n)] ??= (int)$o['id'];
+                }
+            }
+        }
+        $out = [];
+        $pdo = Db::pdo();
+        $pdo->beginTransaction();
+        try {
+            foreach ($rows as $i => $r) {
+                $r = is_array($r) ? $r : [];
+                $res = ['row' => (int)($r['row'] ?? $i + 1), 'name' => trim((string)($r['name'] ?? ''))];
+                try {
+                    $opName = trim((string)($r['operator'] ?? ''));
+                    if ($opName === '') {
+                        throw HttpException::validation(['operator_id' => '운영사가 비어 있습니다.']);
+                    }
+                    if (!isset($ops[$key($opName)])) {
+                        throw HttpException::validation(['operator_id' => "운영사 \"$opName\"가 거래처 관리에 운영사로 등록되어 있지 않습니다."]);
+                    }
+                    $active = trim((string)($r['active'] ?? ''));
+                    $data = $this->validate([
+                        'name' => $r['name'] ?? null, 'operator_id' => $ops[$key($opName)],
+                        'address' => $r['address'] ?? null, 'address_detail' => $r['address_detail'] ?? null,
+                        'contact_name' => $r['contact_name'] ?? null, 'contact_phone' => $r['contact_phone'] ?? null,
+                        'memo' => $r['memo'] ?? null, 'active' => !in_array($active, ['N', 'n', '중지', '0', 'X', 'x'], true),
+                    ]);
+                    $id = Db::insert('centers', $data);
+                    if ($commit) {
+                        Audit::log('core', 'center', $id, 'create', $data + ['via' => 'excel']);
+                    }
+                    $res += ['ok' => true, 'sido' => $data['sido'], 'sigungu' => $data['sigungu'], 'dong' => $data['dong']];
+                } catch (HttpException $e) {
+                    $res += ['ok' => false, 'error' => $e->fields ? implode(' ', array_values($e->fields)) : $e->getMessage()];
+                }
+                $out[] = $res;
+            }
+            $commit ? $pdo->commit() : $pdo->rollBack();
+        } catch (\Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
+        }
+        $ok = count(array_filter($out, fn($x) => $x['ok']));
+        return ['committed' => $commit, 'ok' => $ok, 'failed' => count($out) - $ok, 'rows' => $out];
+    }
+
     public function update(Request $req): array
     {
         $id = $req->id();
