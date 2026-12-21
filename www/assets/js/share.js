@@ -1,5 +1,5 @@
 // 카톡 공유하기(채팅방 선택) · 문자 보내기 · 복사
-import { api, esc, fail, icon, modal, options, state, toast } from './core.js';
+import { api, esc, fail, icon, lookups, modal, options, state, toast } from './core.js';
 
 const KAKAO_SDK = 'https://t1.kakaocdn.net/kakao_js_sdk/2.7.4/kakao.min.js';
 const KAKAO_TEXT_MAX = 200; // 카카오 텍스트 템플릿 글자 수 제한
@@ -72,6 +72,7 @@ const AUD = { customer: '고객사', driver: '기사', carrier: '협력사' };
 export async function openSendModal(dispatch, audience = 'customer') {
   const m = modal('배차 정보 보내기', `
     <div class="seg" role="group" aria-label="받는 사람">${Object.entries(AUD).map(([k, v]) => `<button type="button" data-aud="${k}" aria-pressed="${k === audience}">${v}</button>`).join('')}</div>
+    <label class="field" data-pick-carrier hidden>보낼 협력사 <span class="sub">배차에 협력사가 아직 없어 여기서 고르면 그 협력사용 입력 링크가 붙습니다</span><select class="inp" name="link_carrier"></select></label>
     <label class="field">보낼 내용 <textarea class="inp" name="text" rows="14"></textarea></label>
     <div class="grid g2">
       <button type="button" class="btn kakao lg" data-kakao>${icon.chat}카톡으로 보내기 (채팅방 선택)</button>
@@ -84,13 +85,25 @@ export async function openSendModal(dispatch, audience = 'customer') {
   const ta = m.el.querySelector('[name=text]');
   const to = m.el.querySelector('[name=to]');
   let current = audience;
+  const pickWrap = m.el.querySelector('[data-pick-carrier]');
+  const pick = m.el.querySelector('[name=link_carrier]');
+  pick.addEventListener('change', () => load('carrier'));
   async function load(aud) {
     current = aud;
     m.el.querySelectorAll('[data-aud]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.aud === aud)));
     try {
-      const r = await api(`/transport/dispatches/${dispatch.id}/message`, { query: { audience: aud } });
+      const query = { audience: aud };
+      if (aud === 'carrier' && pick.value) query.carrier_id = pick.value;
+      const r = await api(`/transport/dispatches/${dispatch.id}/message`, { query });
       ta.value = r.text;
       to.value = r.phones.join(', ');
+      // 협력사 미배정 배차: 협력사 탭에서 보낼 협력사를 고르게 함
+      const needPick = aud === 'carrier' && !r.carrier_id;
+      pickWrap.hidden = !needPick;
+      if (needPick && !pick.options.length) {
+        const L = await lookups().catch(() => ({ carriers: [] }));
+        pick.innerHTML = options((L.carriers || []).filter(c => c.kind !== 'own'), '', { empty: '선택' });
+      }
     } catch (e) { fail(e); }
   }
   m.el.addEventListener('click', async e => {
