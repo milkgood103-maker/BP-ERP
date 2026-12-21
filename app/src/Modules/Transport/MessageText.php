@@ -68,8 +68,9 @@ class MessageText
         if ($audience !== 'driver' && ($d['plate_no'] || $d['driver_name'])) {
             $extra[] = '* 차량 : ' . trim(($d['plate_no'] ?? '') . ($d['driver_name'] ? ' ' . $d['driver_name'] . ' 기사' : '')) . ($d['driver_phone'] ? ' / ' . $d['driver_phone'] : '');
         }
-        if ($audience === 'carrier' && isset($d['purchase_amount']) && $d['purchase_amount']) {
-            $extra[] = '* 운임 : ' . number_format((int)$d['purchase_amount']) . '원';
+        // 협력사 문구의 운임: 받는 곳이 수송협력사면 수송 운임만 (1차 단가는 안 보임)
+        if ($audience === 'carrier' && ($amt = DispatchController::linkAmount($d))) {
+            $extra[] = '* 운임 : ' . number_format($amt) . '원';
         }
         if (trim((string)($d['dispatch_note'] ?? '')) !== '') {
             $extra[] = '* 비고 : ' . trim((string)$d['dispatch_note']);

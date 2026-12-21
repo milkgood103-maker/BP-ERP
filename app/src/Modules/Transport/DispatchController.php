@@ -45,7 +45,7 @@ class DispatchController
     /** 인수증 누락은 하차 기한(없으면 상차일 끝)이 지난 완료 배차만 (고객사 안내를 보내 완료가 돼도 운송 전이면 안 셈) */
     public const POD_DUE_SQL = "COALESCE(" . self::DUE_SQL . ", DATE(d.load_at) + INTERVAL 86399 SECOND) < NOW()";
 
-    private const LIST_SELECT = "SELECT d.*, c.name AS customer_name, ce.name AS center_name, ca.name AS carrier_name, ca.kind AS carrier_kind,
+    private const LIST_SELECT = "SELECT d.*, c.name AS customer_name, ce.name AS center_name, ca.name AS carrier_name, ca.kind AS carrier_kind, hc.name AS haul_carrier_name,
             (SELECT COUNT(*) FROM dispatch_charges x WHERE x.dispatch_id = d.id) AS charge_count,
             (SELECT GROUP_CONCAT(DISTINCT COALESCE(bp.short_name, bp.name, b.name, xc.name) ORDER BY x.id SEPARATOR ', ')
                 FROM dispatch_charges x JOIN customers xc ON xc.id = x.customer_id
@@ -56,7 +56,8 @@ class DispatchController
         FROM dispatches d
         JOIN customers c ON c.id = d.customer_id
         LEFT JOIN centers ce ON ce.id = d.center_id
-        LEFT JOIN carriers ca ON ca.id = d.carrier_id";
+        LEFT JOIN carriers ca ON ca.id = d.carrier_id
+        LEFT JOIN carriers hc ON hc.id = d.haul_carrier_id";
 
     public function index(Request $req): array
     {
@@ -388,6 +389,24 @@ class DispatchController
     }
 
     /** 경유지 목록(배열 또는 줄바꿈 글자) → 빈 줄을 뺀 배열 */
+    /** 요청서·입력 링크를 받는 협력사: 수송협력사가 있으면 수송협력사(실제 운송, 12-21 사용자 결정), 없으면 1차 협력사 */
+    public static function linkCarrierId(array $d): ?int
+    {
+        return !empty($d['haul_carrier_id']) ? (int)$d['haul_carrier_id'] : (!empty($d['carrier_id']) ? (int)$d['carrier_id'] : null);
+    }
+
+    /** 받는 협력사에게 보여 줄 운임: 수송협력사면 수송 운임, 1차 협력사면 1차 단가 */
+    public static function linkAmount(array $d): ?int
+    {
+        $v = !empty($d['haul_carrier_id']) ? ($d['haul_amount'] ?? null) : ($d['purchase_amount'] ?? null);
+        return $v !== null && (int)$v > 0 ? (int)$v : null;
+    }
+
+    private static function canHaul(): bool
+    {
+        return Auth::can('transport.amount.purchase') && Auth::isInternal();
+    }
+
     public static function waypointList($v): array
     {
         $out = [];
@@ -493,6 +512,11 @@ class DispatchController
         }
         if (!$canBuy) {
             $d['purchase_amount'] = null;
+        }
+        // 수송협력사·수송 운임: 매입 권한이 있는 내부 직원만
+        $d['haul_amount'] = isset($d['haul_amount']) ? (int)$d['haul_amount'] : null;
+        if (!$canBuy || !Auth::isInternal()) {
+            unset($d['haul_carrier_id'], $d['haul_carrier_name'], $d['haul_amount']);
         }
         if (!Auth::isInternal()) {
             unset($d['fault_note'], $d['vehicle_note'], $d['carrier_note'], $d['purpose'], $d['memo'], $d['created_by'], $d['updated_by']);
@@ -672,6 +696,10 @@ class DispatchController
             // 목표단가: 다른 고객사가 같은 구간을 물을 때 안내할 참고 금액 (내부 직원·매출 권한만, 계산에는 안 씀)
             'target_amount' => Auth::can('transport.amount.sale') && Auth::isInternal() && array_key_exists('target_amount', $in)
                 ? (($t = Input::int($in, 'target_amount')) > 0 ? $t : null) : ($before['target_amount'] ?? null),
+            // 수송협력사(실제 운송)·수송 운임: 매입 권한 내부 직원만 고침, 아니면 저장된 값 유지. 정산 매입은 1차 협력사 단가(purchase_amount)
+            'haul_carrier_id' => self::canHaul() && array_key_exists('haul_carrier_id', $in) ? Input::int($in, 'haul_carrier_id') : (isset($before['haul_carrier_id']) ? (int)$before['haul_carrier_id'] : null),
+            'haul_amount' => self::canHaul() && array_key_exists('haul_amount', $in)
+                ? (($h = Input::int($in, 'haul_amount')) > 0 ? $h : null) : ($before['haul_amount'] ?? null),
             'status' => str_replace('in_transit', 'assigned', Input::str($in, 'status', 20) ?? ($before['status'] ?? 'waiting')), // 운행중은 없앰
             'memo' => Input::str($in, 'memo', 1000),
             // 배차 비고: 보내기 문구에 들어감. 안 보내면(예전 화면) 적혀 있던 값 유지
@@ -702,9 +730,13 @@ class DispatchController
         if ($data['carrier_id'] && !Db::value('SELECT id FROM carriers WHERE id = ?', [$data['carrier_id']])) {
             $errors['carrier_id'] = '수송사가 올바르지 않습니다.';
         }
+        if ($data['haul_carrier_id'] && !Db::value('SELECT id FROM carriers WHERE id = ?', [$data['haul_carrier_id']])) {
+            $errors['haul_carrier_id'] = '수송협력사가 올바르지 않습니다.';
+        }
         if ($data['vehicle_id']) {
             $v = Db::one('SELECT * FROM vehicles WHERE id = ?', [$data['vehicle_id']]);
-            if (!$v || (int)$v['carrier_id'] !== $data['carrier_id']) {
+            // 차량은 1차 협력사 또는 수송협력사 소속
+            if (!$v || !in_array((int)$v['carrier_id'], array_filter([$data['carrier_id'], $data['haul_carrier_id']]), true)) {
                 $errors['vehicle_id'] = '선택한 수송사의 차량이 아닙니다.';
             } else {
                 // 차량을 고르면 차량번호·기사 정보는 차량 기준정보에서 채움 (비어 있을 때만)

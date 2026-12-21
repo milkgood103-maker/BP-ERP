@@ -51,7 +51,7 @@ class PublicLinkController
                 'driver_phone' => $d['driver_phone'],
                 'plate_no' => $d['plate_no'],
                 'note' => $d['carrier_note'] ?? null,
-                'amount' => (int)$d['purchase_amount'],
+                'amount' => (int)DispatchController::linkAmount($d),
             ] : null,
             'vehicles' => Db::all('SELECT plate_no, vehicle_type, driver_name, driver_phone FROM vehicles WHERE carrier_id = ? AND active = 1 ORDER BY plate_no', [$link['carrier_id']]),
         ];
@@ -71,6 +71,8 @@ class PublicLinkController
             'carrier_note' => Input::str($in, 'note', 300),
             'purchase_amount' => Input::int($in, 'amount'),
         ];
+        // 수송협력사 링크면 안내 단가는 수송 운임으로 저장 (우리 매입 = 1차 협력사 단가는 안 바뀜)
+        $haulLink = !empty($d['haul_carrier_id']) && (int)$d['haul_carrier_id'] === (int)$link['carrier_id'];
         // 도착 예정은 예전 링크 화면에서만 옴 (지금 화면은 차량번호·기사명·연락처·비고·안내 단가)
         if (array_key_exists('eta_at', $in)) {
             $data['eta_at'] = Input::datetime($in, 'eta_at');
@@ -95,12 +97,15 @@ class PublicLinkController
         if ($errors) {
             throw HttpException::validation($errors);
         }
+        if ($haulLink && array_key_exists('purchase_amount', $data)) {
+            $data['haul_amount'] = $data['purchase_amount'] ?: null;
+            unset($data['purchase_amount']);
+        }
         if (Db::value('SELECT ym FROM settlement_closings WHERE ym = ?', [substr($d['load_at'], 0, 7)])) {
             throw new HttpException(409, '정산이 마감된 배차입니다. 담당자에게 연락해 주세요.');
         }
         $now = date('Y-m-d H:i:s');
-        $update = $data + [
-            'carrier_id' => (int)$link['carrier_id'],
+        $update = $data + ($haulLink ? [] : ['carrier_id' => (int)$link['carrier_id']]) + [
             'carrier_submitted_at' => $now,
             'updated_at' => $now,
         ];
@@ -142,7 +147,9 @@ class PublicLinkController
             throw new HttpException(410, '취소된 배차입니다.');
         }
         // 링크를 보낸 뒤 다른 협력사로 배정이 바뀌면 이 링크는 못 씀 (다른 협력사 정보가 보이거나 배정이 바뀌지 않게)
-        if ($d['carrier_id'] && (int)$d['carrier_id'] !== (int)$link['carrier_id']) {
+        // 수송협력사가 있으면 수송협력사 링크만, 없으면 1차 협력사 링크만
+        $expect = DispatchController::linkCarrierId($d);
+        if ($expect && $expect !== (int)$link['carrier_id']) {
             throw new HttpException(410, '다른 협력사로 배정된 배차입니다. 담당자에게 확인해 주세요.');
         }
         return [$link, $d];

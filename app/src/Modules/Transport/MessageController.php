@@ -26,12 +26,14 @@ class MessageController
         $d = (new DispatchController())->find($req->id());
         $audience = in_array($req->query('audience'), self::AUDIENCES, true) ? $req->query('audience') : 'customer';
         $c = Db::one('SELECT contact_name, contact_phone FROM customers WHERE id = ?', [$d['customer_id']]);
-        $ca = $d['carrier_id'] ? Db::one('SELECT contact_name, contact_phone FROM carriers WHERE id = ?', [$d['carrier_id']]) : null;
-        $phones = $audience === 'carrier' ? self::carrierPhones($d['carrier_id'] ? (int)$d['carrier_id'] : null, $ca['contact_phone'] ?? null) : [];
+        // 받는 협력사: 수송협력사가 있으면 수송협력사, 없으면 1차 협력사
+        $sendTo = DispatchController::linkCarrierId($d);
+        $ca = $sendTo ? Db::one('SELECT contact_name, contact_phone FROM carriers WHERE id = ?', [$sendTo]) : null;
+        $phones = $audience === 'carrier' ? self::carrierPhones($sendTo, $ca['contact_phone'] ?? null) : [];
         $text = MessageText::build($d, $audience);
         // 협력사 요청서 맨 아래에 입력 링크 (차량번호·기사명·연락처·비고·안내 단가 → 이 배차에 바로 등록)
         // 협력사가 아직 안 정해진 배차는 보내기 창에서 고른 협력사(carrier_id)로 링크를 만듦. 입력이 들어오면 그 협력사로 배정됨
-        $linkCarrier = $d['carrier_id'] ? (int)$d['carrier_id'] : (int)($req->query('carrier_id') ?? 0);
+        $linkCarrier = $sendTo ?: (int)($req->query('carrier_id') ?? 0);
         if ($linkCarrier && !Db::value('SELECT id FROM carriers WHERE id = ? AND active = 1', [$linkCarrier])) {
             $linkCarrier = 0;
         }
@@ -39,7 +41,7 @@ class MessageController
             $text .= "\n\n* 입력 링크 (차량번호·기사명·연락처·비고·안내 단가)\n"
                 . ($linkCarrier ? self::linkUrl(self::ensureLink($d, $linkCarrier)) : '(보낼 협력사를 고르면 링크가 붙습니다)');
         }
-        if ($audience === 'carrier' && !$d['carrier_id'] && $linkCarrier) {
+        if ($audience === 'carrier' && !$sendTo && $linkCarrier) {
             $phones = self::carrierPhones($linkCarrier, Db::value('SELECT contact_phone FROM carriers WHERE id = ?', [$linkCarrier]) ?: null);
         }
         return [
@@ -53,6 +55,7 @@ class MessageController
             ][$audience]])) ?: $phones,
             'sms_enabled' => SmsSender::enabled(),
             'carrier_id' => $d['carrier_id'] ? (int)$d['carrier_id'] : null,
+            'send_carrier_id' => $sendTo,
         ];
     }
 
@@ -166,7 +169,8 @@ class MessageController
     public function createCarrierLink(Request $req): array
     {
         $d = (new DispatchController())->find($req->id());
-        $carrierId = Input::int($req->input(), 'carrier_id') ?? ($d['carrier_id'] ? (int)$d['carrier_id'] : null);
+        // 배정된 협력사(수송협력사가 있으면 수송협력사)가 있으면 그쪽으로만 링크를 만듦
+        $carrierId = DispatchController::linkCarrierId($d) ?? Input::int($req->input(), 'carrier_id');
         $carrier = $carrierId ? Db::one('SELECT id, name FROM carriers WHERE id = ? AND active = 1', [$carrierId]) : null;
         if (!$carrier) {
             throw HttpException::validation(['carrier_id' => '링크를 보낼 수송사를 선택하세요.']);

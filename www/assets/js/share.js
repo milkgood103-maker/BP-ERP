@@ -132,7 +132,7 @@ export async function openCarrierLinkModal(dispatch, carriers, onDone) {
   try { active = (await api(`/transport/dispatches/${dispatch.id}/carrier-link`)).link; } catch (e) { fail(e); return; }
   const m = modal('협력사 입력 링크', `
     <div class="notice navy"><span>협력사가 링크를 열어 <b>기사명·연락처·차량번호·도착예정·운임</b>을 입력하면 이 배차에 바로 등록되고, 좌측 메뉴 <b>협력사 입력 도착</b>에 알림이 뜹니다. 확인 후 고객사 단톡방에 공유하세요.</span></div>
-    <label class="field">링크 받을 수송사<select class="inp" name="carrier_id">${options(carriers.filter(c => c.kind !== 'own'), active?.carrier_id ?? dispatch.carrier_id, { empty: '선택' })}</select></label>
+    <label class="field">링크 받을 수송사<select class="inp" name="carrier_id">${options(carriers.filter(c => c.kind !== 'own'), active?.carrier_id ?? dispatch.haul_carrier_id ?? dispatch.carrier_id, { empty: '선택' })}</select></label>
     <div data-out></div>`, { footer: '<button type="button" class="btn" data-close>닫기</button><button type="button" class="btn primary" data-make>링크 만들기</button>' });
   const out = m.el.querySelector('[data-out]');
   function render(l) {
