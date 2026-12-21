@@ -117,6 +117,8 @@ textarea.inp { height: auto; min-height: 70px; padding: 10px 12px; resize: verti
 .pill.navy { background: var(--navy-l); color: var(--navy); }
 .pill.orange { background: var(--orange-l); color: var(--orange); }
 .pill.green { background: var(--green-l); color: var(--green); }
+.pill.teal { background: #E6F4F2; color: #0F766E; }
+.pill.violet { background: #F1ECFB; color: #6D28D9; }
 .tag { display: inline-flex; padding: 2px 7px; border-radius: 6px; font-size: 11px; font-weight: 700; background: var(--navy-l); color: var(--navy); }
 .tag.o { background: var(--orange-l); color: var(--orange); }
 .notice { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border-radius: 10px; background: var(--orange-ll); border: 1px solid var(--orange-b); color: var(--orange-d); font-size: 13px; line-height: 1.5; }

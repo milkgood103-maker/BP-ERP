@@ -6,7 +6,9 @@ const TYPES = [['customer', '고객사'], ['operator', '운영사'], ['carrier',
 const STATUS = { active: ['거래중', 'green'], hold: ['보류', 'orange'], ended: ['거래종료', ''] };
 let filter = { type: '', status: '', q: '' };
 
-const typePills = p => TYPES.filter(([k]) => p['is_' + k] == 1).map(([k, l]) => `<span class="pill ${k === 'customer' ? 'navy' : ''}">${l}${k === 'carrier' && p.carrier_kind === 'own' ? '(자사)' : ''}</span>`).join(' ') || '<span class="pill orange">구분 없음</span>';
+// 구분마다 글자색이 다름: 고객사 네이비 · 운영사 청록 · 협력사 보라 (거래상태의 초록·주황과 겹치지 않게)
+const TYPE_PILL = { customer: 'navy', operator: 'teal', carrier: 'violet' };
+const typePills = p => TYPES.filter(([k]) => p['is_' + k] == 1).map(([k, l]) => `<span class="pill ${TYPE_PILL[k]}">${l}${k === 'carrier' && p.carrier_kind === 'own' ? '(자사)' : ''}</span>`).join(' ') || '<span class="pill orange">구분 없음</span>';
 const statusPill = s => `<span class="pill ${(STATUS[s] || STATUS.active)[1]}">${(STATUS[s] || STATUS.active)[0]}</span>`;
 
 export async function render(page, actions) {
