@@ -10,8 +10,8 @@ let editSetOpen = () => {}; // 점검 창에서 단가 열기
 export async function render(page, actions) {
   const L = await lookups(true); // 기준정보(톤수 등)를 방금 고쳤어도 바로 반영
   const editable = can('transport.rate.edit');
-  actions.innerHTML = `${can('transport.amount.purchase') && state.user.internal ? '<button type="button" class="btn" data-check>협력사 운임 점검</button>' : ''}<button type="button" class="btn" data-tpl>${icon.down}양식 받기</button>
-    ${editable ? `<label class="btn">엑셀(CSV) 일괄 등록<input type="file" accept=".csv,text/csv" data-import hidden></label><button type="button" class="btn primary" data-new>${icon.plus}단가 추가</button>` : ''}`;
+  actions.innerHTML = `${can('transport.amount.purchase') && state.user.internal ? '<button type="button" class="btn" data-check>협력사 운임 점검</button>' : ''}
+    ${editable ? `<button type="button" class="btn primary" data-new>${icon.plus}단가 추가</button>` : ''}`;
   page.innerHTML = `
   <div class="notice navy"><span>고객사와 상차지·경유지·하차지를 고르고, 톤수마다 <b>고객사 단가(매출)</b>, <b>1차 협력사 단가(매입)</b>, <b>수송협력사 단가(1차 협력사가 지급, 참고)</b>를 넣습니다. 배차를 등록하면 같은 센터 단가를 먼저, 없으면 같은 읍면동·시군구 단가를 찾고, 상차지와 하차지가 바뀐 역방향 배차에도 적용합니다.</span></div>
   <div class="filters" data-sf>
@@ -19,6 +19,7 @@ export async function render(page, actions) {
     <label class="field inline">검색<input class="inp" name="q" value="${esc(sf.q)}" placeholder="센터명, 지역, 메모"></label>
   </div>
   <section class="card scroll-x" data-sets></section>
+  <div data-indiv hidden>
   <h3 style="margin:22px 0 8px;font-size:15px">개별 단가 <span class="sub">엑셀 일괄 등록으로 넣은 한 줄 단가</span></h3>
   <div class="filters">
     <label class="field inline">구분<select class="inp" name="rate_type"><option value="">전체</option><option value="sale"${f.rate_type === 'sale' ? ' selected' : ''}>매출 (고객사 청구)</option>${can('transport.amount.purchase') ? `<option value="purchase"${f.rate_type === 'purchase' ? ' selected' : ''}>매입 (수송사 지급)</option>` : ''}</select></label>
@@ -26,14 +27,15 @@ export async function render(page, actions) {
     <label class="field inline">도착 시도<select class="inp" name="dest_sido">${options(L.sidos.map(x => ({ id: x, name: x })), f.dest_sido, { empty: '전체' })}</select></label>
     <label class="field inline">지역 검색<input class="inp" name="q" value="${esc(f.q)}" placeholder="예: 백암면, 강서구"></label>
   </div>
-  <section class="card scroll-x" data-list></section>`;
+  <section class="card scroll-x" data-list></section>
+  </div>`;
   const sfBox = page.querySelector('[data-sf]');
   sfBox.addEventListener('change', e => { sf[e.target.name] = e.target.value; loadSets(); });
   let sqt; sfBox.querySelector('[name=q]').addEventListener('input', e => { clearTimeout(sqt); sqt = setTimeout(() => { sf.q = e.target.value; loadSets(); }, 300); });
   const rf = page.querySelectorAll('.filters')[1];
   rf.addEventListener('change', e => { f[e.target.name] = e.target.value; load(); });
   let qt; rf.querySelector('[name=q]').addEventListener('input', e => { clearTimeout(qt); qt = setTimeout(() => { f.q = e.target.value; load(); }, 300); });
-  actions.querySelector('[data-tpl]').onclick = async () => {
+  if (actions.querySelector('[data-tpl]')) actions.querySelector('[data-tpl]').onclick = async () => {
     try {
       const res = await api('/transport/rates/template', { raw: true });
       const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(await res.blob()), download: '수송단가_양식.csv' }); a.click();
@@ -68,6 +70,8 @@ export async function render(page, actions) {
     try { items = (await api('/transport/rates', { query: f })).items; } catch (e) { fail(e); return; }
     const box = page.querySelector('[data-list]');
     items = items.filter(r => !r.set_id); // 수송단가 묶음에 딸린 줄은 위 표에서
+    // 예전 개별 단가가 하나도 없으면 이 칸은 숨김 (12-21 사용자: 수송단가 묶음으로 충분)
+    if (!Object.values(f).some(Boolean)) page.querySelector('[data-indiv]').hidden = !items.length;
     if (!items.length) { box.innerHTML = '<div class="empty">개별 단가가 없습니다.</div>'; return; }
     box.innerHTML = `<table class="t"><thead><tr><th>구분</th><th>고객사 / 수송사</th><th>출발</th><th>도착</th><th>톤수</th><th class="r">금액</th><th>적용 기간</th><th>메모</th></tr></thead><tbody>
     ${items.map(r => `<tr class="${editable ? 'click' : ''}" data-id="${r.id}">
