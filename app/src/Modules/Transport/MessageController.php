@@ -103,7 +103,6 @@ class MessageController
         )];
     }
 
-    /** 협력사 입력 링크 만들기 (이전 링크는 무효화) */
     /** 그 협력사에 쓸 수 있는 링크가 있으면 그대로, 없으면 새로 만듦 (토큰 반환) */
     private static function ensureLink(array $d, int $carrierId): string
     {
@@ -128,6 +127,7 @@ class MessageController
         return $token;
     }
 
+    /** 협력사 입력 링크 만들기 (이전 링크는 무효화) */
     public function createCarrierLink(Request $req): array
     {
         $d = (new DispatchController())->find($req->id());
