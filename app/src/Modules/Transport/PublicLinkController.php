@@ -26,6 +26,8 @@ class PublicLinkController
             'dispatch' => [
                 'dispatch_no' => $d['dispatch_no'],
                 'load_at' => $d['load_at'],
+                'load_now' => (int)($d['load_now'] ?? 0),
+                'unload_now' => (int)($d['unload_now'] ?? 0),
                 'origin' => $d['origin'],
                 'origin_address' => $d['origin_address'],
                 'waypoint_addresses' => DispatchController::waypointAddresses($d['waypoints'] ?? '', $d['waypoint_addresses'] ?? ''),

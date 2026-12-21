@@ -32,7 +32,7 @@
   var api = '../api/public/carrier-links/' + encodeURIComponent(token);
   var main = document.getElementById('main');
   function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
-  function when(s) { if (!s) return '-'; var d = new Date(String(s).replace(' ', 'T')); var w = '일월화수목금토'[d.getDay()]; return (d.getMonth() + 1) + '/' + d.getDate() + '(' + w + ') ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
+  function when(s, now) { if (!s) return '-'; var d = new Date(String(s).replace(' ', 'T')); var w = '일월화수목금토'[d.getDay()]; return (d.getMonth() + 1) + '/' + d.getDate() + '(' + w + ') ' + (now || (String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'))); }
   function local(s) { return s ? String(s).slice(0, 16).replace(' ', 'T') : ''; }
   function fail(msg) { main.innerHTML = '<div class="card empty" role="alert">' + esc(msg) + '</div>'; document.querySelector('[data-carrier]').textContent = ''; }
 
@@ -48,9 +48,9 @@
       '<section class="card"><div class="card-b" style="gap:10px">' +
         '<span class="sub">' + esc(d.dispatch_no) + '</span>' +
         '<div class="route"><div class="dots"><i></i><s></s><i class="f"></i></div><div style="flex:1;display:flex;flex-direction:column;gap:14px">' +
-          '<div><b>' + esc(d.origin) + '</b><br>' + addr(d.origin_address) + site(d.origin_contact) + '<span class="sub">' + esc(when(d.load_at)) + ' 상차</span></div>' +
+          '<div><b>' + esc(d.origin) + '</b><br>' + addr(d.origin_address) + site(d.origin_contact) + '<span class="sub">' + esc(d.load_now ? when(d.load_at, '즉시상차') : when(d.load_at) + ' 상차') + '</span></div>' +
           (d.waypoints || []).map(function (w, i) { return '<div><b>' + esc(w) + '</b><br>' + addr((d.waypoint_addresses || [])[i]) + site((d.waypoint_contacts || [])[i]) + '<span class="sub">경유</span></div>'; }).join('') +
-          '<div><b>' + esc(d.destination) + '</b><br>' + addr(d.destination_address) + site(d.destination_contact) + '<span class="sub">' + (d.requested_arrival_at ? esc(when(d.requested_arrival_at)) + ' 하차' : '하차 시간 협의') + '</span></div>' +
+          '<div><b>' + esc(d.destination) + '</b><br>' + addr(d.destination_address) + site(d.destination_contact) + '<span class="sub">' + (d.requested_arrival_at ? esc(d.unload_now ? when(d.requested_arrival_at, '즉시하차') : when(d.requested_arrival_at) + ' 하차') : '하차 시간 협의') + '</span></div>' +
         '</div>' + (d.distance_km ? '<div style="align-self:center;font-size:20px;font-weight:700">' + Math.round(d.distance_km) + '<span class="sub"> km</span></div>' : '') + '</div>' +
         (cargo ? '<span class="sub">화물: ' + esc(cargo) + '</span>' : '') +
       '</div></section>' +

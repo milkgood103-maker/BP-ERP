@@ -27,6 +27,7 @@ class MessageController
         $audience = in_array($req->query('audience'), self::AUDIENCES, true) ? $req->query('audience') : 'customer';
         $c = Db::one('SELECT contact_name, contact_phone FROM customers WHERE id = ?', [$d['customer_id']]);
         $ca = $d['carrier_id'] ? Db::one('SELECT contact_name, contact_phone FROM carriers WHERE id = ?', [$d['carrier_id']]) : null;
+        $phones = $audience === 'carrier' ? self::carrierPhones($d['carrier_id'] ? (int)$d['carrier_id'] : null, $ca['contact_phone'] ?? null) : [];
         return [
             'audience' => $audience,
             'text' => MessageText::build($d, $audience),
@@ -34,10 +35,29 @@ class MessageController
             'phones' => array_values(array_filter([[
                 'customer' => $c['contact_phone'] ?? null,
                 'driver' => $d['driver_phone'],
-                'carrier' => $ca['contact_phone'] ?? null,
-            ][$audience]])),
+                'carrier' => null,
+            ][$audience]])) ?: $phones,
             'sms_enabled' => SmsSender::enabled(),
         ];
+    }
+
+    /** 협력사 문자 번호: 거래처 담당자 중 카톡·문자 수신 → 없으면 대표 담당자 → 수송사 연락처 */
+    private static function carrierPhones(?int $carrierId, ?string $fallback): array
+    {
+        if (!$carrierId) {
+            return [];
+        }
+        $rows = Db::all(
+            'SELECT c.phone, c.recv_kakao FROM partner_contacts c JOIN partners p ON p.id = c.partner_id
+             WHERE p.carrier_id = ? AND c.phone IS NOT NULL AND c.phone <> \'\' ORDER BY c.is_primary DESC, c.sort, c.id',
+            [$carrierId]
+        );
+        $recv = array_column(array_filter($rows, fn($r) => (int)$r['recv_kakao'] === 1), 'phone');
+        $list = $recv ?: array_slice(array_column($rows, 'phone'), 0, 1);
+        if (!$list && $fallback) {
+            $list = [$fallback];
+        }
+        return array_values(array_unique($list));
     }
 
     public function sendSms(Request $req): array

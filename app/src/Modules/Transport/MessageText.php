@@ -8,71 +8,93 @@ class MessageText
 {
     private const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
 
-    public static function when(?string $dt): string
+    /** "12/21(월) 09:00". now 를 주면 시간 대신 그 글자 (예: "12/21(월) 즉시상차") */
+    public static function when(?string $dt, ?string $now = null): string
     {
         if (!$dt) {
             return '-';
         }
         $t = strtotime($dt);
-        return date('n/j', $t) . '(' . self::WEEK[(int)date('w', $t)] . ') ' . date('H:i', $t);
+        return date('n/j', $t) . '(' . self::WEEK[(int)date('w', $t)] . ') ' . ($now ?? date('H:i', $t));
     }
 
     /**
+     * 배차 요청서 양식 (12-21 사용자 지정)
      * @param string $audience customer 고객사 / driver 기사 / carrier 협력사
      */
     public static function build(array $d, string $audience): string
     {
-        $lines = [];
-        $lines[] = '[BP프렌즈 배차 안내] ' . $d['dispatch_no'];
-        if ($audience === 'customer') {
-            $lines[] = '화주: ' . $d['customer_name'];
+        $lines = [$audience === 'customer' ? '[배차 안내]' : '[배차 요청서]', ''];
+        $lines[] = '* 배차번호 : ' . $d['dispatch_no'];
+        if ($audience === 'customer' && !empty($d['customer_name'])) {
+            $lines[] = '* 화주 : ' . $d['customer_name'];
         }
-        // 일회성 장소의 현장 담당자·연락처는 고객사·협력사·기사 모두에게 (12-21 사용자 결정)
-        $site = function (?string $name, ?string $phone) use (&$lines) {
-            $c = DispatchController::contactText($name, $phone);
-            if ($c !== '') {
-                $lines[] = '  현장 담당: ' . $c;
-            }
-        };
-        $lines[] = '상차: ' . self::when($d['load_at']) . ' ' . DispatchController::placeText($d['origin'], $d['origin_address'] ?? null);
-        $site($d['origin_contact_name'] ?? null, $d['origin_contact_phone'] ?? null);
+        $lines[] = '* 상차일 : ' . self::when($d['load_at'], !empty($d['load_now']) ? '즉시상차' : null);
+        $lines[] = '* 하차일 : ' . ($d['requested_arrival_at'] ? self::when($d['requested_arrival_at'], !empty($d['unload_now']) ? '즉시하차' : null) : '협의');
+        // 차량톤수 : 11톤 윙바디 / 파레트 (수작업 여부·파렛트 유형·파렛트 수)
+        $car = trim(($d['vehicle_type'] ?? '') . ' ' . ($d['body_type'] ?? ''));
+        $cargo = implode(' · ', array_filter([
+            $d['handling'] ?? null,
+            $d['pallet_type'] ?? null,
+            !empty($d['pallets']) ? '파렛트 ' . rtrim(rtrim((string)$d['pallets'], '0'), '.') . '개' : null,
+        ]));
+        $lines[] = '* 차량톤수 : ' . ($car !== '' ? $car : '-') . ($cargo !== '' ? ' / ' . $cargo : '');
+        // 1. 상차지, 2. 경유지…, 마지막 하차지 (경로 순서)
+        $stops = [['상차지', $d['origin'], $d['origin_address'] ?? null, $d['origin_contact_name'] ?? null, $d['origin_contact_phone'] ?? null]];
         $via = DispatchController::waypointAddresses($d['waypoints'] ?? '', $d['waypoint_addresses'] ?? '');
         $viaC = DispatchController::waypointContacts($d['waypoints'] ?? '', $d['waypoint_contacts'] ?? '');
         foreach (DispatchController::waypointList($d['waypoints'] ?? '') as $i => $w) {
-            $lines[] = '경유: ' . DispatchController::placeText($w, $via[$i] ?? null);
-            $site($viaC[$i]['name'] ?? null, $viaC[$i]['phone'] ?? null);
+            $stops[] = ['경유지', $w, $via[$i] ?? null, $viaC[$i]['name'] ?? null, $viaC[$i]['phone'] ?? null];
         }
-        $lines[] = '하차: ' . ($d['requested_arrival_at'] ? self::when($d['requested_arrival_at']) . ' ' : '') . DispatchController::placeText($d['destination'], $d['destination_address'] ?? null);
-        $site($d['destination_contact_name'] ?? null, $d['destination_contact_phone'] ?? null);
-        if ($d['eta_at']) {
-            $lines[] = '도착 예정: ' . self::when($d['eta_at']);
+        $stops[] = ['하차지', $d['destination'], $d['destination_address'] ?? null, $d['destination_contact_name'] ?? null, $d['destination_contact_phone'] ?? null];
+        foreach ($stops as $n => [$label, $name, $address, $cname, $cphone]) {
+            [$addr, $who] = self::stop((string)$name, $address, $cname, $cphone);
+            $lines[] = '';
+            $lines[] = ($n + 1) . '. ' . $label . ' : ' . $name;
+            $lines[] = '* 주소 : ' . ($addr !== '' ? $addr : '-');
+            $lines[] = '* 담당자 : ' . ($who !== '' ? $who : '-');
         }
-        $cargo = array_filter([
-            $d['vehicle_type'] ?? null,
-            $d['body_type'] ?? null,
-            $d['pallets'] ? '파렛트 ' . rtrim(rtrim((string)$d['pallets'], '0'), '.') : null,
-            $d['handling'] ?? null,
-        ]);
-        if ($cargo) {
-            $lines[] = '화물: ' . implode(' · ', $cargo);
-        }
+        $extra = [];
         if ($audience !== 'driver' && ($d['plate_no'] || $d['driver_name'])) {
-            $lines[] = '차량: ' . trim(($d['plate_no'] ?? '') . ' ' . ($d['driver_name'] ?? '') . ' 기사');
-            if ($d['driver_phone']) {
-                $lines[] = '기사 연락처: ' . $d['driver_phone'];
-            }
+            $extra[] = '* 차량 : ' . trim(($d['plate_no'] ?? '') . ' ' . ($d['driver_name'] ?? '') . ' 기사') . ($d['driver_phone'] ? ' / ' . $d['driver_phone'] : '');
+        }
+        if ($d['eta_at'] && $audience !== 'carrier') {
+            $extra[] = '* 도착 예정 : ' . self::when($d['eta_at']);
         }
         if ($audience === 'carrier' && isset($d['purchase_amount']) && $d['purchase_amount']) {
-            $lines[] = '운임: ' . number_format((int)$d['purchase_amount']) . '원';
+            $extra[] = '* 운임 : ' . number_format((int)$d['purchase_amount']) . '원';
+        }
+        if (trim((string)($d['dispatch_note'] ?? '')) !== '') {
+            $extra[] = '* 비고 : ' . trim((string)$d['dispatch_note']);
+        }
+        if ($extra) {
+            $lines[] = '';
+            array_push($lines, ...$extra);
         }
         return implode("\n", $lines);
+    }
+
+    /**
+     * 장소 하나의 [주소, "담당자 / 연락처"]. 일회성 장소는 배차에 적은 주소·현장 담당자, 등록 센터는 센터의 주소·담당자
+     */
+    private static function stop(string $name, ?string $address, ?string $cname, ?string $cphone): array
+    {
+        $who = fn($n, $p) => implode(' / ', array_filter([trim((string)$n), trim((string)$p)], fn($x) => $x !== ''));
+        if (trim((string)$address) !== '') {
+            return [trim((string)$address), $who($cname, $cphone)];
+        }
+        $c = \App\Core\Db::one('SELECT address, address_detail, contact_name, contact_phone FROM centers WHERE name = ? ORDER BY active DESC LIMIT 1', [$name]);
+        if (!$c) {
+            return ['', $who($cname, $cphone)];
+        }
+        return [trim($c['address'] . ' ' . $c['address_detail']), $who($c['contact_name'], $c['contact_phone'])];
     }
 
     /** 협력사 입력 요청 (카톡 텍스트 템플릿 200자 제한 안쪽) */
     public static function carrierRequest(array $d): string
     {
         $s = "[BP프렌즈 배차 요청] {$d['dispatch_no']}\n"
-            . self::when($d['load_at']) . " {$d['origin']} → " . (($w = count(DispatchController::waypointList($d['waypoints'] ?? ''))) ? "경유 {$w}곳 → " : '') . $d['destination']
+            . self::when($d['load_at'], !empty($d['load_now']) ? '즉시상차' : null) . " {$d['origin']} → " . (($w = count(DispatchController::waypointList($d['waypoints'] ?? ''))) ? "경유 {$w}곳 → " : '') . $d['destination']
             . ($d['vehicle_type'] ? " · {$d['vehicle_type']}" : '')
             . (!empty($d['body_type']) ? " {$d['body_type']}" : '')
             . "\n링크에서 기사명·연락처·차량번호·도착예정·운임을 입력해 주세요.";

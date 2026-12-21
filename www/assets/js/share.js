@@ -72,7 +72,7 @@ const AUD = { customer: '고객사', driver: '기사', carrier: '협력사' };
 export async function openSendModal(dispatch, audience = 'customer') {
   const m = modal('배차 정보 보내기', `
     <div class="seg" role="group" aria-label="받는 사람">${Object.entries(AUD).map(([k, v]) => `<button type="button" data-aud="${k}" aria-pressed="${k === audience}">${v}</button>`).join('')}</div>
-    <label class="field">보낼 내용 <textarea class="inp" name="text" rows="9"></textarea></label>
+    <label class="field">보낼 내용 <textarea class="inp" name="text" rows="14"></textarea></label>
     <div class="grid g2">
       <button type="button" class="btn kakao lg" data-kakao>${icon.chat}카톡으로 보내기 (채팅방 선택)</button>
       <button type="button" class="btn lg" data-copy>복사</button>

@@ -396,8 +396,12 @@ class DispatchController
         $d['waypoints'] = self::waypointList($d['waypoints'] ?? '');
         $d['is_split'] = $d['split_basis'] !== null;
         $d['pod_missing'] = $d['status'] === 'delivered' && $d['pod_count'] === 0;
+        $d['load_now'] = (int)($d['load_now'] ?? 0);
+        $d['unload_now'] = (int)($d['unload_now'] ?? 0);
+        // 즉시 하차는 그 날 안에만 도착하면 됨
+        $due = $d['requested_arrival_at'] && $d['unload_now'] ? substr($d['requested_arrival_at'], 0, 10) . ' 23:59:59' : $d['requested_arrival_at'];
         $d['late_risk'] = in_array($d['status'], ['assigned', 'in_transit'], true)
-            && $d['eta_at'] && $d['requested_arrival_at'] && $d['eta_at'] > $d['requested_arrival_at'];
+            && $d['eta_at'] && $due && $d['eta_at'] > $due;
         $d['margin'] = $canSale && $canBuy ? $d['sale_amount'] - $d['purchase_amount'] : null;
         if (!$canSale) {
             $d['sale_amount'] = null;
@@ -552,6 +556,9 @@ class DispatchController
             'center_id' => Input::int($in, 'center_id'),
             'customer_id' => Input::int($in, 'customer_id'),
             'load_at' => Input::datetime($in, 'load_at'),
+            // 즉시 상차·하차: 시간 없이 날짜만 (그 날 00:00 으로 저장). 안 보내면(예전 화면) 적혀 있던 값 유지
+            'load_now' => array_key_exists('load_now', $in) ? (int)Input::bool($in, 'load_now') : (int)($before['load_now'] ?? 0),
+            'unload_now' => array_key_exists('unload_now', $in) ? (int)Input::bool($in, 'unload_now') : (int)($before['unload_now'] ?? 0),
             'requested_arrival_at' => Input::datetime($in, 'requested_arrival_at'),
             'eta_at' => Input::datetime($in, 'eta_at'),
             'arrived_at' => Input::datetime($in, 'arrived_at'),
@@ -583,12 +590,20 @@ class DispatchController
             'purchase_amount' => max(0, (int)Input::int($in, 'purchase_amount')),
             'status' => Input::str($in, 'status', 20) ?? ($before['status'] ?? 'waiting'),
             'memo' => Input::str($in, 'memo', 1000),
+            // 배차 비고: 보내기 문구에 들어감. 안 보내면(예전 화면) 적혀 있던 값 유지
+            'dispatch_note' => array_key_exists('dispatch_note', $in) ? Input::str($in, 'dispatch_note', 500) : ($before['dispatch_note'] ?? null),
             'purpose' => array_key_exists('purpose', $in) ? Input::str($in, 'purpose', 30) : ($before['purpose'] ?? null),
             'sale_rate_id' => Input::int($in, 'sale_rate_id'),
             'purchase_rate_id' => Input::int($in, 'purchase_rate_id'),
         ]
             + PlaceController::regionFrom($in, 'origin_', 'origin')
             + PlaceController::regionFrom($in, 'dest_', 'destination');
+        if ($data['load_now'] && $data['load_at']) {
+            $data['load_at'] = substr($data['load_at'], 0, 10) . ' 00:00:00';
+        }
+        if ($data['unload_now'] && $data['requested_arrival_at']) {
+            $data['requested_arrival_at'] = substr($data['requested_arrival_at'], 0, 10) . ' 00:00:00';
+        }
         Input::required($data, [
             'customer_id' => '고객사', 'load_at' => '상차 일시', 'origin' => '상차지', 'destination' => '하차지',
         ]);
