@@ -35,7 +35,7 @@ class MessageController
         if ($linkCarrier && !Db::value('SELECT id FROM carriers WHERE id = ? AND active = 1', [$linkCarrier])) {
             $linkCarrier = 0;
         }
-        if ($audience === 'carrier' && !in_array($d['status'], ['delivered', 'cancelled'], true)) {
+        if ($audience === 'carrier' && $d['status'] !== 'cancelled') {
             $text .= "\n\n* 입력 링크 (차량번호·기사명·연락처·비고·안내 단가)\n"
                 . ($linkCarrier ? self::linkUrl(self::ensureLink($d, $linkCarrier)) : '(보낼 협력사를 고르면 링크가 붙습니다)');
         }
@@ -92,15 +92,40 @@ class MessageController
         if (!$r['success']) {
             throw new HttpException(502, '문자 발송 실패: ' . $r['message']);
         }
-        return ['ok' => true];
+        return ['ok' => true, 'status' => self::advance($d, (string)($in['audience'] ?? ''))];
     }
 
     /** 카톡 공유하기는 화면에서 실행되므로, 실행 후 기록만 남김 */
     public function logShare(Request $req): array
     {
         $d = (new DispatchController())->find($req->id());
-        $this->log((int)$d['id'], 'kakao_share', (string)$req->get('audience', ''), null, (string)$req->get('text', ''), true, null);
-        return ['ok' => true];
+        $aud = (string)$req->get('audience', '');
+        $this->log((int)$d['id'], 'kakao_share', $aud, null, (string)$req->get('text', ''), true, null);
+        return ['ok' => true, 'status' => self::advance($d, $aud)];
+    }
+
+    /**
+     * 보내면 상태가 넘어감 (12-21 사용자 요청): 협력사에 보내면 배차 대기 → 상차 대기, 고객사에 보내면 → 완료.
+     * 협력사가 없거나 취소·정산 마감 배차는 그대로. 바뀐 상태 이름 (안 바뀌면 null)
+     */
+    private static function advance(array $d, string $audience): ?string
+    {
+        $to = match (true) {
+            $audience === 'carrier' && $d['status'] === 'waiting' => 'assigned',
+            $audience === 'customer' && in_array($d['status'], ['waiting', 'assigned', 'in_transit'], true) => 'delivered',
+            default => null,
+        };
+        if (!$to || !$d['carrier_id'] || !Auth::can('transport.dispatch.edit')
+            || Db::value('SELECT ym FROM settlement_closings WHERE ym = ?', [substr((string)$d['load_at'], 0, 7)])) {
+            return null;
+        }
+        $data = ['status' => $to, 'updated_by' => Auth::id(), 'updated_at' => date('Y-m-d H:i:s')];
+        if ($to === 'assigned') {
+            $data['assigned_at'] = $data['updated_at'];
+        }
+        Db::update('dispatches', $data, (int)$d['id']);
+        Audit::log('transport', 'dispatch', (int)$d['id'], 'status', ['status' => [$d['status'], $to], 'by' => $audience === 'carrier' ? '협력사 발송' : '고객사 발송']);
+        return DispatchController::STATUSES[$to];
     }
 
     public function logs(Request $req): array

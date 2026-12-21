@@ -20,7 +20,7 @@ class DispatchController
     public const STATUSES = [
         'waiting' => '배차 대기',
         'assigned' => '상차 대기',
-        'in_transit' => '운행중',
+        // 'in_transit' 운행중은 12-21 사용자 요청으로 없앰 (022 에서 상차 대기로 옮김)
         'delivered' => '완료',
         'cancelled' => '취소',
     ];
@@ -30,6 +30,20 @@ class DispatchController
 
     /** 하차 기한 (SQL). 즉시 하차는 그 날 끝까지 */
     public const DUE_SQL = "IF(d.unload_now = 1, DATE(d.requested_arrival_at) + INTERVAL 86399 SECOND, d.requested_arrival_at)";
+    /**
+     * 차량 정보 늦음 (12-21 사용자 요청): 상차 시간 1시간이 지나도 차량번호가 안 들어온 배차 → 지연 우려, 목록 맨 위.
+     * 즉시 상차는 시간이 없어 등록 시각(상차일 0시보다 늦으면)부터 1시간
+     */
+    public const NO_CAR_SQL = "(d.status IN ('waiting','assigned') AND (d.plate_no IS NULL OR d.plate_no = '')
+        AND IF(d.load_now = 1, GREATEST(d.created_at, d.load_at), d.load_at) + INTERVAL 1 HOUR < NOW())";
+    /** 상차 대기로 바뀐 뒤 30분이 지나도 완료가 안 됨 (12-21 사용자 요청, 목록 맨 위) */
+    public const STUCK_SQL = "(d.status = 'assigned' AND COALESCE(d.assigned_at, d.updated_at, d.created_at) + INTERVAL 30 MINUTE < NOW())";
+    /** 목록 맨 위로 올릴 배차 */
+    public const TOP_SQL = '(' . self::NO_CAR_SQL . ' OR ' . self::STUCK_SQL . ')';
+    /** 도착 예정이 하차 기한보다 늦음 */
+    public const LATE_ETA_SQL = "(d.status = 'assigned' AND d.eta_at IS NOT NULL AND d.requested_arrival_at IS NOT NULL AND d.eta_at > " . self::DUE_SQL . ")";
+    /** 인수증 누락은 하차 기한(없으면 상차일 끝)이 지난 완료 배차만 (고객사 안내를 보내 완료가 돼도 운송 전이면 안 셈) */
+    public const POD_DUE_SQL = "COALESCE(" . self::DUE_SQL . ", DATE(d.load_at) + INTERVAL 86399 SECOND) < NOW()";
 
     private const LIST_SELECT = "SELECT d.*, c.name AS customer_name, ce.name AS center_name, ca.name AS carrier_name, ca.kind AS carrier_kind,
             (SELECT COUNT(*) FROM dispatch_charges x WHERE x.dispatch_id = d.id) AS charge_count,
@@ -37,7 +51,7 @@ class DispatchController
                 FROM dispatch_charges x JOIN customers xc ON xc.id = x.customer_id
                 LEFT JOIN billing_accounts b ON b.id = x.billing_account_id LEFT JOIN partners bp ON bp.id = b.bill_partner_id
                 WHERE x.dispatch_id = d.id) AS billing_names,
-            (SELECT COUNT(*) FROM dispatch_attachments a WHERE a.dispatch_id = d.id AND a.kind = 'pod') AS pod_count,
+            (SELECT COUNT(*) FROM dispatch_attachments a WHERE a.dispatch_id = d.id AND a.kind = 'pod') AS pod_count, (" . self::POD_DUE_SQL . ") AS pod_due, " . self::NO_CAR_SQL . " AS no_car, " . self::STUCK_SQL . " AS stuck,
             (SELECT COUNT(*) FROM dispatch_attachments a WHERE a.dispatch_id = d.id) AS attachment_count
         FROM dispatches d
         JOIN customers c ON c.id = d.customer_id
@@ -53,16 +67,16 @@ class DispatchController
         }
         if ($status = $req->query('status')) {
             if ($status === 'delayed') {
-                $where .= " AND d.status IN ('assigned','in_transit') AND d.eta_at IS NOT NULL AND d.requested_arrival_at IS NOT NULL AND d.eta_at > " . self::DUE_SQL;
+                $where .= ' AND (' . self::NO_CAR_SQL . ' OR ' . self::STUCK_SQL . ' OR ' . self::LATE_ETA_SQL . ')';
             } elseif ($status === 'no_pod') {
-                $where .= " AND d.status = 'delivered' AND NOT EXISTS (SELECT 1 FROM dispatch_attachments a WHERE a.dispatch_id = d.id AND a.kind = 'pod')";
+                $where .= " AND d.status = 'delivered' AND " . self::POD_DUE_SQL . " AND NOT EXISTS (SELECT 1 FROM dispatch_attachments a WHERE a.dispatch_id = d.id AND a.kind = 'pod')";
             } else {
                 $where .= ' AND d.status = ?';
                 $params[] = $status;
             }
         }
         $limit = min(500, max(1, (int)$req->query('limit', 200)));
-        $rows = Db::all(self::LIST_SELECT . " WHERE $where ORDER BY d.status = 'waiting' DESC, d.load_at DESC, d.id DESC LIMIT $limit", $params);
+        $rows = Db::all(self::LIST_SELECT . " WHERE $where ORDER BY " . self::NO_CAR_SQL . " DESC, " . self::STUCK_SQL . " DESC, d.status = 'waiting' DESC, d.load_at DESC, d.id DESC LIMIT $limit", $params);
         return [
             'items' => array_map([$this, 'present'], $rows),
             'status_counts' => $statusCounts,
@@ -105,6 +119,9 @@ class DispatchController
         $id = Db::transaction(function () use ($data, $charges, $in, &$saved) {
             $saved = $this->saveCenterContacts($in);
             $data['dispatch_no'] = $this->nextNumber($data['load_at']);
+            if ($data['status'] === 'assigned') {
+                $data['assigned_at'] = date('Y-m-d H:i:s');
+            }
             $data['created_by'] = Auth::id();
             $id = Db::insert('dispatches', $data);
             $this->saveCharges($id, $charges);
@@ -142,6 +159,9 @@ class DispatchController
             $oldCharges = $this->charges($id);
             $data['updated_by'] = Auth::id();
             $data['updated_at'] = date('Y-m-d H:i:s');
+            if ($data['status'] === 'assigned' && $before['status'] !== 'assigned') {
+                $data['assigned_at'] = $data['updated_at'];
+            }
             Db::update('dispatches', $data, $id);
             $this->saveCharges($id, $charges);
             $diff = Audit::diff($before, $data);
@@ -237,8 +257,8 @@ class DispatchController
         if (!isset(self::STATUSES[$status])) {
             throw HttpException::validation(['status' => '상태가 올바르지 않습니다.']);
         }
-        // 협력사는 자기 배차의 운행중/완료만 바꿀 수 있음
-        if (!Auth::isInternal() && !in_array($status, ['in_transit', 'delivered'], true)) {
+        // 협력사는 자기 배차의 완료만 바꿀 수 있음
+        if (!Auth::isInternal() && $status !== 'delivered') {
             throw new HttpException(403, '권한이 없습니다.');
         }
         if (Auth::isInternal() && !Auth::can('transport.dispatch.edit')) {
@@ -253,8 +273,14 @@ class DispatchController
             throw HttpException::validation(['status' => '수송사를 먼저 배정하세요.']);
         }
         $data = ['status' => $status, 'updated_by' => Auth::id(), 'updated_at' => date('Y-m-d H:i:s')];
+        if ($status === 'assigned' && $d['status'] !== 'assigned') {
+            $data['assigned_at'] = $data['updated_at'];
+        }
         if ($status === 'delivered') {
-            $data['arrived_at'] = Input::datetime($req->input(), 'arrived_at') ?? ($d['arrived_at'] ?: date('Y-m-d H:i:s'));
+            // 실제 도착은 적어 준 경우만 (완료 처리 시각을 도착으로 남기지 않음)
+            if ($at = Input::datetime($req->input(), 'arrived_at')) {
+                $data['arrived_at'] = $at;
+            }
         }
         if ($eta = Input::datetime($req->input(), 'eta_at')) {
             $data['eta_at'] = $eta;
@@ -440,11 +466,13 @@ class DispatchController
         $d['waypoint_addresses'] = self::waypointAddresses($d['waypoints'] ?? '', $d['waypoint_addresses'] ?? '');
         $d['waypoints'] = self::waypointList($d['waypoints'] ?? '');
         $d['is_split'] = $d['split_basis'] !== null;
-        $d['pod_missing'] = $d['status'] === 'delivered' && $d['pod_count'] === 0;
+        $d['pod_missing'] = $d['status'] === 'delivered' && $d['pod_count'] === 0 && !empty($d['pod_due']);
         $d['load_now'] = (int)($d['load_now'] ?? 0);
         $d['unload_now'] = (int)($d['unload_now'] ?? 0);
         // 즉시 하차는 그 날 안에만 도착하면 됨
         $due = $d['requested_arrival_at'] && $d['unload_now'] ? substr($d['requested_arrival_at'], 0, 10) . ' 23:59:59' : $d['requested_arrival_at'];
+        $d['no_car'] = !empty($d['no_car']);
+        $d['stuck'] = !empty($d['stuck']);
         $d['late_risk'] = in_array($d['status'], ['assigned', 'in_transit'], true)
             && $d['eta_at'] && $due && $d['eta_at'] > $due;
         $d['margin'] = $canSale && $canBuy ? $d['sale_amount'] - $d['purchase_amount'] : null;
@@ -633,7 +661,7 @@ class DispatchController
             'split_basis' => Input::str($in, 'split_basis', 10),
             'sale_amount' => max(0, (int)Input::int($in, 'sale_amount')),
             'purchase_amount' => max(0, (int)Input::int($in, 'purchase_amount')),
-            'status' => Input::str($in, 'status', 20) ?? ($before['status'] ?? 'waiting'),
+            'status' => str_replace('in_transit', 'assigned', Input::str($in, 'status', 20) ?? ($before['status'] ?? 'waiting')), // 운행중은 없앰
             'memo' => Input::str($in, 'memo', 1000),
             // 배차 비고: 보내기 문구에 들어감. 안 보내면(예전 화면) 적혀 있던 값 유지
             'dispatch_note' => array_key_exists('dispatch_note', $in) ? Input::str($in, 'dispatch_note', 500) : ($before['dispatch_note'] ?? null),
@@ -686,14 +714,11 @@ class DispatchController
             $errors['requested_arrival_at'] = '하차 일시가 상차보다 빠릅니다.';
         }
         // 수송사 배정 여부로 상태 자동 보정
-        if (!$data['carrier_id'] && in_array($data['status'], ['assigned', 'in_transit', 'delivered'], true)) {
+        if (!$data['carrier_id'] && in_array($data['status'], ['assigned', 'delivered'], true)) {
             $errors['carrier_id'] = '운행 상태로 바꾸려면 수송사를 배정하세요.';
         }
         if ($data['carrier_id'] && $data['status'] === 'waiting') {
             $data['status'] = 'assigned';
-        }
-        if ($data['status'] === 'delivered' && !$data['arrived_at']) {
-            $data['arrived_at'] = date('Y-m-d H:i:s');
         }
 
         $charges = [];

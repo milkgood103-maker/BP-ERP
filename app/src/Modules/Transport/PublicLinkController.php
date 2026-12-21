@@ -109,6 +109,7 @@ class PublicLinkController
         $update['vehicle_id'] = $vid ? (int)$vid : null;
         if ($d['status'] === 'waiting') {
             $update['status'] = 'assigned';
+            $update['assigned_at'] = $now;
         }
         Db::transaction(function () use ($d, $update, $link, $now) {
             Db::update('dispatches', $update, (int)$d['id']);
@@ -136,8 +137,9 @@ class PublicLinkController
             throw new HttpException(410, '기간이 지난 링크입니다. 담당자에게 새 링크를 요청하세요.');
         }
         $d = Db::one('SELECT * FROM dispatches WHERE id = ?', [$link['dispatch_id']]);
-        if (!$d || in_array($d['status'], ['delivered', 'cancelled'], true)) {
-            throw new HttpException(410, '이미 완료되었거나 취소된 배차입니다.');
+        // 고객사 안내를 보내 완료가 된 뒤에도 차량이 바뀔 수 있어 완료 배차는 입력 받음 (12-21)
+        if (!$d || $d['status'] === 'cancelled') {
+            throw new HttpException(410, '취소된 배차입니다.');
         }
         // 링크를 보낸 뒤 다른 협력사로 배정이 바뀌면 이 링크는 못 씀 (다른 협력사 정보가 보이거나 배정이 바뀌지 않게)
         if ($d['carrier_id'] && (int)$d['carrier_id'] !== (int)$link['carrier_id']) {

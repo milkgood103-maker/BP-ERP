@@ -57,9 +57,9 @@ export async function shareKakao(text, url) {
 /** 문자: 서버 발송(업체 설정 시) / 아니면 휴대폰 문자앱 열기 */
 async function sendSms(dispatchId, to, text, audience) {
   if (state.config.sms_enabled) {
-    await api(`/transport/dispatches/${dispatchId}/sms`, { method: 'POST', body: { to, text, audience } });
+    const r = await api(`/transport/dispatches/${dispatchId}/sms`, { method: 'POST', body: { to, text, audience } });
     toast('문자를 보냈습니다.');
-    return;
+    return r;
   }
   const first = String(to).split(',')[0].replace(/\D/g, '');
   const sep = /iPhone|iPad/.test(navigator.userAgent) ? '&' : '?';
@@ -69,7 +69,7 @@ async function sendSms(dispatchId, to, text, audience) {
 const AUD = { customer: '고객사', carrier: '협력사' }; // 기사용 문구 탭은 뺌 (12-21 사용자 요청)
 
 /** 배차 정보 보내기 모달 */
-export async function openSendModal(dispatch, audience = 'customer') {
+export async function openSendModal(dispatch, audience = 'customer', onStatus = null) {
   const m = modal('배차 정보 보내기', `
     <div class="seg" role="group" aria-label="받는 사람">${Object.entries(AUD).map(([k, v]) => `<button type="button" data-aud="${k}" aria-pressed="${k === audience}">${v}</button>`).join('')}</div>
     <label class="field" data-pick-carrier hidden>보낼 협력사 <span class="sub">배차에 협력사가 아직 없어 여기서 고르면 그 협력사용 입력 링크가 붙습니다</span><select class="inp" name="link_carrier"></select></label>
@@ -113,14 +113,16 @@ export async function openSendModal(dispatch, audience = 'customer') {
       if (b.hasAttribute('data-copy')) { await copyText(ta.value); toast('복사했습니다.'); }
       if (b.hasAttribute('data-kakao')) {
         const how = await shareKakao(ta.value);
-        if (how) api(`/transport/dispatches/${dispatch.id}/share-log`, { method: 'POST', body: { audience: current, text: ta.value } }).catch(() => {});
+        if (how) api(`/transport/dispatches/${dispatch.id}/share-log`, { method: 'POST', body: { audience: current, text: ta.value } }).then(statusChanged).catch(() => {});
       }
       if (b.hasAttribute('data-sms')) {
         if (!to.value.trim()) { toast('받는 번호를 넣으세요.', true); return; }
-        await sendSms(dispatch.id, to.value, ta.value, current);
+        statusChanged(await sendSms(dispatch.id, to.value, ta.value, current));
       }
     } catch (err) { fail(err); }
   });
+  // 협력사에 보내면 상차 대기, 고객사에 보내면 완료로 바뀜 (서버가 바꾸고 바뀐 상태 이름을 알려 줌)
+  function statusChanged(r) { if (r?.status) { toast(`상태를 ${r.status}(으)로 바꿨습니다.`); onStatus?.(); } }
   load(audience);
 }
 

@@ -5,7 +5,7 @@ import { addrField, addressRow, bindAddr, bindPlace, boxAddress, boxContact, cen
 import { editPartner } from './partners.js';
 import { editCenter } from './places.js';
 
-const TABS = [['', '전체'], ['waiting', '배차 대기'], ['assigned', '상차 대기'], ['in_transit', '운행중'], ['delivered', '완료'], ['delayed', '지연 우려'], ['no_pod', '인수증 누락'], ['cancelled', '취소']];
+const TABS = [['', '전체'], ['waiting', '배차 대기'], ['assigned', '상차 대기'], ['delivered', '완료'], ['delayed', '지연 우려'], ['no_pod', '인수증 누락'], ['cancelled', '취소']];
 const BASIS_FIELD = { pallet: 'pallets', weight: 'weight_kg', cbm: 'cbm' };
 const BASIS_UNIT = { pallet: '파렛트', weight: 'kg', cbm: 'CBM' };
 
@@ -100,10 +100,11 @@ async function loadList(page) {
   const showSale = can('transport.amount.sale'), showBuy = can('transport.amount.purchase');
   if (!r.items.length) { list.innerHTML = '<div class="empty">조건에 맞는 배차가 없습니다.</div>'; return; }
   const hasVia = r.items.some(d => d.waypoints?.length);
+  const showBill = showSale && state.user.internal;
   list.innerHTML = `<table class="t"><thead><tr>
-    <th>배차번호</th><th>상차 · 도착 예정</th><th>고객사명${showSale && state.user.internal ? ' / 청구처명' : ''}</th><th>상차지</th>${hasVia ? '<th>경유지</th>' : ''}<th>하차지</th><th>수송사 · 차량 · 톤수</th><th class="r">거리</th>
+    <th class="r">순번</th><th>배차번호</th><th>상차 · 도착 예정</th><th>고객사명</th>${showBill ? '<th>청구처명</th>' : ''}<th>상차지</th>${hasVia ? '<th>경유지</th>' : ''}<th>하차지</th><th>수송사 · 차량</th><th>톤수</th><th class="r">거리</th>
     ${showSale || showBuy ? `<th class="r">${[showSale && '매출', showBuy && '매입'].filter(Boolean).join(' / ')}</th>` : ''}<th>배차 비고</th><th>상태</th></tr></thead><tbody>
-    ${r.items.map(row).join('')}</tbody></table>${r.items.length >= LIST_MAX ? `<div class="empty">${LIST_MAX}건까지만 보입니다. 상차일 구간을 줄여 주세요.</div>` : ''}`;
+    ${r.items.map((d, i) => row(d, i + 1)).join('')}</tbody></table>${r.items.length >= LIST_MAX ? `<div class="empty">${LIST_MAX}건까지만 보입니다. 상차일 구간을 줄여 주세요.</div>` : ''}`;
   list.querySelectorAll('[data-row]').forEach(tr => tr.onclick = () => openPanel(page, Number(tr.dataset.row)));
   highlight();
 
@@ -111,26 +112,31 @@ async function loadList(page) {
   function place(name, address) {
     return `<span class="stack"><b>${esc(name)}</b>${(address ? [address] : placeInfo(placeList(L), name)).map(x => `<span class="sub">${esc(x)}</span>`).join('')}</span>`;
   }
-  function row(d) {
+  function row(d, no) {
     const sub = pendingSubs.some(s => s.id === d.id);
     let eta = d.status === 'delivered' && d.arrived_at ? `<span class="sub g">${esc(mdhm(d.arrived_at, d.load_at))} 도착</span>`
       : d.eta_at ? `<span class="sub${d.late_risk ? ' o' : ''}">${esc(mdhm(d.eta_at, d.load_at))} 예정${d.late_risk ? ' · 하차시간 초과' : ''}</span>`
       : d.requested_arrival_at && !Number(d.unload_now) ? `<span class="sub">${esc(mdhm(d.requested_arrival_at, d.load_at) + ' 하차')}</span>` : '';
     // 즉시 하차는 도착 예정이 있어도 함께 표시
     if (Number(d.unload_now) && d.requested_arrival_at && d.status !== 'delivered') eta += `<span class="sub">${esc(nowText(d.requested_arrival_at, '즉시하차', d.load_at))}</span>`;
+    if (d.no_car) eta += '<span class="tag o">지연 우려 · 차량 정보 없음</span>';
+    else if (d.stuck) eta += '<span class="tag">완료 처리 필요 · 상차 대기 30분 경과</span>';
     const tags = [d.is_split && `<span class="tag">합적 · 청구처 ${d.charge_count}곳</span>`, d.billing_type === 'company_fault' && `<span class="tag o">당사 귀책${d.fault_reason ? ' · ' + esc(d.fault_reason) : ''}</span>`].filter(Boolean).join('');
     const car = d.carrier_id || d.carrier_name ? `${esc(d.carrier_name || '')}${d.plate_no ? ' · ' + esc(d.plate_no) : ''}${d.driver_name ? `<br><span class="sub">${esc(d.driver_name)}</span>` : ''}`
       : `<span style="color:var(--orange);font-weight:600">미배정</span>`;
     const load = [d.vehicle_type, d.body_type, d.handling].filter(Boolean).join(' · ');
     const pill = d.pod_missing ? '<span class="pill green">완료 · 인수증 누락</span>' : `<span class="pill ${STATUS_PILL[d.status]}">${esc(d.status_label)}</span>`;
     return `<tr class="click" data-row="${d.id}">
+      <td class="r sub">${no}</td>
       <td><span class="stack"><b>${esc(d.dispatch_no)}</b>${d.purpose ? `<span class="sub">${esc(d.purpose)}</span>` : ''}${sub ? '<span class="tag o">협력사 입력 도착</span>' : ''}</span></td>
       <td><span class="stack"><span>${esc(d.load_now ? nowText(d.load_at, '즉시상차', oneDay()) : mdhm(d.load_at, oneDay()))}</span>${eta}</span></td>
-      <td><span class="stack"><b>${esc(d.customer_name)}</b>${d.billing_names && d.billing_type !== 'company_fault' ? `<span class="sub">청구 ${esc(d.billing_names)}</span>` : ''}${tags}</span></td>
+      <td><span class="stack"><b>${esc(d.customer_name)}</b>${tags}</span></td>
+      ${showBill ? `<td>${d.billing_type === 'company_fault' ? '<span class="sub">당사 귀책</span>' : esc(d.billing_names || '') || '<span class="sub">—</span>'}</td>` : ''}
       <td class="wrap">${place(d.origin, d.origin_address)}</td>
       ${hasVia ? `<td class="wrap">${(d.waypoints || []).map((w, i) => place(w, d.waypoint_addresses?.[i])).join('<div style="height:8px"></div>') || '—'}</td>` : ''}
       <td class="wrap">${place(d.destination, d.destination_address)}</td>
-      <td class="wrap">${car}${load ? `<br><span class="sub">${esc(load)}</span>` : ''}</td>
+      <td class="wrap">${car}</td>
+      <td>${load ? esc(load) : '<span class="sub">—</span>'}</td>
       <td class="r">${d.distance_km ? num(d.distance_km) + ' km' : '—'}</td>
       ${showSale || showBuy ? `<td class="r"><span class="stack" style="align-items:flex-end">${showSale ? `<span>${won(d.sale_amount)}</span>` : ''}${showBuy ? `<span class="sub">${d.purchase_amount ? won(d.purchase_amount) : '—'}</span>` : ''}</span></td>` : ''}
       <td>${d.dispatch_note ? `<span class="note-cell" title="${esc(d.dispatch_note)}">${esc(d.dispatch_note)}</span>` : '<span class="sub">—</span>'}</td>
@@ -328,6 +334,8 @@ async function openPanel(page, id, editing = false) {
   <div class="pf">
     ${viewing && can('transport.dispatch.delete') ? '<button type="button" class="btn lg" data-del>삭제</button>' : ''}
     ${viewing ? (d.status === 'cancelled' ? '<button type="button" class="btn lg" data-restore>취소 되돌리기</button>' : '<button type="button" class="btn lg warn" data-cancel>배차 취소</button>') : ''}
+    ${viewing && can('transport.dispatch.edit') && ['waiting', 'assigned', 'in_transit'].includes(d.status) ? '<button type="button" class="btn lg" data-done title="고객사에 안내를 보내지 않는 배차를 완료로 바꿉니다">완료 처리</button>' : ''}
+    ${viewing && can('transport.dispatch.edit') && d.status === 'delivered' ? '<button type="button" class="btn lg" data-undone>완료 되돌리기</button>' : ''}
     <span style="flex:1"></span>
     ${viewing ? `<button type="button" class="btn lg" data-send>${icon.chat}보내기</button>` : ''}
     ${!isNew && editable ? '<button type="button" class="btn lg" data-back>수정 취소</button>' : `<button type="button" class="btn lg" data-close>${isNew ? '취소' : '닫기'}</button>`}
@@ -345,6 +353,9 @@ async function openPanel(page, id, editing = false) {
   async function setStatus(status, done) {
     try { await api(`/transport/dispatches/${d.id}/status`, { method: 'POST', body: { status } }); toast(done); await loadList(page); openPanel(page, d.id); } catch (e) { fail(e); }
   }
+  // 고객사에 안내를 보내지 않는 배차도 완료할 수 있게 (12-21 사용자 요청)
+  panel.querySelector('[data-done]')?.addEventListener('click', () => setStatus('delivered', '완료로 바꿨습니다.'));
+  panel.querySelector('[data-undone]')?.addEventListener('click', () => setStatus('assigned', '상차 대기로 되돌렸습니다.'));
   panel.querySelector('[data-cancel]')?.addEventListener('click', () => {
     if (confirm(`${d.dispatch_no} 배차를 취소할까요?\n기록은 남고 정산에서는 빠집니다. 나중에 되돌릴 수 있습니다.`)) setStatus('cancelled', '배차를 취소했습니다.');
   });
@@ -738,14 +749,14 @@ async function openPanel(page, id, editing = false) {
       for (const x of r.suggest_centers || []) await suggestCenter(x);
       // 새로 등록했거나 협력사를 새로 골랐으면 협력사에 보낼 배차 요청서를 바로 띄움
       const newCarrier = body.carrier_id && String(body.carrier_id) !== String(d?.carrier_id ?? '');
-      if (state.user.internal && (isNew || newCarrier)) openSendModal({ id: isNew ? r.id : d.id }, 'carrier');
+      if (state.user.internal && (isNew || newCarrier)) openSendModal({ id: isNew ? r.id : d.id }, 'carrier', () => { loadList(page); openPanel(page, isNew ? r.id : d.id); });
     } catch (e) { showErrors(form, e); saveBtn.disabled = false; }
   });
   panel.querySelector('[data-del]')?.addEventListener('click', async () => {
     if (!confirm(`${d.dispatch_no} 배차를 삭제할까요? 첨부 사진도 함께 지워집니다. 운행이 취소된 경우에는 [배차 취소]를 쓰면 기록이 남습니다.`)) return;
     try { await api(`/transport/dispatches/${d.id}`, { method: 'DELETE' }); toast('삭제했습니다.'); popup?.close(); loadList(page); } catch (e) { fail(e); }
   });
-  panel.querySelector('[data-send]')?.addEventListener('click', () => openSendModal(d, 'customer'));
+  panel.querySelector('[data-send]')?.addEventListener('click', () => openSendModal(d, 'customer', () => { loadList(page); openPanel(page, d.id); }));
   panel.querySelector('[data-link]')?.addEventListener('click', () => openCarrierLinkModal(d, L.carriers, () => {}));
   panel.querySelector('[data-share-customer]')?.addEventListener('click', async () => {
     try {
