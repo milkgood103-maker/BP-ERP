@@ -211,7 +211,7 @@ function bindSuggest(text, places) {
     items = matchPlaces(places, text.value);
     // 이미 등록 센터명을 정확히 적었고 비슷한 센터가 그것뿐이면 목록을 띄우지 않음
     if (!items.length || (items.length === 1 && items[0].name === text.value.trim())) { close(); return; }
-    list.innerHTML = items.map((p, i) => `<div class="pl-opt" data-i="${i}"><b>${esc(p.name)}</b><span class="pl-op${p.operator ? "" : " none"}">${esc(p.operator || "운영사 없음")}</span>
+    list.innerHTML = items.map((p, i) => `<div class="pl-opt" data-i="${i}"><b>${esc(p.name)}</b><span class="pl-op${p.operator ? "" : " none"}">${p.operator ? "운영사 · " + esc(p.operator) : "운영사 없음"}</span>
       <span class="pl-ad">${esc(joinAddress(p.address, p.address_detail) || regionLabel(p.sido, p.sigungu, p.dong))}</span></div>`).join('');
     list.hidden = false; on = -1;
   };
