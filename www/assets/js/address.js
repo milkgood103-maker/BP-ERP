@@ -1,5 +1,5 @@
 // 주소 입력: 카카오(다음) 우편번호 검색 + 등록된 센터 선택 → 시도 / 시군구 / 읍면동
-import { api, bindPhone, esc, fail } from './core.js';
+import { api, bindPhone, can, esc, fail } from './core.js';
 
 const POSTCODE_SDK = 'https://t1.kakaocdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js';
 let sdk = null;
@@ -91,7 +91,7 @@ export function addressRow(places, name, address, dis, inputName = '', contact =
   const [road, detail] = known ? ['', ''] : splitAddress(address);
   const base = inputName.replace(/_address$/, ''); // origin / destination (경유지는 이름 없음)
   const nm = k => base ? `name="${base}_contact_${k}"` : '';
-  return `<div data-place>${placeBox(places, name)}</div>
+  return `<div data-place>${placeBox(places, name, !dis)}</div>
     <div class="grid g2" data-pl-ad ${known || !address ? 'hidden' : ''}>
       <label class="field">주소<input class="inp" ${inputName ? `name="${inputName}"` : ''} maxlength="200" value="${esc(road)}" ${dis}></label>
       <label class="field">상세 주소<input class="inp" data-pl-detail maxlength="100" value="${esc(detail)}" placeholder="동·층·호수 등" ${dis}></label>
@@ -130,10 +130,12 @@ export function bindPlace(box, places, { onChange, onRegion, region } = {}) {
   const text = box.querySelector('[data-pl-name]'), adWrap = box.querySelector('[data-pl-ad]'), ad = adWrap.querySelector('input:not([data-pl-detail])'), det = adWrap.querySelector('[data-pl-detail]');
   const cn = adWrap.querySelector('[data-pl-cname]'), cp = adWrap.querySelector('[data-pl-cphone]');
   if (!cp.disabled) bindPhone(cp);
+  box.querySelectorAll('[data-pc-k=contact_phone]').forEach(bindPhone); // 등록 센터 상자의 연락처 칸
   const show = () => {
     const p = findPlace(places, text.value);
     if (p) { ad.value = ''; det.value = ''; cn.value = ''; cp.value = ''; }
-    box.querySelector('[data-place]').innerHTML = placeBox(places, text.value);
+    box.querySelector('[data-place]').innerHTML = placeBox(places, text.value, !text.disabled);
+    box.querySelectorAll('[data-pc-k=contact_phone]').forEach(bindPhone);
     adWrap.hidden = !!p || !ad.value.trim();
   };
   const set = (r, note) => { show(); onRegion?.(r.sido, r.sigungu, r.dong, note); onChange?.(); };
@@ -275,13 +277,30 @@ export function findPlace(places, name) {
     || places.filter(x => String(x.name).startsWith(n + ' (')).sort((a, b) => a.id - b.id)[0] || null;
 }
 
-/** 배차 폼: 고른 센터의 주소·담당자·연락처 상자 (등록된 센터가 아니면 빈 값) */
-export function placeBox(places, name) {
+/**
+ * 배차 폼: 고른 센터의 주소·담당자·연락처 상자 (등록된 센터가 아니면 빈 값)
+ * 수정 중이고 센터 수정 권한이 있으면 담당자·연락처를 고칠 수 있음 → 배차 저장 때 센터 등록 정보에도 저장 (centerContacts)
+ */
+export function placeBox(places, name, editable = false) {
   const p = findPlace(places, name);
   if (!p) return '';
   const rows = [['주소', joinAddress(p.address, p.address_detail) || regionLabel(p.sido, p.sigungu, p.dong)]];
-  if ('contact_name' in p) rows.push(['담당자', p.contact_name], ['연락처', p.contact_phone]); // 외부 계정에는 담당자가 오지 않음
-  return `<div style="display:grid;grid-template-columns:auto 1fr;gap:4px 12px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--navy-l);font-size:13px">${rows.map(([k, val]) => `<span style="color:var(--muted)">${k}</span><span style="font-weight:600">${val ? esc(val) : '<span class="sub">센터 등록에 없음</span>'}</span>`).join('')}</div>`;
+  const edit = editable && 'contact_name' in p && can('master.edit');
+  if ('contact_name' in p && !edit) rows.push(['담당자', p.contact_name], ['연락처', p.contact_phone]); // 외부 계정에는 담당자가 오지 않음
+  const inp = (k, ph, extra = '') => `<input class="inp sm" data-pc-id="${p.id}" data-pc-k="${k}" data-orig="${esc(p[k] || '')}" value="${esc(p[k] || '')}" placeholder="${ph}" maxlength="${k === 'contact_name' ? 50 : 30}" ${extra} style="height:30px">`;
+  const edits = edit ? `<span style="color:var(--muted);align-self:center">담당자</span>${inp('contact_name', '이름')}<span style="color:var(--muted);align-self:center">연락처</span>${inp('contact_phone', '숫자만 입력', 'inputmode="tel"')}<span></span><span class="sub">고치면 배차 저장 때 센터 등록 정보에도 저장됩니다</span>` : '';
+  return `<div style="display:grid;grid-template-columns:auto 1fr;gap:4px 12px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--navy-l);font-size:13px">${rows.map(([k, val]) => `<span style="color:var(--muted)">${k}</span><span style="font-weight:600">${val ? esc(val) : '<span class="sub">센터 등록에 없음</span>'}</span>`).join('')}${edits}</div>`;
+}
+
+/** 배차 폼에서 고친 등록 센터 담당자·연락처 → [{id, contact_name?, contact_phone?}] (바뀐 칸만, 빈칸으로 지운 것은 센터 값을 지우지 않음) */
+export function centerContacts(root) {
+  const out = {};
+  root.querySelectorAll('[data-pc-id]').forEach(el => {
+    const v = el.value.trim();
+    if (!v || v === el.dataset.orig) return;
+    (out[el.dataset.pcId] ??= { id: Number(el.dataset.pcId) })[el.dataset.pcK] = v;
+  });
+  return Object.values(out);
 }
 
 /** 등록 센터의 [주소, '담당자명 / 연락처'] (없는 값은 뺌) */

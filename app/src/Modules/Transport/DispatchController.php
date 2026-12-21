@@ -101,7 +101,9 @@ class DispatchController
         $in = $req->input();
         [$data, $charges] = $this->validate($in);
         $this->assertOpenMonth($data['load_at']);
-        $id = Db::transaction(function () use ($data, $charges) {
+        $saved = 0;
+        $id = Db::transaction(function () use ($data, $charges, $in, &$saved) {
+            $saved = $this->saveCenterContacts($in);
             $data['dispatch_no'] = $this->nextNumber($data['load_at']);
             $data['created_by'] = Auth::id();
             $id = Db::insert('dispatches', $data);
@@ -109,7 +111,7 @@ class DispatchController
             Audit::log('transport', 'dispatch', $id, 'create', ['dispatch_no' => $data['dispatch_no'], 'sale' => $data['sale_amount'], 'purchase' => $data['purchase_amount']]);
             return $id;
         });
-        return ['id' => $id, 'dispatch_no' => Db::value('SELECT dispatch_no FROM dispatches WHERE id = ?', [$id]), 'suggest_centers' => $this->suggestCenters($data)];
+        return ['id' => $id, 'dispatch_no' => Db::value('SELECT dispatch_no FROM dispatches WHERE id = ?', [$id]), 'suggest_centers' => $this->suggestCenters($data), 'center_contacts_saved' => $saved];
     }
 
     public function update(Request $req): array
@@ -132,7 +134,10 @@ class DispatchController
         }
         [$data, $charges] = $this->validate($in, $before);
         $this->assertOpenMonth($data['load_at']);
-        Db::transaction(function () use ($before, $data, $charges) {
+        $saved = 0;
+        $centerIn = $req->input();
+        Db::transaction(function () use ($before, $data, $charges, $centerIn, &$saved) {
+            $saved = $this->saveCenterContacts($centerIn);
             $id = (int)$before['id'];
             $oldCharges = $this->charges($id);
             $data['updated_by'] = Auth::id();
@@ -149,7 +154,44 @@ class DispatchController
                 Audit::log('transport', 'dispatch', $id, 'update', $diff);
             }
         });
-        return ['ok' => true, 'suggest_centers' => $this->suggestCenters($data)];
+        return ['ok' => true, 'suggest_centers' => $this->suggestCenters($data), 'center_contacts_saved' => $saved];
+    }
+
+    /**
+     * 배차 창에서 고친 등록 센터의 담당자·연락처를 센터 등록 정보에도 저장 (12-21 사용자 요청).
+     * center_contacts: [{id, contact_name?, contact_phone?}]. 센터 수정 권한(master.edit)이 있을 때만, 바뀐 값만, 빈칸은 무시(센터 값을 지우지 않음)
+     */
+    private function saveCenterContacts(array $in): int
+    {
+        $list = is_array($in['center_contacts'] ?? null) ? $in['center_contacts'] : [];
+        if (!$list || !Auth::can('master.edit')) {
+            return 0;
+        }
+        $n = 0;
+        foreach (array_slice($list, 0, 10) as $c) {
+            $id = is_array($c) ? (int)($c['id'] ?? 0) : 0;
+            $old = $id ? Db::one('SELECT id, contact_name, contact_phone FROM centers WHERE id = ?', [$id]) : null;
+            if (!$old) {
+                continue;
+            }
+            $set = [];
+            foreach (['contact_name' => 50, 'contact_phone' => 30] as $k => $max) {
+                $v = Input::str($c, $k, $max);
+                if ($v !== null && $v !== '' && $v !== $old[$k]) {
+                    $set[$k] = $v;
+                }
+            }
+            if ($set) {
+                Db::update('centers', $set, $id);
+                $diff = [];
+                foreach ($set as $k => $v) {
+                    $diff[$k] = [$old[$k], $v];
+                }
+                Audit::log('core', 'center', $id, 'update', $diff + ['via' => 'dispatch']);
+                $n++;
+            }
+        }
+        return $n;
     }
 
     /** 같은 주소로 배차가 이만큼 쌓이면 센터 등록을 권함 (12-21 사용자 요청) */
