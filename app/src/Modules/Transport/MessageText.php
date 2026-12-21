@@ -54,6 +54,16 @@ class MessageText
             $lines[] = '* 주소 : ' . ($addr !== '' ? $addr : '-');
             $lines[] = '* 담당자 : ' . ($who !== '' ? $who : '-');
         }
+        // 고객사 [배차 안내]: 맨 아래 차량번호·기사명·연락처·비고 (12-21 사용자 양식). 비고 = 배차 비고 (협력사가 링크로 적은 비고는 안 넣음)
+        if ($audience === 'customer') {
+            $note = trim((string)($d['dispatch_note'] ?? ''));
+            array_push($lines, '',
+                '* 차량번호 : ' . trim((string)($d['plate_no'] ?? '')),
+                '* 기사명 : ' . trim((string)($d['driver_name'] ?? '')),
+                '* 연락처 : ' . trim((string)($d['driver_phone'] ?? '')),
+                '* 비  고 : ' . $note);
+            return implode("\n", array_map('rtrim', $lines));
+        }
         $extra = [];
         if ($audience !== 'driver' && ($d['plate_no'] || $d['driver_name'])) {
             $extra[] = '* 차량 : ' . trim(($d['plate_no'] ?? '') . ($d['driver_name'] ? ' ' . $d['driver_name'] . ' 기사' : '')) . ($d['driver_phone'] ? ' / ' . $d['driver_phone'] : '');

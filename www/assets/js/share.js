@@ -66,7 +66,7 @@ async function sendSms(dispatchId, to, text, audience) {
   location.href = `sms:${first}${sep}body=${encodeURIComponent(text)}`;
 }
 
-const AUD = { customer: '고객사', driver: '기사', carrier: '협력사' };
+const AUD = { customer: '고객사', carrier: '협력사' }; // 기사용 문구 탭은 뺌 (12-21 사용자 요청)
 
 /** 배차 정보 보내기 모달 */
 export async function openSendModal(dispatch, audience = 'customer') {
