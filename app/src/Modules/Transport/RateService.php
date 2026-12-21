@@ -102,10 +102,16 @@ class RateService
         $type = $q['type'] === 'purchase' ? 'purchase' : 'sale';
         $party = $type === 'sale' ? 'customer_id' : 'carrier_id';
         $partyId = $q[$party] ?? null;
-        $rows = self::candidates($q,
-            "r.rate_type = :type AND (r.$party IS NULL OR r.$party = :party) AND (r.vehicle_type IS NULL OR r.vehicle_type = :vt)",
-            ['type' => $type, 'party' => $partyId ?: 0, 'vt' => (string)($q['vehicle_type'] ?? '')],
-            "(r.$party IS NOT NULL) * 5000", [',', '']);
+        $where = "r.rate_type = :type AND (r.$party IS NULL OR r.$party = :party) AND (r.vehicle_type IS NULL OR r.vehicle_type = :vt)";
+        $params = ['type' => $type, 'party' => $partyId ?: 0, 'vt' => (string)($q['vehicle_type'] ?? '')];
+        $score = "(r.$party IS NOT NULL) * 5000";
+        if ($type === 'purchase') {
+            // 매입: 고객사가 적힌 단가(수송단가 묶음)는 그 고객사 배차에만, 같은 고객사 단가를 먼저
+            $where .= ' AND (r.customer_id IS NULL OR r.customer_id = :cust)';
+            $params['cust'] = (int)($q['customer_id'] ?? 0);
+            $score .= ' + (r.customer_id IS NOT NULL) * 3000';
+        }
+        $rows = self::candidates($q, $where, $params, $score, [',', '']);
         $r = $rows[0] ?? null;
         if (!$r) {
             return null;
@@ -128,8 +134,9 @@ class RateService
         $q = self::normalize($q);
         $vt = (string)($q['vehicle_type'] ?? '');
         $rows = self::candidates($q,
-            "r.rate_type = 'purchase' AND (:vt1 = '' OR r.vehicle_type IS NULL OR r.vehicle_type = :vt2)",
-            ['vt1' => $vt, 'vt2' => $vt], '0',
+            "r.rate_type = 'purchase' AND (:vt1 = '' OR r.vehicle_type IS NULL OR r.vehicle_type = :vt2)
+             AND (r.customer_id IS NULL OR r.customer_id = :cust)",
+            ['vt1' => $vt, 'vt2' => $vt, 'cust' => (int)($q['customer_id'] ?? 0)], '(r.customer_id IS NOT NULL) * 3000',
             [', ca.name AS carrier_name,', 'JOIN carriers ca ON ca.id = r.carrier_id AND ca.active = 1']);
         $out = [];
         foreach ($rows as $r) {
