@@ -136,7 +136,7 @@ class RateService
             return null;
         }
         $rows = self::candidates($q, "r.rate_type = 'target' AND r.vehicle_type = :vt",
-            ['vt' => $vt, 'cust' => (int)($q['customer_id'] ?? 0)], '(r.customer_id = :cust)');
+            ['vt' => $vt, 'cust' => (int)($q['customer_id'] ?? 0)], '(r.customer_id IS NOT NULL AND r.customer_id = :cust)');
         $r = $rows[0] ?? null;
         return $r ? ['rate_id' => (int)$r['id'], 'amount' => (int)$r['amount'], 'label' => self::label($r) . ' · ' . $r['vehicle_type']] : null;
     }
