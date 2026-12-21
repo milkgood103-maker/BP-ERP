@@ -196,6 +196,13 @@ export function bindPlace(box, places, { onChange, onRegion, region } = {}) {
  * 센터명 칸 조회 목록: 적은 글자와 비슷한 센터를 "센터명 · 운영사 · 주소"로 보여 주고 골라 넣음 (12-21 사용자 요청)
  * 띄어쓰기·대소문자 무시, 여러 낱말은 모두 들어간 센터만(센터명·운영사·주소·메모에서 찾음). 센터명 앞부분이 맞는 순으로
  */
+// 도로명(신주소)을 위, 지번(구주소)을 아래로 (12-21 사용자 요청). 저장된 주소가 지번이고 다른 표기가 도로명이면 순서만 바꿈
+const isRoad = a => /[가-힣0-9](로|길)\s*\d/.test(String(a || '').replace(/\([^)]*\)/g, ''));
+export function roadFirst(p) {
+  const swap = p.address_alt && !isRoad(p.address) && isRoad(p.address_alt);
+  return swap ? [p.address_alt, p.address] : [p.address, p.address_alt || ''];
+}
+
 export function matchPlaces(places, q, limit = 30) {
   const key = s => String(s || '').replace(/\s+/g, '').toLowerCase();
   const words = String(q || '').trim().split(/\s+/).map(key).filter(Boolean);
@@ -225,7 +232,7 @@ function bindSuggest(text, places) {
     // 이미 등록 센터명을 정확히 적었고 비슷한 센터가 그것뿐이면 목록을 띄우지 않음
     if (!items.length || (items.length === 1 && items[0].name === text.value.trim())) { close(); return; }
     list.innerHTML = items.map((p, i) => `<div class="pl-opt" data-i="${i}"><b>${esc(p.name)}</b><span class="pl-op${p.operator ? "" : " none"}">${p.operator ? "운영사 · " + esc(p.operator) : "운영사 없음"}</span>
-      <span class="pl-ad">${esc(joinAddress(p.address, p.address_detail) || regionLabel(p.sido, p.sigungu, p.dong))}</span></div>`).join('');
+      <span class="pl-ad">${esc(joinAddress(roadFirst(p)[0], p.address_detail) || regionLabel(p.sido, p.sigungu, p.dong))}${roadFirst(p)[1] ? `<br>${esc(roadFirst(p)[1])}` : ''}</span></div>`).join('');
     list.hidden = false; on = -1;
   };
   const pick = i => {

@@ -1,7 +1,8 @@
 // 센터 등록 (우리 센터, 고객사 물류센터·DC·공장·항만 등). 배차의 센터·상차지·하차지, 직원 소속에 같이 씀
-import { api, bindPhone, can, esc, fail, formData, icon, lookups, modal, options, phoneNo, showErrors, toast } from '../core.js';
-import { joinAddress, openOnClick, regionLabel, searchAddress } from '../address.js';
+import { api, bindPhone, can, esc, fail, formData, icon, lookups, modal, options, phoneNo, showErrors, state, toast } from '../core.js';
+import { joinAddress, openOnClick, regionLabel, roadFirst, searchAddress } from '../address.js';
 import { download, makeXlsx, readSheet } from '../xlsx.js';
+import { editPartner } from './partners.js';
 
 const filter = { q: '', op: '', sido: '', active: '' }; // 다른 메뉴에 갔다 와도 검색 조건 유지
 
@@ -34,7 +35,7 @@ export async function render(page, actions) {
       && words.every(w => [c.name, c.memo, c.address, c.address_alt, c.address_detail, c.contact_name, c.contact_phone, opName(c), regionLabel(c.sido, c.sigungu, c.dong)].join(' ').toLowerCase().includes(w)));
     $('[data-count]').textContent = rows.length === items.length ? `${items.length}곳` : `${rows.length}곳 / 전체 ${items.length}곳`;
     $('[data-list]').innerHTML = rows.length ? `<table class="t mid"><thead><tr><th class="r">순번</th><th>센터명</th><th>운영사</th><th>주소</th><th>주소구분</th><th>담당자</th><th>연락처</th><th>메모</th><th>상태</th></tr></thead><tbody>
-      ${rows.map((c, i) => `<tr class="${editable ? 'click' : ''}" data-c="${c.id}"><td class="r sub">${i + 1}</td><td><b style="${c.active == 1 ? '' : 'color:var(--muted)'}">${esc(c.name)}</b></td><td>${c.operator_name ? esc(c.operator_name) : '<span class="pill orange">운영사 없음</span>'}</td><td class="wrap">${esc(joinAddress(c.address, c.address_detail) || '—')}${c.address_alt ? `<br><span class="sub">${esc(c.address_alt)}</span>` : ''}</td><td>${esc(regionLabel(c.sido, c.sigungu, c.dong) || '—')}</td><td>${esc(c.contact_name || '—')}</td><td>${esc(c.contact_phone || '—')}</td><td class="wrap sub">${esc(c.memo || '')}</td><td>${c.active == 1 ? '<span class="pill green">사용</span>' : '<span class="pill">중지</span>'}</td></tr>`).join('')}
+      ${rows.map((c, i) => `<tr class="${editable ? 'click' : ''}" data-c="${c.id}"><td class="r sub">${i + 1}</td><td><b style="${c.active == 1 ? '' : 'color:var(--muted)'}">${esc(c.name)}</b></td><td>${c.operator_name ? esc(c.operator_name) : '<span class="pill orange">운영사 없음</span>'}</td><td class="wrap">${addrCell(c)}</td><td>${esc(regionLabel(c.sido, c.sigungu, c.dong) || '—')}</td><td>${esc(c.contact_name || '—')}</td><td>${esc(c.contact_phone || '—')}</td><td class="wrap sub">${esc(c.memo || '')}</td><td>${c.active == 1 ? '<span class="pill green">사용</span>' : '<span class="pill">중지</span>'}</td></tr>`).join('')}
       </tbody></table>` : `<div class="empty">${items.length ? '조건에 맞는 센터가 없습니다.' : '등록된 센터가 없습니다.'}</div>`;
     if (editable) $('[data-list]').querySelectorAll('[data-c]').forEach(tr => { tr.onclick = () => edit(items.find(x => String(x.id) === tr.dataset.c)); });
   }
@@ -88,6 +89,13 @@ export function editCenter(x, { L, onSaved } = {}) {
       m.close(); toast('저장했습니다.'); await lookups(true); await onSaved?.();
     } catch (e) { showErrors(form, e); }
   };
+}
+
+// 목록 주소: 도로명(신주소)을 위, 지번(구주소)을 아래 작게 (12-21 사용자 요청)
+function addrCell(c) {
+  if (!c.address) return '—';
+  const [top, below] = roadFirst(c);
+  return esc(joinAddress(top, c.address_detail)) + (below ? `<br><span class="sub">${esc(below)}</span>` : '');
 }
 
 // ---- 엑셀 일괄 등록 (12-21 사용자 요청) ----
@@ -153,30 +161,83 @@ export function importCenters({ onDone } = {}) {
         <button type="button" class="btn" data-tpl>양식 내려받기</button>
         <label class="btn primary">엑셀 파일 고르기<input type="file" accept=".xlsx,.csv" data-file hidden></label>
         <span class="sub" data-fname></span>
+        <span style="flex:1"></span>
+        <button type="button" class="btn" data-partner title="운영사가 거래처에 없으면 여기서 등록">+ 거래처 등록</button>
       </div>
       <div data-result></div>
     </div>`, { wide: true, footer: '<button type="button" class="btn" data-close>닫기</button><button type="button" class="btn primary" data-commit hidden>등록</button>' });
   const $ = k => m.el.querySelector(k);
   let okRows = [], allRows = [], last = null;
-  // 주소 때문에 걸린 줄: [주소 검색]으로 골라 그 줄만 다시 확인
+  // 검사 결과에서 바로 고치고(수정·주소 검색) 빼고(삭제) 다시 검사 → 엑셀을 다시 올리지 않아도 됨 (12-21 사용자 요청)
+  async function recheck(src) {
+    const r = await api('/centers/import', { method: 'POST', body: { rows: [src], commit: false } });
+    const y = r.rows[0];
+    const i = last.rows.findIndex(z => z.row === src.row);
+    const was = last.rows[i]?.ok;
+    last.rows[i] = y;
+    okRows = okRows.filter(x => x.row !== src.row);
+    if (y.ok) okRows.push({ ...src, sido: y.sido, sigungu: y.sigungu, dong: y.dong, address_alt: y.address_alt || '' });
+    okRows.sort((p, q) => p.row - q.row);
+    if (was !== y.ok) { last.ok += y.ok ? 1 : -1; last.failed += y.ok ? -1 : 1; }
+    show(last, false); setCommit();
+    return y;
+  }
+  async function editRow(src) {
+    const L = await lookups().catch(() => state.lookups || {});
+    const em = modal(`엑셀 ${src.row}번 줄 고치기`, `<form class="grid g2" data-rf>
+      <label class="field">센터명<input class="inp" name="name" value="${esc(src.name || '')}"></label>
+      <label class="field">운영사<select class="inp" name="operator">${(L.operators || []).some(o => o.name === src.operator) || !src.operator ? '' : `<option value="${esc(src.operator)}" selected>${esc(src.operator)} (거래처에 없음)</option>`}${options((L.operators || []).map(o => ({ id: o.name, name: o.name })), src.operator, { empty: '선택' })}</select></label>
+      <div class="field" style="grid-column:1/-1"><span>주소</span><div style="display:flex;gap:6px"><input class="inp" name="address" value="${esc(src.address || '')}" style="flex:1"><button type="button" class="btn" data-as>주소 검색</button></div></div>
+      <label class="field" style="grid-column:1/-1">상세 주소<input class="inp" name="address_detail" value="${esc(src.address_detail || '')}"></label>
+      <label class="field">담당자<input class="inp" name="contact_name" value="${esc(src.contact_name || '')}"></label>
+      <label class="field">연락처<input class="inp" name="contact_phone" value="${esc(src.contact_phone || '')}"></label>
+      <label class="field" style="grid-column:1/-1">메모<input class="inp" name="memo" value="${esc(src.memo || '')}"></label>
+    </form>`, { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-rok>고치고 다시 검사</button>' });
+    const f = em.el.querySelector('[data-rf]');
+    bindPhone(f.contact_phone);
+    let picked = null; // 주소 검색으로 고른 주소구분
+    f.address.oninput = () => { picked = null; };
+    em.el.querySelector('[data-as]').onclick = async () => {
+      const a = await searchAddress(f.address.value.replace(/\s*\([^)]*\)/g, '').trim()); if (!a) return;
+      f.address.value = a.address; picked = a; f.address_detail.focus();
+    };
+    em.el.querySelector('[data-rok]').onclick = async e => {
+      const v = Object.fromEntries(['name', 'operator', 'address', 'address_detail', 'contact_name', 'contact_phone', 'memo'].map(k => [k, f[k].value.trim()]));
+      const changedAddr = v.address !== src.address;
+      Object.assign(src, v);
+      if (picked) Object.assign(src, { sido: picked.sido, sigungu: picked.sigungu, dong: picked.dong, address_alt: picked.alt || '' });
+      else if (changedAddr) Object.assign(src, { sido: '', sigungu: '', dong: '', address_alt: '' });
+      e.target.disabled = true;
+      try { const y = await recheck(src); em.close(); toast(y.ok ? `${src.row}번 줄이 통과했습니다.` : y.error, !y.ok); }
+      catch (err) { fail(err); e.target.disabled = false; }
+    };
+  }
   $('[data-result]').addEventListener('click', async e => {
-    const b = e.target.closest('[data-fix]'); if (!b) return;
-    const src = allRows.find(x => x.row === Number(b.dataset.fix)); if (!src) return;
+    const b = e.target.closest('[data-fix],[data-edit-row],[data-del-row]'); if (!b) return;
+    const row = Number(b.dataset.fix || b.dataset.editRow || b.dataset.delRow);
+    const src = allRows.find(x => x.row === row); if (!src) return;
+    if (b.dataset.delRow) {
+      allRows = allRows.filter(x => x.row !== row);
+      const y = last.rows.find(z => z.row === row);
+      last.rows = last.rows.filter(z => z.row !== row);
+      if (y?.ok) last.ok--; else last.failed--;
+      okRows = okRows.filter(x => x.row !== row);
+      show(last, false); setCommit(); return;
+    }
+    if (b.dataset.editRow) { editRow(src); return; }
     const a = await searchAddress(src.address || ''); if (!a) return;
-    const [address, detail] = [a.address, src.address_detail];
-    const fixed = { ...src, address, address_detail: detail, address_alt: a.alt || '', sido: a.sido, sigungu: a.sigungu, dong: a.dong };
+    Object.assign(src, { address: a.address, address_alt: a.alt || '', sido: a.sido, sigungu: a.sigungu, dong: a.dong });
     b.disabled = true; b.textContent = '확인 중…';
-    try {
-      const r = await api('/centers/import', { method: 'POST', body: { rows: [fixed], commit: false } });
-      const y = r.rows[0];
-      Object.assign(src, fixed);
-      const i = last.rows.findIndex(z => z.row === src.row);
-      last.rows[i] = y;
-      if (y.ok) { last.ok++; last.failed--; okRows.push({ ...src, sido: y.sido, sigungu: y.sigungu, dong: y.dong, address_alt: y.address_alt || '' }); okRows.sort((p, q) => p.row - q.row); }
-      show(last, false); setCommit();
-      if (!y.ok) toast(y.error, true);
-    } catch (err) { fail(err); b.disabled = false; b.textContent = '주소 검색'; }
+    try { const y = await recheck(src); if (!y.ok) toast(y.error, true); }
+    catch (err) { fail(err); b.disabled = false; b.textContent = '주소 검색'; }
   });
+  // 운영사가 거래처에 없을 때: 위쪽 [거래처 등록] → 저장하면 운영사 때문에 걸린 줄을 다시 검사
+  $('[data-partner]').onclick = () => editPartner({ status: 'active', is_customer: 0, is_operator: 1, is_carrier: 0, contacts: [], billed_for: [], centers: [] }, { onSaved: async () => {
+    if (!last) return;
+    for (const y of last.rows.filter(z => !z.ok && /운영사/.test(z.error || ''))) {
+      const src = allRows.find(x => x.row === y.row); if (src) await recheck(src).catch(() => {});
+    }
+  } });
   const setCommit = () => {
     const btn = $('[data-commit]');
     btn.hidden = !okRows.length; btn.disabled = false;
@@ -187,10 +248,10 @@ export function importCenters({ onDone } = {}) {
     const bad = r.rows.filter(x => !x.ok);
     $('[data-result]').innerHTML = `<div class="notice ${bad.length ? '' : 'navy'}" style="flex-direction:column;gap:4px">
         <b>${committed ? `${r.ok}곳을 등록했습니다.` : `${r.rows.length}줄 중 ${r.ok}줄 등록 가능${bad.length ? `, ${bad.length}줄은 고쳐야 합니다` : ''}`}</b>
-        ${!committed && bad.length ? '<span>주소 때문에 걸린 줄은 [주소 검색]으로 바로 고칠 수 있습니다. 다른 줄은 엑셀에서 고친 뒤 파일을 다시 고르거나, 통과한 줄만 먼저 등록하세요.</span>' : ''}
+        ${!committed && bad.length ? '<span>걸린 줄은 [수정]으로 바로 고치거나 [삭제]로 빼면 다시 검사합니다. 엑셀을 다시 올리지 않아도 됩니다. 운영사가 거래처에 없으면 위쪽 [+ 거래처 등록]을 쓰세요.</span>' : ''}
       </div>
-      <div class="scroll-x" style="max-height:46vh;overflow-y:auto;margin-top:10px"><table class="t mid"><thead><tr><th class="r">엑셀 줄</th><th>센터명</th><th style="text-align:left">결과</th></tr></thead><tbody>
-        ${r.rows.map(x => `<tr><td class="r sub">${x.row}</td><td>${esc(x.name || '—')}</td><td class="wrap" style="text-align:left;white-space:normal">${x.ok ? `<span class="pill green">${committed ? '등록됨' : '통과'}</span> <span class="sub">${esc(regionLabel(x.sido, x.sigungu, x.dong))}</span>` : `<span class="pill orange">안 됨</span> <span style="color:var(--orange-d)">${esc(x.error)}</span>${!committed && /주소/.test(x.error || '') && !/파일 안/.test(x.error || '') ? ` <button type="button" class="btn sm" data-fix="${x.row}">주소 검색</button>` : ''}`}</td></tr>`).join('')}
+      <div class="scroll-x" style="max-height:46vh;overflow-y:auto;margin-top:10px"><table class="t mid"><thead><tr><th class="r">엑셀 줄</th><th>센터명</th><th style="text-align:left">결과</th>${committed ? '' : '<th></th>'}</tr></thead><tbody>
+        ${r.rows.map(x => `<tr><td class="r sub">${x.row}</td><td>${esc(x.name || '—')}</td><td class="wrap" style="text-align:left;white-space:normal">${x.ok ? `<span class="pill green">${committed ? '등록됨' : '통과'}</span> <span class="sub">${esc(regionLabel(x.sido, x.sigungu, x.dong))}</span>` : `<span class="pill orange">안 됨</span> <span style="color:var(--orange-d)">${esc(x.error)}</span>${!committed && /(주소를 입력|주소구분)/.test(x.error || '') ? ` <button type="button" class="btn sm" data-fix="${x.row}">주소 검색</button>` : ''}`}</td>${committed ? '' : `<td style="white-space:nowrap"><button type="button" class="btn sm" data-edit-row="${x.row}">수정</button> <button type="button" class="btn sm" data-del-row="${x.row}">삭제</button></td>`}</tr>`).join('')}
       </tbody></table></div>`;
   };
   $('[data-file]').onchange = async e => {
