@@ -27,9 +27,9 @@ class MessageText
         if ($audience === 'customer') {
             $lines[] = '화주: ' . $d['customer_name'];
         }
-        // 일회성 장소의 현장 담당자는 협력사·기사에게만 (12-21 사용자 결정)
-        $site = function (?string $name, ?string $phone) use (&$lines, $audience) {
-            $c = $audience === 'customer' ? '' : DispatchController::contactText($name, $phone);
+        // 일회성 장소의 현장 담당자·연락처는 고객사·협력사·기사 모두에게 (12-21 사용자 결정)
+        $site = function (?string $name, ?string $phone) use (&$lines) {
+            $c = DispatchController::contactText($name, $phone);
             if ($c !== '') {
                 $lines[] = '  현장 담당: ' . $c;
             }

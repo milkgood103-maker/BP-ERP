@@ -30,7 +30,7 @@ class PublicLinkController
                 'origin_address' => $d['origin_address'],
                 'waypoint_addresses' => DispatchController::waypointAddresses($d['waypoints'] ?? '', $d['waypoint_addresses'] ?? ''),
                 'destination_address' => $d['destination_address'],
-                // 일회성 장소의 현장 담당자·연락처 (협력사에게 보임, 12-21 사용자 결정)
+                // 일회성 장소의 현장 담당자·연락처 (모두에게 보임, 12-21 사용자 결정)
                 'origin_contact' => DispatchController::contactText($d['origin_contact_name'] ?? null, $d['origin_contact_phone'] ?? null),
                 'destination_contact' => DispatchController::contactText($d['destination_contact_name'] ?? null, $d['destination_contact_phone'] ?? null),
                 'waypoint_contacts' => array_map(fn($c) => DispatchController::contactText($c['name'], $c['phone']), DispatchController::waypointContacts($d['waypoints'] ?? '', $d['waypoint_contacts'] ?? '')),
