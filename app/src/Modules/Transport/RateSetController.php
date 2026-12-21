@@ -114,6 +114,10 @@ class RateSetController
         $id = $req->id();
         $before = Db::one('SELECT * FROM rate_sets WHERE id = ?', [$id]) ?? throw new HttpException(404, '단가가 없습니다.');
         $in = $req->input();
+        // 고객사 단가는 매출 권한이 있어야 볼 수 있으므로, 못 보는 금액을 덮어쓰지 않게 고치기도 매출 권한 필요
+        if (!Auth::can('transport.amount.sale')) {
+            throw new HttpException(403, '매출 권한이 있어야 수송단가를 고칠 수 있습니다.');
+        }
         $canBuy = Auth::can('transport.amount.purchase');
         // 상차지 여러 곳을 한 번에 넣은 묶음: 금액·하차지·협력사 등은 묶인 상차지에도 함께 (상차지는 각자 그대로)
         $members = [[$before, $in]];
