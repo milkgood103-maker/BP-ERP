@@ -7,7 +7,7 @@ let f = { rate_type: '', customer_id: '', dest_sido: '', q: '' };
 let sf = { customer_id: '', q: '' }; // 수송단가 묶음 조회
 
 export async function render(page, actions) {
-  const L = await lookups();
+  const L = await lookups(true); // 기준정보(톤수 등)를 방금 고쳤어도 바로 반영
   const editable = can('transport.rate.edit');
   actions.innerHTML = `<button type="button" class="btn" data-tpl>${icon.down}양식 받기</button>
     ${editable ? `<label class="btn">엑셀(CSV) 일괄 등록<input type="file" accept=".csv,text/csv" data-import hidden></label><button type="button" class="btn primary" data-new>${icon.plus}단가 추가</button>` : ''}`;
@@ -146,8 +146,8 @@ export async function render(page, actions) {
     let vias = (r.waypoints || []).map(name => ({ name }));
     const tonMap = new Map((r.tons || []).map(t => [t.vehicle_type, t]));
     const tons = [...new Set([...tonList(), ...tonMap.keys()])]; // 기준정보 톤수(1~18톤) 전부 + 예전에 넣은 톤수
-    // 표에 보일 톤수: 새로 넣을 땐 전부, 고칠 땐 금액이 있는 톤수만 (견적 없는 톤수는 빼고 필요하면 다시 넣기)
-    const shown = new Set(r.id && tonMap.size ? [...tonMap.keys()] : tons);
+    // 표에 보일 톤수: 기준정보 톤수 전부 (견적 없는 톤수는 톤수 버튼으로 빼기)
+    const shown = new Set(tons);
     const carrierOpts = sel => options(L.carriers, sel, { empty: '선택' });
     const m = modal(r.id ? '수송단가 수정' : '수송단가 추가', `<form data-f data-no-contact-edit>
       <div class="grid g3">
