@@ -399,10 +399,14 @@ async function openPanel(page, id, editing = false) {
         : row('적재 개수', list.length ? list.map(x => `${esc(x.pallet)} <b>${esc(x.qty)}개</b>`).join(' · ') : none));
   }
   // 톤수·파렛트 유형을 고르면 기준정보의 적재 개수를 파렛트 수로 바로 넣고, 수작업 여부는 파레트로 (12-21 사용자 요청)
+  let autoPallets = null;
   function fillPallets() {
     const ton = form.vehicle_type.value, type = form.pallet_type.value;
     const hit = ton && type && L.load_guide?.loads.find(x => x.ton === ton && x.pallet === type);
-    if (hit) { form.pallets.value = String(hit.qty); form.pallets.dispatchEvent(new Event('input', { bubbles: true })); }
+    // 기준정보에 없는 조합이면, 앞서 자동으로 넣은 개수는 비움 (직접 적은 수는 그대로)
+    const next = hit ? String(hit.qty) : (form.pallets.value === autoPallets ? '' : null);
+    if (next !== null && next !== form.pallets.value) { form.pallets.value = next; form.pallets.dispatchEvent(new Event('input', { bubbles: true })); }
+    autoPallets = hit ? String(hit.qty) : null;
     const pal = (L.handling_types || []).find(h => /파레트|파렛트/.test(h));
     if (type && pal && form.handling) form.handling.value = pal;
   }
