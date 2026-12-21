@@ -50,7 +50,7 @@ class CenterController
             'contact_phone' => Input::str($in, 'contact_phone', 30),
             'memo' => Input::str($in, 'memo'),
             'active' => array_key_exists('active', $in) ? Input::bool($in, 'active') : 1,
-        ] + \App\Modules\Transport\PlaceController::regionFrom($in, '', 'address');
+        ] + \App\Modules\Transport\PlaceController::regionFrom($in, '', 'address', true);
         Input::required($data, ['name' => '센터명']);
         if (Db::value('SELECT id FROM centers WHERE name = ? AND id <> ?', [$data['name'], $id])) {
             throw HttpException::validation(['name' => '같은 이름의 센터가 있습니다.']);
@@ -79,6 +79,14 @@ class CenterController
             return;
         }
         $detail = preg_replace('/\s+/u', '', (string)($data['address_detail'] ?? ''));
+        // 이미 등록된 센터를 주소 그대로 고쳐 저장할 때는 막지 않음 (예전에 같은 주소로 들어간 센터 수정용)
+        if ($id > 0) {
+            $old = Db::one('SELECT address, address_detail FROM centers WHERE id = ?', [$id]);
+            if ($old && \App\Core\Region::addressKey((string)$old['address']) === $key
+                && preg_replace('/\s+/u', '', (string)$old['address_detail']) === $detail) {
+                return;
+            }
+        }
         $rows = Db::all("SELECT id, name, address, address_detail FROM centers WHERE id <> ? AND address IS NOT NULL AND address <> ''", [$id]);
         $same = array_filter($rows, fn($r) => \App\Core\Region::addressKey($r['address']) === $key
             && preg_replace('/\s+/u', '', (string)$r['address_detail']) === $detail);

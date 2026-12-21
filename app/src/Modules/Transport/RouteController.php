@@ -56,6 +56,35 @@ class RouteController
         ];
     }
 
+    /**
+     * 도로명 주소처럼 읍면동이 적혀 있지 않은 주소의 읍·면·동(법정동)을 지도 주소 검색으로 찾음.
+     * 키가 없거나 못 찾으면 null (저장은 그대로 진행)
+     */
+    public static function dongOf(string $address): ?string
+    {
+        $address = trim(preg_replace('/\s*\([^)]*\)/u', '', $address));
+        if ($address === '' || !self::enabled()) {
+            return null;
+        }
+        $tries = [$address];
+        if (preg_match('/^.*?[가-힣0-9]+(?:로|길|동|리|가)\s+(?:산\s*)?\d+(?:-\d+)?/u', $address, $m)) {
+            $tries[] = $m[0];
+        }
+        try {
+            foreach (array_unique($tries) as $t) {
+                $a = (new self())->get('/map-geocode/v2/geocode', ['query' => $t])['addresses'][0] ?? null;
+                foreach ($a['addressElements'] ?? [] as $e) {
+                    if (in_array('DONGMYUN', $e['types'] ?? [], true) && trim((string)($e['longName'] ?? '')) !== '') {
+                        return trim((string)$e['longName']);
+                    }
+                }
+            }
+        } catch (\Throwable $e) {
+            return null;
+        }
+        return null;
+    }
+
     /** 센터명이면 등록된 주소로, 아니면 적은 글자 그대로 찾아 "경도,위도" 로 */
     private function locate(string $name, string $typed = ''): string
     {

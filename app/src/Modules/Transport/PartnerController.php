@@ -141,7 +141,7 @@ class PartnerController
             'address' => Input::str($in, 'address'),
             'memo' => Input::str($in, 'memo', 1000),
             'status' => isset(self::STATUSES[$in['status'] ?? '']) ? $in['status'] : 'active',
-        ] + PlaceController::regionFrom($in, '', 'address');
+        ] + PlaceController::regionFrom($in, '', 'address', true);
         // 지급 계좌는 화면에서 뺐음: 보낸 경우에만 고치고, 아니면 적혀 있던 값 그대로
         if (array_key_exists('bank_info', $in)) {
             $data['bank_info'] = Input::str($in, 'bank_info', 100);
