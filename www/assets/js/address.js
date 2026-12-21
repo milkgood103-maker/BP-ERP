@@ -59,10 +59,9 @@ export function addrField(side, label, v, places, dis) {
   return `<div class="field" data-addr="${side}">
     <span>${label} 센터명</span>
     <div style="display:flex;gap:6px">
-      <input class="inp" name="${text}" data-pl-name value="${esc(v[text])}" placeholder="센터명 또는 주소" list="pl-${side}" ${dis} style="flex:1">
+      <input class="inp" name="${text}" data-pl-name value="${esc(v[text])}" placeholder="센터명 또는 주소" autocomplete="off" ${dis} style="flex:1">
       <button type="button" class="btn sm" data-addr-search style="height:40px" ${dis}>주소 검색</button>
     </div>
-    <datalist id="pl-${side}">${places.map(p => `<option value="${esc(p.name)}">${esc(p.address || regionLabel(p.sido, p.sigungu, p.dong))}</option>`).join('')}</datalist>
     <input type="hidden" name="${side}_sido" value="${esc(s)}"><input type="hidden" name="${side}_sigungu" value="${esc(g)}"><input type="hidden" name="${side}_dong" value="${esc(d)}">
     ${addressRow(places, v[text], v[`${text}_address`], dis, `${text}_address`)}
     <span class="sub" data-region>${s ? '주소구분: ' + esc(regionLabel(s, g, d)) : '주소 검색 또는 등록된 센터를 고르면 주소구분이 잡힙니다'}</span>
@@ -128,6 +127,7 @@ export function bindPlace(box, places, { onChange, onRegion, region } = {}) {
   const parse = address => api('/transport/address/parse', { query: { address } }).catch(() => ({}));
   const autoName = () => { const n = text.value.trim(); return !n || IS_REGION.test(n) || IS_ADDRESS.test(n); };
   let t;
+  bindSuggest(text, places);
   box.querySelector('[data-addr-search]')?.addEventListener('click', async () => {
     try {
       const r = await searchAddress();
@@ -179,6 +179,64 @@ export function bindPlace(box, places, { onChange, onRegion, region } = {}) {
 }
 
 /** 등록 센터 찾기: 이름이 같은 곳, 없으면 띄어쓰기·대소문자만 다른 곳 */
+/**
+ * 센터명 칸 조회 목록: 적은 글자와 비슷한 센터를 "센터명 · 운영사 · 주소"로 보여 주고 골라 넣음 (12-21 사용자 요청)
+ * 띄어쓰기·대소문자 무시, 여러 낱말은 모두 들어간 센터만(센터명·운영사·주소·메모에서 찾음). 센터명 앞부분이 맞는 순으로
+ */
+export function matchPlaces(places, q, limit = 30) {
+  const key = s => String(s || '').replace(/\s+/g, '').toLowerCase();
+  const words = String(q || '').trim().split(/\s+/).map(key).filter(Boolean);
+  if (!words.length) return [];
+  const all = key(q);
+  return places.map(p => {
+    const name = key(p.name), hay = name + '|' + key(p.operator) + '|' + key(p.address) + '|' + key(p.address_detail) + '|' + key(p.memo);
+    if (!words.every(w => hay.includes(w))) return null;
+    const rank = name === all ? 0 : name.startsWith(all) ? 1 : name.includes(all) ? 2 : words.every(w => name.includes(w)) ? 3 : 4;
+    return { p, rank };
+  }).filter(Boolean).sort((a, b) => a.rank - b.rank || a.p.name.localeCompare(b.p.name, 'ko', { numeric: true })).slice(0, limit).map(x => x.p);
+}
+
+function bindSuggest(text, places) {
+  const wrap = text.parentElement;
+  wrap.style.position = 'relative';
+  const list = document.createElement('div');
+  list.className = 'pl-suggest';
+  list.hidden = true;
+  wrap.appendChild(list);
+  let items = [], on = -1;
+  const close = () => { list.hidden = true; on = -1; };
+  const mark = i => { on = i; list.querySelectorAll('[data-i]').forEach((el, k) => el.classList.toggle('on', k === on)); list.querySelector('.on')?.scrollIntoView({ block: 'nearest' }); };
+  const open = () => {
+    if (text.disabled || text.readOnly) return;
+    items = matchPlaces(places, text.value);
+    // 이미 등록 센터명을 정확히 적었고 비슷한 센터가 그것뿐이면 목록을 띄우지 않음
+    if (!items.length || (items.length === 1 && items[0].name === text.value.trim())) { close(); return; }
+    list.innerHTML = items.map((p, i) => `<div class="pl-opt" data-i="${i}"><b>${esc(p.name)}</b><span class="pl-op${p.operator ? "" : " none"}">${esc(p.operator || "운영사 없음")}</span>
+      <span class="pl-ad">${esc(joinAddress(p.address, p.address_detail) || regionLabel(p.sido, p.sigungu, p.dong))}</span></div>`).join('');
+    list.hidden = false; on = -1;
+  };
+  const pick = i => {
+    const p = items[i];
+    if (!p) return;
+    text.value = p.name; close();
+    text.dispatchEvent(new Event('input', { bubbles: true }));
+    text.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  text.addEventListener('input', open);
+  text.addEventListener('focus', () => { if (text.value.trim() && !findPlace(places, text.value)) open(); });
+  text.addEventListener('blur', close);
+  text.addEventListener('keydown', e => {
+    if (list.hidden) { if (e.key === 'ArrowDown' && text.value.trim()) { open(); e.preventDefault(); } return; }
+    if (e.key === 'ArrowDown') { mark(Math.min(on + 1, items.length - 1)); e.preventDefault(); }
+    else if (e.key === 'ArrowUp') { mark(Math.max(on - 1, 0)); e.preventDefault(); }
+    else if (e.key === 'Enter' && on >= 0) { pick(on); e.preventDefault(); }
+    else if (e.key === 'Escape') { close(); e.preventDefault(); e.stopPropagation(); }
+  });
+  // 누르는 순간 칸에서 초점이 빠져 목록이 닫히지 않게
+  list.addEventListener('mousedown', e => e.preventDefault());
+  list.addEventListener('click', e => { const el = e.target.closest('[data-i]'); if (el) pick(+el.dataset.i); });
+}
+
 export function findPlace(places, name) {
   const n = String(name || '').trim();
   if (!n) return null;

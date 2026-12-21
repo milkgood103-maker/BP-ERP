@@ -210,3 +210,13 @@ pre.msg { white-space: pre-wrap; font-family: inherit; margin: 0; padding: 12px;
 /* 배차 팝업 맨 위 [거래처 등록]·[센터 등록]·[파레트 등록] */
 .panel .ph-tools { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; align-self: center; }
 @media (max-width: 640px) { .panel .ph { flex-wrap: wrap; } .panel .ph-tools { order: 3; width: 100%; justify-content: flex-start; } }
+
+/* 배차 센터명 조회 목록 (센터명 · 운영사 · 주소) */
+.pl-suggest { position: absolute; z-index: 40; top: calc(100% + 4px); left: 0; right: 0; max-height: 300px; overflow-y: auto; background: #fff; border: 1px solid #D5DAE1; border-radius: 8px; box-shadow: 0 8px 24px rgba(14, 26, 46, .14); }
+.pl-opt { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; padding: 8px 12px; cursor: pointer; border-bottom: 1px solid #F0F2F5; }
+.pl-opt:last-child { border-bottom: 0; }
+.pl-opt:hover, .pl-opt.on { background: #EEF2F9; }
+.pl-opt b { font-weight: 600; color: #0E1A2E; }
+.pl-opt .pl-op { font-size: 12px; color: #0F766E; background: #E6F4F2; border-radius: 10px; padding: 1px 8px; align-self: center; white-space: nowrap; }
+.pl-opt .pl-ad { grid-column: 1 / -1; font-size: 12px; color: #6B7280; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-opt .pl-op.none { color: #6B7280; background: #F0F2F5; }

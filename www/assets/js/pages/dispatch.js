@@ -551,7 +551,7 @@ async function openPanel(page, id, editing = false) {
   const sideAddress = side => boxAddress(form.querySelector(`[data-addr="${side}"]`));
   function renderVias() {
     viaBox.innerHTML = vias.map((w, i) => `<div class="field" data-via="${i}"><span>경유지${vias.length > 1 ? ' ' + (i + 1) : ''} 센터명</span>
-      <div style="display:flex;gap:6px"><input class="inp" data-pl-name value="${esc(w.name)}" placeholder="센터명 또는 주소" list="pl-origin" aria-label="경유지 ${i + 1}" ${dis} style="flex:1">
+      <div style="display:flex;gap:6px"><input class="inp" data-pl-name value="${esc(w.name)}" placeholder="센터명 또는 주소" autocomplete="off" aria-label="경유지 ${i + 1}" ${dis} style="flex:1">
         ${editable ? '<button type="button" class="btn sm" data-addr-search style="height:40px">주소 검색</button><button type="button" class="x-btn" data-via-rm aria-label="경유지 빼기">×</button>' : ''}</div>
       ${addressRow(places, w.name, w.address, dis)}</div>`).join('');
     viaBox.querySelectorAll('[data-via]').forEach(r => bindPlace(r, places, { onChange: () => { setDirty(); queueRoute(); } }));
@@ -711,7 +711,6 @@ async function openPanel(page, id, editing = false) {
     L = await lookups(true);
     const names = [...panel.querySelectorAll('[data-pl-name]')], before = names.map(i => !!findPlace(places, i.value));
     places.splice(0, places.length, ...placeList(L));
-    panel.querySelectorAll('datalist').forEach(dl => { dl.innerHTML = places.map(p => `<option value="${esc(p.name)}">${esc(p.address || regionLabel(p.sido, p.sigungu, p.dong))}</option>`).join(''); });
     const refill = (sel, html) => { if (!sel) return; const was = sel.value; sel.innerHTML = html; sel.value = was; };
     refill(form.customer_id, options(L.customers, form.customer_id.value, { empty: '선택' }));
     refill(form.carrier_id, options(L.carriers, form.carrier_id.value, { empty: '선택', label: c => c.kind === 'own' ? `${c.name} (자사)` : c.name }));

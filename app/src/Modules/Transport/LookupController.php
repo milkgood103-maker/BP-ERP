@@ -27,7 +27,9 @@ class LookupController
             $out['load_guide'] = OptionController::guide();
             $out['purposes'] = OptionController::names('purpose');
             $out['route_enabled'] = RouteController::enabled();
-            $out['centers'] = Db::all('SELECT id, name, customer_id, address, address_detail, sido, sigungu, dong, contact_name, contact_phone, memo FROM centers WHERE active = 1 ORDER BY name');
+            // operator = 운영사 약칭 (배차 센터명 조회 목록에 함께 표시)
+            $out['centers'] = Db::all('SELECT c.id, c.name, c.customer_id, c.address, c.address_detail, c.sido, c.sigungu, c.dong, c.contact_name, c.contact_phone, c.memo,
+                COALESCE(o.short_name, o.name) AS operator FROM centers c LEFT JOIN partners o ON o.id = c.operator_id WHERE c.active = 1 ORDER BY c.name');
             $out['customers'] = Db::all('SELECT id, name, center_id FROM customers WHERE active = 1 ORDER BY name');
             $out['billing_accounts'] = Db::all('SELECT id, customer_id, bill_partner_id, name, is_default FROM billing_accounts WHERE active = 1 ORDER BY is_default DESC, name');
             $out['carriers'] = Db::all('SELECT id, name, kind FROM carriers WHERE active = 1 ORDER BY kind = "own" DESC, name');
