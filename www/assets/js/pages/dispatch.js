@@ -202,6 +202,7 @@ async function openPanel(page, id, editing = false) {
   const v = d || {
     status: 'waiting', billing_type: 'customer', center_id: filters.center_id || '', customer_id: filters.customer_id || '',
     load_at: `${oneDay() || today()} 09:00`, charges: [], attachments: [],
+    handling: (L.handling_types || []).find(h => /파레트|파렛트/.test(h)) || '', // 새 배차 수작업 여부 기본 = 파레트 (12-21 사용자)
   };
   const isNew = !d;
   const single = (v.charges || [])[0];
@@ -392,12 +393,20 @@ async function openPanel(page, id, editing = false) {
     const hit = list.find(x => x.pallet === type), n = Number(form.pallets.value) || 0;
     const row = (k, val) => `<div class="row"><span class="sub" style="min-width:110px">${k}</span><span style="flex:1">${val}</span></div>`;
     const none = '<span class="sub">기준정보에 아직 없습니다</span>';
-    guideBox.innerHTML = `<div class="bh"><span style="flex:1">${esc(ton)} 적재 참고</span><span class="sub">참고용이며 저장에는 영향이 없습니다</span></div>`
+    guideBox.innerHTML = `<div class="bh"><span style="flex:1">${esc(ton)} 적재 참고</span><span class="sub">톤수·유형을 고르면 적재 개수가 파렛트 수에 들어갑니다</span></div>`
       + row('차량 길이', t?.length_m ? `<b>${esc(Number(t.length_m))} m</b>` : none)
       + (type ? row(`${esc(type)} 적재 개수`, hit ? `<b>${esc(hit.qty)}개</b>${n > hit.qty ? ` <span class="pill orange">입력한 ${esc(n)}개가 더 많습니다</span>` : ''}` : none)
         : row('적재 개수', list.length ? list.map(x => `${esc(x.pallet)} <b>${esc(x.qty)}개</b>`).join(' · ') : none));
   }
-  ['vehicle_type', 'pallet_type'].forEach(k => form[k].addEventListener('change', drawGuide));
+  // 톤수·파렛트 유형을 고르면 기준정보의 적재 개수를 파렛트 수로 바로 넣고, 수작업 여부는 파레트로 (12-21 사용자 요청)
+  function fillPallets() {
+    const ton = form.vehicle_type.value, type = form.pallet_type.value;
+    const hit = ton && type && L.load_guide?.loads.find(x => x.ton === ton && x.pallet === type);
+    if (hit) { form.pallets.value = String(hit.qty); form.pallets.dispatchEvent(new Event('input', { bubbles: true })); }
+    const pal = (L.handling_types || []).find(h => /파레트|파렛트/.test(h));
+    if (type && pal && form.handling) form.handling.value = pal;
+  }
+  ['vehicle_type', 'pallet_type'].forEach(k => form[k].addEventListener('change', () => { fillPallets(); drawGuide(); }));
   form.pallets.addEventListener('input', drawGuide);
   drawGuide();
 
