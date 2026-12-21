@@ -264,7 +264,9 @@ export function findPlace(places, name) {
   const n = String(name || '').trim();
   if (!n) return null;
   const key = s => String(s).replace(/\s+/g, '').toLowerCase();
-  return places.find(x => x.name === n) || places.find(x => key(x.name) === key(n)) || null;
+  return places.find(x => x.name === n) || places.find(x => key(x.name) === key(n))
+    // 같은 센터명이 운영사별로 생겨 목록에는 "센터명 (운영사)"로 바뀐 경우: 예전 배차의 센터명은 먼저 등록된 센터로 (서버 idByName 과 같은 기준)
+    || places.filter(x => String(x.name).startsWith(n + ' (')).sort((a, b) => a.id - b.id)[0] || null;
 }
 
 /** 배차 폼: 고른 센터의 주소·담당자·연락처 상자 (등록된 센터가 아니면 빈 값) */
