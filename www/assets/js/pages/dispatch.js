@@ -188,8 +188,8 @@ async function openPanel(page, id, editing = false) {
   <div class="ph"><div style="flex:1;display:flex;flex-direction:column;gap:4px">
     <span class="sub">${isNew ? '새 배차' : esc(v.dispatch_no) + ' · ' + esc(v.customer_name)}</span>
     <h2>${isNew ? '배차 등록' : editable ? '배차 수정' : '배차 상세'}</h2></div>
-    ${editable ? `<div class="ph-tools">${can('master.edit') ? `<button type="button" class="btn sm" data-reg-partner>${icon.plus}거래처 등록</button><button type="button" class="btn sm" data-reg-center>${icon.plus}센터 등록</button>` : ''}
-      <a class="btn sm" href="${PALLET_URL}" target="_blank" rel="noopener noreferrer" title="한국파렛트풀 사이트가 새 창으로 열립니다" style="text-decoration:none">파레트 등록</a></div>` : ''}
+    ${editable ? `<div class="ph-tools">${can('master.edit') ? `<button type="button" class="btn sm primary" data-reg-partner>${icon.plus}거래처 등록</button><button type="button" class="btn sm primary" data-reg-center>${icon.plus}센터 등록</button>` : ''}
+      <a class="btn sm primary" href="${PALLET_URL}" target="_blank" rel="noopener noreferrer" title="한국파렛트풀 사이트가 새 창으로 열립니다" style="text-decoration:none">파레트 등록</a></div>` : ''}
     ${!isNew ? `<span class="pill ${STATUS_PILL[v.status]}">${esc(v.status_label)}</span>` : ''}
     <button type="button" class="x-btn" data-close aria-label="닫기">×</button>
   </div>
