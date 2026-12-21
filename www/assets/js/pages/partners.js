@@ -34,17 +34,18 @@ export async function render(page, actions) {
       box.innerHTML = `<div class="empty">${filter.q || filter.type || filter.status ? '조건에 맞는 거래처가 없습니다.' : '등록된 거래처가 없습니다.'}</div>`;
       return;
     }
-    box.innerHTML = `<table class="t"><thead><tr><th>상호명</th><th>약칭</th><th>구분</th><th>사업자번호</th><th>대표 담당자</th><th>연락처</th><th>이메일</th><th>주소</th><th>상태</th></tr></thead><tbody>
-      ${items.map(p => `<tr class="click" data-id="${p.id}" tabindex="0">
-        <td><b style="${p.status === 'active' ? '' : 'color:var(--muted)'}">${esc(p.name)}</b></td>
-        <td>${esc(p.short_name || '—')}</td>
+    box.innerHTML = `<table class="t"><thead><tr><th class="r">순번</th><th>상태</th><th>약칭</th><th>구분</th><th>상호명</th><th>사업자번호</th><th>대표 담당자</th><th>연락처</th><th>이메일</th><th>주소</th></tr></thead><tbody>
+      ${items.map((p, i) => `<tr class="click" data-id="${p.id}" tabindex="0">
+        <td class="r sub">${i + 1}</td>
+        <td>${statusPill(p.status)}</td>
+        <td><b style="${p.status === 'active' ? '' : 'color:var(--muted)'}">${esc(p.short_name || p.name)}</b></td>
         <td>${typePills(p)}</td>
+        <td>${esc(p.name)}</td>
         <td>${esc(p.biz_no || '—')}</td>
         <td>${esc(p.contact_name || '—')}${p.contact_count > 1 ? ` <span class="sub">외 ${p.contact_count - 1}명</span>` : ''}</td>
         <td>${esc(p.contact_phone || '—')}</td>
         <td>${esc(p.contact_email || '—')}</td>
-        <td class="wrap" style="min-width:180px">${esc(p.address || '—')}</td>
-        <td>${statusPill(p.status)}</td></tr>`).join('')}</tbody></table>`;
+        <td class="wrap" style="min-width:180px">${esc(p.address || '—')}</td></tr>`).join('')}</tbody></table>`;
     box.querySelectorAll('[data-id]').forEach(tr => {
       tr.onclick = () => open(Number(tr.dataset.id));
       tr.onkeydown = e => { if (e.key === 'Enter') open(Number(tr.dataset.id)); };
