@@ -599,7 +599,10 @@ async function openPanel(page, id, editing = false) {
   if (d && !v.carrier_submitted_at && !isNow('load_now') && form.load_at.value && form.eta_at.value) {
     const gap = Math.round((new Date(form.eta_at.value) - new Date(form.load_at.value)) / 60000);
     if (gap > 0) minutes = gap;
-    if (!isNow('unload_now') && form.requested_arrival_at.value === form.eta_at.value) autoUnload = form.eta_at.value;
+    // 하차 일시는 30분 단위로 올려 저장되므로 예상 도착을 같은 방식으로 올려 비교
+    const up30 = v => { const t = new Date(v); if (isNaN(t)) return v; t.setMinutes(Math.ceil(t.getMinutes() / 30) * 30, 0, 0); return `${ymd(t)}T${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`; };
+    const unloadAt = form.requested_arrival_at.value;
+    if (!isNow('unload_now') && (unloadAt === form.eta_at.value || unloadAt === up30(form.eta_at.value))) autoUnload = unloadAt;
   }
   // 예상 도착은 상차 일시부터 걸리는 시간으로 보여 줌 (저장은 도착 일시)
   const etaText = panel.querySelector('[data-eta-text]');
