@@ -751,7 +751,7 @@ function setupFiles(panel, d) {
   const box = panel.querySelector('[data-files]');
   const canDel = state.user.internal && can('transport.dispatch.edit') && !d.locked;
   async function draw(list) {
-    if (!list.length) { box.innerHTML = '<span class="sub">아직 첨부가 없습니다.</span>'; return; }
+    if (!list.length) { box.innerHTML = '<span class="sub" style="grid-column:1/-1">아직 첨부가 없습니다.</span>'; return; }
     box.innerHTML = list.map(a => `<div class="file" data-a="${a.id}">
       <span class="k tag${a.kind === 'pod' ? '' : ' o'}">${a.kind === 'pod' ? '인수증' : a.kind === 'photo' ? '사진' : '기타'}</span>
       ${String(a.mime).startsWith('image/') && !/heic|heif/.test(a.mime) ? '<span>…</span>' : `<span>${esc(a.original_name || '파일')}</span>`}
