@@ -209,6 +209,33 @@ async function openPanel(page, id, editing = false) {
     </div>
     ${state.user.internal ? `<label class="field">배차 목적<select class="inp" name="purpose" ${dis}>${nameOptions(L.purposes || [], v.purpose, '선택')}</select></label>` : ''}
 
+    ${showSale ? `<div style="display:flex;flex-direction:column;gap:10px">
+      <span class="sec-t">청구</span>
+      <div class="choice" role="group" aria-label="청구 구분">
+        <button type="button" data-bt="customer" aria-pressed="${v.billing_type !== 'company_fault'}" ${dis}>고객사 청구</button>
+        <button type="button" class="o" data-bt="company_fault" aria-pressed="${v.billing_type === 'company_fault'}" ${dis}>당사 귀책 (청구 없음)</button>
+      </div>
+      <input type="hidden" name="billing_type" value="${v.billing_type === 'company_fault' ? 'company_fault' : 'customer'}">
+      <div data-bill-customer>
+        <div class="grid g2">
+          <label class="field">고객사 운임 (안내 단가)${commaInput('sale_amount', v.sale_amount, dis)}</label>
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin-top:10px"><input type="checkbox" data-split ${v.split_basis ? 'checked' : ''} ${dis} style="width:18px;height:18px;accent-color:var(--navy)">합적 (청구처를 여러 곳 선택)</label>
+        <div class="box" data-split-box style="margin-top:10px" hidden>
+          <div class="bh"><span style="flex:1">합적 청구처</span><label style="display:flex;align-items:center;gap:6px;font-weight:400;color:var(--muted)">기준<select class="inp sm" name="split_basis" style="width:auto" ${dis}>${options(Object.entries(L.split_bases).filter(([id]) => !['weight', 'cbm'].includes(id) || id === v.split_basis).map(([id, name]) => ({ id, name })), v.split_basis || 'pallet')}</select></label></div>
+          <div data-lines></div>
+          ${editable ? '<button type="button" class="btn link" data-add-line style="height:38px;width:100%">+ 청구처 추가</button>' : ''}
+        </div>
+      </div>
+      <div class="notice" data-bill-fault style="flex-direction:column" hidden>
+        <label class="field" style="color:var(--orange-d)">귀책 사유 (필수)<select class="inp" name="fault_reason" ${dis}>${nameOptions(L.fault_reasons, v.fault_reason, '선택')}</select></label>
+        <label class="field" style="color:var(--orange-d);align-self:stretch">귀책 내용 (필수)<textarea class="inp" name="fault_note" rows="2" maxlength="500" placeholder="언제, 무엇이, 왜 그렇게 됐는지 적어 주세요" ${dis}>${esc(v.fault_note)}</textarea></label>
+        <span>고객사에 청구하지 않고 운송비를 당사 비용으로 처리합니다. 정산에서 "당사 귀책 비용"으로 따로 모입니다.</span>
+      </div>
+    </div>` : ''}
+
+    ${state.user.internal ? `<label class="field">메모<textarea class="inp" name="memo" rows="2" ${dis}>${esc(v.memo)}</textarea></label>` : ''}
+    </div><div class="dcol">
     <div class="route">
       <div class="dots"><i></i><s></s><i class="f"></i></div>
       <div style="flex:1;display:flex;flex-direction:column;gap:10px">
@@ -261,33 +288,6 @@ async function openPanel(page, id, editing = false) {
       ${v.carrier_submitted_at ? `<span class="sub">협력사 링크 입력: ${esc(mdhm(v.carrier_submitted_at))}</span>` : ''}
     </div>
 
-    </div><div class="dcol">
-    ${showSale ? `<div style="display:flex;flex-direction:column;gap:10px">
-      <span class="sec-t">청구</span>
-      <div class="choice" role="group" aria-label="청구 구분">
-        <button type="button" data-bt="customer" aria-pressed="${v.billing_type !== 'company_fault'}" ${dis}>고객사 청구</button>
-        <button type="button" class="o" data-bt="company_fault" aria-pressed="${v.billing_type === 'company_fault'}" ${dis}>당사 귀책 (청구 없음)</button>
-      </div>
-      <input type="hidden" name="billing_type" value="${v.billing_type === 'company_fault' ? 'company_fault' : 'customer'}">
-      <div data-bill-customer>
-        <div class="grid g2">
-          <label class="field">고객사 운임 (안내 단가)${commaInput('sale_amount', v.sale_amount, dis)}</label>
-        </div>
-        <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin-top:10px"><input type="checkbox" data-split ${v.split_basis ? 'checked' : ''} ${dis} style="width:18px;height:18px;accent-color:var(--navy)">합적 (청구처를 여러 곳 선택)</label>
-        <div class="box" data-split-box style="margin-top:10px" hidden>
-          <div class="bh"><span style="flex:1">합적 청구처</span><label style="display:flex;align-items:center;gap:6px;font-weight:400;color:var(--muted)">기준<select class="inp sm" name="split_basis" style="width:auto" ${dis}>${options(Object.entries(L.split_bases).filter(([id]) => !['weight', 'cbm'].includes(id) || id === v.split_basis).map(([id, name]) => ({ id, name })), v.split_basis || 'pallet')}</select></label></div>
-          <div data-lines></div>
-          ${editable ? '<button type="button" class="btn link" data-add-line style="height:38px;width:100%">+ 청구처 추가</button>' : ''}
-        </div>
-      </div>
-      <div class="notice" data-bill-fault style="flex-direction:column" hidden>
-        <label class="field" style="color:var(--orange-d)">귀책 사유 (필수)<select class="inp" name="fault_reason" ${dis}>${nameOptions(L.fault_reasons, v.fault_reason, '선택')}</select></label>
-        <label class="field" style="color:var(--orange-d);align-self:stretch">귀책 내용 (필수)<textarea class="inp" name="fault_note" rows="2" maxlength="500" placeholder="언제, 무엇이, 왜 그렇게 됐는지 적어 주세요" ${dis}>${esc(v.fault_note)}</textarea></label>
-        <span>고객사에 청구하지 않고 운송비를 당사 비용으로 처리합니다. 정산에서 "당사 귀책 비용"으로 따로 모입니다.</span>
-      </div>
-    </div>` : ''}
-
-    ${state.user.internal ? `<label class="field">메모<textarea class="inp" name="memo" rows="2" ${dis}>${esc(v.memo)}</textarea></label>` : ''}
 
     ${!isNew ? `<div style="display:flex;flex-direction:column;gap:10px" data-files-sec>
       <div class="sec-t">사진 · 인수증 <span class="sub">카톡·문자로 받은 사진을 끌어다 놓거나 붙여넣기(Ctrl+V)</span></div>
