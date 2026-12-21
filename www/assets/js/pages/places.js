@@ -31,10 +31,10 @@ export async function render(page, actions) {
   function draw() {
     const words = filter.q.toLowerCase().split(/\s+/).filter(Boolean);
     const rows = items.filter(c => (!filter.op || opName(c) === filter.op) && (!filter.sido || c.sido === filter.sido) && (filter.active === '' || String(c.active) === filter.active)
-      && words.every(w => [c.name, c.memo, c.address, c.address_detail, c.contact_name, c.contact_phone, opName(c), regionLabel(c.sido, c.sigungu, c.dong)].join(' ').toLowerCase().includes(w)));
+      && words.every(w => [c.name, c.memo, c.address, c.address_alt, c.address_detail, c.contact_name, c.contact_phone, opName(c), regionLabel(c.sido, c.sigungu, c.dong)].join(' ').toLowerCase().includes(w)));
     $('[data-count]').textContent = rows.length === items.length ? `${items.length}곳` : `${rows.length}곳 / 전체 ${items.length}곳`;
     $('[data-list]').innerHTML = rows.length ? `<table class="t mid"><thead><tr><th class="r">순번</th><th>센터명</th><th>운영사</th><th>주소</th><th>주소구분</th><th>담당자</th><th>연락처</th><th>메모</th><th>상태</th></tr></thead><tbody>
-      ${rows.map((c, i) => `<tr class="${editable ? 'click' : ''}" data-c="${c.id}"><td class="r sub">${i + 1}</td><td><b style="${c.active == 1 ? '' : 'color:var(--muted)'}">${esc(c.name)}</b></td><td>${c.operator_name ? esc(c.operator_name) : '<span class="pill orange">운영사 없음</span>'}</td><td class="wrap">${esc(joinAddress(c.address, c.address_detail) || '—')}</td><td>${esc(regionLabel(c.sido, c.sigungu, c.dong) || '—')}</td><td>${esc(c.contact_name || '—')}</td><td>${esc(c.contact_phone || '—')}</td><td class="wrap sub">${esc(c.memo || '')}</td><td>${c.active == 1 ? '<span class="pill green">사용</span>' : '<span class="pill">중지</span>'}</td></tr>`).join('')}
+      ${rows.map((c, i) => `<tr class="${editable ? 'click' : ''}" data-c="${c.id}"><td class="r sub">${i + 1}</td><td><b style="${c.active == 1 ? '' : 'color:var(--muted)'}">${esc(c.name)}</b></td><td>${c.operator_name ? esc(c.operator_name) : '<span class="pill orange">운영사 없음</span>'}</td><td class="wrap">${esc(joinAddress(c.address, c.address_detail) || '—')}${c.address_alt ? `<br><span class="sub">${esc(c.address_alt)}</span>` : ''}</td><td>${esc(regionLabel(c.sido, c.sigungu, c.dong) || '—')}</td><td>${esc(c.contact_name || '—')}</td><td>${esc(c.contact_phone || '—')}</td><td class="wrap sub">${esc(c.memo || '')}</td><td>${c.active == 1 ? '<span class="pill green">사용</span>' : '<span class="pill">중지</span>'}</td></tr>`).join('')}
       </tbody></table>` : `<div class="empty">${items.length ? '조건에 맞는 센터가 없습니다.' : '등록된 센터가 없습니다.'}</div>`;
     if (editable) $('[data-list]').querySelectorAll('[data-c]').forEach(tr => { tr.onclick = () => edit(items.find(x => String(x.id) === tr.dataset.c)); });
   }
@@ -62,7 +62,7 @@ export function editCenter(x, { L, onSaved } = {}) {
     <label class="field">센터명<input class="inp" name="name" value="${esc(x.name || '')}" placeholder="예: 이천센터, 다온 부산 사상 DC"></label>
     <label class="field">운영사 (필수)<select class="inp" name="operator_id">${options(L.operators, x.operator_id, { empty: '선택' })}</select><span class="sub">거래처 관리에서 구분을 '운영사'로 등록한 곳</span></label>
     <div class="field" style="grid-column:1/-1"><span>주소</span><div style="display:flex;gap:6px"><input class="inp" name="address" value="${esc(x.address || '')}" style="flex:1"><button type="button" class="btn" data-search>주소 검색</button></div>
-      <input type="hidden" name="sido" value="${esc(x.sido || '')}"><input type="hidden" name="sigungu" value="${esc(x.sigungu || '')}"><input type="hidden" name="dong" value="${esc(x.dong || '')}">
+      <input type="hidden" name="sido" value="${esc(x.sido || '')}"><input type="hidden" name="sigungu" value="${esc(x.sigungu || '')}"><input type="hidden" name="dong" value="${esc(x.dong || '')}"><input type="hidden" name="address_alt" value="${esc(x.address_alt || '')}">
       <span class="sub" data-region>${x.sido ? '주소구분: ' + esc(regionLabel(x.sido, x.sigungu, x.dong)) : '주소 검색으로 고르세요. 주소구분이 읍면동까지 잡혀야 등록됩니다'}</span></div>
     <label class="field" style="grid-column:1/-1">상세 주소<input class="inp" name="address_detail" maxlength="100" value="${esc(x.address_detail || '')}" placeholder="동·층·호수 등 (예: B동 2층 3번 도크)"></label>
     <label class="field">담당자<input class="inp" name="contact_name" value="${esc(x.contact_name || '')}"></label>
@@ -73,11 +73,11 @@ export function editCenter(x, { L, onSaved } = {}) {
   const form = m.el.querySelector('[data-f]');
   bindPhone(form.contact_phone);
   openOnClick(form.address, m.el.querySelector('[data-search]'));
-  form.address.oninput = () => { form.sido.value = ''; form.sigungu.value = ''; form.dong.value = ''; m.el.querySelector('[data-region]').textContent = '저장할 때 주소에서 지역을 읽습니다'; };
+  form.address.oninput = () => { form.address_alt.value = ''; form.sido.value = ''; form.sigungu.value = ''; form.dong.value = ''; m.el.querySelector('[data-region]').textContent = '저장할 때 주소에서 지역을 읽습니다'; };
   m.el.querySelector('[data-search]').onclick = async () => {
     try {
-      const a = await searchAddress(); form.address.focus(); if (!a) return;
-      form.address.value = a.address; form.sido.value = a.sido; form.sigungu.value = a.sigungu; form.dong.value = a.dong; form.address_detail.focus();
+      const a = await searchAddress(form.address.value.replace(/\s*\([^)]*\)/g, '').trim()); form.address.focus(); if (!a) return;
+      form.address.value = a.address; form.address_alt.value = a.alt || ''; form.sido.value = a.sido; form.sigungu.value = a.sigungu; form.dong.value = a.dong; form.address_detail.focus();
       m.el.querySelector('[data-region]').textContent = '주소구분: ' + regionLabel(a.sido, a.sigungu, a.dong);
     } catch (e) { fail(e); }
   };
@@ -157,16 +157,40 @@ export function importCenters({ onDone } = {}) {
       <div data-result></div>
     </div>`, { wide: true, footer: '<button type="button" class="btn" data-close>닫기</button><button type="button" class="btn primary" data-commit hidden>등록</button>' });
   const $ = k => m.el.querySelector(k);
-  let okRows = [];
+  let okRows = [], allRows = [], last = null;
+  // 주소 때문에 걸린 줄: [주소 검색]으로 골라 그 줄만 다시 확인
+  $('[data-result]').addEventListener('click', async e => {
+    const b = e.target.closest('[data-fix]'); if (!b) return;
+    const src = allRows.find(x => x.row === Number(b.dataset.fix)); if (!src) return;
+    const a = await searchAddress(src.address || ''); if (!a) return;
+    const [address, detail] = [a.address, src.address_detail];
+    const fixed = { ...src, address, address_detail: detail, address_alt: a.alt || '', sido: a.sido, sigungu: a.sigungu, dong: a.dong };
+    b.disabled = true; b.textContent = '확인 중…';
+    try {
+      const r = await api('/centers/import', { method: 'POST', body: { rows: [fixed], commit: false } });
+      const y = r.rows[0];
+      Object.assign(src, fixed);
+      const i = last.rows.findIndex(z => z.row === src.row);
+      last.rows[i] = y;
+      if (y.ok) { last.ok++; last.failed--; okRows.push({ ...src, sido: y.sido, sigungu: y.sigungu, dong: y.dong, address_alt: y.address_alt || '' }); okRows.sort((p, q) => p.row - q.row); }
+      show(last, false); setCommit();
+      if (!y.ok) toast(y.error, true);
+    } catch (err) { fail(err); b.disabled = false; b.textContent = '주소 검색'; }
+  });
+  const setCommit = () => {
+    const btn = $('[data-commit]');
+    btn.hidden = !okRows.length; btn.disabled = false;
+    btn.textContent = last.failed ? `통과한 ${okRows.length}곳만 등록` : `${okRows.length}곳 등록`;
+  };
   $('[data-tpl]').onclick = () => download(makeXlsx([IMPORT_COLS.map(c => c[1])], { sheet: '센터', widths: IMPORT_COLS.map(c => c[2]) }), 'BP_center_upload.xlsx');
   const show = (r, committed) => {
     const bad = r.rows.filter(x => !x.ok);
     $('[data-result]').innerHTML = `<div class="notice ${bad.length ? '' : 'navy'}" style="flex-direction:column;gap:4px">
         <b>${committed ? `${r.ok}곳을 등록했습니다.` : `${r.rows.length}줄 중 ${r.ok}줄 등록 가능${bad.length ? `, ${bad.length}줄은 고쳐야 합니다` : ''}`}</b>
-        ${!committed && bad.length ? '<span>고칠 줄은 엑셀에서 고친 뒤 파일을 다시 고르거나, 통과한 줄만 먼저 등록할 수 있습니다.</span>' : ''}
+        ${!committed && bad.length ? '<span>주소 때문에 걸린 줄은 [주소 검색]으로 바로 고칠 수 있습니다. 다른 줄은 엑셀에서 고친 뒤 파일을 다시 고르거나, 통과한 줄만 먼저 등록하세요.</span>' : ''}
       </div>
       <div class="scroll-x" style="max-height:46vh;overflow-y:auto;margin-top:10px"><table class="t mid"><thead><tr><th class="r">엑셀 줄</th><th>센터명</th><th style="text-align:left">결과</th></tr></thead><tbody>
-        ${r.rows.map(x => `<tr><td class="r sub">${x.row}</td><td>${esc(x.name || '—')}</td><td class="wrap" style="text-align:left;white-space:normal">${x.ok ? `<span class="pill green">${committed ? '등록됨' : '통과'}</span> <span class="sub">${esc(regionLabel(x.sido, x.sigungu, x.dong))}</span>` : `<span class="pill orange">안 됨</span> <span style="color:var(--orange-d)">${esc(x.error)}</span>`}</td></tr>`).join('')}
+        ${r.rows.map(x => `<tr><td class="r sub">${x.row}</td><td>${esc(x.name || '—')}</td><td class="wrap" style="text-align:left;white-space:normal">${x.ok ? `<span class="pill green">${committed ? '등록됨' : '통과'}</span> <span class="sub">${esc(regionLabel(x.sido, x.sigungu, x.dong))}</span>` : `<span class="pill orange">안 됨</span> <span style="color:var(--orange-d)">${esc(x.error)}</span>${!committed && /주소/.test(x.error || '') && !/파일 안/.test(x.error || '') ? ` <button type="button" class="btn sm" data-fix="${x.row}">주소 검색</button>` : ''}`}</td></tr>`).join('')}
       </tbody></table></div>`;
   };
   $('[data-file]').onchange = async e => {
@@ -184,11 +208,9 @@ export function importCenters({ onDone } = {}) {
       // 확인 때 찾은 주소구분을 등록 때 그대로 보냄 (지도 검색을 다시 하지 않게)
       for (const [row, error] of dupe) { r.rows.push({ row, name: rows.find(x => x.row === row).name, ok: false, error }); r.failed++; }
       r.rows.sort((a, b) => a.row - b.row);
-      okRows = rows.map(x => { const y = r.rows.find(z => z.row === x.row); return y?.ok ? { ...x, sido: y.sido, sigungu: y.sigungu, dong: y.dong } : null; }).filter(Boolean);
-      show(r, false);
-      const btn = $('[data-commit]');
-      btn.hidden = !okRows.length; btn.disabled = false;
-      btn.textContent = r.failed ? `통과한 ${okRows.length}곳만 등록` : `${okRows.length}곳 등록`;
+      okRows = rows.map(x => { const y = r.rows.find(z => z.row === x.row); return y?.ok ? { ...x, sido: y.sido, sigungu: y.sigungu, dong: y.dong, address_alt: y.address_alt || '' } : null; }).filter(Boolean);
+      allRows = rows; last = r;
+      show(r, false); setCommit();
     } catch (err) { $('[data-result]').innerHTML = `<div class="notice">${esc(err.message || '파일을 읽지 못했습니다.')}</div>`; }
   };
   $('[data-commit]').onclick = async () => {

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Transport;
 
+use App\Core\Region;
 use App\Core\Auth;
 use App\Core\Db;
 use App\Core\HttpException;
@@ -62,27 +63,73 @@ class RouteController
      */
     public static function dongOf(string $address): ?string
     {
+        return self::regionOf($address)[2];
+    }
+
+    /**
+     * 주소 → [시도(짧은 이름), 시군구, 읍면동] (네이버 지오코딩). 도로명·지번 모두. 못 찾으면 [null, null, null]
+     * 지번 주소("○○면 ○○리 123-4")나 시도가 빠진 주소도 여기서 주소구분을 잡음
+     */
+    public static function regionOf(string $address): array
+    {
+        $g = self::lookup($address);
+        return $g ? [$g['sido'], $g['sigungu'], $g['dong']] : [null, null, null];
+    }
+
+    /** 주소의 다른 표기: 도로명이면 지번, 지번이면 도로명. 못 찾으면 null */
+    public static function altAddress(string $address): ?string
+    {
+        $g = self::lookup($address);
+        if (!$g) {
+            return null;
+        }
+        $key = Region::addressKey($address);
+        foreach ([$g['road'], $g['jibun']] as $cand) {
+            if ($cand && Region::addressKey($cand) !== $key && !str_starts_with($key, Region::addressKey($cand))) {
+                return $cand;
+            }
+        }
+        return null;
+    }
+
+    private static array $cache = [];
+
+    /** 지오코딩 한 번 결과 (같은 요청 안에서는 다시 묻지 않음) */
+    private static function lookup(string $address): ?array
+    {
         $address = trim(preg_replace('/\s*\([^)]*\)/u', '', $address));
         if ($address === '' || !self::enabled()) {
             return null;
+        }
+        if (array_key_exists($address, self::$cache)) {
+            return self::$cache[$address];
         }
         $tries = [$address];
         if (preg_match('/^.*?[가-힣0-9]+(?:로|길|동|리|가)\s+(?:산\s*)?\d+(?:-\d+)?/u', $address, $m)) {
             $tries[] = $m[0];
         }
+        $out = null;
         try {
             foreach (array_unique($tries) as $t) {
                 $a = (new self())->get('/map-geocode/v2/geocode', ['query' => $t])['addresses'][0] ?? null;
+                $el = [];
                 foreach ($a['addressElements'] ?? [] as $e) {
-                    if (in_array('DONGMYUN', $e['types'] ?? [], true) && trim((string)($e['longName'] ?? '')) !== '') {
-                        return trim((string)$e['longName']);
+                    foreach ($e['types'] ?? [] as $type) {
+                        $el[$type] = trim((string)($e['longName'] ?? ''));
                     }
+                }
+                if (($el['DONGMYUN'] ?? '') !== '') {
+                    $out = [
+                        'sido' => Region::sido($el['SIDO'] ?? ''), 'sigungu' => ($el['SIGUGUN'] ?? '') ?: null, 'dong' => $el['DONGMYUN'],
+                        'road' => trim((string)($a['roadAddress'] ?? '')) ?: null, 'jibun' => trim((string)($a['jibunAddress'] ?? '')) ?: null,
+                    ];
+                    break;
                 }
             }
         } catch (\Throwable $e) {
-            return null;
+            $out = null;
         }
-        return null;
+        return self::$cache[$address] = $out;
     }
 
     /** 센터명이면 등록된 주소로, 아니면 적은 글자 그대로 찾아 "경도,위도" 로 */

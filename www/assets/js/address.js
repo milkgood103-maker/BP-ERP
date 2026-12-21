@@ -13,7 +13,7 @@ function loadSdk() {
  * 주소 검색 → { address, sido, sigungu, dong }, 닫으면 null
  * 새 창(팝업)은 브라우저가 막을 수 있어 화면 안의 창에 띄웁니다.
  */
-export async function searchAddress() {
+export async function searchAddress(q = '') {
   await loadSdk();
   return new Promise(resolve => {
     const bg = document.createElement('div');
@@ -36,9 +36,9 @@ export async function searchAddress() {
         // 도로명 주소를 고르면 검색 화면처럼 건물명을 괄호로 붙임 (예: 서울 송파구 송파대로 55 (서울복합물류))
         const road = r.userSelectedType !== 'J' && r.roadAddress;
         const address = road ? road + (r.buildingName ? ` (${r.buildingName})` : '') : r.jibunAddress || r.address;
-        done({ address, sido: r.sido, sigungu: r.sigungu || '', dong: r.bname1 || r.bname || '' });
+        done({ address, alt: (road ? (r.autoJibunAddress || r.jibunAddress) : (r.roadAddress || r.autoRoadAddress)) || '', sido: r.sido, sigungu: r.sigungu || '', dong: r.bname1 || r.bname || '' });
       },
-    }).embed(bg.querySelector('[data-post]'), { autoClose: false });
+    }).embed(bg.querySelector('[data-post]'), { autoClose: false, ...(q ? { q } : {}) });
   });
 }
 /** 빈 주소 칸을 누르면 바로 검색 창을 띄움. 주소가 있으면 상세 주소를 이어 적도록 띄우지 않음 */
@@ -202,7 +202,7 @@ export function matchPlaces(places, q, limit = 30) {
   if (!words.length) return [];
   const all = key(q);
   return places.map(p => {
-    const name = key(p.name), hay = name + '|' + key(p.operator) + '|' + key(p.address) + '|' + key(p.address_detail) + '|' + key(p.memo);
+    const name = key(p.name), hay = name + '|' + key(p.operator) + '|' + key(p.address) + '|' + key(p.address_alt) + '|' + key(p.address_detail) + '|' + key(p.memo);
     if (!words.every(w => hay.includes(w))) return null;
     const rank = name === all ? 0 : name.startsWith(all) ? 1 : name.includes(all) ? 2 : words.every(w => name.includes(w)) ? 3 : 4;
     return { p, rank };

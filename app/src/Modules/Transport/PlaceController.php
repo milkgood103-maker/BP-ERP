@@ -19,8 +19,14 @@ class PlaceController
             [$sido, $sigungu, $dong] = Region::parse(Input::str($in, $addressKey));
         }
         // 도로명 주소는 읍면동이 안 적혀 있어 지도 주소 검색으로 채움 (센터·거래처 주소)
-        if ($lookupDong && $sido && !$dong) {
-            $dong = RouteController::dongOf((string)Input::str($in, $addressKey));
+        // 시도가 빠졌거나 지번 주소라 글자로 못 읽은 것도 지도 검색으로 채움
+        if ($lookupDong && (!$sido || !$dong)) {
+            [$gs, $gg, $gd] = RouteController::regionOf((string)Input::str($in, $addressKey));
+            if ($gd) {
+                $sido = $sido ?: $gs;
+                $sigungu = $sigungu ?: $gg;
+                $dong = $gd;
+            }
         }
         return [$prefix . 'sido' => $sido, $prefix . 'sigungu' => $sigungu, $prefix . 'dong' => $dong];
     }

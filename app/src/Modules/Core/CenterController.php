@@ -80,12 +80,13 @@ class CenterController
                         'memo' => $r['memo'] ?? null, 'active' => 1, // 엑셀로 올린 센터는 모두 사용
                         // 확인 단계에서 찾은 주소구분을 등록 때 다시 받아 지도 검색을 한 번만 함
                         'sido' => $r['sido'] ?? null, 'sigungu' => $r['sigungu'] ?? null, 'dong' => $r['dong'] ?? null,
+                        'address_alt' => $r['address_alt'] ?? null,
                     ]);
                     $id = Db::insert('centers', $data);
                     if ($commit) {
                         Audit::log('core', 'center', $id, 'create', $data + ['via' => 'excel']);
                     }
-                    $res += ['ok' => true, 'sido' => $data['sido'], 'sigungu' => $data['sigungu'], 'dong' => $data['dong']];
+                    $res += ['ok' => true, 'sido' => $data['sido'], 'sigungu' => $data['sigungu'], 'dong' => $data['dong'], 'address_alt' => $data['address_alt']];
                 } catch (HttpException $e) {
                     $res += ['ok' => false, 'error' => $e->fields ? implode(' ', array_values($e->fields)) : $e->getMessage()];
                 }
@@ -113,6 +114,21 @@ class CenterController
         return ['ok' => true];
     }
 
+    /** 다른 표기(도로명↔지번)가 빈 센터를 한 번에 채움 (40곳씩). 남은 수를 돌려줌 */
+    public function fillAlt(Request $req): array
+    {
+        set_time_limit(120);
+        $rows = Db::all("SELECT id, address FROM centers WHERE address IS NOT NULL AND address <> '' AND address_alt IS NULL ORDER BY id LIMIT 40");
+        $filled = 0;
+        foreach ($rows as $r) {
+            $alt = \App\Modules\Transport\RouteController::altAddress((string)$r['address']);
+            // 못 찾으면 빈 글자로 표시해 다음에 다시 묻지 않음
+            Db::query('UPDATE centers SET address_alt = ? WHERE id = ?', [$alt ?? '', $r['id']]);
+            $filled += $alt ? 1 : 0;
+        }
+        return ['checked' => count($rows), 'filled' => $filled, 'left' => (int)Db::value("SELECT COUNT(*) FROM centers WHERE address IS NOT NULL AND address <> '' AND address_alt IS NULL")];
+    }
+
     private function validate(array $in, int $id = 0): array
     {
         $data = [
@@ -125,6 +141,8 @@ class CenterController
             'memo' => Input::str($in, 'memo'),
             'active' => array_key_exists('active', $in) ? Input::bool($in, 'active') : 1,
         ] + \App\Modules\Transport\PlaceController::regionFrom($in, '', 'address', true);
+        // 도로명↔지번 다른 표기 (주소 검색 창에서 온 값 → 없으면 지도 검색). 조회·중복 검사에 씀
+        $data['address_alt'] = $data['address'] ? (Input::str($in, 'address_alt', 255) ?? \App\Modules\Transport\RouteController::altAddress((string)$data['address'])) : null;
         Input::required($data, ['name' => '센터명']);
         // 주소구분은 읍면동까지 잡혀야 등록 (12-21 사용자 요청). 도로명 주소는 저장할 때 지도로 읍면동을 찾아 채움
         // 운영사도 꼭 지정 (12-21 사용자 요청)
@@ -163,6 +181,9 @@ class CenterController
         if ($key === '') {
             return;
         }
+        // 도로명·지번 어느 표기끼리도 같은 주소로 봄
+        $keys = array_filter([$key, \App\Core\Region::addressKey($data['address_alt'] ?? '')]);
+        $hit = fn(array $r) => (bool)array_intersect($keys, array_filter([\App\Core\Region::addressKey($r['address']), \App\Core\Region::addressKey($r['address_alt'] ?? '')]));
         $detail = preg_replace('/\s+/u', '', (string)($data['address_detail'] ?? ''));
         // 이미 등록된 센터를 주소 그대로 고쳐 저장할 때는 막지 않음 (예전에 같은 주소로 들어간 센터 수정용)
         if ($id > 0) {
@@ -172,8 +193,8 @@ class CenterController
                 return;
             }
         }
-        $rows = Db::all("SELECT id, name, address, address_detail FROM centers WHERE id <> ? AND address IS NOT NULL AND address <> ''", [$id]);
-        $same = array_filter($rows, fn($r) => \App\Core\Region::addressKey($r['address']) === $key
+        $rows = Db::all("SELECT id, name, address, address_alt, address_detail FROM centers WHERE id <> ? AND address IS NOT NULL AND address <> ''", [$id]);
+        $same = array_filter($rows, fn($r) => $hit($r)
             && preg_replace('/\s+/u', '', (string)$r['address_detail']) === $detail);
         if ($same) {
             $names = implode(', ', array_column($same, 'name'));
