@@ -96,12 +96,12 @@ class RateSetController
             $this->clearRates($id, $canBuy);
             $this->writeRates($id, $set, $tons, $canBuy);
             if (!$canBuy) {
-                // 남겨 둔 매입 줄도 구간·기간은 새 값으로
+                // 남겨 둔 매입 줄도 고객사·구간·기간은 새 값으로
                 Db::query(
-                    "UPDATE transport_rates SET origin_center_id = ?, dest_center_id = ?, origin_sido = ?, origin_sigungu = ?, origin_dong = ?,
+                    "UPDATE transport_rates SET customer_id = ?, origin_center_id = ?, dest_center_id = ?, origin_sido = ?, origin_sigungu = ?, origin_dong = ?,
                        dest_sido = ?, dest_sigungu = ?, dest_dong = ?, waypoints = ?, valid_from = ?, valid_to = ?, updated_at = NOW()
                      WHERE set_id = ? AND rate_type = 'purchase' AND active = 1",
-                    [$set['origin_center_id'], $set['dest_center_id'], $set['origin_sido'], $set['origin_sigungu'], $set['origin_dong'],
+                    [$set['customer_id'], $set['origin_center_id'], $set['dest_center_id'], $set['origin_sido'], $set['origin_sigungu'], $set['origin_dong'],
                         $set['dest_sido'], $set['dest_sigungu'], $set['dest_dong'], $set['waypoints'], $set['valid_from'], $set['valid_to'], $id]
                 );
             }
