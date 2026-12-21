@@ -292,13 +292,18 @@ export async function render(page, actions) {
       hauls = hauls.filter(h => h !== b.dataset.haulRm); drawHauls(); drawTable();
     });
     form.contract_partner_id?.addEventListener('change', () => { readTable(); drawTable(); });
-    // 고객사를 고르면 그 고객사의 다른 단가에 적힌 계약사를 기본으로 (계약사가 비어 있을 때만)
+    // 고객사를 고르면 그 고객사의 다른 단가에 적힌 계약사를 기본으로 (직접 고른 계약사는 그대로, 자동으로 넣은 것만 바꾸거나 비움)
+    let autoContract = null;
+    form.contract_partner_id?.addEventListener('change', () => { autoContract = null; });
     form.customer_id.addEventListener('change', async () => {
-      if (!form.contract_partner_id || form.contract_partner_id.value || !form.customer_id.value) return;
-      try {
-        const hit = (await api('/transport/rate-sets', { query: { customer_id: form.customer_id.value } })).items.find(x => x.contract_partner_id);
-        if (hit && !form.contract_partner_id.value) { form.contract_partner_id.value = String(hit.contract_partner_id); readTable(); drawTable(); }
-      } catch { /* 없으면 그대로 */ }
+      const sel = form.contract_partner_id;
+      if (!sel || (sel.value && sel.value !== autoContract)) return;
+      let next = '';
+      if (form.customer_id.value) {
+        try { next = String((await api('/transport/rate-sets', { query: { customer_id: form.customer_id.value } })).items.find(x => x.contract_partner_id)?.contract_partner_id || ''); } catch { /* 없으면 비움 */ }
+      }
+      if (sel.value && sel.value !== autoContract) return; // 기다리는 사이 직접 고름
+      sel.value = next; autoContract = next || null; readTable(); drawTable();
     });
     form.first_carrier_id?.addEventListener('change', () => { readTable(); hauls = hauls.filter(h => h !== form.first_carrier_id.value); drawHauls(); drawTable(); });
     form.addEventListener('input', e => { if (e.target.matches('.num')) { const n = e.target.value.replace(/[^\d]/g, ''); e.target.value = n ? Number(n).toLocaleString('ko-KR') : ''; } });
