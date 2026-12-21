@@ -328,7 +328,6 @@ class DispatchController
         return $out;
     }
 
-    /** 경유지마다 짝이 되는 주소 목록 (없으면 빈 글자). 이름이 빈 줄은 waypointList 와 똑같이 뺌 */
     /** 경유지 이름 순서대로 [['name'=>, 'phone'=>], ...]. 저장 값은 줄마다 "이름<TAB>연락처" */
     public static function waypointContacts($names, $contacts): array
     {
@@ -347,6 +346,7 @@ class DispatchController
         return $out;
     }
 
+    /** 경유지마다 짝이 되는 주소 목록 (없으면 빈 글자). 이름이 빈 줄은 waypointList 와 똑같이 뺌 */
     public static function waypointAddresses($names, $addresses): array
     {
         $names = is_array($names) ? array_values($names) : explode("\n", (string)$names);
