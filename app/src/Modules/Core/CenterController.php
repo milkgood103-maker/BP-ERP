@@ -45,6 +45,7 @@ class CenterController
             'name' => Input::str($in, 'name', 100),
             'operator_id' => Input::int($in, 'operator_id'),
             'address' => Input::str($in, 'address'),
+            'address_detail' => Input::str($in, 'address_detail', 100),
             'contact_name' => Input::str($in, 'contact_name', 50),
             'contact_phone' => Input::str($in, 'contact_phone', 30),
             'memo' => Input::str($in, 'memo'),

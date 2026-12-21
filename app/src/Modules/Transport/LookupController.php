@@ -27,7 +27,7 @@ class LookupController
             $out['load_guide'] = OptionController::guide();
             $out['purposes'] = OptionController::names('purpose');
             $out['route_enabled'] = RouteController::enabled();
-            $out['centers'] = Db::all('SELECT id, name, customer_id, address, sido, sigungu, dong, contact_name, contact_phone, memo FROM centers WHERE active = 1 ORDER BY name');
+            $out['centers'] = Db::all('SELECT id, name, customer_id, address, address_detail, sido, sigungu, dong, contact_name, contact_phone, memo FROM centers WHERE active = 1 ORDER BY name');
             $out['customers'] = Db::all('SELECT id, name, center_id FROM customers WHERE active = 1 ORDER BY name');
             $out['billing_accounts'] = Db::all('SELECT id, customer_id, bill_partner_id, name, is_default FROM billing_accounts WHERE active = 1 ORDER BY is_default DESC, name');
             $out['carriers'] = Db::all('SELECT id, name, kind FROM carriers WHERE active = 1 ORDER BY kind = "own" DESC, name');
@@ -46,9 +46,9 @@ class LookupController
             [$type, $pid] = $scope;
             // 외부 사용자에게는 다른 고객사의 센터가 보이지 않게, 자기와 관련된 센터만
             $out['centers'] = $type === 'customer'
-                ? Db::all('SELECT id, name, address, sido, sigungu, dong FROM centers WHERE active = 1 AND (customer_id = ? OR id = (SELECT center_id FROM customers WHERE id = ?)
+                ? Db::all('SELECT id, name, address, address_detail, sido, sigungu, dong FROM centers WHERE active = 1 AND (customer_id = ? OR id = (SELECT center_id FROM customers WHERE id = ?)
                     OR id IN (SELECT center_id FROM dispatches WHERE customer_id = ? OR id IN (SELECT dispatch_id FROM dispatch_charges WHERE customer_id = ?))) ORDER BY name', [$pid, $pid, $pid, $pid])
-                : Db::all('SELECT id, name, address, sido, sigungu, dong FROM centers WHERE active = 1 AND id IN (SELECT center_id FROM dispatches WHERE carrier_id = ?) ORDER BY name', [$pid]);
+                : Db::all('SELECT id, name, address, address_detail, sido, sigungu, dong FROM centers WHERE active = 1 AND id IN (SELECT center_id FROM dispatches WHERE carrier_id = ?) ORDER BY name', [$pid]);
             $out['customers'] = $type === 'customer' ? Db::all('SELECT id, name, center_id FROM customers WHERE id = ?', [$pid]) : [];
             $out['billing_accounts'] = [];
             $out['carriers'] = $type === 'carrier' ? Db::all('SELECT id, name, kind FROM carriers WHERE id = ?', [$pid]) : [];

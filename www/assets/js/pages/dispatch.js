@@ -1,7 +1,7 @@
 // 배차 관리: 목록(필터·상태) + 배차 등록/상세/수정 팝업
 import { api, bindPhone, can, esc, fail, formData, icon, lookups, mdhm, modal, nameOptions, num, options, showErrors, state, STATUS_PILL, toast, today, toLocalInput, won } from '../core.js';
 import { openCarrierLinkModal, openSendModal, shareKakao } from '../share.js';
-import { addrField, addressRow, bindAddr, bindPlace, findPlace, placeInfo, placeList, regionLabel } from '../address.js';
+import { addrField, addressRow, bindAddr, bindPlace, boxAddress, findPlace, placeInfo, placeList, regionLabel } from '../address.js';
 import { editPartner } from './partners.js';
 import { editCenter } from './places.js';
 
@@ -545,8 +545,10 @@ async function openPanel(page, id, editing = false) {
   let vias = (v.waypoints || []).map((name, i) => ({ name, address: v.waypoint_addresses?.[i] || '' }));
   const viaBox = panel.querySelector('[data-vias]'), addVia = panel.querySelector('[data-add-via]');
   // 화면에 적힌 값을 vias 로 읽음
-  const readVias = () => { vias = [...viaBox.querySelectorAll('[data-via]')].map(r => ({ name: r.querySelector('[data-pl-name]').value.trim(), address: r.querySelector('[data-pl-ad] input').value.trim() })); return vias.filter(w => w.name); };
-  const viaBody = () => { const list = readVias(); return { waypoints: list.map(w => w.name), waypoint_addresses: list.map(w => w.address) }; };
+  // address = 상세 주소까지 붙인 주소(저장용), road = 주소 검색으로 넣은 주소(거리 계산용)
+  const readVias = () => { vias = [...viaBox.querySelectorAll('[data-via]')].map(r => { const [road, address] = boxAddress(r); return { name: r.querySelector('[data-pl-name]').value.trim(), address, road }; }); return vias.filter(w => w.name); };
+  const viaBody = (forRoute = false) => { const list = readVias(); return { waypoints: list.map(w => w.name), waypoint_addresses: list.map(w => forRoute ? w.road : w.address) }; };
+  const sideAddress = side => boxAddress(form.querySelector(`[data-addr="${side}"]`));
   function renderVias() {
     viaBox.innerHTML = vias.map((w, i) => `<div class="field" data-via="${i}"><span>경유지${vias.length > 1 ? ' ' + (i + 1) : ''} 센터명</span>
       <div style="display:flex;gap:6px"><input class="inp" data-pl-name value="${esc(w.name)}" placeholder="센터명 또는 주소" list="pl-origin" aria-label="경유지 ${i + 1}" ${dis} style="flex:1">
@@ -614,7 +616,7 @@ async function openPanel(page, id, editing = false) {
   async function calcRoute() {
     if (!editable || !L.route_enabled) return;
     const seq = ++routeSeq;
-    const body = { origin: form.origin.value.trim(), destination: form.destination.value.trim(), origin_address: form.origin_address.value.trim(), destination_address: form.destination_address.value.trim(), ...viaBody() };
+    const body = { origin: form.origin.value.trim(), destination: form.destination.value.trim(), origin_address: form.origin_address.value.trim(), destination_address: form.destination_address.value.trim(), ...viaBody(true) };
     minutes = null;
     // 자동으로 채웠던 값은 장소가 바뀌면 맞지 않으므로 지움 (직접 적은 값은 둠)
     if (autoKm != null && form.distance_km.value === autoKm) form.distance_km.value = '';
@@ -650,6 +652,7 @@ async function openPanel(page, id, editing = false) {
     // 센터는 따로 고르지 않고 상차지의 등록 센터로 정함 (목록의 센터 조회에 씀). 상차지를 안 바꿨으면 저장된 값 그대로
     body.center_id = d && form.origin.value.trim() === v.origin ? v.center_id : findPlace(places, form.origin.value)?.id ?? '';
     Object.assign(body, viaBody());
+    body.origin_address = sideAddress('origin')[1]; body.destination_address = sideAddress('dest')[1]; // 상세 주소를 붙여 저장
     for (const k of ['sale_amount', 'purchase_amount']) if (k in body) body[k] = toInt(body[k]);
     if (showSale) {
       const split = panel.querySelector('[data-split]').checked && body.billing_type === 'customer';
