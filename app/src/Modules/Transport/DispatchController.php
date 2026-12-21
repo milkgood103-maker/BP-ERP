@@ -363,6 +363,12 @@ class DispatchController
     }
 
     /** 안내 문구용: 등록 센터가 아닌 곳은 센터명 칸에 지역만 있으므로 전체 주소를 붙임 */
+    /** 현장 담당자·연락처 한 줄 (없으면 '') */
+    public static function contactText(?string $name, ?string $phone): string
+    {
+        return trim(trim((string)$name) . ' ' . trim((string)$phone));
+    }
+
     public static function placeText(?string $name, ?string $address): string
     {
         $name = (string)$name;
@@ -407,6 +413,9 @@ class DispatchController
             unset($d['fault_note'], $d['vehicle_note'], $d['purpose'], $d['memo'], $d['created_by'], $d['updated_by']);
             if (Auth::user()['role'] === 'customer') {
                 unset($d['fault_reason'], $d['carrier_name'], $d['carrier_id']);
+                // 일회성 장소의 현장 담당자·연락처는 직원·협력사만 (12-21 사용자 결정)
+                unset($d['origin_contact_name'], $d['origin_contact_phone'], $d['destination_contact_name'], $d['destination_contact_phone']);
+                $d['waypoint_contacts'] = [];
                 // 고객사는 자기 몫의 청구액만
                 $pid = (int)Auth::user()['partner_id'];
                 $d['sale_amount'] = (int)Db::value('SELECT COALESCE(SUM(x.amount),0) FROM dispatch_charges x WHERE x.dispatch_id = ? AND (x.customer_id = ? OR ' . self::BILLED_TO . ')', [$d['id'], $pid, $pid]);

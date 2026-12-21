@@ -27,12 +27,23 @@ class MessageText
         if ($audience === 'customer') {
             $lines[] = '화주: ' . $d['customer_name'];
         }
+        // 일회성 장소의 현장 담당자는 협력사·기사에게만 (12-21 사용자 결정)
+        $site = function (?string $name, ?string $phone) use (&$lines, $audience) {
+            $c = $audience === 'customer' ? '' : DispatchController::contactText($name, $phone);
+            if ($c !== '') {
+                $lines[] = '  현장 담당: ' . $c;
+            }
+        };
         $lines[] = '상차: ' . self::when($d['load_at']) . ' ' . DispatchController::placeText($d['origin'], $d['origin_address'] ?? null);
+        $site($d['origin_contact_name'] ?? null, $d['origin_contact_phone'] ?? null);
         $via = DispatchController::waypointAddresses($d['waypoints'] ?? '', $d['waypoint_addresses'] ?? '');
+        $viaC = DispatchController::waypointContacts($d['waypoints'] ?? '', $d['waypoint_contacts'] ?? '');
         foreach (DispatchController::waypointList($d['waypoints'] ?? '') as $i => $w) {
             $lines[] = '경유: ' . DispatchController::placeText($w, $via[$i] ?? null);
+            $site($viaC[$i]['name'] ?? null, $viaC[$i]['phone'] ?? null);
         }
         $lines[] = '하차: ' . ($d['requested_arrival_at'] ? self::when($d['requested_arrival_at']) . ' ' : '') . DispatchController::placeText($d['destination'], $d['destination_address'] ?? null);
+        $site($d['destination_contact_name'] ?? null, $d['destination_contact_phone'] ?? null);
         if ($d['eta_at']) {
             $lines[] = '도착 예정: ' . self::when($d['eta_at']);
         }

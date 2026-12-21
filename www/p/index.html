@@ -42,14 +42,15 @@
     document.querySelector('[data-carrier]').textContent = x.carrier_name + ' 담당자님';
     var cargo = [d.vehicle_type, d.body_type, d.pallets ? '파렛트 ' + Number(d.pallets) : '', d.handling].filter(Boolean).join(' · ');
     var addr = function (a) { return a ? '<span class="sub">' + esc(a) + '</span><br>' : ''; };
+    var site = function (c) { return c ? '<span class="sub">현장 담당 ' + esc(c) + '</span><br>' : ''; };
     main.innerHTML =
       (x.submitted_at ? '<div class="notice navy">이미 입력하셨습니다. 바뀐 내용이 있으면 고쳐서 다시 보내 주세요.</div>' : '') +
       '<section class="card"><div class="card-b" style="gap:10px">' +
         '<span class="sub">' + esc(d.dispatch_no) + '</span>' +
         '<div class="route"><div class="dots"><i></i><s></s><i class="f"></i></div><div style="flex:1;display:flex;flex-direction:column;gap:14px">' +
-          '<div><b>' + esc(d.origin) + '</b><br>' + addr(d.origin_address) + '<span class="sub">' + esc(when(d.load_at)) + ' 상차</span></div>' +
-          (d.waypoints || []).map(function (w, i) { return '<div><b>' + esc(w) + '</b><br>' + addr((d.waypoint_addresses || [])[i]) + '<span class="sub">경유</span></div>'; }).join('') +
-          '<div><b>' + esc(d.destination) + '</b><br>' + addr(d.destination_address) + '<span class="sub">' + (d.requested_arrival_at ? esc(when(d.requested_arrival_at)) + ' 하차' : '하차 시간 협의') + '</span></div>' +
+          '<div><b>' + esc(d.origin) + '</b><br>' + addr(d.origin_address) + site(d.origin_contact) + '<span class="sub">' + esc(when(d.load_at)) + ' 상차</span></div>' +
+          (d.waypoints || []).map(function (w, i) { return '<div><b>' + esc(w) + '</b><br>' + addr((d.waypoint_addresses || [])[i]) + site((d.waypoint_contacts || [])[i]) + '<span class="sub">경유</span></div>'; }).join('') +
+          '<div><b>' + esc(d.destination) + '</b><br>' + addr(d.destination_address) + site(d.destination_contact) + '<span class="sub">' + (d.requested_arrival_at ? esc(when(d.requested_arrival_at)) + ' 하차' : '하차 시간 협의') + '</span></div>' +
         '</div>' + (d.distance_km ? '<div style="align-self:center;font-size:20px;font-weight:700">' + Math.round(d.distance_km) + '<span class="sub"> km</span></div>' : '') + '</div>' +
         (cargo ? '<span class="sub">화물: ' + esc(cargo) + '</span>' : '') +
       '</div></section>' +

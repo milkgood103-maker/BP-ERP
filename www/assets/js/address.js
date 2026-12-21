@@ -175,7 +175,7 @@ export function bindPlace(box, places, { onChange, onRegion, region } = {}) {
     const r = await parse(full);
     if (!box.isConnected || text.value.trim() !== full || !r.sido) return;
     clearTimeout(t);
-    ad.value = full; text.value = regionName(r);
+    [ad.value, det.value] = splitAddress(full); text.value = regionName(r); // "…로 9 2층"처럼 한 번에 적으면 2층은 상세 주소로
     set(r);
   });
   ad.addEventListener('change', async () => {
