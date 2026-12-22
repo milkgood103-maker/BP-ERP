@@ -1,0 +1,304 @@
+<?php
+declare(strict_types=1);
+
+namespace App\Modules\Payroll;
+
+/**
+ * 한 사람의 정산기간 급여 계산. DB 를 쓰지 않음.
+ * 기준은 사용자가 만들던 엑셀 "BP_근태 및 급여 관리 내역"(11월)이고, 엑셀에 없는 것은 "정규직 및 임시직 급여 운영 서식"(10월)을 따름.
+ *  - 기본급·식대·차량유지비 = 월액 × 출근한 평일 ÷ 기간의 평일(휴무일 제외). 일급·시급은 나온 만큼
+ *  - 추가수당 = 시급 × 배율 × 시간. 토요일·휴일은 첫 출근부터 마지막 퇴근까지에서 휴게시간을 빼고 단위 시간 아래는 버림
+ *  - 공제: 정규직은 간이세액표와 4대보험, 임시직은 3%와 0.3% (12-22 사용자: 임시직은 3.3%로만). 10원 아래는 버림
+ * 엑셀과 다른 것 (12-22 사용자): 지각·조퇴는 규정이 없어 빼지 않고 분만 보여 줌. 빼도록 바꾸면 실제 분만큼만. 신청하지 않은 연장은 넣지 않고 확인할 것에 남김
+ */
+class Calc
+{
+    public const KINDS = ['regular' => '정규직', 'business' => '임시직(3.3%)'];
+    public const TAX_KEYS = ['tax' => '소득세', 'local' => '지방소득세', 'pension' => '국민연금', 'health' => '건강보험', 'care' => '장기요양보험', 'employ' => '고용보험'];
+    private const FREE = 200000; // 식대·차량유지비 비과세 한도 (월, 각각)
+
+    /**
+     * @param array $p 급여 설정 (Profile::clean)
+     * @param array $days Judge::day 결과 목록 (기간 앞의 주 시작일부터)
+     * @param array $edits 사람이 고친 값 (Edits)
+     * @param array $set 계산 기준 (Settings::DEFAULTS)
+     * @param array $rate payroll_rates 의 data. min_wage 는 정산기간 끝 날의 것
+     * @param array<string,string> $holidays 날짜 => 이름
+     */
+    public static function run(array $p, string $from, string $to, array $days, array $edits, array $set, array $rate, array $holidays): array
+    {
+        $byDate = [];
+        foreach ($days as $d) {
+            $byDate[$d['date']] = $d;
+        }
+        $start = max($from, $p['hired_on'] ?? $from);
+        $end = min($to, $p['left_on'] ?? $to);
+        $hour = self::hourly($p, $set);
+        $leave = array_flip($edits['leave'] ?? []);
+
+        $n = ['weekdays' => 0, 'worked' => 0.0, 'leave' => 0, 'late' => 0, 'regular' => 0, 'ot' => 0, 'sat' => 0, 'hol' => 0, 'hol_over' => 0, 'night' => 0, 'over' => 0, 'days' => 0, 'total' => 0];
+        $missing = $check = $rows = [];
+        for ($t = strtotime($from); $t <= strtotime($to); $t = strtotime('+1 day', $t)) {
+            $date = date('Y-m-d', $t);
+            $dow = (int)date('w', $t);
+            $weekday = $dow >= 1 && $dow <= 5 && !isset($holidays[$date]);
+            $n['weekdays'] += $weekday ? 1 : 0;
+            if ($date < $start || $date > $end) {
+                continue;
+            }
+            $x = $byDate[$date] ?? null;
+            if (!$x) {
+                if ($weekday) {
+                    if ($p['full']) {
+                        $n['worked']++;
+                    } elseif (isset($leave[$date])) {
+                        $n['leave']++;
+                    } else {
+                        $missing[] = $date;
+                    }
+                }
+                continue;
+            }
+            $row = ['date' => $date, 'in' => $x['in'], 'out' => $x['out'], 'late' => 0, 'ot' => 0, 'sat' => 0, 'hol' => 0, 'night' => 0, 'over' => $x['over'], 'work' => 0, 'type' => 'day', 'check' => (bool)array_intersect($x['flags'], ['check', 'no_in', 'no_out', 'working'])];
+            if ($row['check']) {
+                $check[] = $date;
+            }
+            [$a, $b] = [self::min($x['in']), self::min($x['out'])];
+            $n['days']++;
+            $n['over'] += $x['over'];
+            $row['type'] = $dow === 0 || isset($holidays[$date]) || ($x['holiday'] && $dow !== 6) ? 'hol' : ($dow === 6 ? 'sat' : 'day');
+            if ($row['type'] === 'day') {
+                $half = in_array('half', $x['flags'], true);
+                $n['worked'] += $half && $p['basis'] !== 'month' ? 0.5 : 1;
+                $row['ot'] = self::down((int)$x['ot'], $set['ot_unit']);
+                $row['work'] = max(0, (int)$x['work'] - (int)$x['ot']);
+                $row['late'] = ($x['late'] > $set['late_grace'] ? $x['late'] : 0) + ($x['early'] > $set['early_grace'] ? $x['early'] : 0);
+            } elseif ($a !== null && $b !== null && $b > $a) {
+                $row['work'] = self::down(self::rest($b - $a, $set), $set['ot_unit']);
+                $row[$row['type']] = $row['work'];
+            }
+            if ($a !== null && $b !== null) {
+                // 밤 10시~오전 6시. 신청하지 않은 연장은 뺌
+                $z = $row['type'] === 'day' ? $b - $x['over'] : $b;
+                $row['night'] = max(0, min($z, 360) - $a) + max(0, min($z, 1800) - max($a, 1320));
+            }
+            $n['late'] += $row['late'];
+            $n['regular'] += $row['type'] === 'day' ? $row['work'] : 0;
+            $n['ot'] += $row['ot'];
+            $n['sat'] += $row['sat'];
+            $n['hol'] += min(480, $row['hol']);
+            $n['hol_over'] += max(0, $row['hol'] - 480);
+            $n['night'] += $row['night'];
+            $n['total'] += $row['work'] + $row['ot'];
+            $rows[] = $row;
+        }
+        $auto = ['ot' => self::h($n['ot']), 'sat' => self::h($n['sat']), 'hol' => self::h($n['hol']), 'hol_over' => self::h($n['hol_over']), 'night' => self::h($n['night']), 'late' => $n['late'], 'weeks' => 0];
+
+        // 주휴 (주휴수당을 따로 주는 시급·일급만): 월~금 평일에 모두 나온 주. 토요일이 이번 기간에 든 주를 셈
+        $hours = min(40, (float)$p['week_hours']);
+        if ($p['basis'] !== 'month' && $p['weekly_pay'] === 'pay' && $hours >= 15) {
+            for ($t = strtotime($from); $t <= strtotime($to); $t = strtotime('+1 day', $t)) {
+                if ((int)date('w', $t) !== 6) {
+                    continue;
+                }
+                $need = $came = 0;
+                for ($i = 5; $i >= 1; $i--) {
+                    $date = date('Y-m-d', strtotime("-$i day", $t));
+                    if (isset($holidays[$date])) {
+                        continue;
+                    }
+                    $need++;
+                    $came += isset($byDate[$date]) || isset($leave[$date]) || $p['full'] ? 1 : 0;
+                }
+                $first = date('Y-m-d', strtotime('-5 day', $t));
+                $auto['weeks'] += $need > 0 && $came === $need && $first >= ($p['hired_on'] ?? $first) && date('Y-m-d', $t) <= ($p['left_on'] ?? '9999-12-31') ? 1 : 0;
+            }
+        }
+        $q = array_replace($auto, array_intersect_key($edits['qty'] ?? [], $auto));
+
+        // 지급
+        $pay = [];
+        $add = function (string $key, string $name, float $amount, string $how, array $more = []) use (&$pay) {
+            $won = (int)($amount >= 0 ? floor($amount + 1e-6) : ceil($amount - 1e-6));
+            if ($won !== 0) {
+                $pay[] = ['key' => $key, 'name' => $name, 'amount' => $won, 'how' => $how] + $more;
+            }
+        };
+        $came = $n['worked'] + $n['leave'];
+        $inc = $p['weekly_pay'] === 'included' && $hours >= 15 ? ' (주휴수당 포함)' : '';
+        if ($p['basis'] === 'month') {
+            $part = $n['weekdays'] ? min(1, $came / $n['weekdays']) : 0;
+            $how = fn(int $v) => '월 ' . self::won($v) . ($part < 1 ? " × {$came}일 ÷ {$n['weekdays']}일" : '');
+            $add('base', '기본급', $p['base'] * $part, $how($p['base']));
+        } elseif ($p['basis'] === 'day') {
+            $part = $n['weekdays'] ? min(1, $came / $n['weekdays']) : 0;
+            $how = fn(int $v) => '월 ' . self::won($v) . ($part < 1 ? " × {$came}일 ÷ {$n['weekdays']}일" : '');
+            $add('base', '기본급', $p['daily'] * $came, self::won($p['daily']) . " × {$came}일" . $inc);
+        } else {
+            $part = $n['weekdays'] ? min(1, $came / $n['weekdays']) : 0;
+            $how = fn(int $v) => '월 ' . self::won($v) . ($part < 1 ? " × {$came}일 ÷ {$n['weekdays']}일" : '');
+            $hr = self::h($n['regular']) + ($n['leave'] + ($p['full'] ? $n['worked'] - count(array_filter($rows, fn($r) => $r['type'] === 'day')) : 0)) * 8;
+            $add('base', '기본급', $hour * $hr, self::won($hour) . ' × ' . self::num($hr) . '시간' . $inc);
+        }
+        $add('meal', '식대', $p['meal'] * $part, $how($p['meal']));
+        $add('car', '차량유지비', $p['car'] * $part, $how($p['car']));
+        $free = min(self::FREE, (int)floor($p['meal'] * $part + 1e-6)) + min(self::FREE, (int)floor($p['car'] * $part + 1e-6));
+        $times = function (string $key, string $name, float $rate) use ($q, $hour, $add) {
+            $add($key, $name, $hour * $rate * $q[$key], self::won($hour) . " × $rate × " . self::num($q[$key]) . '시간', ['hours' => $q[$key]]);
+        };
+        $times('ot', '평일 연장근무', $set['ot_rate']);
+        if ($p['weekend_daily'] > 0) {
+            // 직원별로 정한 주말 하루 금액: 8시간을 하루로 봄
+            foreach (['sat' => '토요일 근무', 'hol' => '휴일근무'] as $k => $name) {
+                $add($k, $name, $p['weekend_daily'] * $q[$k] / 8, self::won($p['weekend_daily']) . ' × ' . self::num($q[$k]) . '시간 ÷ 8시간', ['hours' => $q[$k]]);
+            }
+        } else {
+            $times('sat', '토요일 근무', $set['sat_rate']);
+            $times('hol', '휴일근무', $set['hol_rate']);
+        }
+        $times('hol_over', '휴일 8시간 초과', $set['hol_over_rate']);
+        $times('night', '야간근무 가산', $set['night_rate']);
+        $add('weekly', '주휴수당', $hour * $hours / 5 * $q['weeks'], self::won($hour) . ' × ' . self::num($hours / 5) . "시간 × {$q['weeks']}주");
+        if ($p['basis'] !== 'hour' && $set['late_cut']) {
+            $add('late', '지각·조퇴 시간', -$hour * $q['late'] / 60, self::won($hour) . " × {$q['late']}분 ÷ 60 (일하지 않은 시간)");
+        }
+        foreach ($edits['adds'] ?? [] as $x) {
+            $add('add', $x['name'], (float)$x['amount'], '직접 입력', $x['free'] ? ['free' => true] : []);
+            $free += $x['free'] ? max(0, (int)$x['amount']) : 0;
+        }
+        $gross = array_sum(array_column($pay, 'amount'));
+        $taxable = max(0, $gross - $free);
+
+        // 공제
+        $cut = fn(float $v): int => (int)(floor($v / 10 + 1e-6) * 10);
+        $ded = array_fill_keys(array_keys(self::TAX_KEYS), 0);
+        $why = [];
+        $co = [];
+        if ($p['kind'] === 'business') {
+            $ded['tax'] = $cut($gross * .03);
+            $why['tax'] = '지급액 × 3%';
+        } else {
+            $ded['tax'] = (int)$cut(TaxTable::tax($taxable, $p['family'], $p['children']) * $p['tax_rate'] / 100);
+            $why['tax'] = "근로소득 간이세액표 (가족 {$p['family']}명" . ($p['children'] ? ", 자녀 {$p['children']}명" : '') . ($p['tax_rate'] !== 100 ? ", {$p['tax_rate']}%" : '') . ')';
+        }
+        if ($p['kind'] !== 'business' && $taxable > 0) {
+            $pct = fn(float $r) => rtrim(rtrim(number_format($r * 100, 4), '0'), '.') . '%';
+            if ($p['ins']['pension']) {
+                $base = (int)min(max(intdiv($p['pension_base'] ?: $taxable, 1000) * 1000, $rate['pension_min']), $rate['pension_max']);
+                $ded['pension'] = $cut($base * $rate['pension']);
+                $co['pension'] = $ded['pension'];
+                $why['pension'] = '기준소득월액 ' . self::won($base) . ' × ' . $pct($rate['pension']);
+            }
+            if ($p['ins']['health']) {
+                $base = $p['health_base'] ?: $taxable;
+                $ded['health'] = $cut($base * $rate['health']);
+                $ded['care'] = $cut($ded['health'] * $rate['care']);
+                $co['health'] = $ded['health'];
+                $co['care'] = $ded['care'];
+                $why['health'] = '보수월액 ' . self::won($base) . ' × ' . $pct($rate['health']);
+                $why['care'] = '건강보험료 × ' . $pct($rate['care']);
+            }
+            if ($p['ins']['employ']) {
+                $ded['employ'] = $cut($taxable * $rate['employ']);
+                $co['employ'] = $cut($taxable * $rate['employ_co']);
+                $why['employ'] = self::won($taxable) . ' × ' . $pct($rate['employ']);
+            }
+            $co['accident'] = $cut($taxable * $rate['accident_co']);
+        }
+        $fixed = $edits['ded'] ?? [];
+        foreach ($fixed as $k => $v) {
+            $ded[$k] = (int)$v;
+            $why[$k] = '직접 입력';
+        }
+        if (!isset($fixed['local'])) {
+            $ded['local'] = $cut($ded['tax'] * .1);
+            $why['local'] = '소득세 × 10%';
+        }
+        $deduct = [];
+        foreach (self::TAX_KEYS as $k => $name) {
+            if ($ded[$k]) {
+                $deduct[] = ['key' => $k, 'name' => $name, 'amount' => $ded[$k], 'how' => $why[$k] ?? ''];
+            }
+        }
+        foreach ($edits['cuts'] ?? [] as $x) {
+            $deduct[] = ['key' => 'cut', 'name' => $x['name'], 'amount' => (int)$x['amount'], 'how' => '직접 입력'];
+        }
+        $off = array_sum(array_column($deduct, 'amount'));
+
+        // 확인할 것
+        $warn = [];
+        // 주휴수당이 일급·시급에 들어 있으면 하루치 주휴까지 합친 금액이어야 함 (주 40시간이면 1.2배)
+        $with = $p['basis'] !== 'month' && $p['weekly_pay'] === 'included' && $hours >= 15;
+        $least = (int)ceil($rate['min_wage'] * ($with ? 1.2 : 1));
+        if ($with && $hour > 0 && $hour < $least) {
+            $warn[] = '주휴수당을 포함한 시급 ' . self::won($hour) . '이 최저 기준 ' . self::won($least) . '보다 적습니다 (최저임금 ' . self::won($rate['min_wage']) . ' × 1.2)';
+        } elseif ($hour > 0 && $hour < $rate['min_wage']) {
+            $warn[] = '시급 ' . self::won($hour) . '이 최저임금 ' . self::won($rate['min_wage']) . '보다 적습니다' . (!$set['ordinary_all'] && $p['basis'] === 'month' ? ' (식대·차량유지비를 뺀 계산)' : '');
+        }
+        if ($missing) {
+            $warn[] = '출근 기록이 없는 평일 ' . count($missing) . '일';
+        }
+        if ($check) {
+            $warn[] = '출퇴근 기록을 확인할 날 ' . count($check) . '일';
+        }
+        if ($n['over'] >= 30) {
+            $warn[] = '신청하지 않은 연장 ' . self::num(self::h($n['over'])) . '시간은 넣지 않았습니다';
+        }
+        if ($q['hol_over'] > 0 && $set['hol_over_rate'] < 2) {
+            $warn[] = '휴일에 8시간을 넘긴 ' . self::num($q['hol_over']) . "시간을 {$set['hol_over_rate']}배로 계산했습니다 (5명 이상 사업장은 법정 2배)";
+        }
+        if ($gross - $off < 0) {
+            $warn[] = '공제가 지급보다 많습니다';
+        }
+        return [
+            'from' => $from, 'to' => $to,
+            'pay' => $pay, 'deduct' => $deduct, 'gross' => $gross, 'taxable' => $taxable, 'off' => $off, 'net' => $gross - $off,
+            'company' => $co, 'company_total' => array_sum($co),
+            'hourly' => $hour, 'auto' => $auto, 'qty' => $q,
+            'work' => ['weekdays' => $n['weekdays'], 'worked' => $n['worked'], 'leave' => $n['leave'], 'days' => $n['days'], 'total' => self::h($n['total']), 'over' => $n['over']],
+            'missing' => $missing, 'days' => $rows, 'warn' => $warn,
+        ];
+    }
+
+    /** 통상시급. 월급은 209시간(주 40시간)으로 나눔 */
+    public static function hourly(array $p, array $set): int
+    {
+        if ($p['hourly'] > 0) {
+            return $p['hourly'];
+        }
+        if ($p['basis'] === 'day') {
+            return (int)round($p['daily'] / 8);
+        }
+        return (int)round(($p['base'] + ($set['ordinary_all'] ? $p['meal'] + $p['car'] : 0)) / $set['month_hours']);
+    }
+
+    private static function rest(int $stay, array $set): int
+    {
+        return $stay - ($stay >= $set['rest_60'] ? 60 : ($stay >= $set['rest_30'] ? 30 : 0));
+    }
+
+    private static function down(int $min, int $unit): int
+    {
+        return $unit > 1 ? intdiv($min, $unit) * $unit : $min;
+    }
+
+    private static function min(?string $hm): ?int
+    {
+        return $hm !== null && preg_match('/(익일 )?(\d\d):(\d\d)/', $hm, $m) ? ($m[1] ? 1440 : 0) + $m[2] * 60 + $m[3] : null;
+    }
+
+    private static function h(int $min): float
+    {
+        return round($min / 60, 2);
+    }
+
+    private static function num(float $v): string
+    {
+        return rtrim(rtrim(number_format($v, 2), '0'), '.');
+    }
+
+    private static function won($v): string
+    {
+        return number_format((float)$v);
+    }
+}

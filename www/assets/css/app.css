@@ -471,3 +471,13 @@ body.m .split { gap: 14px; } body.m .split > .list { flex-basis: 100%; } body.m 
 .m-card .btn { flex: 1; }
 body.m .send-btns { grid-template-columns: 1fr; } body.m .dispatch-pop .ph > :first-child { flex: 1 1 auto; min-width: 0; } body.m .dispatch-pop .ph > .pill { flex: none; }
 body.m [data-draft] > span { flex-basis: 100% !important; } body.m [data-draft] .btn { flex: 1; }
+/* 급여: 옆으로 밀어도 직원 이름은 남김. 명세서는 견적서 용지(.quote-doc)를 같이 씀 */
+.pr-list input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--navy); }
+.pr-list th:nth-child(2), .pr-list td:nth-child(2) { position: sticky; left: 0; z-index: 1; background: #fff; } .pr-list th:nth-child(2) { background: var(--th); }
+.slip-t th:first-child, .slip-t td:first-child { width: 26%; } .slip-t th:nth-child(2), .slip-t td:nth-child(2) { width: 22%; }
+.quote-doc .amt { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; } .quote-doc .how { text-align: left; font-size: 11.5px; }
+.slip-net { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; padding: 12px 16px; border: 2px solid var(--navy); font-size: 15px; } .slip-net b { font-size: 20px; }
+.slip-draft { margin: -8px 0 14px; text-align: center; color: var(--orange); font-weight: 600; }
+@media print { body.print-quote .page:has(.slip-doc) > .notice, body.print-quote .split:has(> [data-paper]) > :not([data-paper]), body.print-quote .m-tabs { display: none !important; } body.print-quote .split:has(> [data-paper]) { display: block; } }
+@media screen { .slip-doc:not(.pdf-out) { width: auto; max-width: 210mm; min-height: 0; } }
+@media screen and (max-width: 640px) { .slip-doc:not(.pdf-out) { padding: 20px 14px; } }
