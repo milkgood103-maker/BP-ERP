@@ -10,20 +10,20 @@ namespace App\Modules\Settlement;
  */
 class Documents
 {
-    /** 정산서의 구분 → [이름, 내역] (엑셀 순서) */
+    /** 정산서의 구분 → [이름, 내역] (엑셀 정산서 시트의 칸 그대로). 여기 없는 이름은 금액이 있을 때만 줄이 늘어남 */
     public const FORM = [
-        'install' => ['설치비', ['설치수수료', '통행료', '사다리차', '양중비', '내림서비스', '기타 추가비']],
+        'install' => ['설치비', ['설치수수료', '통행료', '사다리차', '양중비', '내림서비스']],
         'parcel' => ['택배비', ['택배비', '기타비용', '작업비', '합포장비']],
         'return' => ['반품비', ['택배비', '기타비용', '반품비', '작업비', '합포장비']],
-        'transport' => ['운송비', ['용차비', '추가비']],
+        'transport' => ['운송비', ['용차비']],
         'storage' => ['보관비', ['보관료']],
         'handling' => ['입출고비', ['입출고비', '컨테이너', '수작업비', '작업비']],
-        'etc' => ['기타 정산', ['패널티', '관리비', '사고처리', '비품구매', '제품변제', '운반비', '인력지원비', '기타']],
+        'etc' => ['기타 정산', ['패널티', '관리비', '사고처리', '비품구매', '제품변제', '운반비', '인력지원비']],
         'labor' => ['도급비', ['도급비']],
     ];
     private const EXTRA_ITEMS = ['toll' => '통행료', 'ladder' => '사다리차', 'lift' => '양중비', 'lower' => '내림서비스'];
     /** 세부 내역에 내보내는 칸. 협력사가 청구한 단가·금액과 메모는 다른 업체에 보이지 않게 넣지 않음 */
-    private const DETAIL = ['date', 'order_no', 'recipient', 'address', 'item_code', 'item', 'type', 'order_type', 'status', 'from', 'to', 'ton', 'kind', 'load', 'size', 'qty', 'stock'];
+    private const DETAIL = ['date', 'order_no', 'recipient', 'address', 'item_code', 'item', 'type', 'order_type', 'status', 'from', 'via', 'to', 'ton', 'kind', 'load', 'size', 'qty', 'stock', 'center', 'order_no2'];
 
     public static function key(string $customer, string $party, string $role): string
     {
@@ -93,13 +93,20 @@ class Documents
         $items = [];
         if ($amount !== null) {
             foreach ($extras as $k => $v) {
-                $name = $section === 'install' ? (self::EXTRA_ITEMS[$k] ?? '기타 추가비') : ($section === 'transport' ? '추가비' : null);
+                $name = $section === 'install' ? (self::EXTRA_ITEMS[$k] ?? '기타 추가비') : ($section === 'parcel' || $section === 'return' ? '기타비용' : null); // 운송 추가비는 엑셀 정산서에 칸이 없어 용차비에 들어가고, 운송비 시트에 나눠 적음
                 if ($name) {
                     $items[$name] = ($items[$name] ?? 0) + $v;
                 }
             }
+            // 택배비 단가를 이루는 작업비·합포장비. 직접 고친 금액이면 나누지 않음
+            $parts = !$claimed && isset($level['parts']) && abs(array_sum($level['parts']) + array_sum($extras) - $amount) < 1 ? $level['parts'] : [];
+            foreach (['work' => '작업비', 'pack' => '합포장비'] as $k => $name) {
+                if (!empty($parts[$k])) {
+                    $items[$name] = $parts[$k];
+                }
+            }
             $main = match ($group) {
-                'install' => '설치수수료', 'parcel' => '택배비', 'return' => '반품비', 'transport' => '용차비', 'labor' => '도급비', 'storage' => ($data['center'] ?? '') === '' ? '보관료' : "보관료 ({$data['center']})",
+                'install' => '설치수수료', 'parcel' => '택배비', 'return' => '반품비', 'transport' => '용차비', 'labor' => '도급비', 'storage' => '보관료',
                 'handling' => preg_match('/cont|컨테이너|컨/u', $text) ? '컨테이너' : (preg_match('/수작업|벌크/u', $text) ? '수작업비' : '입출고비'),
                 default => self::etc((string)($data['item'] ?? '')),
             };
@@ -110,7 +117,8 @@ class Documents
             'settlement_id' => $r['settlement_id'], 'own' => $last, 'group' => $group, 'amount' => $amount, 'items' => $items,
             'cod' => $group === 'install' ? (float)($data['cod'] ?? 0) : 0.0,
             'dup' => !$old || ($r['order_no'] ?? null) === null ? null : implode('|', [$section, $r['order_no'], Calc::squash(Calc::source($section, $data)), Calc::squash(($data['order_type'] ?? '') . '|' . ($data['status'] ?? ''))]),
-            'detail' => array_intersect_key($data, array_flip(self::DETAIL)) + ($section === 'storage' ? ['center' => $data['center'] ?? null] : []) + [
+            'detail' => array_intersect_key($data, array_flip(self::DETAIL)) + ['form' => $items ? array_key_last($items) : null, 'items' => $items, 'carrier' => $group === 'parcel' || $group === 'return' ? ($data['carrier'] ?? null) : null,
+                'extra_names' => implode(', ', array_intersect_key(Calc::EXTRAS, $extras)), 'plt' => $calc['pallet']['plt'] ?? null, 'per_plt' => $calc['pallet']['per_plt'] ?? null, 'qty_unit' => $calc['qty_unit'] ?? null] + [
                 'region' => $region ? Calc::REGIONS[$region] : null, 'cod' => $group === 'install' ? ($data['cod'] ?? null) : null, 'extra' => array_sum($extras) ?: null,
                 'unit' => $claimed ? ($data['unit'] ?? null) : ($level['unit'] ?? null), 'rate' => $claimed ? ($data['rate'] ?? $level['rate'] ?? null) : ($level['rate'] ?? null),
                 'charge_qty' => $calc['qty'] ?? null, 'amount' => $amount,
@@ -171,9 +179,6 @@ class Documents
         $supply = 0.0;
         foreach (self::FORM as $k => [$label, $names]) {
             $items = [];
-            if ($k === 'storage' && ($sum[$k] ?? []) && !isset($sum[$k]['보관료'])) {
-                $names = []; // 센터별 보관료만 있으면 빈 "보관료" 줄은 두지 않음
-            }
             foreach (array_unique(array_merge($names, array_keys($sum[$k] ?? []))) as $name) {
                 $items[] = ['name' => (string)$name, 'amount' => round($sum[$k][$name] ?? 0)];
             }

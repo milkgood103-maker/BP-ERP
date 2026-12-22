@@ -173,12 +173,48 @@ export function makeStyledBook(list) {
     + `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>`
     + `<cellXfs count="10">${xf(0, 0, 0, 0, 'horizontal="left"')}${xf(0, 1, 0, 0, 'horizontal="left"')}${xf(0, 2, 0, 2, 'horizontal="center"')}${xf(0, 1, 2, 1, 'horizontal="center"', 'fit')}${xf(0, 0, 0, 1, 'horizontal="center"', 'fit')}${xf(164, 0, 0, 1, 'horizontal="center"', 'fit')}${xf(165, 0, 0, 1, 'horizontal="center"', 'fit')}${xf(0, 3, 0, 0, 'horizontal="right"', false)}${xf(0, 4, 0, 0, 'horizontal="left"')}${xf(0, 0, 0, 1, 'horizontal="left" indent="1"')}</cellXfs>`
     + `<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+  return pack(list.map(x => x.sheet), styles, list.map(sheetXml));
+}
+
+/** 시트 이름·서식·시트 XML → 파일 */
+function pack(names, styles, sheets, defined = '') {
   return zip([
-    ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' + list.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('') + '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>'],
+    ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' + names.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('') + '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>'],
     ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
-    ['xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${list.map((x, i) => `<sheet name="${escX(x.sheet || `Sheet${i + 1}`)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets></workbook>`],
-    ['xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + list.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('') + `<Relationship Id="rId${list.length + 1}" ` + 'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>'],
+    ['xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${names.map((x, i) => `<sheet name="${escX(x || `Sheet${i + 1}`)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets>${defined}</workbook>`],
+    ['xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + names.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('') + `<Relationship Id="rId${names.length + 1}" ` + 'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>'],
     ['xl/styles.xml', styles],
-    ...list.map((x, i) => [`xl/worksheets/sheet${i + 1}.xml`, sheetXml(x)]),
+    ...sheets.map((x, i) => [`xl/worksheets/sheet${i + 1}.xml`, x]),
   ]);
+}
+
+/**
+ * 칸마다 서식이 있는 양식 (정산서 출력). 시트: { name, widths, heights[줄], merges, cells[줄][열] = { v, s }, landscape, titles(인쇄할 때 되풀이할 줄 수), last(끝 열) }
+ * s: { sz, b 굵게, c 글자색, bg 배경, bd 왼·오른·위·아래 테두리(t·m·d), h 가로 맞춤, fit 셀에 맞춤, wrap, f 표시 형식 }. 글꼴은 맑은 고딕
+ */
+export function makeFormBook(list) {
+  const pool = () => { const keys = new Map(); return { at: k => { if (!keys.has(k)) keys.set(k, keys.size); return keys.get(k); }, all: () => [...keys.keys()] }; };
+  const fonts = pool(), fills = pool(), borders = pool(), formats = pool(), xfs = pool();
+  const side = (tag, b) => ({ t: 'thin', m: 'medium', d: 'double' })[b] ? `<${tag} style="${{ t: 'thin', m: 'medium', d: 'double' }[b]}"><color auto="1"/></${tag}>` : `<${tag}/>`;
+  const font = (s = {}) => fonts.at(`<font>${s.b ? '<b/>' : ''}<sz val="${s.sz || 11}"/><color rgb="FF${s.c || '000000'}"/><name val="맑은 고딕"/><family val="3"/><charset val="129"/></font>`);
+  const xf = s => {
+    const bd = s.bd || '----';
+    return xfs.at(`<xf numFmtId="${s.f === 'm/d/yyyy' ? 14 : s.f ? 164 + formats.at(s.f) : 0}" fontId="${font(s)}" fillId="${s.bg ? fills.at(`<fill><patternFill patternType="solid"><fgColor rgb="FF${s.bg}"/><bgColor indexed="64"/></patternFill></fill>`) : 0}" borderId="${borders.at(`<border>${side('left', bd[0])}${side('right', bd[1])}${side('top', bd[2])}${side('bottom', bd[3])}<diagonal/></border>`)}" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment${s.h ? ` horizontal="${s.h}"` : ''} vertical="center"${s.wrap ? ' wrapText="1"' : ''}${s.fit ? ' shrinkToFit="1"' : ''}/></xf>`);
+  };
+  fills.at('<fill><patternFill patternType="none"/></fill>'); fills.at('<fill><patternFill patternType="gray125"/></fill>'); xf({});
+  const cell = (x, r, c) => {
+    const a = `${colName(c - 1)}${r}`, s = xf(x.s);
+    return x.v === '' || x.v == null ? `<c r="${a}" s="${s}"/>` : typeof x.v === 'number' ? `<c r="${a}" s="${s}"><v>${x.v}</v></c>` : `<c r="${a}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${escX(x.v)}</t></is></c>`;
+  };
+  const sheets = list.map((sh, k) => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView workbookViewId="0"${k ? '' : ' tabSelected="1"'}>${sh.titles ? `<pane ySplit="${sh.titles}" topLeftCell="A${sh.titles + 1}" activePane="bottomLeft" state="frozen"/>` : ''}</sheetView></sheetViews>`
+    + `<cols>${sh.widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>`
+    + `<sheetData>${Array.from({ length: Math.max(sh.cells.length, sh.titles || 0) - 1 }, (_, i) => i + 1).map(r => `<row r="${r}" ht="${sh.heights[r] || 20.1}" customHeight="1">${[...(sh.cells[r] || [])].map((x, c) => x ? cell(x, r, c) : '').join('')}</row>`).join('')}</sheetData>`
+    + (sh.merges.length ? `<mergeCells count="${sh.merges.length}">${sh.merges.map(m => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` : '')
+    + `<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="${sh.landscape ? 'landscape' : 'portrait'}" fitToWidth="1" fitToHeight="${sh.titles ? 0 : 1}"/></worksheet>`);
+  const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`
+    + `<numFmts count="${formats.all().length}">${formats.all().map((f, i) => `<numFmt numFmtId="${164 + i}" formatCode="${escX(f)}"/>`).join('')}</numFmts>`
+    + [['fonts', fonts], ['fills', fills], ['borders', borders]].map(([n, p]) => `<${n} count="${p.all().length}">${p.all().join('')}</${n}>`).join('')
+    + `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${xfs.all().length}">${xfs.all().join('')}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+  const q = n => `'${n.replace(/'/g, "''")}'`, titles = list.map((x, i) => x.titles ? `<definedName name="_xlnm.Print_Titles" localSheetId="${i}">${escX(q(x.name))}!$1:$${x.titles}</definedName>` : '').join('');
+  return pack(list.map(x => x.name), styles, sheets, titles && `<definedNames>${titles}</definedNames>`);
 }

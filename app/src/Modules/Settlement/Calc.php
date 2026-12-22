@@ -354,7 +354,7 @@ class Calc
             return $out;
         }
         $base = array_fill_keys($path, 0.0);
-        $units = $extras = []; // 단계별 단가·추가비 (거래명세서·정산서의 내역)
+        $units = $extras = $parts = []; // 단계별 단가·추가비·단가를 이루는 칸 (거래명세서·정산서의 내역)
         $rates = array_fill_keys($path, 1.0);
 
         $hasBase = $noClaim || (float)($row['amount'] ?? 0) != 0.0 || isset($row['unit']);
@@ -397,6 +397,9 @@ class Calc
                     $base[$k] = $noClaim ? null : (float)($row['amount'] ?? 0); // 실비로 정한 단가는 원자료 금액 그대로. 금액이 없으면 모름
                 } else {
                     $base[$k] = $p === null || $rates[$k] === null || $lost ? null : self::amount($section, $row, $p) * $rates[$k];
+                    if ($section === 'parcel' && $base[$k] !== null) { // 택배비·작업비·합포장비를 정산서에 나눠 적음
+                        $parts[$k] = array_map(fn($key) => round(self::amount($section, $row, (float)self::price($it, [$key], $k)) * $rates[$k], 2), array_combine($keys, $keys));
+                    }
                 }
                 if ($priced && ($p === null || ($p === 'real' && $noClaim))) {
                     $out['issues'][] = 'price';
@@ -428,7 +431,7 @@ class Calc
         }
         $round = fn($v) => $v === null ? null : round($v, 2);
         $out['levels'] = array_map(fn($k) => ['level' => $k, 'name' => $names[$k], 'amount' => $round($base[$k]), 'known' => $round($known[$k]),
-            'unit' => $units[$k] ?? null, 'rate' => $section === 'install' ? $rates[$k] : null] + (isset($extras[$k]) ? ['extras' => $extras[$k]] : []), $path);
+            'unit' => $units[$k] ?? null, 'rate' => $section === 'install' ? $rates[$k] : null] + (isset($extras[$k]) ? ['extras' => $extras[$k]] : []) + (isset($parts[$k]) ? ['parts' => $parts[$k]] : []), $path);
         $out['expected'] = $round($base[0]);
         if ($ref !== null) {
             self::compare($section, $row, $ref, $names[$ref], $units[$ref] ?? null, $section === 'install' ? $rates[$ref] : null, $round($base[$ref]), $out);
@@ -549,7 +552,7 @@ class Calc
         foreach ($calc['levels'] as &$l) {
             if ($resolve === 'manual') {
                 $v = $data['manual'][$l['level']] ?? null;
-                $l = ['amount' => is_numeric($v) ? round((float)$v, 2) : null, 'unit' => null, 'rate' => null, 'extras' => []] + $l;
+                $l = ['amount' => is_numeric($v) ? round((float)$v, 2) : null, 'unit' => null, 'rate' => null, 'extras' => [], 'parts' => null] + $l;
             } elseif ($resolve === 'real' && $l['known'] !== null) {
                 $l['amount'] = $l['known'];
                 foreach ($l['extras'] ?? [] as $k => $e) {

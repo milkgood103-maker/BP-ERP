@@ -1,0 +1,187 @@
+// 정산서 출력: 문서 자료를 사용자 엑셀 양식(settlement-form.js)에 채움. 같은 시트로 화면·인쇄·PDF(HTML)와 엑셀 파일을 만들어 모양이 어긋나지 않게 함
+// 시트 = { sheet, widths, heights, merges, cells: [줄][열] = { v, s }, landscape, head(쪽마다 되풀이할 윗줄 수), pages? }
+import { esc } from './core.js';
+import { colName } from './xlsx.js';
+import { FORMS, STYLES } from './settlement-form.js';
+
+const ref = a => { const m = /^([A-Z]+)(\d+)$/.exec(a); let c = 0; for (const ch of m[1]) c = c * 26 + ch.charCodeAt(0) - 64; return [Number(m[2]), c]; };
+const range = m => { const [a, b = a] = m.split(':').map(ref); return [...a, ...b]; };
+
+function start(name, sheet = name) {
+  const f = FORMS[name], cells = [];
+  for (const [r, list] of Object.entries(f.rows)) for (const [c, s, v] of list) (cells[r] ||= [])[c] = { v: v ?? '', s: STYLES[s] };
+  return { sheet, widths: f.widths, heights: [0, ...f.heights], merges: [...f.merges], cells, landscape: false };
+}
+const put = (sh, a, v, style) => { const [r, c] = ref(a), row = sh.cells[r] ||= [], x = row[c] || { s: {} }; row[c] = { v: v ?? '', s: style ? { ...x.s, ...style } : x.s }; };
+
+/** 거래명세서. rows = [구분, 공급가액, 합계, 비고] 7줄 */
+export function billSheet({ from, to, ym, date, supply, vat, total, rows }) {
+  const sh = start('거래명세서');
+  put(sh, 'B5', from.name, { fit: 1 });
+  for (const [a, k] of [['F5', 'name'], ['H5', 'ceo_name'], ['F6', 'address'], ['H6', 'biz_no'], ['F7', 'biz_type'], ['H7', 'biz_item']]) put(sh, a, from[k]);
+  put(sh, 'C9', supply); put(sh, 'C10', vat); put(sh, 'C11', total);
+  put(sh, 'F9', to); put(sh, 'F10', `${ym}-01`, { date: 1 }); put(sh, 'F11', date, { date: 1 });
+  rows.forEach(([label, v, sum, note], i) => { const r = 16 + i; put(sh, `B${r}`, label); put(sh, `E${r}`, 1); put(sh, `F${r}`, v); put(sh, `G${r}`, sum); put(sh, `H${r}`, note, { fit: 1 }); });
+  put(sh, 'E27', rows.length); put(sh, 'F27', supply); put(sh, 'G27', total);
+  return sh;
+}
+
+/** 정산서 양식에서 구분마다 [내역 첫 줄, 내역 끝 줄, 그 아래 고정 줄(소계 등)] */
+const LEFT = [['install', 8, 12, [13, 14, 15]], ['parcel', 16, 19, [20]], ['return', 21, 25, [26]]];
+const RIGHT = [['transport', 8, 8, [9]], ['storage', 10, 10, [11]], ['handling', 12, 15, [16]], ['etc', 17, 23, [24]], ['labor', 25, 25, [26]]];
+
+export function settleSheet({ customer, from, ym, groups, cod, supply, vat, total, notes }) {
+  const sh = start('정산서'), src = sh.cells, form = src.map(r => r && [...r]);
+  const g = k => groups.find(x => x.key === k);
+  put(sh, 'C4', customer, { fit: 1 }); put(sh, 'I4', `${ym}-01`, { date: 1 }); put(sh, 'O4', from, { fit: 1 });
+  /** 한쪽 표의 줄 [양식 줄, 내역 이름, 금액]. 양식에 없는 내역은 그 구분의 끝에 줄을 더함 */
+  const side = defs => defs.map(([key, a, b, tail]) => {
+    const { items, subtotal, total: sum } = g(key), size = b - a + 1;
+    const list = items.map((it, i) => ({ from: i < size ? a + i : b, name: it.name, amount: it.amount, more: i >= size }));
+    return { list, tail: tail.map((from, i) => ({ from, amount: key === 'install' ? [subtotal, -cod, sum][i] : subtotal })) };
+  });
+  const L = side(LEFT), R = side(RIGHT), len = x => x.reduce((n, p) => n + p.list.length + p.tail.length, 0), rows = Math.max(len(L), len(R)), add = rows - 19;
+  const place = (parts, col) => {
+    for (let k = len(parts); k < rows; k++) { const p = parts.at(-1); p.list.push({ from: p.list.at(-1).from, name: '', amount: '', more: true }); }
+    let r = 8;
+    for (const x of parts.flatMap(p => [...p.list, ...p.tail])) {
+      const line = sh.cells[r] = r in sh.cells && col > 2 ? sh.cells[r] : [...(sh.cells[r] || [])];
+      for (let c = col; c < col + 5; c++) line[c] = { ...form[x.from][c] };
+      if (x.more) { line[col].v = ''; for (let c = col; c < col + 5; c++) line[c].s = { ...line[c].s, bd: (line[c].s.bd || '----').replace(/^(..)./, '$1-') }; }
+      if (x.name !== undefined) line[col + 1].v = x.name;
+      line[col + 2].v = x.amount; // 엑셀은 계약이 여러 벌일 때 칸 세 개를 씀. ERP 는 고객사의 계약이 하나라 첫 칸
+      if (x.amount !== '') { line[col + 3].v = 0; line[col + 4].v = 0; }
+      r++;
+    }
+    const line = sh.cells[r] = r === 27 || col > 2 ? sh.cells[r] : [];
+    for (let c = col; c < col + 5; c++) line[c] = { ...form[27][c] };
+    line[col + 2].v = parts.reduce((n, p) => n + p.tail.at(-1).amount, 0); line[col + 3].v = 0; line[col + 4].v = 0;
+  };
+  const right = form.map(r => r && r.slice(14)); // 요약·비고(N~P)는 제자리에 둠
+  if (add) {
+    for (let r = 28; r <= 27 + add; r++) sh.cells[r] = [];
+    sh.heights.splice(27, 0, ...Array(add).fill(20.1));
+    sh.merges = sh.merges.map(m => /^(B|H)27:/.test(m) ? m.replace(/27/g, String(27 + add)) : m);
+  }
+  place(L, 2); place(R, 8);
+  for (let r = 8; r <= 27; r++) (right[r] || []).forEach((x, i) => { sh.cells[r][14 + i] = x; });
+  ['install', 'parcel', 'return', 'transport', 'storage', 'handling', 'etc', 'labor'].forEach((k, i) => { put(sh, `O${8 + i}`, g(k).label); put(sh, `P${8 + i}`, g(k).total); });
+  const neg = v => v < 0 ? { c: 'FF0000' } : undefined; // 양식의 조건부 서식
+  for (const [a, v] of [['P16', supply], ['P17', supply], ['P18', vat], ['P19', total]]) put(sh, a, v, neg(v));
+  notes.forEach((n, i) => { const r = 22 + Math.min(i, 5); put(sh, `N${r}`, i > 5 ? `${sh.cells[r][14].v} / ${n}` : n, { fit: 1, sz: 10 }); });
+  sh.landscape = true;
+  return sh;
+}
+
+const PLUS = (x, k) => x.items?.[k] ?? 0;
+const one = x => x.qty ?? 1;
+const load = x => [x.kind, x.size].filter(Boolean).join(' ');
+/** 카테고리 → [양식, 첫 자료 줄, 칸, 합계 칸]. ERP 에 저장하지 않는 칸(전화번호·메모 등)은 비워 둠 */
+const DETAIL = {
+  install: ['설치비', 5, { D: 'date', E: 'recipient', H: 'address', K: 'order_no2', L: 'order_no', M: 'order_type', N: 'status', O: x => x.item || x.type, P: 'cod', Q: 'extra_names', R: 'extra', S: 'region', T: one, U: x => x.manual ? '' : x.rate ?? 1, V: 'unit', W: 'amount' }, 'PRTVW'],
+  parcel: ['택배비', 5, { B: 'date', C: 'recipient', E: 'address', F: 'carrier', G: 'order_no', H: 'item', I: one, J: 'size', K: 'extra', L: () => 1, M: x => x.manual ? '' : x.rate ?? 1, N: x => x.amount - (x.extra || 0) - PLUS(x, '작업비') - PLUS(x, '합포장비'), O: x => PLUS(x, '작업비'), P: x => PLUS(x, '합포장비'), Q: 'amount' }, 'IKLNOPQ', { H2: '합계' }],
+  return: ['반품비', 5, { B: 'date', C: 'recipient', E: 'address', F: 'carrier', G: 'order_no2', H: 'order_no', I: 'item', J: one, K: 'extra', L: () => 1, M: x => x.manual ? '' : x.rate ?? 1, O: x => x.amount - (x.extra || 0) - PLUS(x, '작업비') - PLUS(x, '합포장비'), P: x => PLUS(x, '작업비'), Q: x => PLUS(x, '합포장비'), R: 'amount' }, 'JKLNOPQR'],
+  transport: ['운송비', 5, { C: 'date', D: 'from', E: 'via', F: 'to', G: x => x.ton || x.item, H: x => x.amount - (x.extra || 0), I: 'extra_names', J: 'extra', K: 'amount' }, 'HJK'],
+  storage: ['보관비', 5, { C: 'item_code', D: 'item', E: 'stock', G: 'per_plt', H: x => x.plt ?? (x.qty_unit === 'PLT' ? x.charge_qty : ''), I: x => !x.qty_unit || x.qty_unit === '평' ? x.charge_qty ?? x.qty : '', J: 'unit', K: 'amount' }, 'EFHIK'],
+  handling: ['입출고비', 6, { C: 'date', D: 'center', E: 'item', G: one, H: 'load', I: load, J: 'unit', K: x => x.amount - (x.extra || 0), M: 'extra_names', O: 'extra', P: 'extra', Q: 'amount' }, 'KLPQ'],
+  etc: ['기타청구', 5, { C: 'date', D: x => x.form || x.item, F: x => x.manual ? x.note : x.item, I: 'amount' }, 'I'],
+};
+DETAIL.labor = DETAIL.etc;
+
+/** 카테고리 세부 정산서. 재고가 여러 센터면 보관비는 센터마다 한 장 (양식에 센터 칸이 없음) */
+export function detailSheets(key, label, list) {
+  if (key === 'storage') {
+    const by = new Map();
+    list.forEach(x => { const c = x.center || ''; by.set(c, [...(by.get(c) || []), x]); });
+    if (by.size > 1) return [...by].map(([c, rows]) => detail(key, `${label}(${(c || '센터 없음').replace(/[\\/?*[\]:]/g, ' ')})`.slice(0, 31), rows));
+  }
+  return [detail(key, label, list)];
+}
+function detail(key, sheet, list) {
+  const [name, first, cols, sums, fixed] = DETAIL[key], sh = start(name, sheet), base = sh.cells[first], get = (x, f) => typeof f === 'function' ? f(x) : x[f];
+  const no = name === '택배비' || name === '반품비' ? 1 : 2, total = {};
+  list.forEach((x, i) => {
+    const row = sh.cells[first + i] = base.map(c => c && { v: '', s: { ...c.s, fit: 1 } });
+    row[no].v = i + 1;
+    for (const [k, f] of Object.entries(cols)) {
+      const c = ref(`${k}1`)[1], v = get(x, f);
+      if (v == null || v === '') continue;
+      row[c].v = v;
+      if (f === 'date') row[c].s.date = 1;
+      if (typeof v === 'number' && !row[c].s.f) row[c].s.f = '#,##0'; // 기타청구의 금액은 양식에 형식이 없음
+      if (sums.includes(k)) total[k] = (total[k] || 0) + Number(v);
+    }
+    sh.heights[first + i] = 20.1;
+  });
+  for (const k of sums) put(sh, `${k}2`, total[k] || 0, { fit: 1 });
+  for (const [a, v] of Object.entries(fixed || {})) put(sh, a, v);
+  return Object.assign(sh, { landscape: true, head: first - 1 });
+}
+
+/* ---------- 화면·인쇄·PDF ---------- */
+const comma = (v, d = 0) => v.toLocaleString('ko-KR', { minimumFractionDigits: d, maximumFractionDigits: d });
+/** 엑셀 표시 형식을 화면 글자로 (양식에 나오는 것만) @return [글자, 오른쪽 맞춤인지] */
+function show({ v, s }) {
+  const f = s.f || '';
+  if (v === '' || v == null) return ['', false];
+  if (s.date) { const [y, m, d] = String(v).split('-'); return [f.includes('년') ? `${y}년 ${Number(m)}월` : f === 'yyyymmdd' ? `${y}${m}${d}` : f.startsWith('yyyy/') ? `${y}/${m}/${d}` : f === 'm/d/yyyy' ? `${y}-${m}-${d}` : `${y}-${Number(m)}-${Number(d)}`, false]; }
+  if (typeof v !== 'number') return [String(v), false];
+  if (f === '0%') return [`${Math.round(v * 100)}%`, false];
+  if (f.startsWith('#,###"')) return [`${v ? comma(v) : ''}${f.slice(6, -1)}`, false];
+  if (f.startsWith('_')) return [v ? (f.startsWith('_(') && v < 0 ? `(${comma(-v)})` : comma(v, f.includes('0.0') ? 1 : 0)) : '-', true]; // 회계 형식은 가로 맞춤과 상관없이 오른쪽
+  if (f.startsWith('#,##0;')) return [v ? comma(v) : '-', !s.h];
+  if (f === '#,##0') return [comma(v), false];
+  return [String(v), !s.h];
+}
+const px = w => Math.round(w * 7 + 5), line = { t: '1px solid #000', m: '2px solid #000', d: '3px double #000' };
+const ruler = document.createElement('canvas').getContext('2d');
+export const sheetWidth = sh => sh.widths.reduce((a, w) => a + px(w), 0);
+
+/** 시트 한 쪽 → 표. rows = 자료 줄 [처음, 끝](없으면 전체) */
+function table(sh, rows) {
+  const last = sh.cells.length - 1, list = [];
+  for (let r = 1; r <= last; r++) if (!rows || r <= sh.head || (r >= rows[0] && r <= rows[1])) list.push(r);
+  const span = {}, hide = new Set();
+  for (const m of sh.merges) { const [r1, c1, r2, c2] = range(m); for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) hide.add(`${r},${c}`); hide.delete(`${r1},${c1}`); span[`${r1},${c1}`] = [r2, c2]; }
+  const body = list.map(r => `<tr style="height:${Math.round(sh.heights[r] * 4 / 3)}px">${sh.widths.map((w, i) => {
+    const c = i + 1, id = `${r},${c}`;
+    if (hide.has(id)) return '';
+    const x = sh.cells[r]?.[c] || { v: '', s: {} }, s = x.s, [r2, c2] = span[id] || [r, c], [text, right] = show(x), css = [];
+    const end = sh.cells[r2]?.[c2]?.s.bd || '----', bd = s.bd || '----'; // 합친 칸의 오른쪽·아래 선은 끝 칸에 있음
+    [['left', bd[0]], ['right', end[1] !== '-' ? end[1] : bd[1]], ['top', bd[2]], ['bottom', end[3] !== '-' ? end[3] : bd[3]]].forEach(([k, b]) => { if (line[b]) css.push(`border-${k}:${line[b]}`); });
+    if (s.bg && s.bg !== 'FFFFFF') css.push(`background:#${s.bg}`);
+    if (text) {
+      let size = s.sz * 4 / 3;
+      const room = sh.widths.slice(c - 1, c2).reduce((a, y) => a + px(y), 0) - 8;
+      ruler.font = `${s.b ? 700 : 400} ${size}px "Malgun Gothic", "맑은 고딕", sans-serif`;
+      const wide = ruler.measureText(text).width;
+      if (s.bd && wide > room) size = Math.max(5, size * room / wide); // 셀에 맞춤
+      css.push(`font-size:${+size.toFixed(2)}px`, `text-align:${right ? 'right' : { center: 'center', right: 'right'}[s.h] || 'left'}`);
+      if (s.b) css.push('font-weight:700');
+      if (s.c) css.push(`color:#${s.c}`);
+    }
+    // 오른쪽 맞춤 글자는 넘치면 왼쪽으로, 균등 분할은 글자 사이를 벌림 (엑셀과 같음)
+    const inner = s.h === 'distributed' ? `<div class="sf-d">${[...text].map(ch => `<span>${esc(ch)}</span>`).join('')}</div>` : s.h === 'right' && !s.bd && text ? `<div class="sf-d r"><span>${esc(text)}</span></div>` : esc(text);
+    return `<td${r2 > r ? ` rowspan="${r2 - r + 1}"` : ''}${c2 > c ? ` colspan="${c2 - c + 1}"` : ''}${css.length ? ` style="${css.join(';')}"` : ''}>${inner}</td>`;
+  }).join('')}</tr>`).join('');
+  return `<table class="sf-t" style="width:${sheetWidth(sh)}px"><colgroup>${sh.widths.map(w => `<col style="width:${px(w)}px">`).join('')}</colgroup><tbody>${body}</tbody></table>`;
+}
+
+/** A4 안쪽 크기(px, 여백 10mm) */
+export const paper = sh => sh.landscape ? [1047, 718] : [718, 1047];
+/** 시트 → 쪽마다 { html, scale, landscape }. limit = 화면에 보일 쪽 수 */
+export function pages(sh, limit = Infinity) {
+  const [w, h] = paper(sh), high = (a, b) => { let n = 0; for (let r = a; r <= b; r++) n += Math.round((sh.heights[r] || 20.1) * 4 / 3); return n; }, last = sh.cells.length - 1;
+  const fit = Math.min(1, w / sheetWidth(sh));
+  if (!sh.head) return [{ html: table(sh), scale: Math.min(fit, h / high(1, last)), landscape: sh.landscape }];
+  const per = Math.max(5, Math.floor((h / fit - high(1, sh.head)) / 27)), out = [];
+  for (let r = sh.head + 1; r <= last && out.length < limit; r += per) out.push({ html: table(sh, [r, Math.min(last, r + per - 1)]), scale: fit, landscape: true });
+  out.total = Math.ceil((last - sh.head) / per);
+  return out;
+}
+
+/** 엑셀 파일용: 날짜는 엑셀 날짜 번호로 */
+export function forExcel(sh) {
+  const day = v => Math.round((Date.parse(`${v}T00:00:00Z`) - Date.UTC(1899, 11, 30)) / 864e5);
+  return { ...sh, cells: sh.cells.map(r => r && r.map(c => c && (c.s.date && c.v ? { v: day(c.v), s: c.s } : c))), titles: sh.head, name: sh.sheet, last: colName(sh.widths.length - 1) };
+}
