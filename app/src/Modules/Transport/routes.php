@@ -48,6 +48,7 @@ $router->add('POST', '/public/carrier-links/{token}', [PublicLinkController::cla
 
 // 정산
 $router->add('GET', "$t/settlement", [SettlementController::class, 'index'], 'transport.settlement.view');
+$router->add('GET', "$t/settlement/details", [SettlementController::class, 'details'], 'transport.settlement.view');
 $router->add('GET', "$t/settlement/export", [SettlementController::class, 'export'], 'transport.settlement.view');
 $router->add('POST', "$t/settlement/confirm", [SettlementController::class, 'confirm'], 'transport.settlement.confirm');
 $router->add('POST', "$t/settlement/close", [SettlementController::class, 'close'], 'transport.settlement.close');
