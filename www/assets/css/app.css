@@ -367,7 +367,7 @@ select.q-st { font-weight: 600; } select.q-st.orange { color: #C2410C; } select.
 .kpi-money { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 4px 0 0; font-size: 14px; font-variant-numeric: tabular-nums; }
 .kpi-money dt { opacity: .8; } .kpi-money dd { margin: 0; text-align: right; } .kpi-money b { font-size: 17px; }
 /* 거래명세서·정산서 */
-.ck { display: inline-flex; align-items: center; gap: 6px; }
+label.ck { display: inline-flex; align-items: center; gap: 6px; }
 .sd-doc + .sd-doc { margin-top: 16px; }
 .sd-doc h1 { font-size: 24px; } .sd-sheet h1 { letter-spacing: .12em; text-indent: .12em; }
 .sd-t { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
