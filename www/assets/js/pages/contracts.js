@@ -110,11 +110,11 @@ const USUAL = {
   delivery: [[/설치후회수/, 150], [/출발후취소/, 50], [/교환회수/, 50], [/이동|출발전/, null], [/설치|교환배송|회수|as|배송완료/i, Infinity]],
   extra: [[/양중|사다리|내림/, Infinity]],
 };
-function usualRule(k, data) {
+function usualRule(k, data, b = 0) {
   if (!USUAL[k]) return null;
   const text = [data.kind, data.apply].join(' ').replace(/\s/g, '');
   const cap = k === 'delivery' && !empty(data.pct) && Number(data.pct) === 0 ? Infinity : USUAL[k].find(([re]) => re.test(text))?.[1] ?? null;
-  return cap == null ? null : { usual: true, b: 0, cap: cap === Infinity ? null : cap };
+  return cap == null ? null : { usual: true, b, cap: cap === Infinity ? null : cap };
 }
 
 /** 계약 년수 → 종료일 (12-22 사용자): 시작일부터 N년 뒤의 전날. 예) 2027-01-01 + 1년 = 2027-12-31 */
@@ -163,12 +163,13 @@ function detail(page, actions, c) {
   };
   const known = v => n(v) ?? (empty(v) ? null : String(v)); // 숫자 또는 '실비청구' 같은 글자
   /** 줄마다 맞는 규칙: 사용자가 정한 단가 규칙이 먼저, 없으면 엑셀에서 많이 쓴 값 */
-  const ruleFor = (k, r, key, t) => ruleAt(k, key, t) || (tiersOf(k)[t - 1] ? usualRule(k, r.data) : null);
+  // 기본값은 주는 업체(바로 위 단계) 단가를 이어받음: 1차에 단가 규칙이 있으면 2차부터는 그 1차 단가를 따라감 (규칙이 없으면 모두 고객사 단가와 같음)
+  const ruleFor = (k, r, key, t) => ruleAt(k, key, t) || (tiersOf(k)[t - 1] ? usualRule(k, r.data, payer(c.chains[k].structure, t)) : null);
   const byRule = (r, key, rule, t) => {
     const v = rule ? known(cell(r, key, rule.b)) : null;
     if (v == null) return null;
     if (rule.usual) return t > 1 && rule.cap != null && typeof v === 'number' ? Math.min(v, rule.cap) : v;
-    return typeof v === 'number' ? ruleValue(key, v, rule) : null;
+    return typeof v === 'number' ? ruleValue(key, v, rule) : v; // '실비청구' 같은 글자는 비율을 곱하지 않고 그대로
   };
   /** fn 으로 단가·협력사·규칙을 바꾼 뒤 규칙 칸을 다시 계산. rows 를 주면 그 줄만 */
   function withRules(k, fn, rows) {
@@ -402,7 +403,7 @@ function detail(page, actions, c) {
     const recalcText = () => picked.size ? `선택 ${picked.size}줄 규칙대로 계산` : '규칙대로 다시 계산';
     const tabs = byRegion ? [...every.map(p => [p.key, head(cur, p), `${list.filter(r => !empty(r.data[p.key])).length}/${list.length}줄`]), ['all', '전체', '']].map(([k, l, cnt]) => `<button type="button" class="btn sm${k === region ? ' primary' : ''}" data-region="${k}" aria-pressed="${k === region}">${esc(l)}${cnt ? ` <small>${cnt}</small>` : ''}</button>`).join('') : '';
     // 단가 규칙은 모든 항목에 (12-22 사용자)
-    const hasRule = tiers.some((_, i) => keys.some(key => ruleAt(cur, key, i + 1)));
+    const hasRule = tiers.some((_, i) => keys.some(key => ruleAt(cur, key, i + 1))) || (USUAL[cur] && tiers.length);
     const ruleBar = edit && cost ? `<span class="ct-rule"><button type="button" class="btn sm" data-rules>단가 규칙</button>${hasRule ? `<button type="button" class="btn sm" data-recalc>${recalcText()}</button>` : ''}</span>` : '';
     const regionTabs = tabs || ruleBar ? `<div class="ct-region"${tabs ? ' role="group" aria-label="지역"' : ''}>${tabs}${ruleBar}</div>` : '';
     box.innerHTML = `${regionTabs}
@@ -431,11 +432,12 @@ function detail(page, actions, c) {
     box.querySelector('[data-recalc]')?.addEventListener('click', () => {
       const next = [];
       chosen().forEach(r => keys.forEach(key => {
-        const vals = [n(r.data[key])];
+        // 단가 규칙과 기본값(청구율·실비) 모두. 위 단계가 바뀌면 아래 단계도 바뀐 값을 기준으로 계산. '실비청구' 같은 글자는 그대로 따라감
+        const vals = [known(r.data[key])];
         tiers.forEach((_, i) => {
-          const rule = ruleAt(cur, key, i + 1), v = cell(r, key, i + 1);
-          vals[i + 1] = rule && vals[rule.b] != null ? ruleValue(key, vals[rule.b], rule) : n(v);
-          if (rule && vals[rule.b] != null && vals[i + 1] !== n(v)) next.push([r, key, i + 1, vals[i + 1], !empty(v)]);
+          const t = i + 1, rule = ruleFor(cur, r, key, t), v = known(cell(r, key, t)), base = rule ? vals[rule.b] : null;
+          vals[t] = base == null ? v : rule.usual ? (t > 1 && rule.cap != null && typeof base === 'number' ? Math.min(base, rule.cap) : base) : typeof base === 'number' ? ruleValue(key, base, rule) : base;
+          if (base != null && vals[t] !== v) next.push([r, key, t, vals[t], v != null]);
         });
       }));
       const typed = next.filter(x => x[4]).length;
