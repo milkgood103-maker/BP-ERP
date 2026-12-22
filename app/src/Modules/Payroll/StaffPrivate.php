@@ -86,7 +86,12 @@ class StaffPrivate
         $r = self::row($userId);
         $set = [];
         foreach ($v as $k => $x) {
-            if (self::open($r[$k] ?? null, "$k:$userId") !== $x) {
+            // 지우기는 풀지 않고 바로 (키를 잃었거나 값이 깨져도 지울 수 있게)
+            if ($x === null) {
+                if (($r[$k] ?? null) !== null) {
+                    $set[$k] = null;
+                }
+            } elseif (self::open($r[$k] ?? null, "$k:$userId") !== $x) {
                 $set[$k] = $x === null ? null : self::seal($x, "$k:$userId");
             }
         }
