@@ -30,7 +30,7 @@ export function pills(x) {
   return `<div style="display:flex;gap:4px;flex-wrap:wrap">${list.join('')}</div>`;
 }
 const extraText = x => x.ot ? `<b>${dur(x.ot)}</b>` : x.over ? `<span class="sub">미신청 ${dur(x.over)}</span>` : '—';
-const shiftText = x => x.start ? `${x.start} 출근` : (x.shift || '—').replace('~', ' ~ ');
+const shiftText = x => x.start ? `${x.start} 출근` : (x.end ? `${x.shift.split('~')[0]}~${x.end}` : x.shift || '—').replace('~', ' ~ ');
 
 /** 사람별 한 달 합계 */
 export function byWorker(items) {
@@ -207,7 +207,7 @@ export async function render(page, actions) {
           ...list.map(w => row([w.worker, w.center, w.company, w.job, w.count, w.late, w.lateMin, w.early, w.half, w.needs, h(w.ot), h(w.over), w.holiday, h(w.work)]))]),
       sheet('일별 내역', [12, 6, 12, 12, 14, 18, 14, 9, 9, 18, 9, 12, 12, 12, 30],
         [H(['날짜', '요일', '직원', '근무지', '소속', '근무 형태', '근무조', '출근', '퇴근', '상태', '지각(분)', '추가근무(시간)', '미신청 연장(시간)', '인정 시간', '요청사항']),
-          ...m.map(x => row([x.date, weekday(x.date), x.worker, x.center, x.company, x.job, x.shift, x.in, x.out, state(x), x.late, h(x.ot), h(x.over), h(x.work), x.note]))]),
+          ...m.map(x => row([x.date, weekday(x.date), x.worker, x.center, x.company, x.job, shiftText(x), x.in, x.out, state(x), x.late, h(x.ot), h(x.over), h(x.work), x.note]))]),
     ]);
     download(book, `근태현황_${ym}.xlsx`);
   }
@@ -231,7 +231,7 @@ export async function render(page, actions) {
       <section style="border-top:1px solid var(--line);padding-top:14px"><b>판정 기준</b><form class="grid g2" data-f style="margin-top:8px">
         <label class="field">지각 봐주는 시간 (분)<input class="inp num" name="late_grace" inputmode="numeric" value="${s.grace.late_grace}"></label>
         <label class="field">조기퇴근 봐주는 시간 (분)<input class="inp num" name="early_grace" inputmode="numeric" value="${s.grace.early_grace}"></label></form>
-        <span class="sub">0이면 1분만 늦어도 지각입니다. 바꾸면 지난 기록에도 같은 기준이 적용됩니다.</span></section>
+        <span class="sub">0이면 1분만 늦어도 지각입니다. 바꾸면 지난 기록에도 같은 기준이 적용됩니다.${s.ends.map(r => `<br>${esc(r.center)} ${esc(r.job)}은 근무조와 상관없이 ${esc(r.end)} 퇴근을 정상으로 봅니다.`).join('')}</span></section>
       <section style="border-top:1px solid var(--line);padding-top:14px"><b>지난 기록 올리기</b><p class="sub" style="margin:4px 0 8px">시트를 엑셀이나 CSV로 내려받아 올립니다. 이미 있는 기록은 두 번 들어가지 않습니다. 이름이 같은 직원은 한 사람으로 합쳐지니 설문에 "홍길동B"처럼 구분해 적어 주세요.</p><input type="file" accept=".xlsx,.csv" data-file aria-label="근태 파일"></section>`,
     { wide: true, footer: `${c.connected ? '<button type="button" class="btn warn" data-drop>연결 끊기</button><span class="spacer"></span>' : ''}<button type="button" class="btn" data-close>닫기</button><button type="button" class="btn primary" data-save>기준 저장</button>` });
     const $ = q => m.el.querySelector(q);

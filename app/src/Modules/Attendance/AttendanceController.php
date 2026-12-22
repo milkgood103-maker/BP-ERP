@@ -46,7 +46,7 @@ class AttendanceController
     {
         $this->ready();
         $set = $this->all();
-        return ['grace' => $this->grace($set), 'sync' => $this->sync($set), 'sheet_id' => $set['sheet_id'] ?? null];
+        return ['grace' => $this->grace($set), 'sync' => $this->sync($set), 'sheet_id' => $set['sheet_id'] ?? null, 'ends' => Judge::ENDS];
     }
 
     public function saveSettings(Request $req): array

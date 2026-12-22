@@ -16,6 +16,9 @@ class Judge
 {
     private const FAR = 180;
 
+    /** 근무조보다 일찍 끝나는 작업의 정상 퇴근 시각. 설문에 맞는 근무조가 없어 늦은 근무조를 고름 (12-22 사용자: 백암 리퍼실은 오후 5시) */
+    public const ENDS = [['center' => '백암센터', 'job' => '리퍼실', 'end' => '17:00']];
+
     /** 분 단위 [휴게시간 기준 체류, 빼는 시간] */
     private const BREAKS = [[480, 60], [240, 30]];
 
@@ -59,6 +62,14 @@ class Judge
             $end = $m[3] * 60 + $m[4];
             if ($end <= $start) {
                 $end += 1440;
+            }
+        }
+        $ruleEnd = null;
+        foreach (self::ENDS as $r) {
+            $t = (int)substr($r['end'], 0, 2) * 60 + (int)substr($r['end'], 3, 2);
+            if ($end !== null && $start < $t && $end > $t && $base['center'] === $r['center'] && mb_strpos((string)$base['job'], $r['job']) !== false) {
+                $end = $t;
+                $ruleEnd = $r['end'];
             }
         }
         $shiftEnd = $end;
@@ -159,6 +170,7 @@ class Judge
             'job' => $base['job'],
             'shift' => $base['shift'],
             'start' => $own ? self::hm($start) : null,
+            'end' => $own ? null : $ruleEnd,
             'in' => $inAt === null ? null : self::hm($inAt),
             'out' => $outAt === null ? null : self::hm($outAt),
             'late' => $late,
