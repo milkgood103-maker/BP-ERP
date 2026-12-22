@@ -32,7 +32,8 @@ class SettlementController
         $ym = self::ym($req->query('ym', date('Y-m')));
         $items = [];
         foreach (Db::all('SELECT s.*, u.name AS created_name, c.name AS confirmed_name FROM partner_settlements s LEFT JOIN users u ON u.id = s.created_by LEFT JOIN users c ON c.id = s.confirmed_by WHERE s.ym = ? ORDER BY s.partner_name, s.id', [$ym]) as $s) {
-            $sum = $s['status'] === 'confirmed' ? self::json($s['summary']) : self::evaluate($s)['summary'];
+            $sum = $s['status'] === 'confirmed' ? self::fixed($s)[1] : self::evaluate($s)['summary'];
+            $sum['stages'] = self::stages($sum['profit']);
             unset($sum['profit']);
             $items[] = self::head($s) + ['summary' => $sum];
         }
@@ -153,11 +154,8 @@ class SettlementController
         self::guard();
         $s = self::find($req->id());
         if ($s['status'] === 'confirmed') {
-            $rows = [];
-            foreach (self::rows((int)$s['id']) as $r) {
-                $rows[] = self::rowOut($r, self::json($r['calc']));
-            }
-            $r = ['rows' => $rows, 'summary' => self::json($s['summary']), 'choices' => (object)[]];
+            [$rows, $sum] = self::fixed($s, true);
+            $r = ['rows' => $rows, 'summary' => $sum, 'choices' => (object)[]];
         } else {
             $r = self::evaluate($s);
             $r['choices'] = (object)$r['choices'];
@@ -172,7 +170,7 @@ class SettlementController
         $in = $req->input();
         $ids = array_values(array_unique(array_map('intval', is_array($in['ids'] ?? null) ? $in['ids'] : [])));
         if (!$ids || count($ids) > self::MAX_ROWS) {
-            throw HttpException::validation(['ids' => '처리할 줄을 고르세요.']);
+            throw HttpException::validation(['ids' => '처리할 주문을 고르세요.']);
         }
         $resolve = $in['resolve'] ?? null;
         if ($resolve !== null && $resolve !== '' && !in_array($resolve, self::RESOLVE, true)) {
@@ -191,7 +189,7 @@ class SettlementController
             if ($resolve === 'contract') {
                 foreach (self::evaluate($s)['rows'] as $r) {
                     if (in_array($r['id'], $ids, true) && $r['calc']['expected'] === null) {
-                        throw HttpException::validation(['resolve' => '계약 금액을 알 수 없는 줄이 있습니다. 먼저 계약 단가를 이어 주세요.']);
+                        throw HttpException::validation(['resolve' => '계약 금액을 알 수 없는 주문이 있습니다. 먼저 계약 단가를 이어 주세요.']);
                     }
                 }
             }
@@ -241,7 +239,7 @@ class SettlementController
                 Db::query('DELETE FROM settlement_maps WHERE kind = ? AND customer_name = ? AND section = ? AND src_hash = ?', [$kind, $customer, $section, self::hash($src)]);
             } else {
                 if (!in_array($target, self::evaluate($s)['choices']["$customer|$section"] ?? [], true)) {
-                    throw HttpException::validation(['target' => '계약에 없는 단가 줄입니다. 새로 열어 다시 골라 주세요.']);
+                    throw HttpException::validation(['target' => '계약에 없는 단가 항목입니다. 새로 열어 다시 골라 주세요.']);
                 }
                 self::saveMap($kind, $customer, $section, $src, $target);
             }
@@ -270,7 +268,7 @@ class SettlementController
             if ($on) {
                 $r = self::evaluate($s);
                 if ($r['summary']['pending']) {
-                    throw HttpException::validation(['rows' => "처리하지 않은 오차가 {$r['summary']['pending']}줄 있습니다. 모두 처리한 뒤 확정해 주세요."]);
+                    throw HttpException::validation(['rows' => "처리하지 않은 오차가 {$r['summary']['pending_orders']}건 있습니다. 모두 처리한 뒤 확정해 주세요."]);
                 }
                 foreach ($r['rows'] as $row) {
                     Db::query('UPDATE partner_settlement_rows SET calc = ? WHERE id = ?', [json_encode($row['calc'], JSON_UNESCAPED_UNICODE), $row['id']]);
@@ -361,12 +359,53 @@ class SettlementController
         return reset($best) ?: [];
     }
 
+    /** 확정한 정산본: 저장해 둔 결과. 주문건수가 없던 때(v155까지) 확정한 것은 저장한 줄로 합계만 다시 냄 @return array{0:array,1:array} */
+    private static function fixed(array $s, bool $withRows = false): array
+    {
+        $sum = self::json($s['summary']);
+        $old = !isset($sum['orders']);
+        $rows = $withRows || $old ? array_map(fn($r) => self::rowOut($r, self::json($r['calc'])), self::rows((int)$s['id'])) : [];
+        return [$rows, $old ? self::summary($rows) : $sum];
+    }
+
+    /** 목록용: 계약사(0)와 1~4차 협력사가 받는 금액·손익 합계. 이 협력사까지 내려오는 단계만 @return array<array{level:int,names:string[],amount:float,gain:?float}> */
+    private static function stages(array $profit): array
+    {
+        $out = [];
+        foreach ($profit as $p) {
+            foreach ($p['orders'] > $p['unknown_orders'] || array_filter($p['amounts']) ? $p['levels'] : [] as $i => $level) {
+                $s = &$out[$level];
+                $s ??= ['level' => $level, 'names' => [], 'amount' => 0.0, 'gain' => null];
+                $s['names'][$p['names'][$i]] = true;
+                $s['amount'] += $p['amounts'][$i];
+                if (isset($p['amounts'][$i + 1])) {
+                    $s['gain'] = ($s['gain'] ?? 0) + $p['amounts'][$i] - $p['amounts'][$i + 1];
+                }
+                unset($s);
+            }
+        }
+        ksort($out);
+        return array_map(fn($s) => ['names' => array_map('strval', array_keys($s['names']))] + $s, array_values($out));
+    }
+
     private static function summary(array $rows): array
     {
-        $sum = ['rows' => count($rows), 'claim' => 0.0, 'expected' => 0.0, 'unknown' => 0, 'settled' => 0.0, 'cod' => 0.0, 'pending' => 0, 'diff_rows' => 0, 'diff' => 0.0, 'issues' => [], 'sections' => [], 'profit' => []];
+        $sum = ['rows' => count($rows), 'claim' => 0.0, 'expected' => 0.0, 'unknown' => 0, 'orders' => 0, 'pending_orders' => 0, 'diff_orders' => 0, 'unknown_orders' => 0, 'settled' => 0.0, 'cod' => 0.0, 'pending' => 0, 'diff_rows' => 0, 'diff' => 0.0, 'issues' => [], 'sections' => [], 'profit' => []];
         $claimCod = 0.0;
+        $orders = []; // 주문건수: 주문번호가 같은 줄은 한 건, 주문번호가 없는 줄은 줄마다 한 건
         foreach ($rows as $r) {
             $c = $r['calc'];
+            $order = $r['customer'] . '|' . ($r['data']->order_no ?? '#' . $r['id']);
+            $orders['orders'][$order] = true;
+            if ($c['expected'] === null) {
+                $orders['unknown_orders'][$order] = true;
+            }
+            if ($c['settled'] === null) {
+                $orders['pending_orders'][$order] = true;
+            }
+            if (in_array('diff', $c['issues'], true)) {
+                $orders['diff_orders'][$order] = true;
+            }
             $cod = (float)($r['data']->cod ?? 0);
             $claimCod += $cod;
             $sum['claim'] += $c['claim'];
@@ -397,14 +436,16 @@ class SettlementController
             $names = array_column($c['levels'], 'name');
             $key = $r['customer'] . '|' . $r['section'] . '|' . implode('>', $names);
             $p = &$sum['profit'][$key];
-            $p ??= ['customer' => $r['customer'], 'section' => $r['section'], 'names' => $names, 'amounts' => array_fill(0, count($names), 0.0), 'rows' => 0, 'unknown' => 0];
+            $p ??= ['customer' => $r['customer'], 'section' => $r['section'], 'names' => $names, 'levels' => array_column($c['levels'], 'level'), 'orders' => [], 'unknown_orders' => [], 'amounts' => array_fill(0, count($names), 0.0), 'rows' => 0, 'unknown' => 0];
             $p['rows']++;
+            $p['orders'][$order] = true;
             $amounts = array_column($c['levels'], 'amount');
             if ($amounts) {
                 $amounts[count($amounts) - 1] = $c['settled'] ?? $c['claim'];
             }
             if (!$amounts || in_array(null, $amounts, true)) {
                 $p['unknown']++;
+                $p['unknown_orders'][$order] = true;
             } else {
                 foreach ($amounts as $i => $v) {
                     $p['amounts'][$i] += $v;
@@ -412,7 +453,10 @@ class SettlementController
             }
             unset($p);
         }
-        $sum['profit'] = array_values($sum['profit']);
+        foreach ($orders as $k => $set) {
+            $sum[$k] = count($set);
+        }
+        $sum['profit'] = array_map(fn($p) => ['orders' => count($p['orders']), 'unknown_orders' => count($p['unknown_orders'])] + $p, array_values($sum['profit']));
         $sum['claim_total'] = Calc::totals($sum['claim'], $claimCod);
         $sum['settled_total'] = Calc::totals($sum['settled'], $sum['cod']);
         return $sum;
@@ -435,7 +479,7 @@ class SettlementController
             if (isset($seen[$k])) {
                 $out[$r['id']] = $seen[$k];
             } elseif ($r['resolve_as'] !== 'exclude') { // 제외한 줄은 다른 줄의 중복 근거가 되지 않음
-                $seen[$k] = '이 정산본의 ' . ((int)$r['sort'] + 1) . '번째 줄';
+                $seen[$k] = '이 정산본의 순번 ' . ((int)$r['sort'] + 1);
             }
         }
         return $out;
