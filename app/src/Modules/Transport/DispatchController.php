@@ -199,14 +199,14 @@ class DispatchController
             }
             // 정산 확정 후 운임 수정 (12-22 사용자: 확정 후는 운임 수정 불가, 권한자만 수정 가능)
             // 정산에 들어가는 값(운임·청구 라인·추가비·거래처·상차월·청구 구분)이 바뀌었고 확정된 거래처가 걸려 있으면
-            // 정산 확정 권한(transport.settlement.confirm)이 있는 직원만 저장, 아니면 되돌림(트랜잭션 취소)
+            // transport.settlement.unconfirm 권한(확정 해제·확정 후 수정, 12-22 사용자: 대표·수석만)이 있는 직원만 저장, 아니면 되돌림(트랜잭션 취소)
             $monthMoved = substr((string)$before['load_at'], 0, 7) !== substr((string)$data['load_at'], 0, 7);
             if ($monthMoved || array_intersect_key($diff, array_flip(self::AMOUNT_KEYS))) {
                 $after = array_merge($before, $data, ['id' => $id]);
                 $names = array_values(array_unique(array_merge($this->confirmedNames($before), $this->confirmedNames($after))));
                 if ($names) {
-                    if (!Auth::can('transport.settlement.confirm')) {
-                        throw new HttpException(409, substr($before['load_at'], 0, 7) . ' 정산이 확정된 거래처(' . implode(', ', $names) . ')의 배차라 운임·청구·추가비를 고칠 수 없습니다. 정산 확정 권한이 있는 직원에게 요청하거나 확정을 먼저 해제하세요.');
+                    if (!Auth::can('transport.settlement.unconfirm')) {
+                        throw new HttpException(409, substr($before['load_at'], 0, 7) . ' 정산이 확정된 거래처(' . implode(', ', $names) . ')의 배차라 운임·청구·추가비를 고칠 수 없습니다. 확정 후 금액 수정은 대표·수석매니저만 할 수 있습니다.');
                     }
                     $diff['confirmed_edit'] = implode(', ', $names);
                 }
@@ -617,10 +617,10 @@ class DispatchController
         $this->requireInternal();
         $d = $this->find($req->id());
         $this->assertOpenMonth($d['load_at']);
-        // 추가비는 정산 금액이 바뀜: 확정된 거래처가 걸려 있으면 정산 확정 권한자만 (12-22 사용자)
+        // 추가비는 정산 금액이 바뀜: 확정된 거래처가 걸려 있으면 확정 해제 권한자(대표·수석)만 (12-22 사용자)
         $confirmedEdit = $this->confirmedNames($d);
-        if ($confirmedEdit && !Auth::can('transport.settlement.confirm')) {
-            $this->assertNotConfirmed($d);
+        if ($confirmedEdit && !Auth::can('transport.settlement.unconfirm')) {
+            throw new HttpException(409, substr($d['load_at'], 0, 7) . ' 정산이 확정된 거래처(' . implode(', ', $confirmedEdit) . ')의 배차라 추가비를 고칠 수 없습니다. 확정 후 금액 수정은 대표·수석매니저만 할 수 있습니다.');
         }
         $in = $req->input();
         $old = self::extras((int)$d['id']);

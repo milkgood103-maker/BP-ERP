@@ -83,7 +83,7 @@ export async function render(page, actions) {
 }
 
 const pillConf = (c, type, id, canConfirm) => c
-  ? `<span class="pill green">확정</span>${canConfirm ? ` <button type="button" class="btn link sm" data-confirm="${type}:${id}:0">해제</button>` : ''}`
+  ? `<span class="pill green">확정</span>${canConfirm && can('transport.settlement.unconfirm') ? ` <button type="button" class="btn link sm" data-confirm="${type}:${id}:0">해제</button>` : ''}`
   : canConfirm ? `<button type="button" class="btn sm" data-confirm="${type}:${id}:1">확정</button>` : '<span class="pill orange">미확정</span>';
 
 const TYPE_LABEL = { customer: '고객사', operator: '운영사', carrier: '협력사' };

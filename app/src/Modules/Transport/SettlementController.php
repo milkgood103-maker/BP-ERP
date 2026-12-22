@@ -255,6 +255,10 @@ class SettlementController
         $this->assertOpen($ym);
         $type = in_array($req->get('party_type'), ['carrier', 'haul', 'bill'], true) ? $req->get('party_type') : 'customer';
         // 고객사 정산은 청구처 한 줄에 고객사가 여러 곳일 수 있어 party_ids 로 함께 확정
+        // 확정 해제는 대표·수석만 (12-22 사용자: 확정 후 금액 수정 권한자와 같음). 선임은 확정만
+        if (!$req->get('confirmed', true) && !Auth::can('transport.settlement.unconfirm')) {
+            throw new HttpException(403, '정산 확정 해제는 대표·수석매니저만 할 수 있습니다.');
+        }
         $ids = is_array($req->get('party_ids')) ? $req->get('party_ids') : [$req->get('party_id')];
         $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
         if (!$ids) {
