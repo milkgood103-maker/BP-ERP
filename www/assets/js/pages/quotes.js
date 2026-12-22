@@ -1,6 +1,6 @@
 // 견적 등록 (12-22 사용자, 엑셀 "고객사별 견적 관리 내역" 참조): 목록 · 작성(항목별 단가 + 원가·손익) · 견적서 미리보기/인쇄(PDF)
 // 항목별 칸은 서버(Modules/Quote/Sections.php)가 알려 준 대로 그림. 원가 칸은 quote.cost 권한만 내려옴
-import { api, can, esc, fail, icon, modal, state, toast, today, won } from '../core.js';
+import { api, can, esc, fail, icon, modal, nameOptions, state, toast, today, won } from '../core.js';
 import { editPartner } from './partners.js';
 
 export const STATUS_PILL = { draft: 'orange', sent: 'navy', won: 'green', lost: '' };
@@ -153,14 +153,14 @@ async function editor(page, actions, idText) {
         <div class="grid">
           <label class="field">고객사 (수신)<input class="inp" name="customer_name" list="q-cust" value="${esc(q.customer_name)}" ${dis} autocomplete="off" placeholder="거래처에서 고르거나 직접 입력"></label>
           <label class="field">계약사 (발신)<input class="inp" name="contract_name" list="q-cont" value="${esc(q.contract_name)}" ${dis} autocomplete="off" placeholder="견적을 내는 회사"></label>
-          <label class="field" style="grid-column:span 2">제목<input class="inp" name="title" list="q-title" value="${esc(q.title)}" ${dis} autocomplete="off"></label>
+          <label class="field" style="grid-column:span 2">제목<span data-title-box></span></label>
           <label class="field">견적일<input class="inp" type="date" name="quote_date" value="${esc(q.quote_date)}" ${dis}></label>
         </div>
         <div class="grid g2">
           <label class="field">견적서 발신 상호<input class="inp" name="sender_name" value="${esc(q.sender_name)}" ${dis} placeholder="계약사를 고르면 거래처의 상호명이 들어옵니다"></label>
           <label class="field">견적서 발신 주소<input class="inp" name="sender_address" value="${esc(q.sender_address)}" ${dis}></label>
         </div>
-        ${dl('q-cust', meta.partners.filter(p => p.is_customer == 1).map(p => p.name))}${dl('q-cont', meta.partners.map(p => p.name))}${dl('q-title', (meta.presets.title || []).map(t => t.text))}
+        ${dl('q-cust', meta.partners.filter(p => p.is_customer == 1).map(p => p.name))}${dl('q-cont', meta.partners.map(p => p.name))}
       </form></section>
     <section class="card"><div class="card-h"><h2>견적 항목</h2><span class="sub">누른 순서대로 견적서에 번호가 붙습니다</span></div>
       <div class="card-b"><div class="q-chips" data-chips></div></div></section>
@@ -170,8 +170,23 @@ async function editor(page, actions, idText) {
     drawSection();
   }
 
+  /** 제목은 목록에서 고르고(12-22 사용자), 없는 제목만 [새 제목 직접 입력]으로 적음. 적은 제목은 저장하면 다음부터 목록에 나옴 */
+  let typing = false;
+  function drawTitle(focus) {
+    const box = page.querySelector('[data-title-box]');
+    box.innerHTML = typing
+      ? `<span style="display:flex;gap:6px"><input class="inp" name="title" value="${esc(q.title)}" maxlength="200" autocomplete="off" placeholder="새 제목" aria-label="새 제목"><button type="button" class="btn" data-title-list>목록에서 선택</button></span>`
+      : `<select class="inp" name="title" aria-label="제목" ${dis}>${nameOptions(meta.titles, q.title, '제목 선택')}${editable ? '<option value="+new">+ 새 제목 직접 입력</option>' : ''}</select>`;
+    const sel = box.querySelector('select');
+    if (sel) sel.oninput = e => { if (sel.value === '+new') { e.stopPropagation(); typing = true; q.title = ''; touch(); drawTitle(true); } };
+    const back = box.querySelector('[data-title-list]');
+    if (back) back.onclick = e => { e.preventDefault(); typing = false; q.title = ''; touch(); drawTitle(true); };
+    if (focus) box.querySelector('[name=title]').focus();
+  }
+
   function bindHead() {
     const f = page.querySelector('[data-head]');
+    drawTitle();
     f.oninput = e => {
       const k = e.target.name;
       if (k === 'contract_name') {

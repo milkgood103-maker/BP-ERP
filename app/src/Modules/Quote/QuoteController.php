@@ -28,12 +28,21 @@ class QuoteController
             'sections' => Sections::describe(Sections::SECTIONS, $cost),
             'preset_kinds' => Sections::describe(Sections::PRESETS, $cost),
             'presets' => PresetController::all($cost),
+            'titles' => self::titles(),
             'statuses' => self::STATUSES,
             'tons' => OptionController::names('ton'),
             'partners' => Db::all("SELECT id, COALESCE(NULLIF(short_name, ''), name) AS name, name AS full_name, address, is_customer, is_carrier
                                    FROM partners WHERE status = 'active' ORDER BY 2"),
             'centers' => Db::all('SELECT id, name, address, address_detail FROM centers WHERE active = 1 ORDER BY name'),
         ];
+    }
+
+    /** 고를 제목: 기준값에 넣어 둔 것 먼저, 그다음 이미 쓴 제목 (최근 순) @return string[] */
+    private static function titles(): array
+    {
+        $preset = array_column(PresetController::all(false)['title'] ?? [], 'text');
+        $used = array_column(Db::all('SELECT title FROM quotes GROUP BY title ORDER BY MAX(id) DESC LIMIT 200'), 'title');
+        return array_values(array_unique(array_merge($preset, $used)));
     }
 
     public function index(Request $req): array
