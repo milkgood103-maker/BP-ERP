@@ -36,14 +36,8 @@ class ContractController
         'install' => ['metro', 'local', 'jeju'], 'parcel' => ['fee', 'work', 'pack'], 'handling' => ['price'], 'storage' => ['price'],
         'transport' => ['price'], 'delivery' => ['pct'], 'extra' => ['price', 'per_floor', 'removal'], 'as' => ['check'],
     ];
-    /** 견적의 원가 칸 → 하불 단가 칸. [이름, {하불 칸: 견적 원가 칸}] */
-    private const QUOTE_COSTS = [
-        'install' => [['설치팀 단가', ['metro' => 'team', 'local' => 'local_base', 'jeju' => 'jeju_base']]],
-        'parcel' => [['택배원가', ['fee' => 'cost']]],
-        'handling' => [['운영사 단가', ['price' => 'operator']], ['하불 단가', ['price' => 'sub']]],
-        'transport' => [['견적단가 1', ['price' => 'haul1_price']], ['견적단가 2', ['price' => 'haul2_price']]],
-        'as' => [['내부 단가', ['check' => 'price']]],
-    ];
+    /** 견적으로 만든 계약에 직접 추가한 줄의 표시 (contract_items.data 안). 견적 줄과 달리 품목·고객사 단가도 고치고 지울 수 있음 (12-22 사용자) */
+    private const ADDED = '_added';
     private const TIERS = 4;
     /** 규칙의 끝수: 양수 올림, 음수 내림, 1 = 원 단위 반올림 */
     private const ROUNDS = [1, 100, 500, 1000, -100, -500, -1000];
@@ -120,7 +114,10 @@ class ContractController
     {
         $items = [];
         foreach (Db::all('SELECT id, section, data, subs FROM contract_items WHERE contract_id = ? ORDER BY section, sort, id', [$c['id']]) as $r) {
-            $items[$r['section']][] = ['id' => (int)$r['id'], 'data' => (object)self::json($r['data'])] + ($cost ? ['subs' => (object)self::json($r['subs'])] : []);
+            $data = self::json($r['data']);
+            $added = isset($data[self::ADDED]);
+            unset($data[self::ADDED]);
+            $items[$r['section']][] = ['id' => (int)$r['id'], 'data' => (object)$data] + ($added ? ['added' => true] : []) + ($cost ? ['subs' => (object)self::json($r['subs'])] : []);
         }
         $chains = [];
         foreach (Db::all('SELECT * FROM contract_sections WHERE contract_id = ?', [$c['id']]) as $s) {
@@ -165,25 +162,30 @@ class ContractController
                 $grades[$section][$key] ??= array_intersect_key($old, array_flip(array_column(self::GRADE_COLS[$section] ?? [], 0)));
             }
         }
-        $quoteCost = Auth::can('quote.cost');
-        $items = [];
+        $items = $quoted = [];
         foreach (self::quoteRows((int)$q['id']) as [$itemId, $section, $data]) {
-            $costs = [];
-            foreach ($quoteCost ? self::QUOTE_COSTS[$section] ?? [] : [] as [, $map]) {
-                $costs[] = (object)array_filter(array_map(fn($k) => $data[$k] ?? null, $map), fn($v) => $v !== null);
-            }
+            $quoted[$section][self::rowKey($section, $data)] = true;
             $items[$section][] = [
                 'id' => $itemId,
                 // 정산등급의 첫 값은 품목명 + 규격. 이전 계약에 적은 값이 있으면 그대로 이어받음
                 'data' => (object)(($grades[$section][self::rowKey($section, $data)] ?? [])
                     + ($section === 'install' ? array_filter(['settle' => trim(($data['item'] ?? '') . ' ' . ($data['spec'] ?? ''))], 'strlen') : []) + self::printable($section, $data)),
                 'subs' => (object)($prices[$section][self::rowKey($section, $data)] ?? []),
-                'costs' => $costs,
             ];
         }
         $sections = self::split($q['section_order']);
         $live = array_values(array_filter($olds, fn($o) => self::state($o) !== 'ended'));
         $same = array_values(array_filter($live, fn($o) => $o['title'] === $q['title']));
+        if ($same) { // 대체할 계약에 직접 추가했던 줄도 이어받음. 새 견적에 들어온 줄은 견적을 따름
+            $n = 0;
+            foreach (Db::all('SELECT section, data, subs FROM contract_items WHERE contract_id = ? ORDER BY section, sort, id', [$same[0]['id']]) as $r) {
+                $data = self::json($r['data']);
+                if (isset($data[self::ADDED]) && in_array($r['section'], $sections, true) && !isset($quoted[$r['section']][self::rowKey($r['section'], $data)])) {
+                    unset($data[self::ADDED]);
+                    $items[$r['section']][] = ['id' => --$n, 'data' => (object)$data, 'subs' => (object)self::json($r['subs']), 'added' => true];
+                }
+            }
+        }
         return self::common() + [
             'quote' => ['id' => (int)$q['id'], 'quote_no' => $q['quote_no'], 'quote_date' => $q['quote_date'], 'revision' => (int)$q['revision']],
             'customer_name' => $q['customer_name'],
@@ -198,7 +200,6 @@ class ContractController
             'labels' => (object)Sections::labels(self::json($q['labels']), false),
             'chains' => (object)array_intersect_key($chains, array_flip($sections)),
             'items' => (object)$items,
-            'cost_names' => $quoteCost ? array_map(fn($list) => array_column($list, 0), self::QUOTE_COSTS) : (object)[],
             'replaceable' => array_map(fn($o) => ['id' => (int)$o['id'], 'contract_no' => $o['contract_no'], 'title' => $o['title'], 'start_date' => $o['start_date'], 'end_date' => $o['end_date']], $live),
             'replace_id' => $same ? (int)$same[0]['id'] : null,
         ];
@@ -237,6 +238,7 @@ class ContractController
                 $own = array_intersect_key($q, array_flip(['customer_partner_id', 'customer_name', 'contract_partner_id', 'contract_name', 'title', 'remarks']))
                     + ['section_order' => implode(',', self::split($q['section_order'])), 'labels' => $labels ? json_encode($labels, JSON_UNESCAPED_UNICODE) : null];
                 $rows = self::quoteRows($quoteId);
+                array_push($rows, ...self::addedRows($in, self::split($q['section_order']), array_count_values(array_column($rows, 1))));
             }
             $chains = self::chains($in, self::split($own['section_order']));
             $n = (int)Db::value("SELECT MAX(CAST(SUBSTRING_INDEX(contract_no, '-', -1) AS UNSIGNED)) FROM contracts WHERE contract_no LIKE ? FOR UPDATE", ['C' . date('ymd') . '-%']);
@@ -277,12 +279,32 @@ class ContractController
             + ['labels' => $labels ? json_encode($labels, JSON_UNESCAPED_UNICODE) : null], $rows];
     }
 
-    private static function insertItems(int $id, array $rows, array $in, array $chains): void
+    /** 견적으로 만든 계약에 직접 추가한 줄. $quoted = 항목별 견적 줄 수 @return array<int, array{0:int,1:string,2:array}> quoteRows 와 같은 모양 */
+    private static function addedRows(array $in, array $sections, array $quoted): array
+    {
+        $out = [];
+        $defs = self::defs();
+        foreach ($sections as $s) {
+            $list = is_array($in['added'][$s] ?? null) ? array_values($in['added'][$s]) : [];
+            if (count($list) + ($quoted[$s] ?? 0) > Sections::MAX_ROWS) {
+                throw HttpException::validation(['items' => "{$defs[$s]['label']}: 한 항목은 " . Sections::MAX_ROWS . '줄까지 적을 수 있습니다.']);
+            }
+            foreach ($list as $i => $row) {
+                $data = is_array($row) ? Sections::clean($defs[$s], $row, "{$defs[$s]['label']} 추가한 " . ($i + 1) . '번째 줄') : [];
+                if ($data) {
+                    $out[] = [(int)($row['id'] ?? 0), $s, $data + [self::ADDED => 1]];
+                }
+            }
+        }
+        return $out;
+    }
+
+    private static function insertItems(int $id, array $rows, array $in, array $chains, int $from = 0): void
     {
         foreach ($rows as $sort => [$rowId, $section, $data]) {
             $subs = self::subs($section, $in['subs'][$rowId] ?? null, $chains[$section]);
             $data = self::grades($section, $data, $in['grades'][$rowId] ?? null);
-            Db::insert('contract_items', ['contract_id' => $id, 'section' => $section, 'sort' => $sort, 'data' => json_encode((object)self::printable($section, $data), JSON_UNESCAPED_UNICODE),
+            Db::insert('contract_items', ['contract_id' => $id, 'section' => $section, 'sort' => $from + $sort, 'data' => json_encode((object)self::printable($section, $data), JSON_UNESCAPED_UNICODE),
                 'subs' => $subs ? json_encode($subs, JSON_UNESCAPED_UNICODE) : null]);
         }
     }
@@ -314,16 +336,35 @@ class ContractController
             Db::update('contracts', $head + ['version' => (int)$c['version'] + 1, 'updated_by' => Auth::id(), 'updated_at' => date('Y-m-d H:i:s')], $id);
             Db::query('DELETE FROM contract_sections WHERE contract_id = ?', [$id]);
             self::saveChains($id, $chains);
+            $items = fn() => Db::all('SELECT id, section, sort, data, subs FROM contract_items WHERE contract_id = ? ORDER BY section, sort, id', [$id]);
+            $text = fn($list) => array_map(fn($r) => $r['section'] . ' ' . $r['data'] . ' ' . $r['subs'], $list);
             if ($free) {
-                $dump = fn() => array_map(fn($r) => $r['section'] . ' ' . $r['data'] . ' ' . $r['subs'], Db::all('SELECT section, data, subs FROM contract_items WHERE contract_id = ? ORDER BY section, sort, id', [$id]));
-                $old = $dump();
+                $old = $text($items());
                 Db::query('DELETE FROM contract_items WHERE contract_id = ?', [$id]);
                 self::insertItems($id, $free[1], $in, $chains);
-                if ($removed = array_values(array_diff($old, $dump()))) {
+                if ($removed = array_values(array_diff($old, $text($items())))) {
                     $log['items_before'] = $removed;
                 }
             } else {
-                foreach (Db::all('SELECT id, section, data, subs FROM contract_items WHERE contract_id = ?', [$id]) as $r) {
+                $rows = $items();
+                if (is_array($in['added'] ?? null)) { // 직접 추가한 줄은 통째로 바꿈. 견적에서 온 줄은 아래에서 하불 단가만
+                    $isAdded = fn($r) => isset(self::json($r['data'])[self::ADDED]);
+                    $mine = array_filter($rows, $isAdded);
+                    $rows = array_filter($rows, fn($r) => !$isAdded($r));
+                    $new = self::addedRows($in, self::split($c['section_order']), array_count_values(array_column($rows, 'section')));
+                    foreach ($mine as $r) {
+                        Db::query('DELETE FROM contract_items WHERE id = ?', [$r['id']]);
+                    }
+                    self::insertItems($id, $new, $in, $chains, $rows ? max(array_column($rows, 'sort')) + 1 : 0);
+                    $now = $text(array_filter($items(), $isAdded));
+                    if ($gone = array_values(array_diff($text($mine), $now))) {
+                        $log['added_before'] = $gone;
+                    }
+                    if ($came = array_values(array_diff($now, $text($mine)))) {
+                        $log['added'] = $came;
+                    }
+                }
+                foreach ($rows as $r) {
                     $was = self::json($r['data']);
                     $data = self::grades($r['section'], $was, $in['grades'][$r['id']] ?? null);
                     if ($data != $was) {
@@ -611,7 +652,7 @@ class ContractController
     /** 같은 줄인지 보는 값: 금액·비고를 뺀 칸 (품목·규격, 하차지·톤수 …) */
     private static function rowKey(string $section, array $data): string
     {
-        $skip = array_flip(array_merge(self::PRICE_KEYS[$section], ['total', 'note'], array_column(self::GRADE_COLS[$section] ?? [], 0)));
+        $skip = array_flip(array_merge(self::PRICE_KEYS[$section], ['total', 'note', self::ADDED], array_column(self::GRADE_COLS[$section] ?? [], 0)));
         return json_encode(array_map('strval', array_merge(array_fill_keys(array_diff(array_column(Sections::SECTIONS[$section]['cols'], 0), array_keys($skip)), ''),
             array_diff_key(self::printable($section, $data), $skip))), JSON_UNESCAPED_UNICODE);
     }

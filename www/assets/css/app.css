@@ -327,9 +327,6 @@ select.q-st { font-weight: 600; } select.q-st.orange { color: #C2410C; } select.
 .t.ct-price small { display: block; margin-top: 2px; font-size: 11px; color: var(--muted); }
 .t.ct-price small.neg { color: var(--orange); font-weight: 700; }
 .ct-price .inp { padding: 0 6px; } .ct-price .inp.bad { border-color: var(--orange); color: var(--orange); }
-.ct-fill { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 0 20px 14px; font-size: 13px; }
-.ct-fill select.inp { width: auto; }
-.ct-fill .unit-wrap .inp { padding-right: 34px; }
 .t.ct-price td.tx .inp { min-width: 96px; }
 .t.ct-price td .inp.num { min-width: 78px; }
 .t.ct-price .mg { min-width: 62px; padding: 6px; background: var(--th); font-variant-numeric: tabular-nums; }
