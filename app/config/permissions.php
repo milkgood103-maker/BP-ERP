@@ -8,6 +8,7 @@
  *  transport.attachment.upload
  *  transport.rate.edit      운송 단가표 등록·수정
  *  transport.settlement.view / confirm / close
+ *  quote.view / edit / delete  견적    quote.cost  견적 원가·손익 보기 (견적서에는 안 나감)
  *  master.view / master.edit  (고객사·청구처·수송사·차량·센터)
  *  users.manage
  *
@@ -26,15 +27,16 @@ return [
     'internal' => ['ceo', 'lead', 'senior', 'manager', 'temp'],
     'roles' => [
         'ceo' => ['*'],
-        'lead' => ['transport.*', 'master.*', 'users.manage'],
+        'lead' => ['transport.*', 'quote.*', 'master.*', 'users.manage'],
         'senior' => [
             'transport.dispatch.*', 'transport.amount.*', 'transport.attachment.upload', 'transport.rate.edit',
             'transport.settlement.view', 'transport.settlement.confirm',
+            'quote.*',
             'master.view', 'master.edit',
         ],
         'manager' => [
             'transport.dispatch.view', 'transport.dispatch.edit', 'transport.amount.*',
-            'transport.attachment.upload', 'master.view',
+            'transport.attachment.upload', 'quote.view', 'quote.edit', 'quote.cost', 'master.view',
         ],
         'temp' => [
             'transport.dispatch.view', 'transport.attachment.upload', 'master.view',
