@@ -4,11 +4,12 @@ declare(strict_types=1);
 namespace App\Modules\Settlement;
 
 /**
- * 협력사 정산본 한 줄을 계약 단가와 비교 (DB 를 쓰지 않는 계산만).
+ * 원자료 한 줄로 고객사와 1~4차 협력사의 정산 금액을 계약대로 계산 (DB 를 쓰지 않는 계산만).
+ * 협력사가 준 파일은 원자료일 뿐 (12-22 사용자). 금액은 모두 계약에서 나오고, 파일에 적힌 금액은 참고로만 대조함.
  * 규칙은 사용자 엑셀 "정산관리" 시트와 같음:
- *   청구율(주문유형·상태 → 계약 청구율)과 품목 단가(품목·권역 → 계약 단가)를 따로 찾아 따로 비교
+ *   청구율(주문유형·상태 → 계약 청구율)과 품목 단가(품목·권역 → 계약 단가)를 따로 찾음
  *   합계 = 수량 × 청구율 × 단가 + 추가비,  권역 = 주소 앞 글자,  손익 = 받는 금액 − 주는 금액
- * 단계(level): 0 = 계약사(고객사 단가), 1~4 = 1~4차 협력사
+ * 단계(level): 0 = 계약사(고객사 단가), 1~4 = 1~4차 협력사. 동급 단계는 실제로 일한 한 곳만 받음 (엑셀 "정산데이터"와 같음)
  *
  * 계약 모양: ['id', 'chains' => {항목: {structure, tiers[]}}, 'items' => {항목: [{data, subs}]}, 'contract_name']
  */
@@ -16,6 +17,8 @@ class Calc
 {
     /** 정산 항목 → 단가로 더하는 칸 */
     private const UNIT = ['parcel' => ['fee', 'work', 'pack'], 'handling' => ['price'], 'storage' => ['price'], 'transport' => ['price']];
+    /** 정산 카테고리 → 계약 항목이 다른 것: 반품비는 계약의 택배비, 도급비는 기타처럼 계약 단가가 없음 */
+    private const BASE = ['return' => 'parcel', 'labor' => 'etc'];
     /** 정산본의 추가비 칸 => 이름. 양중비·사다리차 등은 계약의 "양중비외 실비"와 비교 */
     public const EXTRAS = ['ladder' => '사다리차', 'lift' => '양중비', 'lower' => '내림서비스', 'toll' => '통행료', 'region_fee' => '권역비', 'bs' => 'BS비용', 'other' => '기타비용'];
     private const EXTRA_WORDS = ['ladder' => '사다리', 'lift' => '양중', 'lower' => '내림', 'toll' => '통행료', 'region_fee' => '권역', 'bs' => 'bs', 'other' => '기타'];
@@ -23,6 +26,11 @@ class Calc
     /** 엑셀 "등록구분/배송구분 표준화". 앞에서부터 먼저 맞는 것 */
     private const ORDER_STD = ['/교환.*(반품|회수)/u' => '교환회수', '/교환/u' => '교환배송', '/반품|회수/u' => '회수', '/a\/?s/iu' => 'AS', '/택배/u' => '택배', '/설치|일반|직배|지정|시공|배송|정상|신규/u' => '설치'];
     private const STATUS_STD = ['/취소완료|취소\/보류/u' => '취소완료', '/출발전/u' => '출발전취소', '/시공전회수|출발후/u' => '출발후취소', '/시공후회수|개봉후회수|설치후회수/u' => '설치후회수', '/현장회수/u' => '현장회수', '/기타/u' => '기타완료', '/완료|배송|현장보관|^\s*회수\s*$/u' => '배송완료'];
+
+    public static function base(string $section): string
+    {
+        return self::BASE[$section] ?? $section;
+    }
 
     /** 업체 이름 비교용: 대소문자·띄어쓰기·(주) 무시 */
     public static function plain(?string $s): string
@@ -60,26 +68,54 @@ class Calc
         return [$find(self::ORDER_STD, (string)($row['order_type'] ?? ''), '설치'), $find(self::STATUS_STD, (string)($row['status'] ?? ''), '배송완료')];
     }
 
-    /** k차 협력사에게 주는 업체의 단계. 동급 a-b 는 모두 a차 바로 위 업체가 줌 (contracts.js payer 와 같음) */
-    public static function payer(string $structure, int $k): int
+    /** 이 항목의 정산구조와 협력사. 계약에 항목이 없는 기타·도급비는 협력사가 가장 많은 항목의 구조를 따름 @return array{structure?:string,tiers?:string[]} */
+    public static function chain(array $contract, string $section): array
     {
-        return preg_match('/^(\d)-(\d)$/', $structure, $m) && $k >= (int)$m[1] && $k <= (int)$m[2] ? (int)$m[1] - 1 : $k - 1;
-    }
-
-    /** 계약사에서 이 협력사까지 돈이 내려가는 단계. 예) 2-4차 동급의 4차 → [0, 1, 4] */
-    public static function path(string $structure, int $k): array
-    {
-        $out = [$k];
-        while ($k > 0) {
-            array_unshift($out, $k = self::payer($structure, $k));
+        $own = $contract['chains'][$section] ?? null;
+        if ($own || $section !== 'etc') {
+            return $own ?? [];
         }
-        return $out;
+        $all = array_diff_key($contract['chains'], ['delivery' => 1, 'extra' => 1]);
+        usort($all, fn($a, $b) => count($b['tiers']) <=> count($a['tiers']));
+        return $all[0] ?? [];
     }
 
     /** 이 항목의 협력사 이름 목록 (0 = 계약사) @return string[] */
     public static function names(array $contract, string $section): array
     {
-        return array_merge([$contract['contract_name']], $contract['chains'][$section]['tiers'] ?? []);
+        return array_merge([$contract['contract_name']], self::chain($contract, $section)['tiers'] ?? []);
+    }
+
+    /** 동급이라 한 곳만 일하는 단계들. 동급이 아니면 빈 배열 @return int[] */
+    public static function peers(array $chain): array
+    {
+        $n = count($chain['tiers'] ?? []);
+        $list = preg_match('/^(\d)-(\d)$/', $chain['structure'] ?? '', $m) ? array_values(array_filter(range((int)$m[1], (int)$m[2]), fn($k) => $k <= $n)) : [];
+        return count($list) > 1 ? $list : [];
+    }
+
+    /**
+     * 이 주문의 돈이 내려가는 단계. 동급이면 일한 업체를 정해야 함: 사람이 고른 업체 → 원자료를 준 업체로 앎 → 모르면 null
+     * 예) 1-2차 동급에 3차가 있으면 2차가 일할 때만 3차까지 내려감
+     */
+    public static function route(array $contract, string $section, ?string $worker, ?string $sender): ?array
+    {
+        $chain = self::chain($contract, $section);
+        $n = count($chain['tiers'] ?? []);
+        $peers = self::peers($chain);
+        if (!$peers) {
+            return range(0, $n);
+        }
+        $last = end($peers);
+        $w = trim((string)$worker) === '' ? null : self::level($contract, $section, $worker);
+        if (!in_array($w, $peers, true)) {
+            $s = trim((string)$sender) === '' ? null : self::level($contract, $section, $sender);
+            $w = $s !== null && $s > $last ? $last : $s;
+        }
+        if (!in_array($w, $peers, true)) {
+            return null;
+        }
+        return array_merge(range(0, $peers[0] - 1), [$w], $w === $last && $n > $last ? range($last + 1, $n) : []);
     }
 
     /** 협력사의 단계. 계약 구조에 없으면 null */
@@ -96,6 +132,7 @@ class Calc
     /** 품목을 계약 줄과 이을 때의 열쇠 (settlement_maps.src) */
     public static function source(string $section, array $row): string
     {
+        $section = self::base($section);
         $keys = ['install' => ['item_code', 'item', 'type'], 'transport' => ['from', 'to', 'ton'], 'handling' => ['kind', 'load', 'size', 'item'], 'parcel' => ['item', 'size'], 'storage' => ['center', 'item'], 'etc' => ['item']][$section];
         return implode(' | ', array_filter(array_map(fn($k) => trim((string)($row[$k] ?? '')), $keys), 'strlen'));
     }
@@ -263,54 +300,61 @@ class Calc
         return ['qty' => $qty === null ? null : (float)$qty, 'unit' => $unit, 'plt' => $plt, 'auto' => $auto !== null];
     }
 
-    /** 협력사가 이 줄에 청구한 금액 (추가비 포함, 착불비 제외) */
+    /** 원자료에 적힌 이 줄의 금액 (추가비 포함, 착불비 제외) */
     public static function claim(array $row): float
     {
         return round((float)($row['amount'] ?? 0) + array_sum(array_map(fn($k) => (float)($row[$k] ?? 0), array_keys(self::EXTRAS))), 2);
     }
 
     /**
-     * 한 줄 비교.
+     * 한 줄 계산.
+     *   issues = 처리해야 확정할 수 있는 것, notes = 원자료와 다른 점(참고, 정산 금액에는 영향 없음)
+     * @param string|null $sender 원자료를 준 협력사 (없어도 됨)
      * @param array|null $contract 적용할 계약
      * @param callable $target fn(kind, section, src): ?string  이어 둔 계약 줄
-     * @return array{claim:float,expected:?float,levels:array,issues:string[],...}
+     * @return array{claim:?float,expected:?float,levels:array,issues:string[],notes:string[],...}
      */
-    public static function row(string $section, array $row, string $partner, ?array $contract, callable $target): array
+    public static function row(string $section, array $row, ?string $sender, ?array $contract, callable $target): array
     {
+        $section = self::base($section);
         $noClaim = self::noClaim($row);
-        $out = ['claim' => $noClaim ? null : self::claim($row), 'expected' => null, 'diff' => null, 'levels' => [], 'issues' => [], 'grade' => null, 'region' => null, 'unit' => null, 'rate' => null, 'rate_name' => null, 'std' => null, 'claim_unit' => $row['unit'] ?? null, 'claim_rate' => $row['rate'] ?? null, 'unit_diff' => null, 'rate_diff' => null, 'extras' => []];
-        // 정산본 안에서 단가 × 수량 × 청구율이 금액과 맞는지
+        $out = ['v' => 2, 'claim' => $noClaim ? null : self::claim($row), 'expected' => null, 'diff' => null, 'levels' => [], 'issues' => [], 'notes' => [], 'peers' => [], 'blank' => [], 'grade' => null, 'region' => null, 'unit' => null, 'rate' => null, 'rate_name' => null, 'std' => null,
+            'claim_unit' => $row['unit'] ?? null, 'claim_rate' => $row['rate'] ?? null, 'ref' => null, 'extras' => []];
+        // 원자료 안에서 단가 × 수량 × 청구율이 금액과 맞는지
         if (isset($row['unit'], $row['amount'])) {
             $self = self::amount($section, $row, (float)$row['unit']) * (float)($row['rate'] ?? 1);
             if (abs($self - (float)$row['amount']) > 1) {
-                $out['issues'][] = 'math';
+                $out['notes'][] = 'math';
             }
         }
         if ($section === 'install') {
             $out['region'] = $row['region'] ?? self::region($row['address'] ?? null);
-        }
-        if ($section === 'etc') {
-            $out['issues'][] = 'etc'; // 비교할 계약 단가가 없는 항목은 사람이 확인
-            return $out;
         }
         if (!$contract) {
             $out['issues'][] = 'contract';
             return $out;
         }
         $items = $contract['items'][$section] ?? [];
-        $level = self::level($contract, $section, $partner);
-        if ($level === null) {
-            $out['issues'][] = 'chain';
+        $names = self::names($contract, $section);
+        $peers = self::peers(self::chain($contract, $section));
+        $out['peers'] = array_map(fn($k) => ['level' => $k, 'name' => $names[$k]], $peers);
+        $path = self::route($contract, $section, $row['worker'] ?? null, $sender);
+        if ($path === null) { // 동급 가운데 누가 일했는지 모르면 그 위 단계까지만 계산
+            $out['issues'][] = 'worker';
+            $path = range(0, $peers[0] - 1);
+        }
+        if ($section === 'etc') { // 계약 단가가 없는 항목: 실비로 반영하거나 단계별 금액을 적음
+            $out['issues'][] = 'etc';
+            $out['levels'] = array_map(fn($k) => ['level' => $k, 'name' => $names[$k], 'amount' => null, 'known' => $out['claim'], 'unit' => null, 'rate' => null], $path);
             return $out;
         }
-        $path = self::path($contract['chains'][$section]['structure'] ?? 'seq', $level);
-        $names = self::names($contract, $section);
         $base = array_fill_keys($path, 0.0);
         $units = $extras = []; // 단계별 단가·추가비 (거래명세서·정산서의 내역)
+        $rates = array_fill_keys($path, 1.0);
 
         $hasBase = $noClaim || (float)($row['amount'] ?? 0) != 0.0 || isset($row['unit']);
         if ($hasBase || !array_filter(array_intersect_key($row, self::EXTRAS))) {
-            // 보관료는 어느 센터의 재고인지 정해야 함 (12-22 사용자). 청구 금액이 있는 줄은 계약 단가가 센터별일 때만
+            // 보관료는 어느 센터의 재고인지 정해야 함 (12-22 사용자). 금액이 적힌 줄은 계약 단가가 센터별일 때만
             $noCenter = $section === 'storage' && self::squash($row['center'] ?? '') === '' && ($noClaim || array_filter($items, fn($it) => self::squash($it['data']['center'] ?? '') !== ''));
             if ($noCenter) {
                 $out['issues'][] = 'center';
@@ -322,23 +366,14 @@ class Calc
             } elseif (!$noCenter) {
                 $out['issues'][] = 'item';
             }
-            if ($section === 'install' && !$out['region']) {
-                $out['issues'][] = 'region';
-            }
-            $rates = $section === 'install' ? self::rates($contract, $row, $names, $path, $target, $out) : array_fill_keys($path, 1.0);
             if ($section === 'install') {
-                $out['rate'] = $rates[$level];
-                if ($out['rate'] !== null && isset($row['rate'])) {
-                    $out['rate_diff'] = round((float)$row['rate'] - $out['rate'], 4);
-                    if (abs($out['rate_diff']) >= 0.0005) {
-                        $out['issues'][] = 'ratio';
-                    }
+                if (!$out['region']) {
+                    $out['issues'][] = 'region';
                 }
+                $rates = self::rates($contract, $row, $names, $path, $target, $out);
+                $out['rate'] = $rates[0];
             }
-            if (!$it || ($section === 'install' && !$out['region'])) {
-                return $out;
-            }
-            if ($noClaim && $section === 'storage') {
+            if ($it && $noClaim && $section === 'storage') {
                 $q = self::storageQty($row, $it['data']);
                 $out['qty'] = $row['qty'] = $q['qty'];
                 $out['qty_unit'] = $q['unit'];
@@ -347,60 +382,75 @@ class Calc
                     $out['issues'][] = 'qty';
                 }
             }
-            $lost = $noClaim && $section === 'storage' && $row['qty'] === null;
-            $keys = $section === 'install' ? [$out['region']] : self::UNIT[$section];
+            $lost = $noClaim && $section === 'storage' && ($row['qty'] ?? null) === null;
+            $keys = $section === 'install' ? [$out['region'] ?? ''] : self::UNIT[$section];
+            $priced = $it && ($section !== 'install' || $out['region']);
             foreach ($path as $k) {
-                $p = self::price($it, $keys, $k);
+                $p = $priced ? self::price($it, $keys, $k) : null;
                 $units[$k] = $p === 'real' ? null : $p;
                 if ($p === 'real') {
-                    $base[$k] = $noClaim ? null : (float)($row['amount'] ?? 0); // 실비로 정한 단가는 청구 금액 그대로. 청구 금액이 없으면 모름
+                    $base[$k] = $noClaim ? null : (float)($row['amount'] ?? 0); // 실비로 정한 단가는 원자료 금액 그대로. 금액이 없으면 모름
                 } else {
                     $base[$k] = $p === null || $rates[$k] === null || $lost ? null : self::amount($section, $row, $p) * $rates[$k];
                 }
-                if ($k === $level) {
-                    $out['unit'] = $p === 'real' ? null : $p;
-                    if ($p === null || ($p === 'real' && $noClaim)) {
-                        $out['issues'][] = 'price';
-                    } elseif ($p !== 'real' && isset($row['unit']) && $section !== 'parcel') { // 택배비 단가는 운임만 적는 곳이 많아 합계로만 비교
-                        $gap = round((float)$row['unit'] - $p, 2);
-                        // 청구율 칸이 없는 양식은 단가에 청구율을 미리 곱해 적기도 함
-                        $applied = !isset($row['rate']) && $rates[$k] !== null && abs((float)$row['unit'] - $p * $rates[$k]) < 1;
-                        $out['unit_diff'] = $applied ? 0.0 : $gap;
-                        if (!$applied && abs($gap) >= 1) {
-                            $out['issues'][] = 'unit';
-                        }
-                    }
+                if ($priced && ($p === null || ($p === 'real' && $noClaim))) {
+                    $out['issues'][] = 'price';
+                    $out['blank'][] = $names[$k];
                 }
             }
+            $out['unit'] = $units[0];
         }
-        // 추가비: 협력사 금액과 같은 계약 줄을 찾음 (엑셀 "추가비등급"과 같은 방식)
+        $ref = trim((string)$sender) === '' ? null : self::level($contract, $section, $sender);
+        $ref = in_array($ref, $path, true) ? $ref : null;
+        // 추가비: 원자료의 금액과 같은 계약 줄을 찾음 (엑셀 "추가비등급"과 같은 방식)
+        $known = $base;
         foreach (self::EXTRAS as $k => $name) {
             $v = (float)($row[$k] ?? 0);
             if ($v == 0.0) {
                 continue;
             }
-            $hit = self::extra($contract, $k, $v, $partner, $names, $path);
+            $hit = self::extra($contract, $k, $v, $ref, $names, $path);
             $out['extras'][] = ['key' => $k, 'name' => $name, 'claim' => $v, 'found' => (bool)$hit, 'label' => $hit['label'] ?? null];
-            if (!$hit) {
-                $out['issues'][] = 'extra';
-            }
             foreach ($path as $l) {
                 $e = $hit ? $hit['levels'][$l] : null;
                 $extras[$l][$k] = $e;
                 $base[$l] = $base[$l] === null || $e === null ? null : $base[$l] + $e;
+                $known[$l] = $known[$l] === null ? null : $known[$l] + ($e ?? 0);
+                if ($e === null) {
+                    $out['issues'][] = 'extra';
+                }
             }
         }
-        $out['levels'] = array_map(fn($k) => ['level' => $k, 'name' => $names[$k], 'amount' => $base[$k] === null ? null : round($base[$k], 2),
-            'unit' => $units[$k] ?? null, 'rate' => $section === 'install' ? ($rates[$k] ?? null) : null] + (isset($extras[$k]) ? ['extras' => $extras[$k]] : []), $path);
-        $out['expected'] = $base[$level] === null ? null : round($base[$level], 2);
-        if ($out['expected'] !== null && !$noClaim) {
-            $out['diff'] = round($out['claim'] - $out['expected'], 2);
-            if (abs($out['diff']) >= 1) {
-                $out['issues'][] = 'diff';
-            }
+        $round = fn($v) => $v === null ? null : round($v, 2);
+        $out['levels'] = array_map(fn($k) => ['level' => $k, 'name' => $names[$k], 'amount' => $round($base[$k]), 'known' => $round($known[$k]),
+            'unit' => $units[$k] ?? null, 'rate' => $section === 'install' ? $rates[$k] : null] + (isset($extras[$k]) ? ['extras' => $extras[$k]] : []), $path);
+        $out['expected'] = $round($base[0]);
+        if ($ref !== null) {
+            self::compare($section, $row, $ref, $names[$ref], $units[$ref] ?? null, $section === 'install' ? $rates[$ref] : null, $round($base[$ref]), $out);
         }
         $out['issues'] = array_values(array_unique($out['issues']));
+        $out['blank'] = array_values(array_unique($out['blank']));
         return $out;
+    }
+
+    /** 원자료를 준 협력사가 계약에 있으면 파일의 단가·청구율·금액을 그 협력사의 계약 금액과 대조 (엑셀 "정산검증"의 오차). 참고일 뿐 확정을 막지 않음 */
+    private static function compare(string $section, array $row, int $level, string $name, ?float $unit, ?float $rate, ?float $amount, array &$out): void
+    {
+        $out['ref'] = ['level' => $level, 'name' => $name, 'unit' => $unit, 'rate' => $rate, 'amount' => $amount];
+        if ($rate !== null && isset($row['rate']) && abs((float)$row['rate'] - $rate) >= 0.0005) {
+            $out['notes'][] = 'ratio';
+        }
+        // 택배비 단가는 운임만 적는 곳이 많아 합계로만 비교. 청구율 칸이 없는 양식은 단가에 청구율을 미리 곱해 적기도 함
+        if ($unit !== null && isset($row['unit']) && $section !== 'parcel' && abs((float)$row['unit'] - $unit) >= 1
+            && (isset($row['rate']) || $rate === null || abs((float)$row['unit'] - $unit * $rate) >= 1)) {
+            $out['notes'][] = 'unit';
+        }
+        if ($amount !== null && $out['claim'] !== null) {
+            $out['diff'] = round($out['claim'] - $amount, 2);
+            if (abs($out['diff']) >= 1) {
+                $out['notes'][] = 'diff';
+            }
+        }
     }
 
     /** 단계별 청구율. 정상 배송인데 계약에 청구율 항목이 없으면 100% */
@@ -424,23 +474,30 @@ class Calc
             $p = $l === null ? null : self::price($it, ['pct'], $l);
             $rates[$k] = is_float($p) ? $p / 100 : null;
         }
-        if ($rates[end($path)] === null) {
+        if (in_array(null, $rates, true)) {
             $out['issues'][] = 'rate';
         }
         return $rates;
     }
 
     /** 추가비가 계약의 실비 줄과 맞는지 (층당 추가비는 여러 층까지) @return array{label:string,levels:array}|null */
-    private static function extra(array $contract, string $key, float $v, string $partner, array $names, array $path): ?array
+    private static function extra(array $contract, string $key, float $v, ?int $ref, array $names, array $path): ?array
     {
-        $mine = self::level($contract, 'extra', $partner);
-        if ($mine === null) {
-            return null;
-        }
         $at = [];
         foreach ($path as $k) {
             $at[$k] = $k === 0 ? 0 : self::level($contract, 'extra', $names[$k]);
         }
+        // 원자료를 준 협력사의 단가와 맞는 줄. 누가 준 자료인지 모르면 아래 단계부터 같은 금액을 찾음
+        foreach ($ref !== null ? [$ref] : array_reverse($path) as $k) {
+            if ($at[$k] !== null && ($hit = self::extraAt($contract, $key, $v, $at[$k], $at, $path))) {
+                return $hit;
+            }
+        }
+        return null;
+    }
+
+    private static function extraAt(array $contract, string $key, float $v, int $mine, array $at, array $path): ?array
+    {
         $real = null;
         foreach ($contract['items']['extra'] ?? [] as $it) {
             $text = self::squash(($it['data']['kind'] ?? '') . ($it['data']['item'] ?? ''));
@@ -471,15 +528,49 @@ class Calc
         return $real;
     }
 
-    /** 확정 금액: 오차 처리 방법대로. 아직 처리하지 않은 오차 줄은 null */
-    public static function settled(array $calc, ?string $resolve): ?float
+    /**
+     * 처리 방법대로 단계별 금액을 정함. settled = 고객사 청구 금액(계약사가 받는 금액), 아직 정할 수 없으면 null
+     *   contract 계약대로(중복 등 확인만 필요한 줄) / real 계약에 없는 추가비·기타를 모든 단계에 실비로 / manual 단계별 금액을 직접 적음 / exclude 제외
+     */
+    public static function settle(array $calc, ?string $resolve, array $data = []): array
     {
-        return match ($resolve) {
-            'claim' => $calc['claim'],
-            'contract' => $calc['expected'],
-            'exclude' => 0.0,
-            default => $calc['issues'] ? null : $calc['claim'] ?? $calc['expected'], // 청구 금액이 없는 줄은 계약 단가로
-        };
+        $calc['settled'] = null;
+        if ($resolve === 'exclude') {
+            return ['settled' => 0.0] + $calc;
+        }
+        if (!$calc['levels'] || in_array('worker', $calc['issues'], true) || ($calc['issues'] && !in_array($resolve, ['contract', 'real', 'manual'], true))) {
+            return $calc;
+        }
+        foreach ($calc['levels'] as &$l) {
+            if ($resolve === 'manual') {
+                $v = $data['manual'][$l['level']] ?? null;
+                $l = ['amount' => is_numeric($v) ? round((float)$v, 2) : null, 'unit' => null, 'rate' => null, 'extras' => []] + $l;
+            } elseif ($resolve === 'real' && $l['known'] !== null) {
+                $l['amount'] = $l['known'];
+                foreach ($l['extras'] ?? [] as $k => $e) {
+                    if ($e === null) {
+                        $l['extras'][$k] = (float)$data[$k];
+                        $l['amount'] = round($l['amount'] + (float)$data[$k], 2);
+                    }
+                }
+            }
+        }
+        unset($l);
+        $calc['settled'] = in_array(null, array_column($calc['levels'], 'amount'), true) ? null : $calc['levels'][0]['amount'];
+        return $calc;
+    }
+
+    /** v166 까지 확정한 줄: 마지막 단계가 원자료를 준 협력사이고 settled 가 그 협력사 지급액이었음 → 지금 모양으로 */
+    public static function upgrade(array $calc): array
+    {
+        if (isset($calc['v']) || !$calc) {
+            return $calc;
+        }
+        $levels = $calc['levels'] ?? [];
+        if ($levels) {
+            $levels[count($levels) - 1]['amount'] = $calc['settled'] ?? null;
+        }
+        return ['levels' => $levels, 'settled' => $levels[0]['amount'] ?? null, 'notes' => [], 'peers' => [], 'blank' => []] + $calc;
     }
 
     /** 공급가·부가세·합계. 착불비(현금수금)는 부가세가 든 금액이라 1.1 로 나눠 뺌 (정산본 거래명세표와 같은 식) */

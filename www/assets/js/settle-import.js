@@ -1,7 +1,7 @@
 // 협력사 정산본 읽기: 시트마다 무슨 항목인지, 어느 열이 무엇인지 짐작하고 줄로 바꿈 (화면 요소를 쓰지 않는 계산만)
 // 양식이 협력사마다 달라 짐작한 값은 사람이 고칠 수 있고, 고친 지정은 양식으로 저장해 다시 씀 (12-22 사용자)
 
-export const SECTIONS = { install: '설치비·배송비', transport: '운송비(용차)', handling: '입출고비(상하차)', storage: '보관비(창고)', parcel: '택배비', etc: '기타', statement: '거래명세표(합계 확인용)' };
+export const SECTIONS = { install: '설치비·배송비', transport: '운송비(용차)', handling: '입출고비(상하차)', storage: '보관비(창고)', parcel: '택배비', return: '반품비', etc: '기타 정산', labor: '도급비', statement: '거래명세표(합계 확인용)' };
 
 const DATE = ['시공일', '배송일', '배송확정일', '일자', '날짜', '확정일', '등록일', '접수일'];
 const CUSTOMER = ['화주', '고객사명', '고객사', '거래처명', '거래처'];
@@ -26,6 +26,9 @@ export const FIELDS = {
     ['qty', '수량', ['박스수량', '수량']], ['rate', '청구율', ['청구율']], ['unit', '단가', ['택배단가', '기본운임', '단가']], ['amount', '금액', ['택배비합계', '운임합계', '합계금액', '금액', '합계', '운임']], ['note', '비고', NOTE]],
   etc: [['date', '일자', DATE], ['customer', '고객사', CUSTOMER], ['item', '내용', ['품목', '항목', '내용', '적요', '구분'], true], ['qty', '수량', ['수량']], ['unit', '단가', ['단가']], ['amount', '금액', ['합계금액', '공급가', '금액', '합계'], true], ['note', '비고', NOTE]],
 };
+// 칸이 같은 카테고리
+FIELDS.return = FIELDS.parcel;
+FIELDS.labor = FIELDS.etc;
 const NUM = new Set(['qty', 'rate', 'unit', 'amount', 'cod', 'days', 'ladder', 'lift', 'lower', 'toll', 'region_fee', 'bs', 'other', 'stock', 'per_plt']);
 export const EXTRA_KEYS = ['region_fee', 'ladder', 'lift', 'lower', 'toll', 'bs', 'other'];
 
@@ -62,8 +65,11 @@ export function guessSection(name) {
   if (/용차|운송|수송|배차|간선/.test(n)) return 'transport';
   if (/상하차|입출고|입고|출고/.test(n)) return 'handling';
   if (/창고|보관|임대|재고/.test(n)) return 'storage';
+  if (/반품/.test(n)) return 'return';
   if (/택배/.test(n)) return 'parcel';
+  if (/도급/.test(n)) return 'labor';
   if (/배송|설치|시공/.test(n)) return 'install';
+  if (/기타|패널티|변제/.test(n)) return 'etc';
   return '';
 }
 
@@ -138,7 +144,7 @@ export function findFormat(book, formats, partner) {
 
 const TOTAL = /^(총|누)?(합계|소계|총계|계)(금액)?$/;
 /** 금액 열도 단가 열도 없는 시트(재고 파일 등): 청구 금액 없이 올리고 계약 단가로 계산 (12-22 사용자) */
-export const noAmount = s => !!FIELDS[s.section] && s.section !== 'etc' && s.cols.amount == null && s.cols.unit == null;
+export const noAmount = s => !!FIELDS[s.section] && FIELDS[s.section] !== FIELDS.etc && s.cols.amount == null && s.cols.unit == null;
 /** 시트 한 장 → { rows, bad }. 합계 줄·빈 줄은 뺌. bad = 읽지 못한 칸 */
 export function extract(sheet, customer = '') {
   const rows = [], bad = [];
@@ -159,8 +165,8 @@ export function extract(sheet, customer = '') {
     }
     if (r.rate > 10) r.rate /= 100; // 100 = 100%
     const money = ['amount', 'unit', 'cod', ...EXTRA_KEYS].some(k => r[k]);
-    const named = { install: r.order_no || r.item || r.recipient, transport: r.date || r.from || r.to || r.ton, handling: r.date || r.item || r.kind || r.unit, storage: r.date || r.unit || r.days || (none && (r.item || r.item_code) && (r.stock ?? r.qty) != null), parcel: r.order_no || r.item, etc: r.item || r.date }[sheet.section];
-    if (!named || (!money && !none && !['install', 'parcel'].includes(sheet.section))) return;
+    const named = { install: r.order_no || r.item || r.recipient, transport: r.date || r.from || r.to || r.ton, handling: r.date || r.item || r.kind || r.unit, storage: r.date || r.unit || r.days || (none && (r.item || r.item_code) && (r.stock ?? r.qty) != null), parcel: r.order_no || r.item, etc: r.item || r.date }[{ return: 'parcel', labor: 'etc' }[sheet.section] || sheet.section];
+    if (!named || (!money && !none && !['install', 'parcel', 'return'].includes(sheet.section))) return;
     if (sheet.section === 'storage' && !r.amount && !none) return;
     if (none) r.no_amount = 1;
     for (const [label, raw] of wrong) bad.push(`${sheet.name} ${line}행 ${label}: ${raw}`);

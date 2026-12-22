@@ -44,6 +44,7 @@ class Documents
             }
             $calc = $r['calc'];
             $levels = $calc['levels'] ?? [];
+            $old = !isset($calc['v']); // v166 까지 확정한 줄: 마지막 단계는 원자료를 준 협력사, 그 금액은 settled
             if (!$levels) { // 계약 없이 [청구대로] 확정했거나 기타 항목: 이 협력사에게 줄 금액만 앎
                 $missing[$r['customer_name']] = ($missing[$r['customer_name']] ?? 0) + 1;
                 $levels = [['level' => null, 'name' => $r['partner_name'], 'amount' => $calc['settled'] ?? null]];
@@ -64,7 +65,7 @@ class Documents
                 if ($i > 0) {
                     $docs[$k]['payers'][$levels[$i - 1]['name']] = true;
                 }
-                $docs[$k]['rows'][] = self::line($r, $l, $i === count($levels) - 1);
+                $docs[$k]['rows'][] = self::line($r, $l, $old && $i === count($levels) - 1, $old);
             }
         }
         foreach ($docs as &$d) {
@@ -78,7 +79,7 @@ class Documents
     }
 
     /** 한 줄에서 이 공급자가 받는 금액과 내역별 나눔 */
-    private static function line(array $r, array $level, bool $last): array
+    private static function line(array $r, array $level, bool $last, bool $old): array
     {
         $data = $r['data'];
         $calc = $r['calc'];
@@ -98,7 +99,7 @@ class Documents
                 }
             }
             $main = match ($group) {
-                'install' => '설치수수료', 'parcel' => '택배비', 'return' => '반품비', 'transport' => '용차비', 'storage' => ($data['center'] ?? '') === '' ? '보관료' : "보관료 ({$data['center']})",
+                'install' => '설치수수료', 'parcel' => '택배비', 'return' => '반품비', 'transport' => '용차비', 'labor' => '도급비', 'storage' => ($data['center'] ?? '') === '' ? '보관료' : "보관료 ({$data['center']})",
                 'handling' => preg_match('/cont|컨테이너|컨/u', $text) ? '컨테이너' : (preg_match('/수작업|벌크/u', $text) ? '수작업비' : '입출고비'),
                 default => self::etc((string)($data['item'] ?? '')),
             };
@@ -108,7 +109,7 @@ class Documents
         return [
             'settlement_id' => $r['settlement_id'], 'own' => $last, 'group' => $group, 'amount' => $amount, 'items' => $items,
             'cod' => $group === 'install' ? (float)($data['cod'] ?? 0) : 0.0,
-            'dup' => ($r['order_no'] ?? null) === null ? null : implode('|', [$section, $r['order_no'], Calc::squash(Calc::source($section, $data)), Calc::squash(($data['order_type'] ?? '') . '|' . ($data['status'] ?? ''))]),
+            'dup' => !$old || ($r['order_no'] ?? null) === null ? null : implode('|', [$section, $r['order_no'], Calc::squash(Calc::source($section, $data)), Calc::squash(($data['order_type'] ?? '') . '|' . ($data['status'] ?? ''))]),
             'detail' => array_intersect_key($data, array_flip(self::DETAIL)) + ($section === 'storage' ? ['center' => $data['center'] ?? null] : []) + [
                 'region' => $region ? Calc::REGIONS[$region] : null, 'cod' => $group === 'install' ? ($data['cod'] ?? null) : null, 'extra' => array_sum($extras) ?: null,
                 'unit' => $claimed ? ($data['unit'] ?? null) : ($level['unit'] ?? null), 'rate' => $claimed ? ($data['rate'] ?? $level['rate'] ?? null) : ($level['rate'] ?? null),
@@ -127,7 +128,7 @@ class Documents
         return '기타';
     }
 
-    /** 1차와 3차가 정산본을 따로 보내면 같은 주문이 두 번 들어옴. 이 공급자가 직접 보낸 정산본을 쓰고, 없으면 먼저 올린 것 */
+    /** v166 까지 확정한 것만 (그 뒤로는 정산검증에서 중복을 먼저 처리함). 1차와 3차가 정산본을 따로 보내면 같은 주문이 두 번 들어옴. 이 공급자가 직접 보낸 정산본을 쓰고, 없으면 먼저 올린 것 */
     private static function once(array $rows): array
     {
         $pick = [];

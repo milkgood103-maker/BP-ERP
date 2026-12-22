@@ -1,8 +1,10 @@
 // 정산관리 > 거래명세서·정산서 (12-22 사용자: 출력물이 나오고 메일로 보낼 수 있게)
-// 확정한 정산본 → 고객사용(계약사 이름) 거래명세서·정산서, 협력사용 정산서. 양식은 사용자 엑셀의 "거래명세서"·"정산서" 시트
+// 확정한 정산 → 고객사용(계약사 이름) 거래명세서·정산서, 협력사용 정산서. 양식은 사용자 엑셀의 "거래명세서"·"정산서" 시트
 import { api, can, esc, fail, icon, modal, nameOptions, pad, state, toast, today, won } from '../core.js';
 import { download, makeStyledBook } from '../xlsx.js';
 import { eml, loadHtml2pdf } from './quotes.js';
+
+const CATS = { install: '설치비', parcel: '택배비', return: '반품비', transport: '운송비', storage: '보관비', handling: '입출고비', etc: '기타 정산', labor: '도급비' };
 
 const thisMonth = () => today().slice(0, 7);
 const lastMonth = () => { const x = new Date(); x.setDate(0); return `${x.getFullYear()}-${pad(x.getMonth() + 1)}`; };
@@ -26,17 +28,17 @@ async function list(page, actions) {
   let r = await api('/settlement-docs', { query: { ym } });
   const months = [...new Set([ym, thisMonth(), lastMonth(), ...r.months])].sort().reverse();
   actions.innerHTML = `<select class="inp" data-ym aria-label="정산월" style="width:auto">${months.map(m => `<option value="${m}"${m === ym ? ' selected' : ''}>${ymText(m)}</option>`).join('')}</select>
-    ${can('settle.edit') ? `<button type="button" class="btn" data-new title="확정한 정산본 없이 항목을 직접 적어 만듭니다">${icon.plus}직접 만들기</button>` : ''}`;
+    ${can('settle.edit') ? `<button type="button" class="btn" data-new title="확정한 정산 없이 항목을 직접 적어 만듭니다">${icon.plus}직접 만들기</button>` : ''}`;
   actions.querySelector('[data-ym]').onchange = async e => { ym = e.target.value; try { r = await api('/settlement-docs', { query: { ym } }); draw(); } catch (err) { fail(err); } };
   actions.querySelector('[data-new]')?.addEventListener('click', create);
   function draw() {
     const missing = Object.entries(r.missing);
-    page.innerHTML = `${r.drafts.length ? `<div class="notice">확정하지 않은 정산본 ${r.drafts.length}건은 금액에 들어 있지 않습니다: ${r.drafts.map(d => `<a href="#/partner-settlements/${d.id}">${esc(d.customer_list)} (${esc(d.partner_name)})</a>`).join(', ')}. 정산검증에서 확정하면 들어갑니다.</div>` : ''}
+    page.innerHTML = `${r.drafts.length ? `<div class="notice">확정하지 않은 정산 ${r.drafts.length}건은 금액에 들어 있지 않습니다: ${r.drafts.map(d => `<a href="#/partner-settlements/${d.id}">${esc(d.customer_list)}${d.category ? ` ${esc(CATS[d.category])}` : ''}</a>`).join(', ')}. 정산검증에서 확정하면 들어갑니다.</div>` : ''}
       ${missing.length ? `<div class="notice">고객사에 청구할 금액을 알 수 없는 주문이 있어 고객사 문서에서 빠졌습니다: ${missing.map(([c, n]) => `${esc(c)} ${won(n)}건`).join(', ')}. 문서를 열어 [항목 추가]로 넣어 주세요.</div>` : ''}
       ${r.items.length ? `<section class="card"><div class="scroll-x"><table class="t"><thead><tr><th>순번</th><th>고객사</th><th>받는 곳</th><th>문서</th><th>공급자</th><th class="r">공급가액</th><th class="r">부가세</th><th class="r">합계</th><th>메일 작성</th></tr></thead><tbody>
       ${r.items.map((d, i) => `<tr class="click" data-i="${i}" tabindex="0"><td>${i + 1}</td><td><b>${esc(d.customer)}</b></td><td>${esc(d.role === 'customer' ? d.customer : d.party)}</td><td>${d.role === 'customer' ? '<span class="pill navy">거래명세서·정산서</span>' : '<span class="pill">협력사 정산서</span>'}</td><td><span class="stack"><span>${esc(d.party)}</span><span class="sub">${esc(d.levels.map(LEVEL).join(', ') || '직접 만듦')}</span></span></td>
         <td class="r">${won(d.supply)}${d.unknown ? `<div class="sub o">금액 모르는 ${won(d.unknown)}건 제외</div>` : ''}</td><td class="r">${won(d.vat)}</td><td class="r"><b>${won(d.total)}</b></td><td>${d.mailed_at ? `${esc(d.mailed_at.slice(5, 16))}${d.mail_changed ? '<div class="sub o">그 뒤 금액이 바뀜</div>' : ''}` : '<span class="sub">없음</span>'}</td></tr>`).join('')}</tbody></table></div></section>`
-      : `<section class="card"><div class="empty">${ymText(ym)}에 확정한 정산본이 없습니다. 정산검증에서 정산을 확정하면 여기에 문서가 생깁니다.</div></section>`}`;
+      : `<section class="card"><div class="empty">${ymText(ym)}에 확정한 정산이 없습니다. 정산검증에서 정산을 확정하면 여기에 문서가 생깁니다.</div></section>`}`;
     page.querySelectorAll('[data-i]').forEach(tr => {
       tr.onclick = () => { location.hash = link(ym, r.items[tr.dataset.i]); };
       tr.onkeydown = e => { if (e.key === 'Enter') tr.onclick(); };
@@ -70,7 +72,7 @@ async function detail(page, actions, key) {
   function draw() {
     actions.innerHTML = `<a class="btn" href="#/settlement-docs/${d.ym}" style="text-decoration:none">목록</a><button type="button" class="btn" data-pdf>${icon.down}PDF</button><button type="button" class="btn" data-xlsx>${icon.down}엑셀</button><button type="button" class="btn" data-print>인쇄</button><button type="button" class="btn primary" data-mail>메일 쓰기</button>`;
     const info = [['사업자번호', 'biz_no'], ['대표자명', 'ceo_name'], ['주소', 'address'], ['업태', 'biz_type'], ['종목', 'biz_item']].filter(([, k]) => !d.from[k]).map(x => x[0]);
-    page.innerHTML = `<section class="card no-print"><div class="card-h" style="border-bottom:0"><h2>${esc(d.customer)} · ${ymText(d.ym)}</h2><span class="sub">공급자 ${esc(d.party)}${d.sources.length ? ` · 정산본 ${d.sources.map(s => `<a href="#/partner-settlements/${s.id}">${esc(s.partner_name)}</a>`).join(', ')}` : ''}</span></div>
+    page.innerHTML = `<section class="card no-print"><div class="card-h" style="border-bottom:0"><h2>${esc(d.customer)} · ${ymText(d.ym)}</h2><span class="sub">공급자 ${esc(d.party)}${d.sources.length ? ` · 정산 ${d.sources.map(s => `<a href="#/partner-settlements/${s.id}">${esc(CATS[s.category] || s.file_name || '열기')}</a>`).join(', ')}` : ''}</span></div>
       <div style="padding:0 20px 16px;display:flex;flex-wrap:wrap;gap:16px;align-items:center"><label class="ck"><input type="checkbox" data-show="bill"${show.bill ? ' checked' : ''}> 거래명세서</label><label class="ck"><input type="checkbox" data-show="sheet"${show.sheet ? ' checked' : ''}> 정산서</label><label class="ck">작성일 <input class="inp sm" type="date" data-date value="${date}" style="width:auto"></label><span class="sub">주문별 세부 내역은 엑셀에 시트로 함께 들어갑니다</span></div></section>
       ${d.unknown || d.missing ? `<div class="notice no-print">${[d.unknown && `계약에서 이 공급자의 금액을 알 수 없는 주문 ${won(d.unknown)}건이 빠졌습니다.`, d.missing && `계약 단가가 없어 고객사 금액을 알 수 없는 주문 ${won(d.missing)}건이 빠졌습니다.`].filter(Boolean).join(' ')} 아래 [항목 추가]로 넣거나 정산검증에서 확정을 풀고 계약 단가를 이어 주세요.</div>` : ''}
       ${show.bill && (!d.from.id || info.length) ? `<div class="notice no-print">거래명세서의 공급자 칸이 비어 있습니다. ${d.from.id ? `거래처 관리에서 ${esc(d.party)}의 ${info.join(', ')} 칸을 채워 주세요.` : `거래처 관리에 ${esc(d.party)}이(가) 없습니다. 등록해 주세요.`} <a href="#/partners">거래처 관리</a></div>` : ''}
@@ -122,7 +124,7 @@ async function detail(page, actions, key) {
   function linesCard() {
     const edit = can('settle.edit');
     if (!edit && !d.lines.length) return '';
-    return `<section class="card no-print"><div class="card-h"><h2>직접 추가한 항목</h2><span class="sub">정산본에 없는 관리비, 패널티, 도급비 등을 넣습니다. 이 문서에만 들어갑니다</span></div>
+    return `<section class="card no-print"><div class="card-h"><h2>직접 추가한 항목</h2><span class="sub">정산에 없는 관리비, 패널티, 도급비 등을 넣습니다. 이 문서에만 들어갑니다</span></div>
       ${d.lines.length ? `<div class="scroll-x"><table class="t"><thead><tr><th>구분</th><th>내역</th><th class="r">공급가액</th><th>비고</th>${edit ? '<th></th>' : ''}</tr></thead><tbody>${d.lines.map(l => `<tr><td>${esc(d.form[l.section]?.label || l.section)}</td><td>${esc(l.item)}</td><td class="r">${won(l.amount)}</td><td class="wrap">${esc(l.note || '')}</td>${edit ? `<td><button type="button" class="btn sm warn" data-del="${l.id}" aria-label="${esc(l.item)} 삭제">삭제</button></td>` : ''}</tr>`).join('')}</tbody></table></div>` : ''}
       ${edit ? `<form data-add class="card-b" style="display:flex;flex-flow:row wrap;gap:10px;align-items:flex-end"><label class="field">구분<select class="inp sm" name="section">${Object.entries(d.form).map(([k, f]) => `<option value="${k}"${k === 'etc' ? ' selected' : ''}>${f.label}</option>`).join('')}</select></label>
         <label class="field">내역<input class="inp sm" name="item" list="sd-items" maxlength="50" required><datalist id="sd-items"></datalist></label><label class="field">공급가액 (빼는 금액은 -)<input class="inp sm" name="amount" inputmode="text" required style="text-align:right"></label>

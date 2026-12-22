@@ -13,17 +13,19 @@ use App\Modules\Core\CenterController;
 use App\Modules\Quote\QuoteController;
 
 /**
- * 정산관리 (12-22 사용자): 협력사가 보낸 정산본을 올려 계약 하불 단가와 비교하고, 오차를 처리한 뒤 확정.
+ * 정산관리 (12-22 사용자): 정산월·고객사·정산 카테고리를 정하고 원자료(협력사가 준 파일 등)를 올리면,
+ * 고객사 청구 금액과 1~4차 협력사 지급 금액을 계약대로 계산하고, 확인할 주문을 처리한 뒤 확정.
+ *  - 원자료를 준 협력사는 계약에 없어도 됨. 파일에 적힌 금액은 참고로만 대조함
  *  - 엑셀은 브라우저가 읽어 줄만 보냄. 원본 파일·전화번호·상세 주소는 저장하지 않음
  *  - 금액이 모두 하불 단가라 settle.* 와 함께 contract.cost 권한이 있어야 볼 수 있음
  *  - 확인 중(draft)에는 열 때마다 지금 계약으로 다시 비교, 확정하면 그때 결과를 저장해 고정
  */
 class SettlementController
 {
-    public const SECTIONS = ['install' => '설치비', 'transport' => '운송비(용차)', 'handling' => '입출고비(상하차)', 'storage' => '보관비(창고)', 'parcel' => '택배비', 'etc' => '기타'];
+    public const SECTIONS = ['install' => '설치비', 'parcel' => '택배비', 'return' => '반품비', 'transport' => '운송비', 'storage' => '보관비', 'handling' => '입출고비', 'etc' => '기타 정산', 'labor' => '도급비'];
     private const TEXT = ['date', 'order_no', 'order_no2', 'recipient', 'address', 'item_code', 'item', 'type', 'order_type', 'status', 'center', 'team', 'from', 'to', 'ton', 'kind', 'load', 'size', 'note'];
     private const NUM = ['qty', 'rate', 'unit', 'amount', 'cod', 'days', 'ladder', 'lift', 'lower', 'toll', 'region_fee', 'bs', 'other', 'stock', 'per_plt', 'no_amount'];
-    private const RESOLVE = ['claim', 'contract', 'exclude'];
+    private const RESOLVE = ['contract', 'real', 'manual', 'exclude'];
     private const MAX_ROWS = 5000;
 
     /** 정산월 목록 + 합계 */
@@ -32,13 +34,25 @@ class SettlementController
         self::guard();
         $ym = self::ym($req->query('ym', date('Y-m')));
         $items = [];
-        foreach (Db::all('SELECT s.*, u.name AS created_name, c.name AS confirmed_name FROM partner_settlements s LEFT JOIN users u ON u.id = s.created_by LEFT JOIN users c ON c.id = s.confirmed_by WHERE s.ym = ? ORDER BY s.partner_name, s.id', [$ym]) as $s) {
+        foreach (Db::all('SELECT s.*, u.name AS created_name, c.name AS confirmed_name FROM partner_settlements s LEFT JOIN users u ON u.id = s.created_by LEFT JOIN users c ON c.id = s.confirmed_by WHERE s.ym = ? ORDER BY s.customer_list, s.id', [$ym]) as $s) {
             $sum = $s['status'] === 'confirmed' ? self::fixed($s)[1] : self::evaluate($s)['summary'];
-            $sum['stages'] = self::stages($sum['profit']);
-            unset($sum['profit']);
             $items[] = self::head($s) + ['summary' => $sum];
         }
-        return ['ym' => $ym, 'items' => $items, 'months' => array_column(Db::all('SELECT DISTINCT ym FROM partner_settlements ORDER BY ym DESC LIMIT 60'), 'ym')];
+        return ['ym' => $ym, 'items' => $items, 'plan' => self::plan($ym), 'sections' => self::SECTIONS, 'months' => array_column(Db::all('SELECT DISTINCT ym FROM partner_settlements ORDER BY ym DESC LIMIT 60'), 'ym')];
+    }
+
+    /** 그 달에 쓸 수 있는 계약의 고객사와 계약 항목 = 이 달에 정산할 것 (엑셀 "대시보드"의 정산 진행 표) @return array<array{customer:string,sections:string[]}> */
+    private static function plan(string $ym): array
+    {
+        $out = [];
+        foreach (Db::all("SELECT DISTINCT c.customer_name, s.section FROM contracts c JOIN contract_sections s ON s.contract_id = c.id
+            WHERE c.start_date <= ? AND (c.end_date IS NULL OR c.end_date >= ? OR (c.status <> 'ended' AND NOT EXISTS (SELECT 1 FROM contracts n WHERE n.prev_contract_id = c.id))) ORDER BY c.customer_name",
+            [date('Y-m-t', strtotime("$ym-01")), "$ym-01"]) as $r) {
+            if (isset(self::SECTIONS[$r['section']])) {
+                $out[$r['customer_name']][] = $r['section'];
+            }
+        }
+        return array_map(fn($c, $s) => ['customer' => (string)$c, 'sections' => array_values(array_intersect(array_keys(self::SECTIONS), $s))], array_keys($out), $out);
     }
 
     /** 모든 정산월에서 주문 찾기 (12-22 사용자: 추후 정산을 고칠 때 필요). 낱말이 모두 들어 있는 줄만, 최근 정산월부터 */
@@ -89,6 +103,7 @@ class SettlementController
         return [
             'partners' => self::names(array_merge($tiers, array_column(Db::all("SELECT DISTINCT $short AS n FROM partners WHERE status = 'active' AND (is_carrier = 1 OR is_operator = 1)"), 'n'))),
             'customers' => self::customers(),
+            'sections' => self::SECTIONS,
             'formats' => array_map(fn($f) => ['id' => (int)$f['id'], 'name' => $f['name'], 'partner_name' => $f['partner_name'], 'config' => (object)self::json($f['config'])],
                 Db::all('SELECT * FROM settlement_formats ORDER BY updated_at DESC, id DESC')),
             'customer_maps' => (object)array_column(Db::all("SELECT src, target FROM settlement_maps WHERE kind = 'customer'"), 'target', 'src'),
@@ -127,24 +142,19 @@ class SettlementController
         return ['ok' => true];
     }
 
+    /** 원자료 올리기. 정산은 고객사와 정산 카테고리마다 한 건씩 만듦 */
     public function store(Request $req): array
     {
         self::guard();
         $in = $req->input();
         $ym = self::ym($in['ym'] ?? '');
-        $partner = Input::str($in, 'partner_name', 100);
-        if (!$partner) {
-            throw HttpException::validation(['partner_name' => '정산본을 보낸 협력사를 고르세요.']);
-        }
+        $partner = (string)Input::str($in, 'partner_name', 100); // 원자료를 준 협력사. 몰라도 됨
         $list = is_array($in['rows'] ?? null) ? array_values($in['rows']) : [];
         if (!$list) {
-            throw HttpException::validation(['rows' => '정산본에서 읽은 줄이 없습니다. 시트와 열 지정을 확인해 주세요.']);
+            throw HttpException::validation(['rows' => '파일에서 읽은 줄이 없습니다. 시트와 열 지정을 확인해 주세요.']);
         }
         if (count($list) > self::MAX_ROWS) {
             throw HttpException::validation(['rows' => '한 번에 ' . number_format(self::MAX_ROWS) . '줄까지 올릴 수 있습니다. 파일을 나눠 올려 주세요.']);
-        }
-        if (empty($in['force']) && Db::value('SELECT id FROM partner_settlements WHERE ym = ? AND partner_name = ? AND file_name <=> ?', [$ym, $partner, Input::str($in, 'file_name', 200)])) {
-            throw new HttpException(409, '같은 달, 같은 협력사로 이름이 같은 파일이 이미 올라와 있습니다.');
         }
         // 고객사 이름: 화면에서 이어 준 것 → 전에 이어 둔 것 → 이름이 같은 고객사
         $known = [];
@@ -153,7 +163,7 @@ class SettlementController
         }
         $given = is_array($in['customer_map'] ?? null) ? $in['customer_map'] : [];
         $saved = array_column(Db::all("SELECT src, target FROM settlement_maps WHERE kind = 'customer'"), 'target', 'src');
-        $rows = $customers = $learn = $unknown = $lastCenter = [];
+        $groups = $learn = $unknown = $lastCenter = [];
         $centers = [];
         foreach (CenterController::labels() as $n) {
             $centers[Calc::squash($n)] = $n;
@@ -174,18 +184,25 @@ class SettlementController
             if ($raw !== '' && Calc::plain($raw) !== Calc::plain($name)) {
                 $learn[$raw] = $name;
             }
-            $customers[$name] = true;
             $data = self::clean($r, $i + 1);
             if ($section === 'storage') {
                 $data = self::center($data, $centers, $lastCenter[$name] ??= self::lastCenter($name));
             }
-            $rows[] = [$i, $section, $name, $data['order_no'] ?? null, json_encode((object)$data, JSON_UNESCAPED_UNICODE)];
+            $groups[$name][$section][] = [count($groups[$name][$section] ?? []), $section, $name, $data['order_no'] ?? null, json_encode((object)$data, JSON_UNESCAPED_UNICODE)];
         }
         if ($unknown) {
-            throw HttpException::validation(['customer_map' => '정산본의 고객사 이름을 ERP 고객사와 이어 주세요: ' . implode(', ', array_slice(array_keys($unknown), 0, 10))]);
+            throw HttpException::validation(['customer_map' => '파일의 고객사 이름을 ERP 고객사와 이어 주세요: ' . implode(', ', array_slice(array_keys($unknown), 0, 10))]);
+        }
+        $file = Input::str($in, 'file_name', 200);
+        foreach (empty($in['force']) ? $groups : [] as $customer => $by) {
+            foreach ($by as $section => $_) {
+                if (Db::value('SELECT id FROM partner_settlements WHERE ym = ? AND customer_list = ? AND category = ? AND file_name <=> ? LIMIT 1', [$ym, (string)$customer, $section, $file])) {
+                    throw new HttpException(409, "같은 달 {$customer} " . self::SECTIONS[$section] . ' 정산에 이름이 같은 파일이 이미 올라와 있습니다.');
+                }
+            }
         }
         $format = self::format($in['format'] ?? null);
-        $id = Db::transaction(function () use ($in, $ym, $partner, $rows, $customers, $learn, $format) {
+        $ids = Db::transaction(function () use ($in, $ym, $partner, $file, $groups, $learn, $format) {
             $formatId = null;
             if ($format) {
                 Db::query('INSERT INTO settlement_formats (partner_name, name, config, updated_by, updated_at) VALUES (?,?,?,?,NOW())
@@ -195,22 +212,28 @@ class SettlementController
             foreach ($learn as $src => $name) {
                 self::saveMap('customer', '', '', (string)$src, $name);
             }
-            $id = Db::insert('partner_settlements', [
-                'ym' => $ym, 'partner_name' => $partner, 'customer_list' => mb_substr(implode(', ', array_keys($customers)), 0, 1000),
-                'file_name' => Input::str($in, 'file_name', 200), 'format_id' => $formatId, 'sheet_supply' => Input::num($in, 'sheet_supply'),
-                'memo' => Input::str($in, 'memo', 1000), 'created_by' => Auth::id(),
-            ]);
-            foreach (array_chunk($rows, 200) as $part) {
-                $p = [];
-                foreach ($part as $r) {
-                    array_push($p, $id, ...$r);
+            $single = count($groups) === 1 && count(reset($groups)) === 1;
+            $ids = [];
+            foreach ($groups as $customer => $by) {
+                foreach ($by as $section => $rows) {
+                    $ids[] = $id = Db::insert('partner_settlements', [
+                        'ym' => $ym, 'category' => $section, 'partner_name' => $partner, 'customer_list' => (string)$customer, 'file_name' => $file, 'format_id' => $formatId,
+                        'sheet_supply' => $single ? Input::num($in, 'sheet_supply') : null, // 명세표 합계는 파일 전체의 금액이라 나눠 만들 때는 대조하지 않음
+                        'memo' => Input::str($in, 'memo', 1000), 'created_by' => Auth::id(),
+                    ]);
+                    foreach (array_chunk($rows, 200) as $part) {
+                        $p = [];
+                        foreach ($part as $r) {
+                            array_push($p, $id, ...$r);
+                        }
+                        Db::query('INSERT INTO partner_settlement_rows (settlement_id, sort, section, customer_name, order_no, data) VALUES ' . implode(',', array_fill(0, count($part), '(?,?,?,?,?,?)')), $p);
+                    }
+                    Audit::log('settlement', 'partner_settlement', $id, 'create', ['ym' => $ym, 'customer' => (string)$customer, 'category' => $section, 'source' => $partner, 'rows' => count($rows)]);
                 }
-                Db::query('INSERT INTO partner_settlement_rows (settlement_id, sort, section, customer_name, order_no, data) VALUES ' . implode(',', array_fill(0, count($part), '(?,?,?,?,?,?)')), $p);
             }
-            Audit::log('settlement', 'partner_settlement', $id, 'create', ['ym' => $ym, 'partner' => $partner, 'rows' => count($rows)]);
-            return $id;
+            return $ids;
         });
-        return ['id' => $id];
+        return ['id' => $ids[0], 'ids' => $ids];
     }
 
     public function show(Request $req): array
@@ -234,7 +257,7 @@ class SettlementController
         return self::head($s) + $r + ['short' => (object)$short, 'centers' => $storage ? CenterController::options() : [], 'sections' => self::SECTIONS, 'regions' => Calc::REGIONS];
     }
 
-    /** 오차 처리·권역·메모·보관 청구 수량·보관 센터 {ids, resolve?, note?, region?, qty?, center?}. 보낸 칸만 바꿈 */
+    /** 주문 처리·권역·메모·보관 청구 수량·보관 센터·일한 협력사 {ids, resolve?, manual?, note?, region?, qty?, center?, worker?}. 보낸 칸만 바꿈 */
     public function updateRows(Request $req): array
     {
         self::guard();
@@ -259,25 +282,24 @@ class SettlementController
         if ($qty !== null && (!is_numeric(str_replace(',', '', (string)$in['qty'])) || $qty < 0 || $qty > 1e7)) {
             throw HttpException::validation(['qty' => '청구 수량은 0 이상의 숫자로 적어 주세요.']);
         }
-        Db::transaction(function () use ($req, $in, $ids, $resolve, $region, $qty, $center) {
+        $worker = array_key_exists('worker', $in) ? (string)Input::str($in, 'worker', 100) : null;
+        $manual = [];
+        foreach ($resolve === 'manual' && is_array($in['manual'] ?? null) ? $in['manual'] : [] as $k => $v) {
+            $v = is_scalar($v) ? str_replace([',', ' '], '', (string)$v) : '';
+            if (!preg_match('/^[0-4]$/', (string)$k) || !is_numeric($v) || abs((float)$v) > 1e11) {
+                throw HttpException::validation(['manual' => '단계마다 금액을 숫자로 적어 주세요. 주지 않는 단계는 0을 적습니다.']);
+            }
+            $manual[(int)$k] = round((float)$v, 2);
+        }
+        Db::transaction(function () use ($req, $in, $ids, $resolve, $manual, $region, $qty, $center, $worker) {
             $s = self::draft($req->id());
             $rows = array_filter(self::rows((int)$s['id']), fn($r) => in_array((int)$r['id'], $ids, true));
             if (count($rows) !== count($ids)) {
                 throw new HttpException(409, '정산본이 바뀌었습니다. 새로 열어 확인해 주세요.');
             }
-            if ($resolve === 'contract') {
-                foreach (self::evaluate($s)['rows'] as $r) {
-                    if (in_array($r['id'], $ids, true) && $r['calc']['expected'] === null) {
-                        throw HttpException::validation(['resolve' => '계약 금액을 알 수 없는 주문이 있습니다. 먼저 계약 단가를 이어 주세요.']);
-                    }
-                }
-            }
             $noClaim = array_column(array_filter($rows, fn($r) => Calc::noClaim(self::json($r['data']))), null, 'id');
-            if ($resolve === 'claim' && $noClaim) {
-                throw HttpException::validation(['resolve' => '청구 금액이 없는 정산본은 [청구대로]로 처리할 수 없습니다. [계약 단가로]나 [제외]를 눌러 주세요.']);
-            }
             if (array_key_exists('qty', $in) && array_filter($rows, fn($r) => $r['section'] !== 'storage' || !isset($noClaim[$r['id']]))) {
-                throw HttpException::validation(['qty' => '청구 수량은 금액이 없는 보관비에만 적을 수 있습니다.']);
+                throw HttpException::validation(['qty' => '청구 수량은 금액이 적혀 있지 않은 보관비에만 적을 수 있습니다.']);
             }
             if ($center !== null && array_filter($rows, fn($r) => $r['section'] !== 'storage')) {
                 throw HttpException::validation(['center' => '센터는 보관비에만 정할 수 있습니다.']);
@@ -285,30 +307,46 @@ class SettlementController
             $log = [];
             foreach ($rows as $r) {
                 $set = [];
+                $data = $old = self::json($r['data']);
                 if ($resolve !== null) {
                     $set['resolve_as'] = $resolve ?: null;
+                    unset($data['manual']);
+                    $data += $manual ? ['manual' => (object)$manual] : [];
                 }
                 if (array_key_exists('note', $in)) {
                     $set['note'] = Input::str($in, 'note', 300);
                 }
-                if ($region !== null) {
-                    $data = self::json($r['data']);
-                    unset($data['region']);
-                    $set['data'] = json_encode((object)($data + ($region ? ['region' => $region] : [])), JSON_UNESCAPED_UNICODE);
+                foreach (['region' => $region, 'qty' => array_key_exists('qty', $in) ? (string)$qty : null, 'center' => $center, 'worker' => $worker] as $k => $v) {
+                    if ($v !== null) {
+                        unset($data[$k]);
+                        $data += $v === '' ? [] : [$k => $k === 'qty' ? $qty : $v];
+                    }
                 }
-                if (array_key_exists('qty', $in)) {
-                    $data = self::json($set['data'] ?? $r['data']);
-                    unset($data['qty']);
-                    $set['data'] = json_encode((object)($data + ($qty === null ? [] : ['qty' => $qty])), JSON_UNESCAPED_UNICODE);
-                }
-                if ($center !== null) {
-                    $data = self::json($set['data'] ?? $r['data']);
-                    unset($data['center']);
-                    $set['data'] = json_encode((object)($data + ($center === '' ? [] : ['center' => $center])), JSON_UNESCAPED_UNICODE);
+                if ($data != $old) {
+                    $set['data'] = json_encode((object)$data, JSON_UNESCAPED_UNICODE);
                 }
                 if ($d = Audit::diff($r, $set)) {
                     Db::update('partner_settlement_rows', $set, (int)$r['id']);
-                    $log[$r['id']] = isset($d['data']) ? array_filter(['region' => $region, 'qty' => $qty, 'center' => $center], fn($x) => $x !== null) + array_diff_key($d, ['data' => 1]) : $d;
+                    $log[$r['id']] = isset($d['data']) ? array_filter(['region' => $region, 'qty' => $qty, 'center' => $center, 'worker' => $worker, 'manual' => $manual ?: null], fn($x) => $x !== null) + array_diff_key($d, ['data' => 1]) : $d;
+                }
+            }
+            if ($resolve || $worker) { // 고친 결과로 금액이 정해지는지 확인. 안 되면 되돌림
+                foreach (self::evaluate($s)['rows'] as $r) {
+                    if (!in_array($r['id'], $ids, true)) {
+                        continue;
+                    }
+                    if ($worker && !in_array(Calc::plain($worker), array_map(fn($p) => Calc::plain($p['name']), $r['calc']['peers']), true)) {
+                        throw HttpException::validation(['worker' => "순번 {$r['no']}: 계약의 동급 협력사가 아닙니다."]);
+                    }
+                    if ($resolve && $r['calc']['settled'] === null) {
+                        throw HttpException::validation(['resolve' => "순번 {$r['no']}: " . match (true) {
+                            in_array('worker', $r['calc']['issues'], true) => '동급 협력사 가운데 일한 곳을 먼저 골라 주세요.',
+                            !$r['calc']['levels'] => '쓸 수 있는 계약이 없어 단계를 알 수 없습니다. 계약을 먼저 등록하거나 [제외]를 눌러 주세요.',
+                            $resolve === 'manual' => '모든 단계의 금액을 적어 주세요.',
+                            $resolve === 'real' => '계약 단가를 모르는 단계가 있습니다. 계약 단가를 먼저 이어 주세요.',
+                            default => '계약 금액을 모르는 단계가 있습니다. 계약 단가를 채우거나 [금액 입력]을 눌러 주세요.',
+                        }]);
+                    }
                 }
             }
             if ($log) {
@@ -335,12 +373,12 @@ class SettlementController
                 throw HttpException::validation(['src' => '이을 품목을 다시 골라 주세요.']);
             }
             if ($target === '') {
-                Db::query('DELETE FROM settlement_maps WHERE kind = ? AND customer_name = ? AND section = ? AND src_hash = ?', [$kind, $customer, $section, self::hash($src)]);
+                Db::query('DELETE FROM settlement_maps WHERE kind = ? AND customer_name = ? AND section = ? AND src_hash = ?', [$kind, $customer, Calc::base($section), self::hash($src)]);
             } else {
                 if (!in_array($target, self::evaluate($s)['choices']["$customer|$section"] ?? [], true)) {
                     throw HttpException::validation(['target' => '계약에 없는 단가 항목입니다. 새로 열어 다시 골라 주세요.']);
                 }
-                self::saveMap($kind, $customer, $section, $src, $target);
+                self::saveMap($kind, $customer, Calc::base($section), $src, $target);
             }
             self::touch($s);
             Audit::log('settlement', 'partner_settlement', (int)$s['id'], 'map', ['kind' => $kind, 'customer' => $customer, 'section' => $section, 'src' => $src, 'target' => $target]);
@@ -415,7 +453,7 @@ class SettlementController
             if ($on) {
                 $r = self::evaluate($s);
                 if ($r['summary']['pending']) {
-                    throw HttpException::validation(['rows' => "처리하지 않은 오차가 {$r['summary']['pending_orders']}건 있습니다. 모두 처리한 뒤 확정해 주세요."]);
+                    throw HttpException::validation(['rows' => "확인할 주문이 {$r['summary']['pending_orders']}건 있습니다. 모두 처리한 뒤 확정해 주세요."]);
                 }
                 foreach ($r['rows'] as $row) {
                     Db::query('UPDATE partner_settlement_rows SET calc = ? WHERE id = ?', [json_encode($row['calc'], JSON_UNESCAPED_UNICODE), $row['id']]);
@@ -438,15 +476,15 @@ class SettlementController
             $s = self::draft($req->id());
             $n = (int)Db::value('SELECT COUNT(*) FROM partner_settlement_rows WHERE settlement_id = ?', [$s['id']]);
             Db::query('DELETE FROM partner_settlements WHERE id = ?', [$s['id']]);
-            Audit::log('settlement', 'partner_settlement', (int)$s['id'], 'delete', ['ym' => $s['ym'], 'partner' => $s['partner_name'], 'customers' => $s['customer_list'], 'file' => $s['file_name'], 'rows' => $n]);
+            Audit::log('settlement', 'partner_settlement', (int)$s['id'], 'delete', ['ym' => $s['ym'], 'category' => $s['category'], 'partner' => $s['partner_name'], 'customers' => $s['customer_list'], 'file' => $s['file_name'], 'rows' => $n]);
         });
         return ['ok' => true];
     }
 
-    /** 모든 줄을 지금 계약과 비교 @return array{rows:array,summary:array,choices:array} */
+    /** 모든 줄을 지금 계약으로 계산 @return array{rows:array,summary:array,choices:array} */
     private static function evaluate(array $s): array
     {
-        $partner = $s['partner_name'];
+        $sender = $s['partner_name'];
         $rows = self::rows((int)$s['id']);
         $contracts = self::contracts(array_values(array_unique(array_column($rows, 'customer_name'))));
         $maps = self::maps();
@@ -465,14 +503,15 @@ class SettlementController
             if ($r['section'] === 'storage' && !isset($centers[$data['center'] ?? ''])) { // 센터 등록에서 이름이 바뀌었으면 다시 고르게
                 unset($data['center']);
             }
-            $section = $r['section'];
+            $raw = $r['section'];
+            $section = Calc::base($raw);
             $customer = $r['customer_name'];
             if ($section === 'storage' && Calc::noClaim($data)) { // 이 센터의 적재 기준 → 센터 없이 적어 둔 공통 기준 → 파일의 적재량
                 $saved = fn(?string $center) => $pallets[$customer][self::storageHash($data['item_code'] ?? null, $data['item'] ?? null, $center) ?? ''] ?? [];
                 $data = $saved($data['center'] ?? null) + $saved(null) + $data;
             }
             $target = fn(string $kind, string $sec, string $src): ?string => $maps["$kind|$customer|$sec|" . self::hash($src)] ?? null;
-            $usable = self::usable($contracts[$customer] ?? [], $section, $partner, $data['date'] ?? $monthEnd);
+            $usable = self::usable($contracts[$customer] ?? [], $section, $data['date'] ?? $monthEnd);
             $contract = $usable[0] ?? null;
             if (count($usable) > 1) { // 같은 기간 계약이 여럿이면 이 품목이 있는 계약
                 foreach ($usable as $c) {
@@ -482,12 +521,11 @@ class SettlementController
                     }
                 }
             }
-            $calc = Calc::row($section, $data, $partner, $contract, $target);
+            $calc = Calc::row($raw, $data, $sender, $contract, $target);
             if ($dup = $dups[$r['id']] ?? null) {
                 $calc['issues'][] = 'dup';
                 $calc['dup'] = $dup;
             }
-            $calc['settled'] = Calc::settled($calc, $r['resolve_as']);
             $calc['contract_id'] = $contract['id'] ?? null;
             if ($section === 'storage' && $contract && isset($data['center'])) {
                 $named = array_filter(array_map(fn($it) => trim((string)($it['data']['center'] ?? '')), $contract['items']['storage'] ?? []), 'strlen');
@@ -495,18 +533,17 @@ class SettlementController
                 if ($lost && !in_array($data['center'], $named, true)) { // 조용히 공통 단가로 계산하지 않게
                     $calc['issues'][] = 'ctcenter';
                     $calc['why'] = '계약 보관비의 센터 "' . implode(', ', $lost) . '" 은(는) 센터 등록에 없는 이름입니다. 계약에서 다시 골라 주세요';
-                    $calc['settled'] = Calc::settled($calc, $r['resolve_as']);
                 }
             }
-            if ($why = self::why($calc, $contract, $contracts[$customer] ?? [], $section, $partner, $data['date'] ?? $monthEnd)) {
+            if ($why = self::why($calc, $contract, $contracts[$customer] ?? [], $section, $data['date'] ?? $monthEnd)) {
                 $calc['contract_id'] = $why[1];
                 $calc['why'] = $why[0];
             }
-            $calc['structure'] = $contract['chains'][$section]['structure'] ?? null;
+            $calc = Calc::settle($calc, $r['resolve_as'], $data);
             foreach ($usable as $c) {
                 foreach ([$section, 'delivery'] as $sec) {
                     if ($sec === $section || $section === 'install') {
-                        $choices["$customer|$sec"][$c['id']] ??= array_map(fn($it) => Calc::label($sec, $it['data']), $c['items'][$sec] ?? []);
+                        $choices["$customer|" . ($sec === $section ? $raw : $sec)][$c['id']] ??= array_map(fn($it) => Calc::label($sec, $it['data']), $c['items'][$sec] ?? []);
                     }
                 }
             }
@@ -516,13 +553,13 @@ class SettlementController
     }
 
     /** 계약 단가가 나오지 않는 까닭과 고칠 계약 (12-22 사용자 "계약단가도 안나오고"). 단가가 나왔으면 null @return array{0:string,1:?int}|null */
-    private static function why(array $calc, ?array $contract, array $contracts, string $section, string $partner, string $date): ?array
+    private static function why(array $calc, ?array $contract, array $contracts, string $section, string $date): ?array
     {
         $label = self::SECTIONS[$section];
         if ($contract) {
             return match (true) {
                 in_array('item', $calc['issues'], true) && empty($contract['items'][$section]) => ["계약의 {$label} 항목에 단가 줄이 없습니다", $contract['id']],
-                in_array('price', $calc['issues'], true) => ["계약의 {$label} 항목에 {$partner} 단가가 비어 있습니다", $contract['id']],
+                in_array('price', $calc['issues'], true) => ["계약의 {$label} 항목에 " . implode(', ', $calc['blank']) . ' 단가가 비어 있습니다', $contract['id']],
                 default => null,
             };
         }
@@ -532,20 +569,26 @@ class SettlementController
         if (!$contracts) {
             return ['이 고객사 이름으로 등록한 계약이 없습니다', null];
         }
-        $mine = array_values(array_filter($contracts, fn($c) => Calc::level($c, $section, $partner) !== null));
+        $mine = array_values(array_filter($contracts, fn($c) => self::covers($c, $section)));
         if (!$mine) {
-            return ["계약은 있지만 {$label} 항목의 1~4차 협력사에 {$partner} 업체가 없습니다", $contracts[0]['id']];
+            return ["계약은 있지만 {$label} 항목이 없습니다. 계약에 {$label} 항목을 추가해 주세요", $contracts[0]['id']];
         }
         $late = array_values(array_filter($mine, fn($c) => $c['start_date'] > $date));
         return count($late) === count($mine) ? ['계약의 적용 시작일(' . min(array_column($late, 'start_date')) . ")이 정산 기준일({$date})보다 늦습니다", $late[count($late) - 1]['id']] : ['이 정산월에 쓸 수 있는 계약이 없습니다. 이미 종료된 계약입니다', $mine[0]['id']];
     }
 
+    /** 이 항목이 들어 있는 계약인지. 기타·도급비는 계약 항목이 없어 어느 계약이든 됨 */
+    private static function covers(array $c, string $section): bool
+    {
+        return $section === 'etc' || isset($c['chains'][$section]) || !empty($c['items'][$section]);
+    }
+
     /** 그 날짜에 쓸 수 있는 계약. 기간 안 → 기간은 지났지만 종료하지 않은 계약(갱신 협의 중) 순서, 가장 앞선 묶음만 */
-    private static function usable(array $contracts, string $section, string $partner, string $date): array
+    private static function usable(array $contracts, string $section, string $date): array
     {
         $best = [];
         foreach ($contracts as $c) {
-            if ($c['start_date'] > $date || Calc::level($c, $section, $partner) === null) {
+            if ($c['start_date'] > $date || !self::covers($c, $section)) {
                 continue;
             }
             $over = $c['end_date'] && $c['end_date'] < $date;
@@ -558,120 +601,100 @@ class SettlementController
         return reset($best) ?: [];
     }
 
-    /** 확정한 정산본: 저장해 둔 결과. 주문건수가 없던 때(v155까지) 확정한 것은 저장한 줄로 합계만 다시 냄 @return array{0:array,1:array} */
+    /** 확정한 정산: 저장해 둔 결과. v166 까지 확정한 것은 저장한 줄로 합계만 지금 모양으로 다시 냄 @return array{0:array,1:array} */
     private static function fixed(array $s, bool $withRows = false): array
     {
         $sum = self::json($s['summary']);
-        $old = !isset($sum['orders']);
-        $rows = $withRows || $old ? array_map(fn($r) => self::rowOut($r, self::json($r['calc'])), self::rows((int)$s['id'])) : [];
+        $old = !isset($sum['stages']);
+        $rows = $withRows || $old ? array_map(fn($r) => self::rowOut($r, Calc::upgrade(self::json($r['calc']))), self::rows((int)$s['id'])) : [];
         return [$rows, $old ? self::summary($rows) : $sum];
     }
 
-    /** 목록용: 계약사(0)와 1~4차 협력사가 받는 금액·손익 합계. 이 협력사까지 내려오는 단계만 @return array<array{level:int,names:string[],amount:float,gain:?float}> */
-    private static function stages(array $profit): array
+    /**
+     * 단계별 합계: 계약사(0)는 고객사에게, 1~4차는 위 단계에게 받는 금액. 현금수금은 부가세를 뺀 금액만큼 모든 단계에서 뺌 (거래명세서·정산서와 같음)
+     * @return array<array{level:int,name:string,orders:int,supply:float,vat:float,total:float,gain:?float}>
+     */
+    private static function stages(array $rows): array
     {
         $out = [];
-        foreach ($profit as $p) {
-            foreach ($p['orders'] > $p['unknown_orders'] || array_filter($p['amounts']) ? $p['levels'] : [] as $i => $level) {
-                $s = &$out[$level];
-                $s ??= ['level' => $level, 'names' => [], 'amount' => 0.0, 'gain' => null];
-                $s['names'][$p['names'][$i]] = true;
-                $s['amount'] += $p['amounts'][$i];
-                if (isset($p['amounts'][$i + 1])) {
-                    $s['gain'] = ($s['gain'] ?? 0) + $p['amounts'][$i] - $p['amounts'][$i + 1];
+        foreach ($rows as $r) {
+            if ($r['resolve'] === 'exclude' || $r['calc']['settled'] === null) {
+                continue;
+            }
+            $levels = $r['calc']['levels'];
+            foreach ($levels as $i => $l) {
+                $s = &$out[$l['level'] . '|' . Calc::plain($l['name'])];
+                $s ??= ['level' => $l['level'], 'name' => $l['name'], 'orders' => [], 'sum' => 0.0, 'cod' => 0.0, 'gain' => null];
+                $s['orders'][self::order($r)] = true;
+                $s['sum'] += $l['amount'];
+                $s['cod'] += (float)($r['data']->cod ?? 0);
+                if (isset($levels[$i + 1])) {
+                    $s['gain'] = ($s['gain'] ?? 0) + $l['amount'] - $levels[$i + 1]['amount'];
                 }
                 unset($s);
             }
         }
-        ksort($out);
-        return array_map(fn($s) => ['names' => array_map('strval', array_keys($s['names']))] + $s, array_values($out));
+        usort($out, fn($a, $b) => [$a['level'], $a['name']] <=> [$b['level'], $b['name']]);
+        return array_map(fn($s) => ['level' => $s['level'], 'name' => $s['name'], 'orders' => count($s['orders']), 'gain' => $s['gain'] === null ? null : round($s['gain'])] + Calc::totals($s['sum'], $s['cod']), $out);
+    }
+
+    /** 주문건수를 셀 때의 열쇠: 주문번호가 같은 줄은 한 건, 주문번호가 없는 줄은 줄마다 한 건 */
+    private static function order(array $r): string
+    {
+        return $r['customer'] . '|' . ($r['data']->order_no ?? '#' . $r['id']);
     }
 
     private static function summary(array $rows): array
     {
-        $sum = ['rows' => count($rows), 'claim' => 0.0, 'expected' => 0.0, 'unknown' => 0, 'orders' => 0, 'no_claim_orders' => 0, 'pending_orders' => 0, 'diff_orders' => 0, 'unknown_orders' => 0, 'settled' => 0.0, 'cod' => 0.0, 'pending' => 0, 'diff_rows' => 0, 'diff' => 0.0, 'issues' => [], 'sections' => [], 'profit' => []];
+        $sum = ['rows' => count($rows), 'orders' => 0, 'pending' => 0, 'pending_orders' => 0, 'unknown_orders' => 0, 'no_claim_orders' => 0, 'diff_orders' => 0, 'claim' => 0.0, 'settled' => 0.0, 'cod' => 0.0, 'diff' => 0.0, 'issues' => [], 'notes' => [], 'sections' => []];
         $claimCod = 0.0;
-        $orders = []; // 주문건수: 주문번호가 같은 줄은 한 건, 주문번호가 없는 줄은 줄마다 한 건
+        $orders = [];
         foreach ($rows as $r) {
             $c = $r['calc'];
-            $order = $r['customer'] . '|' . ($r['data']->order_no ?? '#' . $r['id']);
-            $orders['orders'][$order] = true;
-            if ($c['expected'] === null) {
-                $orders['unknown_orders'][$order] = true;
-            }
-            if ($c['claim'] === null) {
-                $orders['no_claim_orders'][$order] = true;
-            }
-            if ($c['settled'] === null) {
-                $orders['pending_orders'][$order] = true;
-            }
-            if (in_array('diff', $c['issues'], true)) {
-                $orders['diff_orders'][$order] = true;
-            }
+            $order = self::order($r);
             $cod = (float)($r['data']->cod ?? 0);
-            $claimCod += $cod;
-            $sum['claim'] += $c['claim'];
-            $c['expected'] === null ? $sum['unknown']++ : $sum['expected'] += $c['expected'];
-            if (in_array('diff', $c['issues'], true)) {
-                $sum['diff_rows']++;
-                $sum['diff'] += $c['diff'];
-            }
-            foreach ($c['issues'] as $i) {
-                $sum['issues'][$i] = ($sum['issues'][$i] ?? 0) + 1;
-            }
-            $sec = &$sum['sections'][$r['section']];
-            $sec ??= ['rows' => 0, 'claim' => 0.0, 'settled' => 0.0];
-            $sec['rows']++;
-            $sec['claim'] += $c['claim'];
-            $sec['settled'] += $c['settled'] ?? 0;
-            unset($sec);
-            if ($c['settled'] === null) {
-                $sum['pending']++;
-            } else {
-                $sum['settled'] += $c['settled'];
-            }
-            if ($r['resolve'] === 'exclude') {
-                continue; // 제외한 줄은 착불비도 정산에서 뺌
-            }
-            $sum['cod'] += $cod;
-            // 단계별 손익: 받는 금액 − 주는 금액. 이 협력사에게 주는 금액은 확정 금액
-            $names = array_column($c['levels'], 'name');
-            $key = $r['customer'] . '|' . $r['section'] . '|' . implode('>', $names);
-            $p = &$sum['profit'][$key];
-            $p ??= ['customer' => $r['customer'], 'section' => $r['section'], 'names' => $names, 'levels' => array_column($c['levels'], 'level'), 'orders' => [], 'unknown_orders' => [], 'amounts' => array_fill(0, count($names), 0.0), 'rows' => 0, 'unknown' => 0];
-            $p['rows']++;
-            $p['orders'][$order] = true;
-            $amounts = array_column($c['levels'], 'amount');
-            if ($amounts) {
-                $amounts[count($amounts) - 1] = $c['settled'] ?? $c['claim'];
-            }
-            if (!$amounts || in_array(null, $amounts, true)) {
-                $p['unknown']++;
-                $p['unknown_orders'][$order] = true;
-            } else {
-                foreach ($amounts as $i => $v) {
-                    $p['amounts'][$i] += $v;
+            $diff = in_array('diff', $c['notes'], true);
+            foreach (['orders' => true, 'unknown_orders' => $c['expected'] === null, 'no_claim_orders' => $c['claim'] === null, 'pending_orders' => $c['settled'] === null, 'diff_orders' => $diff] as $k => $on) {
+                if ($on) {
+                    $orders[$k][$order] = true;
                 }
             }
-            unset($p);
+            $claimCod += $cod;
+            $sum['claim'] += $c['claim'];
+            $sum['diff'] += $diff ? $c['diff'] : 0;
+            foreach (['issues', 'notes'] as $k) {
+                foreach ($c[$k] as $i) {
+                    $sum[$k][$i] = ($sum[$k][$i] ?? 0) + 1;
+                }
+            }
+            $sum['sections'][$r['section']] = ($sum['sections'][$r['section']] ?? 0) + 1;
+            if ($c['settled'] === null) {
+                $sum['pending']++;
+            } elseif ($r['resolve'] !== 'exclude') { // 제외한 줄은 착불비도 정산에서 뺌
+                $sum['settled'] += $c['settled'];
+                $sum['cod'] += $cod;
+            }
         }
         foreach ($orders as $k => $set) {
             $sum[$k] = count($set);
         }
-        $sum['profit'] = array_map(fn($p) => ['orders' => count($p['orders']), 'unknown_orders' => count($p['unknown_orders'])] + $p, array_values($sum['profit']));
+        foreach (['issues', 'notes', 'sections'] as $k) {
+            $sum[$k] = (object)$sum[$k];
+        }
+        $sum['stages'] = self::stages($rows);
         $sum['claim_total'] = Calc::totals($sum['claim'], $claimCod);
         $sum['settled_total'] = Calc::totals($sum['settled'], $sum['cod']);
         return $sum;
     }
 
-    /** 같은 주문이 이 정산본 안이나 이 협력사의 다른 정산본에 또 있는지 @return array<int,string> 줄 번호 => 어디에 있는지 */
+    /** 같은 주문이 이 정산 안이나 다른 정산에 또 있는지. 원자료를 누가 줬는지와 상관없이 고객사에 두 번 청구하지 않게 @return array<int,string> 줄 번호 => 어디에 있는지 */
     private static function duplicates(array $s, array $rows): array
     {
         $key = fn($r) => implode('|', [$r['customer_name'], $r['section'], $r['order_no'], Calc::squash(Calc::source($r['section'], $d = self::json($r['data']))), implode('|', array_map(fn($std, $raw) => $std ?? Calc::squash($raw), Calc::delivery($d), [$d['order_type'] ?? '', $d['status'] ?? '']))]);
         $seen = $out = [];
         foreach (Db::all('SELECT r.section, r.customer_name, r.order_no, r.data, s.ym FROM partner_settlement_rows r JOIN partner_settlements s ON s.id = r.settlement_id
-            WHERE s.partner_name = ? AND s.id <> ? AND COALESCE(r.resolve_as, \'\') <> \'exclude\' AND r.order_no IN (SELECT m.order_no FROM partner_settlement_rows m WHERE m.settlement_id = ? AND m.order_no IS NOT NULL)', [$s['partner_name'], $s['id'], $s['id']]) as $r) {
-            $seen[$key($r)] = str_replace('-', '년 ', $r['ym']) . '월 정산본';
+            WHERE s.id <> ? AND COALESCE(r.resolve_as, \'\') <> \'exclude\' AND r.order_no IN (SELECT m.order_no FROM partner_settlement_rows m WHERE m.settlement_id = ? AND m.order_no IS NOT NULL)', [$s['id'], $s['id']]) as $r) {
+            $seen[$key($r)] = str_replace('-', '년 ', $r['ym']) . '월 정산';
         }
         foreach ($rows as $r) {
             if ($r['order_no'] === null) {
@@ -681,7 +704,7 @@ class SettlementController
             if (isset($seen[$k])) {
                 $out[$r['id']] = $seen[$k];
             } elseif ($r['resolve_as'] !== 'exclude') { // 제외한 줄은 다른 줄의 중복 근거가 되지 않음
-                $seen[$k] = '이 정산본의 순번 ' . ((int)$r['sort'] + 1);
+                $seen[$k] = '이 정산의 순번 ' . ((int)$r['sort'] + 1);
             }
         }
         return $out;
@@ -796,7 +819,7 @@ class SettlementController
     private static function head(array $s): array
     {
         return ['id' => (int)$s['id'], 'version' => (int)$s['version'], 'sheet_supply' => $s['sheet_supply'] === null ? null : (float)$s['sheet_supply']]
-            + array_intersect_key($s, array_flip(['ym', 'partner_name', 'customer_list', 'file_name', 'status', 'memo', 'created_at', 'confirmed_at', 'created_name', 'confirmed_name']));
+            + array_intersect_key($s, array_flip(['ym', 'category', 'partner_name', 'customer_list', 'file_name', 'status', 'memo', 'created_at', 'confirmed_at', 'created_name', 'confirmed_name']));
     }
 
     /** 거래처 고객사 + 계약에 있는 고객사 */
@@ -855,6 +878,7 @@ class SettlementController
         try { // 업로드 뒤 setup.php(050) 전: 서버 오류 대신 안내
             Db::value('SELECT 1 FROM partner_settlements LIMIT 1');
             Db::value('SELECT 1 FROM settlement_storage_items WHERE center_name IS NULL LIMIT 1'); // 051, 053
+            Db::value('SELECT category FROM partner_settlements LIMIT 1'); // 054
         } catch (\PDOException $e) {
             if (in_array($e->getCode(), ['42S02', '42S22'], true)) {
                 throw new HttpException(409, '프로그램 업데이트(setup.php)를 마친 뒤 쓸 수 있습니다.');

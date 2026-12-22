@@ -39,6 +39,11 @@ $r = Documents::collect([$row(['section' => 'etc', 'data' => ['item' => '비품�
 check('계약 단계가 없는 줄은 협력사 문서에만, 고객사 쪽은 빠진 건수로', $r['missing'] === ['소리악기' => 1] && count($r['docs']) === 1 && $doc($r, '다라물류', 'partner')['rows'][0]['items'] === ['비품구매' => 5000.0]);
 $r = Documents::collect([$row(['section' => 'parcel', 'data' => ['order_type' => '반품'], 'calc' => ['settled' => 3000.0, 'levels' => [$lv(0, '계약택배', null), $lv(1, '다라물류', 3000)]]])]);
 check('반품 택배는 반품비, 금액 모르는 줄은 세어 알림', $doc($r, '다라물류', 'partner')['rows'][0]['group'] === 'return' && Documents::totals($doc($r, '계약택배', 'customer')['rows'], [])['unknown'] === 1);
+$v2 = $row(['order_no' => 'B1', 'section' => 'return', 'data' => ['item' => '상자', 'amount' => 900], 'calc' => ['v' => 2, 'claim' => 900.0, 'settled' => 3000.0, 'levels' => [$lv(0, '계약택배', 3000), $lv(1, '다라물류', 2500)]]]);
+$r = Documents::collect([$v2, ['settlement_id' => 2] + $v2]);
+check('지금 방식: 모든 단계가 계약 금액, 확인하고 확정한 중복은 둘 다 청구', array_column($doc($r, '다라물류', 'partner')['rows'], 'amount') === [2500.0, 2500.0] && Documents::totals($doc($r, '계약택배', 'customer')['rows'], [])['supply'] === 6000.0 && $doc($r, '계약택배', 'customer')['rows'][0]['items'] === ['반품비' => 3000.0]);
+$r = Documents::collect([$row(['section' => 'labor', 'calc' => ['v' => 2, 'settled' => 100.0, 'levels' => [$lv(0, '계약택배', 100)]]])]);
+check('도급비 카테고리', $doc($r, '계약택배', 'customer')['rows'][0]['items'] === ['도급비' => 100.0]);
 $t = Documents::totals([], [['section' => 'storage', 'item' => '보관료', 'amount' => 50000], ['section' => 'etc', 'item' => '패널티', 'amount' => -20000]]);
 check('직접 추가한 보관료와 음수 패널티', $t['supply'] === 30000.0 && $t['total'] === 33000.0);
 echo $fail ? "실패 $fail\n" : "모두 통과\n";

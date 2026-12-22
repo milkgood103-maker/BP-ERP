@@ -42,7 +42,7 @@ class DocumentController
         }
         usort($items, fn($a, $b) => [$a['customer'], $a['role'], $a['levels'][0] ?? 9, $a['party']] <=> [$b['customer'], $b['role'], $b['levels'][0] ?? 9, $b['party']]);
         return ['ym' => $ym, 'items' => $items, 'missing' => (object)$missing,
-            'drafts' => Db::all("SELECT id, partner_name, customer_list FROM partner_settlements WHERE ym = ? AND status <> 'confirmed' ORDER BY id", [$ym]),
+            'drafts' => Db::all("SELECT id, category, partner_name, customer_list FROM partner_settlements WHERE ym = ? AND status <> 'confirmed' ORDER BY id", [$ym]),
             'months' => array_column(Db::all('SELECT DISTINCT ym FROM partner_settlements ORDER BY ym DESC LIMIT 60'), 'ym')];
     }
 
@@ -69,7 +69,7 @@ class DocumentController
         return ['ym' => $ym, 'customer' => $customer, 'party' => $party, 'role' => $role, 'customer_info' => self::company($customer), 'from' => $from, 'to' => $to, 'mail_name' => $mail['short'],
             'contacts' => $mail['id'] ? Db::all("SELECT name, email, duty, recv_email FROM partner_contacts WHERE partner_id = ? AND COALESCE(email, '') <> '' ORDER BY recv_email DESC, is_primary DESC, sort, id", [$mail['id']]) : [],
             'lines' => $lines, 'details' => (object)$details, 'missing' => $role === 'customer' ? ($missing[$customer] ?? 0) : 0,
-            'sources' => $sources ? Db::all('SELECT id, partner_name, file_name FROM partner_settlements WHERE id IN (' . implode(',', array_fill(0, count($sources), '?')) . ') ORDER BY id', $sources) : [],
+            'sources' => $sources ? Db::all('SELECT id, category, partner_name, file_name FROM partner_settlements WHERE id IN (' . implode(',', array_fill(0, count($sources), '?')) . ') ORDER BY id', $sources) : [],
             'logs' => Db::all("SELECT l.created_at, l.mail_to, l.files, l.supply, u.name AS user_name FROM settlement_doc_logs l LEFT JOIN users u ON u.id = l.created_by WHERE l.ym = ? AND l.customer_name = ? AND l.party_name = ? AND l.party_role = ? ORDER BY l.id DESC LIMIT 20", $args),
             'form' => array_map(fn($f) => ['label' => $f[0], 'items' => $f[1]], Documents::FORM)] + Documents::totals($d['rows'], $lines);
     }
@@ -188,8 +188,9 @@ class DocumentController
         Auth::require('contract.cost');
         try { // 업로드 뒤 setup.php(051) 전: 서버 오류 대신 안내
             Db::value('SELECT 1 FROM settlement_doc_logs LIMIT 1');
+            Db::value('SELECT category FROM partner_settlements LIMIT 1'); // 054
         } catch (\PDOException $e) {
-            if ($e->getCode() === '42S02') {
+            if (in_array($e->getCode(), ['42S02', '42S22'], true)) {
                 throw new HttpException(409, '프로그램 업데이트(setup.php)를 마친 뒤 쓸 수 있습니다.');
             }
             throw $e;
