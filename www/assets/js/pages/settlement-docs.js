@@ -76,8 +76,9 @@ async function detail(page, actions, key) {
       <div style="padding:0 20px 16px;display:flex;flex-wrap:wrap;gap:16px;align-items:center"><label class="ck"><input type="checkbox" data-show="bill"${show.bill ? ' checked' : ''}> 거래명세서</label><label class="ck"><input type="checkbox" data-show="sheet"${show.sheet ? ' checked' : ''}> 정산서</label><label class="ck"><input type="checkbox" data-show="detail"${show.detail ? ' checked' : ''}> 세부 정산서${details().length ? ` (${esc(details().map(x => x.sheet).join(', '))})` : ''}</label><label class="ck">작성일 <input class="inp sm" type="date" data-date value="${date}" style="width:auto"></label><span class="sub">고른 문서가 PDF·엑셀·인쇄에 똑같이 들어갑니다</span></div></section>
       ${d.unknown || d.missing ? `<div class="notice no-print">${[d.unknown && `계약에서 이 공급자의 금액을 알 수 없는 주문 ${won(d.unknown)}건이 빠졌습니다.`, d.missing && `계약 단가가 없어 고객사 금액을 알 수 없는 주문 ${won(d.missing)}건이 빠졌습니다.`].filter(Boolean).join(' ')} 아래 [항목 추가]로 넣거나 정산검증에서 확정을 풀고 계약 단가를 이어 주세요.</div>` : ''}
       ${show.bill && (!d.from.id || info.length) ? `<div class="notice no-print">거래명세서의 공급자 칸이 비어 있습니다. ${d.from.id ? `거래처 관리에서 ${esc(d.party)}의 ${info.join(', ')} 칸을 채워 주세요.` : `거래처 관리에 ${esc(d.party)}이(가) 없습니다. 등록해 주세요.`} <a href="#/partners">거래처 관리</a></div>` : ''}
+      ${linesCard()}
       <div class="sf-view" data-docs>${paperHtml(2)}</div>
-      ${linesCard()}${logCard()}`;
+      ${logCard()}`;
     bind();
   }
 
