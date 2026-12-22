@@ -546,7 +546,7 @@ class ContractController
         return Sections::clean(['cols' => $cols], $in, Sections::SECTIONS[$section]['label']) + array_diff_key($data, array_flip(array_column($cols, 0)));
     }
 
-    /** 하불 단가 계산 규칙 {항목: {단가 칸: [{target, base, rate, round}]}}. 계산은 화면이 하고 서버는 저장된 단가만 믿음 */
+    /** 하불 단가 계산 규칙 {항목: {단가 칸: [{target, base, base_col, rate, round}]}}. 계산은 화면이 하고 서버는 저장된 단가만 믿음 */
     private static function rules(): array
     {
         try {
@@ -559,7 +559,7 @@ class ContractController
         }
         $out = [];
         foreach ($rows as $r) {
-            $rule = ['target' => $r['target'], 'base' => $r['base'], 'rate' => (float)$r['rate'], 'round' => (int)$r['round']];
+            $rule = ['target' => $r['target'], 'base' => $r['base'], 'base_col' => $r['base_col'] ?? '', 'rate' => (float)$r['rate'], 'round' => (int)$r['round']];
             foreach (isset($r['col']) ? [$r['col']] : self::PRICE_KEYS[$r['section']] ?? [] as $col) { // 038 전에는 모든 지역에 같은 규칙
                 $out[$r['section']][$col][] = $rule;
             }
@@ -581,6 +581,27 @@ class ContractController
         $rows = [];
         foreach ($keys as $col) {
             array_push($rows, ...self::cleanRules($section, $col, $labels[$col], $in['rules'][$col]));
+        }
+        // 다른 지역을 기준으로 한 규칙이 돌고 돌아 자기 지역으로 오면 계산할 수 없음
+        $from = [];
+        foreach ($rows as $r) {
+            if (isset($r['base_col'])) {
+                $from[$r['col']][$r['base_col']] = true;
+            }
+        }
+        foreach ($keys as $col) {
+            $seen = [];
+            $todo = array_keys($from[$col] ?? []);
+            while ($todo) {
+                $x = array_pop($todo);
+                if ($x === $col) {
+                    throw HttpException::validation(['rules' => "{$labels[$col]} 규칙이 다른 칸을 거쳐 다시 {$labels[$col]} 단가를 기준으로 삼습니다. 한쪽의 기준을 바꿔 주세요."]);
+                }
+                if (!isset($seen[$x])) {
+                    $seen[$x] = true;
+                    array_push($todo, ...array_keys($from[$x] ?? []));
+                }
+            }
         }
         Db::transaction(function () use ($section, $rows) {
             $before = self::rules()[$section] ?? [];
@@ -604,12 +625,13 @@ class ContractController
             $r = is_array($r) ? $r : [];
             $target = (string)Input::str($r, 'target', 100);
             $base = (string)Input::str($r, 'base', 100);
+            $baseCol = in_array($r['base_col'] ?? '', self::PRICE_KEYS[$section], true) && $r['base_col'] !== $col ? $r['base_col'] : '';
             $rate = is_scalar($r['rate'] ?? null) ? trim((string)$r['rate']) : '';
             $where = "$label " . ($i + 1) . '번째 규칙: ';
             if ($target === '' || $base === '') {
                 throw HttpException::validation(['rules' => $where . '받는 협력사와 기준 업체를 모두 적어 주세요.']);
             }
-            if (mb_strtolower($target) === mb_strtolower($base)) {
+            if (!$baseCol && mb_strtolower($target) === mb_strtolower($base)) {
                 throw HttpException::validation(['rules' => $where . '받는 협력사와 기준 업체가 같습니다.']);
             }
             if (!preg_match('/^\d{1,4}(\.\d{1,3})?$/', $rate) || (float)$rate <= 0 || (float)$rate > 1000) {
@@ -623,7 +645,8 @@ class ContractController
                 throw HttpException::validation(['rules' => $where . '같은 규칙이 두 번 있습니다.']);
             }
             $seen[$key] = true;
-            $rows[] = ['section' => $section, 'col' => $col, 'sort' => $i, 'target' => $target, 'base' => $base, 'rate' => $rate, 'round' => (int)($r['round'] ?? 1)];
+            $rows[] = ['section' => $section, 'col' => $col, 'sort' => $i, 'target' => $target, 'base' => $base, 'rate' => $rate, 'round' => (int)($r['round'] ?? 1)]
+                + ($baseCol ? ['base_col' => $baseCol] : []); // 039 전에도 같은 지역 규칙은 저장됨
         }
         return $rows;
     }
