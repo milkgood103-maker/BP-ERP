@@ -40,6 +40,42 @@ class SettlementController
         return ['ym' => $ym, 'items' => $items, 'months' => array_column(Db::all('SELECT DISTINCT ym FROM partner_settlements ORDER BY ym DESC LIMIT 60'), 'ym')];
     }
 
+    /** 모든 정산월에서 주문 찾기 (12-22 사용자: 추후 정산을 고칠 때 필요). 낱말이 모두 들어 있는 줄만, 최근 정산월부터 */
+    public function search(Request $req): array
+    {
+        self::guard();
+        $fields = ['recipient' => ['recipient'], 'item' => ['item', 'item_code', 'type'], 'order_no' => ['order_no', 'order_no2']];
+        $keys = $fields[(string)$req->query('in', 'all')] ?? ['recipient', 'item', 'item_code', 'type', 'order_no', 'order_no2', 'from', 'to', 'note'];
+        $words = preg_split('/\s+/u', mb_substr((string)$req->query('q', ''), 0, 100), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        if (!$words) {
+            return ['items' => [], 'more' => false];
+        }
+        // DB 에서는 줄 JSON 전체로 넓게 거르고, 어느 칸에 있는지는 아래에서 확인
+        $like = array_map(fn($w) => '%' . addcslashes(substr((string)json_encode($w, JSON_UNESCAPED_UNICODE), 1, -1), '\\%_') . '%', $words);
+        $items = [];
+        $max = 200;
+        for ($offset = 0, $size = 1000; count($items) <= $max; $offset += $size) {
+            $rows = Db::all('SELECT r.settlement_id, r.customer_name, r.data, s.ym, s.status FROM partner_settlement_rows r JOIN partner_settlements s ON s.id = r.settlement_id
+                WHERE ' . implode(' AND ', array_fill(0, count($like), 'r.data LIKE ?')) . " ORDER BY s.ym DESC, s.id DESC, r.sort LIMIT $size OFFSET $offset", $like);
+            foreach ($rows as $r) {
+                $d = self::json($r['data']);
+                $text = implode(' ', array_map(fn($k) => (string)($d[$k] ?? ''), $keys));
+                foreach ($words as $w) {
+                    if (mb_stripos($text, $w) === false) {
+                        continue 2;
+                    }
+                }
+                $route = implode(' → ', array_filter([$d['from'] ?? '', $d['to'] ?? '']));
+                $items[] = ['settlement_id' => (int)$r['settlement_id'], 'ym' => $r['ym'], 'status' => $r['status'], 'customer' => $r['customer_name'], 'date' => $d['date'] ?? null,
+                    'recipient' => $d['recipient'] ?? null, 'item' => $d['item'] ?? $d['type'] ?? ($route ?: null), 'qty' => $d['stock'] ?? $d['qty'] ?? null, 'order_no' => $d['order_no'] ?? null];
+            }
+            if (count($rows) < $size) {
+                break;
+            }
+        }
+        return ['items' => array_slice($items, 0, $max), 'more' => count($items) > $max];
+    }
+
     /** 올리기 화면에 필요한 것: 협력사·고객사 이름, 저장한 양식, 이어 둔 고객사 이름 */
     public function setup(Request $req): array
     {

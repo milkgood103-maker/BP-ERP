@@ -10,6 +10,7 @@ $router->add('GET', "$s/setup", [SettlementController::class, 'setup'], 'settle.
 $router->add('DELETE', "$s/formats/{id}", [SettlementController::class, 'deleteFormat'], 'settle.edit');
 
 $router->add('GET', $s, [SettlementController::class, 'index'], 'settle.view');
+$router->add('GET', "$s/search", [SettlementController::class, 'search'], 'settle.view');
 $router->add('POST', $s, [SettlementController::class, 'store'], 'settle.edit');
 $router->add('GET', "$s/{id}", [SettlementController::class, 'show'], 'settle.view');
 $router->add('PUT', "$s/{id}/rows", [SettlementController::class, 'updateRows'], 'settle.edit');
