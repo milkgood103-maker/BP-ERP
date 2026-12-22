@@ -265,6 +265,54 @@ class SettlementController
         return ['ok' => true];
     }
 
+    /** 보관 품목의 파렛트 적재 기준 {customer, items: [{item_code, item, per_plt, area}]}. 다음 달에도 그대로 씀 */
+    public function storageItems(Request $req): array
+    {
+        self::guard();
+        $in = $req->input();
+        $customer = (string)Input::str($in, 'customer', 100);
+        $items = array_slice(is_array($in['items'] ?? null) ? array_values($in['items']) : [], 0, self::MAX_ROWS);
+        $save = [];
+        foreach ($items as $it) {
+            $it = is_array($it) ? $it : [];
+            $row = ['item_code' => Input::str($it, 'item_code', 200), 'item_name' => Input::str($it, 'item', 200)];
+            if (($hash = self::storageHash($row['item_code'], $row['item_name'])) === null) {
+                throw HttpException::validation(['item' => '품목코드나 품목명이 없는 품목입니다.']);
+            }
+            foreach (['per_plt' => ['1파렛트 적재량', 1e7], 'area' => ['파렛트당 평수', 1000]] as $k => [$label, $max]) {
+                $v = is_scalar($it[$k] ?? null) ? str_replace([',', ' '], '', (string)$it[$k]) : '';
+                if ($v !== '' && (!is_numeric($v) || (float)$v <= 0 || (float)$v > $max)) {
+                    throw HttpException::validation([$k => "{$label}: 0보다 큰 숫자로 적어 주세요."]);
+                }
+                $row[$k] = $v === '' ? null : round((float)$v, $k === 'area' ? 3 : 2);
+            }
+            $save[$hash] = $row;
+        }
+        if (!$save) {
+            throw HttpException::validation(['items' => '저장할 품목이 없습니다.']);
+        }
+        Db::transaction(function () use ($req, $customer, $save) {
+            $s = self::draft($req->id());
+            if (!Db::value("SELECT id FROM partner_settlement_rows WHERE settlement_id = ? AND customer_name = ? AND section = 'storage' LIMIT 1", [$s['id'], $customer])) {
+                throw HttpException::validation(['customer' => '이 정산본에 없는 고객사입니다.']);
+            }
+            foreach ($save as $hash => $r) {
+                Db::query('INSERT INTO settlement_storage_items (customer_name, item_hash, item_code, item_name, per_plt, area, updated_by, updated_at) VALUES (?,?,?,?,?,?,?,NOW())
+                    ON DUPLICATE KEY UPDATE item_code = VALUES(item_code), item_name = VALUES(item_name), per_plt = VALUES(per_plt), area = VALUES(area), updated_by = VALUES(updated_by), updated_at = NOW()',
+                    [$customer, $hash, $r['item_code'], $r['item_name'], $r['per_plt'], $r['area'], Auth::id()]);
+            }
+            self::touch($s);
+            Audit::log('settlement', 'partner_settlement', (int)$s['id'], 'storage_items', ['customer' => $customer, 'items' => array_values($save)]);
+        });
+        return ['ok' => true];
+    }
+
+    private static function storageHash(?string $code, ?string $name): ?string
+    {
+        $key = Calc::squash($code) !== '' ? $code : $name;
+        return Calc::squash($key) === '' ? null : self::hash((string)$key);
+    }
+
     /** 확정 / 확정 해제 {confirmed, version} */
     public function confirm(Request $req): array
     {
@@ -321,11 +369,20 @@ class SettlementController
         $maps = self::maps();
         $dups = self::duplicates($s, $rows);
         $monthEnd = date('Y-m-t', strtotime($s['ym'] . '-01'));
+        $pallets = [];
+        if (in_array('storage', array_column($rows, 'section'), true)) {
+            foreach (Db::all('SELECT customer_name, item_hash, per_plt, area FROM settlement_storage_items') as $p) {
+                $pallets[$p['customer_name']][$p['item_hash']] = array_map('floatval', array_filter(['per_plt' => $p['per_plt'], 'area' => $p['area']], fn($x) => $x !== null));
+            }
+        }
         $out = $choices = [];
         foreach ($rows as $r) {
             $data = self::json($r['data']);
             $section = $r['section'];
             $customer = $r['customer_name'];
+            if ($section === 'storage' && Calc::noClaim($data)) { // 저장한 적재 기준이 파일의 적재량보다 먼저
+                $data = ($pallets[$customer][self::storageHash($data['item_code'] ?? null, $data['item'] ?? null)] ?? []) + $data;
+            }
             $target = fn(string $kind, string $sec, string $src): ?string => $maps["$kind|$customer|$sec|" . self::hash($src)] ?? null;
             $usable = self::usable($contracts[$customer] ?? [], $section, $partner, $data['date'] ?? $monthEnd);
             $contract = $usable[0] ?? null;
@@ -671,6 +728,7 @@ class SettlementController
         Auth::require('contract.cost');
         try { // 업로드 뒤 setup.php(050) 전: 서버 오류 대신 안내
             Db::value('SELECT 1 FROM partner_settlements LIMIT 1');
+            Db::value('SELECT 1 FROM settlement_storage_items LIMIT 1'); // 051
         } catch (\PDOException $e) {
             if ($e->getCode() === '42S02') {
                 throw new HttpException(409, '프로그램 업데이트(setup.php)를 마친 뒤 쓸 수 있습니다.');

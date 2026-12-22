@@ -229,27 +229,26 @@ class Calc
     }
 
     /**
-     * 재고 수량만 있는 보관비 줄에 곱할 수량. 계약 보관비의 사용기준을 보고 정함.
-     * 파렛트는 엑셀 식대로 재고 ÷ 1PLT 적재량을 올림. 평수는 파렛트마다 달라 사람이 적음(직접 적은 qty 가 먼저)
-     * @return array{0:?float,1:?string} [수량, 단위]
+     * 재고 수량만 있는 보관비 줄의 청구 수량 (12-22 사용자, 엑셀 "보관비(월말)"과 같음):
+     *   파렛트 수 = 재고 ÷ 품목의 1파렛트 적재량(올림), 청구 평수 = 파렛트 수 × 파렛트당 평수
+     * 계약 사용기준이 PLT 면 파렛트 수, 개·박스면 재고 그대로, 그 밖은 평수로 봄. 직접 적은 qty 가 먼저
+     * @return array{qty:?float,unit:string,plt:?float}
      */
     public static function storageQty(array $row, array $item): array
     {
         $text = self::squash(($item['basis'] ?? '') . ($item['apply'] ?? ''));
-        $hits = array_keys(array_filter(['평' => '/평/u', 'PLT' => '/plt|파렛|파레|팔레/u', '개' => '/개(?!월)|ea|박스|box/u'], fn($re) => preg_match($re, $text)));
-        $unit = count($hits) === 1 ? $hits[0] : null;
+        $area = str_contains($text, '평');
+        $unit = !$area && preg_match('/plt|파렛|파레|팔레/u', $text) ? 'PLT' : (!$area && preg_match('/개(?!월)|ea|박스|box/u', $text) ? '개' : '평');
         $stock = $row['stock'] ?? null;
-        $qty = $row['qty'] ?? null;
-        if ($qty === null && $stock !== null) {
-            $per = (float)($row['per_plt'] ?? 0);
-            $qty = match (true) {
-                (float)$stock == 0.0 => 0.0,
-                $unit === '개' => $stock,
-                $unit === 'PLT' && $per > 0 => ceil(round($stock / $per, 6)),
-                default => null,
-            };
-        }
-        return [$qty === null ? null : (float)$qty, $unit];
+        $per = (float)($row['per_plt'] ?? 0);
+        $plt = $stock === null ? null : ((float)$stock == 0.0 ? 0.0 : ($per > 0 ? ceil(round($stock / $per, 6)) : null));
+        $qty = $row['qty'] ?? match (true) {
+            $stock !== null && (float)$stock == 0.0 => 0,
+            $unit === '개' => $stock,
+            $unit === 'PLT' => $plt,
+            default => $plt !== null && (float)($row['area'] ?? 0) > 0 ? round($plt * $row['area'], 3) : null,
+        };
+        return ['qty' => $qty === null ? null : (float)$qty, 'unit' => $unit, 'plt' => $plt];
     }
 
     /** 협력사가 이 줄에 청구한 금액 (추가비 포함, 착불비 제외) */
@@ -322,8 +321,10 @@ class Calc
                 return $out;
             }
             if ($noClaim && $section === 'storage') {
-                [$row['qty'], $out['qty_unit']] = self::storageQty($row, $it['data']);
-                $out['qty'] = $row['qty'];
+                $q = self::storageQty($row, $it['data']);
+                $out['qty'] = $row['qty'] = $q['qty'];
+                $out['qty_unit'] = $q['unit'];
+                $out['pallet'] = ['plt' => $q['plt'], 'per_plt' => $row['per_plt'] ?? null, 'area' => $row['area'] ?? null];
                 if ($row['qty'] === null) {
                     $out['issues'][] = 'qty';
                 }
