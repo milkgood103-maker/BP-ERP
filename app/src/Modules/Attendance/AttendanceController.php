@@ -99,7 +99,10 @@ class AttendanceController
         if ($source === null || $source !== ($set['sheet_id'] ?? null)) {
             throw new HttpException(422, '연결한 시트가 아닙니다.');
         }
-        $r = $this->store($this->parse($req), $source);
+        // 최근 며칠만 보낸 경우 그 앞의 기록은 시트에서 지운 것이 아니므로 지우지 않음. 시각 칸이 글자인 오래된 줄이 섞여 와도 그 사이 기록이 지워지지 않게
+        $since = $req->get('since');
+        $since = is_string($since) && SheetRows::time($since) === $since ? $since : null;
+        $r = $this->store($this->parse($req), $source, $since);
         $this->save(['push_at' => date('Y-m-d H:i:s'), 'push_title' => Input::str($req->input(), 'title', 200), 'push_skipped' => $r['skipped']]);
         return $r;
     }
@@ -136,13 +139,13 @@ class AttendanceController
         return ['rows' => $rows, 'skipped' => $skipped];
     }
 
-    private function store(array $p, string $source): array
+    private function store(array $p, string $source, ?string $since = null): array
     {
         $rows = $p['rows'];
         if (!$rows) {
             return ['rows' => 0, 'removed' => 0, 'skipped' => $p['skipped']];
         }
-        $removed = Db::transaction(function () use ($rows, $source) {
+        $removed = Db::transaction(function () use ($rows, $source, $since) {
             foreach (array_chunk(array_values($rows), 200) as $chunk) {
                 $cols = array_merge(array_keys($chunk[0]), ['source']);
                 $args = [];
@@ -159,8 +162,9 @@ class AttendanceController
             }
             // 시트에 남아 있는 기간 안에서 사라진 줄 = 시트에서 지우거나 고친 기록
             $times = array_column($rows, 'scanned_at');
+            $from = $since !== null ? max(min($times), $since) : min($times);
             $gone = array_filter(
-                Db::all('SELECT id, scan_key FROM attendance_scans WHERE source = ? AND scanned_at BETWEEN ? AND ?', [$source, min($times), max($times)]),
+                Db::all('SELECT id, scan_key FROM attendance_scans WHERE source = ? AND scanned_at BETWEEN ? AND ?', [$source, $from, max($times)]),
                 fn($x) => !isset($rows[$x['scan_key']])
             );
             foreach (array_chunk(array_column($gone, 'id'), 200) as $ids) {
