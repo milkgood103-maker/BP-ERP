@@ -198,6 +198,8 @@ class SettlementController
         }
         $canSale = Auth::can('transport.amount.sale');
         $canBuy = Auth::can('transport.amount.purchase');
+        // all=1: 그 탭의 업체 전체 배차를 한 번에 (정산 표 안 배차별 줄용, 업체마다 부르지 않게). 줄마다 grp(업체 키)
+        $all = (string)$req->query('all', '') === '1';
         $id = (int)$req->query('id', 0);
         $ids = array_values(array_filter(array_map('intval', explode(',', (string)$req->query('ids', '')))));
         $exHaul = "COALESCE((SELECT SUM(e.haul_amount) FROM dispatch_extras e WHERE e.dispatch_id = d.id), 0)";
@@ -208,7 +210,9 @@ class SettlementController
         $base = "d.load_at >= ? AND d.load_at < ? AND d.status <> 'cancelled'";
         $p = [$from, $to];
         if ($type === 'sales') {
-            if ($id) {
+            if ($all) {
+                $where = '1';
+            } elseif ($id) {
                 $where = 'COALESCE(b.bill_partner_id, pc.id) = ?';
                 $p[] = $id;
             } elseif ($ids) {
@@ -219,7 +223,7 @@ class SettlementController
             $rows = Db::all(
                 "SELECT $cols, x.amount AS sale, ROUND(d.extra_sale * x.ratio) AS extra_sale,
                         ROUND(d.purchase_amount * x.ratio) AS purchase, ROUND(d.extra_purchase * x.ratio) AS extra_purchase,
-                        d.haul_amount AS haul, $exHaul AS extra_haul, x.ratio
+                        d.haul_amount AS haul, $exHaul AS extra_haul, x.ratio, COALESCE(b.bill_partner_id, pc.id) AS grp, x.customer_id AS grp_customer
                  FROM dispatch_charges x JOIN dispatches d ON d.id = x.dispatch_id $joins
                  LEFT JOIN billing_accounts b ON b.id = x.billing_account_id LEFT JOIN partners pc ON pc.customer_id = x.customer_id
                  WHERE $base AND d.billing_type = 'customer' AND $where ORDER BY d.load_at, d.dispatch_no",
@@ -227,17 +231,23 @@ class SettlementController
             );
         } else {
             $col = $type === 'hauls' ? 'd.haul_carrier_id' : 'd.carrier_id';
-            $p[] = $id;
+            if (!$all) {
+                $p[] = $id;
+            }
             $rows = Db::all(
                 "SELECT $cols, IF(d.billing_type = 'customer', d.sale_amount, 0) AS sale, IF(d.billing_type = 'customer', d.extra_sale, 0) AS extra_sale,
-                        d.purchase_amount AS purchase, d.extra_purchase, d.haul_amount AS haul, $exHaul AS extra_haul, 1 AS ratio
-                 FROM dispatches d $joins WHERE $base AND $col = ? ORDER BY d.load_at, d.dispatch_no",
+                        d.purchase_amount AS purchase, d.extra_purchase, d.haul_amount AS haul, $exHaul AS extra_haul, 1 AS ratio, $col AS grp
+                 FROM dispatches d $joins WHERE $base AND " . ($all ? "$col IS NOT NULL" : "$col = ?") . " ORDER BY d.load_at, d.dispatch_no",
                 $p
             );
         }
         foreach ($rows as &$r) {
             $r = $this->ints($r, ['id', 'sale', 'extra_sale', 'purchase', 'extra_purchase', 'extra_haul']);
             $r['haul'] = $r['haul'] === null ? null : (int)$r['haul'];
+            $r['grp'] = $r['grp'] === null ? null : (int)$r['grp'];
+            if (isset($r['grp_customer'])) {
+                $r['grp_customer'] = (int)$r['grp_customer'];
+            }
             $r['waypoints'] = DispatchController::waypointList($r['waypoints'] ?? '');
             // 금액 권한이 없는 직원에게는 그 금액을 빼고 보냄 (정산 보기 권한만 따로 받은 경우 대비)
             if (!$canSale) {
