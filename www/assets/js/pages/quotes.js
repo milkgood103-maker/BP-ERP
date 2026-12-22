@@ -593,8 +593,8 @@ export function sheetRows(q, meta) {
   for (const t of ['1. 귀사의 일익 번창하심을 기원합니다.', '2. 귀사의 제품에 대한 견적서를 첨부하오니 검토 부탁드립니다.']) { rows.push([t]); span(rows.length, 0, W - 1); }
   blocks.forEach((b, x) => {
     rows.push([]);
-    const hr = [{ v: `${x + 1}. ${b.s.label}`, s: 'section' }]; while (hr.length < W - 1) hr.push(''); hr.push({ v: 'VAT 별도 (단위 : 원)', s: 'muted' });
-    rows.push(hr); span(rows.length, 0, W - 2);
+    const hr = [{ v: `${x + 1}. ${b.s.label}`, s: 'section' }]; while (hr.length < W - 2) hr.push(''); hr.push({ v: 'VAT 별도 (단위 : 원)', s: 'muted' }, { v: '', s: 'muted' });
+    rows.push(hr); span(rows.length, 0, W - 3); span(rows.length, W - 2, W - 1); // VAT 안내는 오른쪽 두 칸을 합쳐 한 줄로
     if (b.list.length) {
       const last = b.cols.length - 1;
       const line = (cells, style) => { const r = cells.slice(); while (r.length < W) r.push({ v: '', s: style }); rows.push(r); span(rows.length, last, W - 1); };

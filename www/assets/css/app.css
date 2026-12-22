@@ -287,19 +287,19 @@ pre.msg { white-space: pre-wrap; font-family: inherit; margin: 0; padding: 12px;
 .q-remarks { display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
 .q-remarks label { display: flex; gap: 8px; align-items: flex-start; }
 .quote-paper { overflow-x: auto; }
-.quote-doc { width: 210mm; min-height: 297mm; margin: 0 auto; padding: 16mm 14mm; background: #fff; border: 1px solid var(--line); font-size: 12.5px; line-height: 1.55; color: #101828; }
+.quote-doc { width: 210mm; min-height: 297mm; margin: 0 auto; padding: 16mm 14mm; background: #fff; border: 1px solid var(--line); font-size: 12.5px; line-height: 1.55; color: #000; }
 .quote-doc.pdf-out { width: 190mm; min-height: 0; padding: 0; border: 0; }
 .quote-doc h1 { margin: 0 0 18px; padding-bottom: 12px; border-bottom: 3px solid var(--navy); text-align: center; font-size: 26px; letter-spacing: .3em; text-indent: .3em; }
 .quote-doc dl { display: grid; grid-template-columns: 64px 1fr; gap: 5px 12px; margin: 0 0 14px; }
-.quote-doc dt { color: var(--muted-2); } .quote-doc dd { margin: 0; } .quote-doc dd small { color: var(--muted-2); }
+.quote-doc dt { color: #000; } .quote-doc dd { margin: 0; } .quote-doc dd small { color: #000; }
 .quote-doc ol { margin: 0 0 18px; padding-left: 20px; }
 .qd-block { margin-bottom: 18px; }
 .qd-block h3 { display: flex; align-items: flex-end; justify-content: space-between; margin: 0 0 6px; font-size: 14px; break-after: avoid; }
-.qd-block h3 small { font-size: 11px; font-weight: 400; color: var(--muted-2); }
+.qd-block h3 small { font-size: 11px; font-weight: 400; color: #000; white-space: nowrap; }
 .qd-block table { width: 100%; border-collapse: collapse; }
 .qd-block th, .qd-block td { border: 1px solid #C9D0DB; padding: 5px 8px; text-align: center; word-break: keep-all; overflow-wrap: anywhere; }
-.qd-block th { background: #EEF2F9; font-weight: 600; white-space: nowrap; }
-.qd-block td.r { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.qd-block th { background: #B4C6E7; color: #000; font-weight: 600; white-space: nowrap; }
+.qd-block td.r { text-align: center; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .qd-block tr { break-inside: avoid; }
 .qd-block ul { margin: 6px 0 0; padding: 0; list-style: none; }
 @media print {
