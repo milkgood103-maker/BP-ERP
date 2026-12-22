@@ -44,15 +44,18 @@ export async function render(page, actions) {
     const k = meta.preset_kinds.find(x => x.key === kind);
     const m = modal(`${k.label} ${r.id ? '수정' : '추가'}`, `<form class="grid g2" data-f>${k.cols.map(c => c.type === 'section'
       ? `<label class="field">${esc(c.label)}<select class="inp" name="${c.key}">${meta.sections.map(s => `<option value="${s.key}"${r[c.key] === s.key ? ' selected' : ''}>${esc(s.label)}</option>`).join('')}</select></label>`
-      : `<label class="field"${c.key === 'text' || c.key === 'apply' || c.key === 'detail' ? ' style="grid-column:1/-1"' : ''}>${esc(c.label)}${c.type === 'pct' ? ' (%)' : ''}<input class="inp${c.type === 'text' ? '' : ' num'}" name="${c.key}" value="${esc(r[c.key] ?? '')}"></label>`).join('')}<button hidden></button></form>`,
+      : `<label class="field"${c.key === 'text' || c.key === 'apply' || c.key === 'detail' ? ' style="grid-column:1/-1"' : ''}>${esc(c.label)}${c.type === 'pct'
+        ? `<span style="position:relative;display:block"><input class="inp num" name="${c.key}" data-t="pct" inputmode="decimal" style="padding-right:26px" value="${esc(r[c.key] ?? '')}"><span style="position:absolute;right:10px;top:50%;transform:translateY(-50%);color:var(--muted,#6b7280);pointer-events:none">%</span></span>`
+        : `<input class="inp${c.type === 'text' ? '' : ' num'}" name="${c.key}"${c.type === 'text' ? '' : ` data-t="${c.type}"`} value="${esc(c.type === 'text' ? r[c.key] ?? '' : comma(r[c.key]))}">`}</label>`).join('')}<button hidden></button></form>`,
     { footer: `${r.id ? '<button type="button" class="btn" data-del style="margin-right:auto">삭제</button>' : ''}<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>저장</button>` });
     const f = m.el.querySelector('[data-f]'), ok = m.el.querySelector('[data-ok]');
+    f.querySelectorAll('[data-t]').forEach(bindAmount);
     f.onsubmit = e => { e.preventDefault(); ok.click(); };
     ok.onclick = async () => {
       if (ok.disabled) return;
       ok.disabled = true;
       try {
-        await api(r.id ? `/quotes/presets/${r.id}` : '/quotes/presets', { method: r.id ? 'PUT' : 'POST', body: { preset: kind, data: formData(f) } });
+        await api(r.id ? `/quotes/presets/${r.id}` : '/quotes/presets', { method: r.id ? 'PUT' : 'POST', body: { preset: kind, data: plain(formData(f)) } });
         m.close(); toast('저장했습니다.'); again();
       } catch (e) { toast(Object.values(e.fields || {}).join(' ') || e.message, true); ok.disabled = false; }
     };
@@ -61,4 +64,31 @@ export async function render(page, actions) {
       try { await api(`/quotes/presets/${r.id}`, { method: 'DELETE' }); m.close(); toast('지웠습니다.'); again(); } catch (e) { fail(e); }
     });
   }
+}
+
+
+// 금액 칸: 적는 동안 회계 표시(1,250,000). 글자도 되는 칸(any)은 숫자일 때만. 청구율 칸은 숫자만, 옆에 % 표시
+function bindAmount(inp) {
+  inp.addEventListener('input', () => {
+    if (inp.dataset.t === 'pct') { const c = inp.value.replace(/[^\d.]/g, ''); if (c !== inp.value) inp.value = c; return; }
+    liveComma(inp);
+  });
+}
+const plain = d => Object.fromEntries(Object.entries(d).map(([k, v]) => [k, typeof v === 'string' && /^-?[\d,]+(\.\d+)?$/.test(v.trim()) ? v.replace(/,/g, '') : typeof v === 'string' ? v.replace(/%$/, '') : v]));
+
+/** 회계 표시: 숫자면 천 단위 쉼표(1,250,000), 숫자가 아니면 그대로 */
+function comma(v) {
+  if (v == null || v === '') return '';
+  const m = String(v).replace(/,/g, '').match(/^(-?)(\d+)(\.\d*)?$/);
+  return m ? m[1] + m[2].replace(/^0+(?=\d)/, '').replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (m[3] || '') : String(v);
+}
+/** 입력 중인 칸에 쉼표를 붙이고 커서는 같은 숫자 뒤에 둠 */
+function liveComma(inp) {
+  const v = inp.value, next = comma(v);
+  if (next === v) return;
+  const before = v.slice(0, inp.selectionStart ?? v.length).replace(/,/g, '').length;
+  inp.value = next;
+  let i = 0, n = 0;
+  while (i < next.length && n < before) { if (next[i] !== ',') n++; i++; }
+  inp.setSelectionRange(i, i);
 }

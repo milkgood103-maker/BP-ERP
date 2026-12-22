@@ -256,7 +256,7 @@ async function editor(page, actions, idText) {
 
     const tbody = box.querySelector('.q-grid tbody');
     const lists = { ton: 'q-ton', dest: 'q-center', haul1: 'q-haul', haul2: 'q-haul' };
-    const shown = (c, v) => empty(v) ? '' : c.type !== 'text' && n(v) != null ? Number(v).toLocaleString('ko-KR', { maximumFractionDigits: 2 }) : v;
+    const shown = (c, v) => empty(v) ? '' : c.type !== 'text' && n(v) != null ? Number(v).toLocaleString('ko-KR', { maximumFractionDigits: 2 }) + (c.type === 'pct' ? '%' : '') : v;
     const drawRows = () => {
       tbody.innerHTML = list.map((r, y) => `<tr data-y="${y}"><td class="sub r">${y + 1}</td>${cols.map((c, x) => `<td class="${c.cost ? 'cost' : ''}"><input class="inp sm${c.type === 'text' ? '' : ' num'}" data-x="${x}" value="${esc(shown(c, r[c.key]))}" ${dis} aria-label="${esc(head(q, cur, c))}" ${lists[c.key] ? `list="${lists[c.key]}"` : ''} ${c.type === 'num' || c.type === 'pct' ? 'inputmode="numeric"' : ''} title="${esc(shown(c, r[c.key]))}"></td>`).join('')}${margins.map(([, fn], m) => `<td class="r cost m" data-m="${m}">${pctText(fn(r))}</td>`).join('')}
         <td class="act">${editable ? `<button type="button" class="btn sm" data-dup="${y}" aria-label="${y + 1}번째 줄 복사" title="줄 복사">⧉</button> <button type="button" class="btn sm" data-rm="${y}" aria-label="${y + 1}번째 줄 삭제" title="줄 삭제">×</button>` : ''}</td></tr>`).join('');
@@ -281,8 +281,8 @@ async function editor(page, actions, idText) {
     if (!editable) return;
 
     const at = e => { const i2 = e.target.closest('[data-x]'); return i2 && { inp: i2, y: Number(i2.closest('tr').dataset.y), x: Number(i2.dataset.x) }; };
-    tbody.addEventListener('focusin', e => { const p = at(e); if (p && cols[p.x].type !== 'text' && n(list[p.y][cols[p.x].key]) != null) { p.inp.value = list[p.y][cols[p.x].key]; p.inp.select(); } });
-    tbody.addEventListener('input', e => { const p = at(e); if (p) { put(p.y, cols[p.x], p.inp.value); refresh(p.y, cols[p.x].key); } });
+    tbody.addEventListener('focusin', e => { const p = at(e); if (p && cols[p.x].type !== 'text' && n(list[p.y][cols[p.x].key]) != null) { const c = cols[p.x]; p.inp.value = c.type === 'pct' ? list[p.y][c.key] : comma(list[p.y][c.key]); p.inp.select(); } });
+    tbody.addEventListener('input', e => { const p = at(e); if (p) { const c = cols[p.x]; if (c.type === 'num' || c.type === 'any') liveComma(p.inp); put(p.y, c, p.inp.value); refresh(p.y, c.key); } });
     tbody.addEventListener('focusout', e => {
       const p = at(e); if (!p || !list[p.y]) return;
       const c = cols[p.x], v = list[p.y][c.key];
@@ -508,4 +508,21 @@ export function sheet(q, meta) {
     <dl><dt>발 신</dt><dd>${esc(q.sender_name || q.contract_name)}</dd><dt>주 소</dt><dd>${esc(q.sender_address)}</dd><dt>수 신</dt><dd>${esc(q.customer_name)}</dd><dt>제 목</dt><dd><b>${esc(q.title)}</b></dd><dt>견적일</dt><dd>${esc(q.quote_date)}${q.quote_no ? ` <small>(견적번호 ${esc(q.quote_no)})</small>` : ''}</dd></dl>
     <ol><li>귀사의 일익 번창하심을 기원합니다.</li><li>귀사의 제품에 대한 견적서를 첨부하오니 검토 부탁드립니다.</li></ol>
     ${blocks || '<p class="empty">적힌 단가가 없습니다.</p>'}</article>`;
+}
+
+/** 회계 표시: 숫자면 천 단위 쉼표(1,250,000), 숫자가 아니면 그대로 */
+function comma(v) {
+  if (v == null || v === '') return '';
+  const m = String(v).replace(/,/g, '').match(/^(-?)(\d+)(\.\d*)?$/);
+  return m ? m[1] + m[2].replace(/^0+(?=\d)/, '').replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (m[3] || '') : String(v);
+}
+/** 입력 중인 칸에 쉼표를 붙이고 커서는 같은 숫자 뒤에 둠 */
+function liveComma(inp) {
+  const v = inp.value, next = comma(v);
+  if (next === v) return;
+  const before = v.slice(0, inp.selectionStart ?? v.length).replace(/,/g, '').length;
+  inp.value = next;
+  let i = 0, n = 0;
+  while (i < next.length && n < before) { if (next[i] !== ',') n++; i++; }
+  inp.setSelectionRange(i, i);
 }
