@@ -3,6 +3,7 @@
 import { cellDate, cellNum, cellText, plain, squash } from './settle-import.js';
 
 export const KINDS = { parcel: '택배', transport: '수송' };
+export const SIDES = { buy: ['매입', '협력사 정산서 (매입)'], sell: ['매출', '고객사 정산서 (매출)'] };
 /** [열쇠, 이름, 머리글 후보(앞이 먼저, 똑같은 이름만), 꼭 필요한지] */
 export const FIELDS = {
   parcel: [
@@ -91,6 +92,11 @@ export function guessCarrier(book, sheets, fileName, names) {
   if (known) return names.find(n => plain(n) === known) || known;
   const texts = [fileName, ...book.filter((_, i) => !sheets[i].use).flatMap(s => s.rows.slice(0, 60).filter(r => !r.some(c => /수\s*신/.test(c))).flat())].map(plain);
   return [...names].sort((a, b) => plain(b).length - plain(a).length).find(n => plain(n).length > 1 && texts.some(t => t.includes(plain(n)))) || '';
+}
+/** 고객사에 청구한 정산서인지: 수송 줄의 고객사가 모두 한 곳이고, 파일에서 다른 협력사 이름을 찾지 못했을 때 그 고객사. 아니면 '' */
+export function guessSell(rows, kind, carrier) {
+  const names = [...new Set(rows.map(r => r.customer || ''))];
+  return kind === 'transport' && rows.length > 1 && names.length === 1 && names[0] && (!carrier || plain(carrier) === plain(names[0])) ? names[0] : '';
 }
 /** 택배사 정산서는 부가세가 든 금액 (롯데·한진). 경동은 부가세를 따로 적음 */
 export const guessVat = sheets => sheets.some(s => s.use && s.heads.some(h => ['집하일자', 'isd번호'].includes(squash(h))));

@@ -39,4 +39,7 @@ check('추가비 사유는 비고로', [e.rows[0].extra, e.rows[0].note, e.rows[
 const D = T.map((r, i) => [...r, i === 0 ? '배차번호' : i === 2 ? 'TR-261102-001' : '']);
 const next = C.applyConfig(book({ 상세: D }), C.toConfig(g.kind, g.sheets, false)); e = C.extract(next.sheets, next.kind);
 check('배차번호 새 열 읽기', [e.rows.length, e.rows[0].dispatch_no, e.rows[1].dispatch_no, C.sumOf(e.rows)], [2, 'TR-261102-001', undefined, 200000]);
+// 고객사 한 곳뿐인 수송 정산서는 매출로 짐작. 다른 협력사 이름이 파일에 있거나 고객사가 섞이면 매입
+const one = [{ customer: '한빛식품' }, { customer: '한빛식품' }];
+check('매출 정산서 짐작', [C.guessSell(one, 'transport', ''), C.guessSell(one, 'transport', '한빛 식품'), C.guessSell(one, 'transport', '새길운수'), C.guessSell(one, 'parcel', ''), C.guessSell(e.rows, 'transport', '')], ['한빛식품', '한빛식품', '', '', '']);
 process.exit(bad ? 1 : 0);
