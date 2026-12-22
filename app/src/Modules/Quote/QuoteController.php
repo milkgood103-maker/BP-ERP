@@ -224,6 +224,9 @@ class QuoteController
             throw HttpException::validation(['status' => '상태가 올바르지 않습니다.']);
         }
         $q = self::find($id);
+        if ($q['status'] === 'won' && $to !== 'won') {
+            Auth::require('quote.unconfirm'); // 확정 풀기는 대표·수석만 (12-22 사용자)
+        }
         if ($to !== 'draft' && !Db::value('SELECT COUNT(*) FROM quote_items WHERE quote_id = ?', [$id])) {
             throw HttpException::validation(['status' => '단가를 한 줄 이상 적은 뒤 바꿀 수 있습니다.']);
         }

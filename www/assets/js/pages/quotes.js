@@ -29,7 +29,7 @@ export async function render(page, actions, rest) {
     box.innerHTML = items.length ? `<table class="t"><thead><tr><th>견적일</th><th>견적번호</th><th>차수</th><th>고객사</th><th>계약사</th><th>제목</th><th>견적 항목</th><th>상태</th><th>작성자</th></tr></thead><tbody>
       ${items.map(x => `<tr class="click" data-id="${x.id}" tabindex="0"><td>${esc(x.quote_date)}</td><td>${esc(x.quote_no)}</td><td>${x.revision}차</td><td><b>${esc(x.customer_name)}</b></td><td>${esc(x.contract_name)}</td>
         <td class="wrap" style="min-width:200px">${esc(x.title)}</td><td class="wrap" style="min-width:220px">${x.sections.map(s => `<span class="tag" style="margin:1px 0">${esc(label[s])}</span>`).join(' ')}</td>
-        <td>${can('quote.edit') ? `<select class="inp sm q-st ${STATUS_PILL[x.status]}" data-st="${x.id}" aria-label="${esc(x.quote_no)} 상태" style="width:auto">${Object.entries(meta.statuses).map(([k, l]) => `<option value="${k}"${x.status === k ? ' selected' : ''}>${l}</option>`).join('')}</select>` : `<span class="pill ${STATUS_PILL[x.status]}">${esc(meta.statuses[x.status])}</span>`}</td><td>${esc(x.created_name || '—')}</td></tr>`).join('')}</tbody></table>`
+        <td>${can('quote.edit') && (x.status !== 'won' || can('quote.unconfirm')) ? `<select class="inp sm q-st ${STATUS_PILL[x.status]}" data-st="${x.id}" aria-label="${esc(x.quote_no)} 상태" style="width:auto">${Object.entries(meta.statuses).map(([k, l]) => `<option value="${k}"${x.status === k ? ' selected' : ''}>${l}</option>`).join('')}</select>` : `<span class="pill ${STATUS_PILL[x.status]}">${esc(meta.statuses[x.status])}</span>`}</td><td>${esc(x.created_name || '—')}</td></tr>`).join('')}</tbody></table>`
       : `<div class="empty">${filter.q || filter.status || filter.section ? '조건에 맞는 견적이 없습니다.' : '등록된 견적이 없습니다. [견적 등록]을 눌러 시작하세요.'}</div>`;
     // 목록에서 바로 상태 바꾸기 (사용자 12-22). 줄 클릭(열기)과 겹치지 않게 막음
     box.querySelectorAll('[data-st]').forEach(sel => {
@@ -166,7 +166,7 @@ async function editor(page, actions, idText) {
     <section class="card"><div class="card-h"><h2>견적 정보</h2>
         ${isNew ? '<span class="sub">견적번호와 차수는 등록할 때 자동으로 붙습니다</span>' : `<span class="sub">${esc(q.quote_no)}</span>
         ${q.revisions.length > 1 ? `<select class="inp sm" data-rev style="width:auto" aria-label="차수">${q.revisions.map(r => `<option value="${r.id}"${Number(r.id) === q.id ? ' selected' : ''}>${r.revision}차 · ${esc(r.quote_date)} · ${esc(meta.statuses[r.status])}</option>`).join('')}</select>` : `<span class="tag">${q.revision}차</span>`}
-        <select class="inp sm" data-status style="width:auto" aria-label="상태" ${can('quote.edit') ? '' : 'disabled'}>${Object.entries(meta.statuses).map(([k, l]) => `<option value="${k}"${q.status === k ? ' selected' : ''}>${l}</option>`).join('')}</select>
+        <select class="inp sm" data-status style="width:auto" aria-label="상태" ${can('quote.edit') && (q.status !== 'won' || can('quote.unconfirm')) ? '' : 'disabled'} ${q.status === 'won' && !can('quote.unconfirm') ? 'title="확정을 푸는 것은 대표·수석만 할 수 있습니다"' : ''}>${Object.entries(meta.statuses).map(([k, l]) => `<option value="${k}"${q.status === k ? ' selected' : ''}>${l}</option>`).join('')}</select>
         ${can('quote.delete') && q.status !== 'won' ? '<button type="button" class="btn sm" data-del>삭제</button>' : ''}`}
         ${editable && can('master.edit') ? '<button type="button" class="btn sm" data-partner>+ 거래처 등록</button>' : ''}</div>
       <form class="card-b" data-head onsubmit="return false">

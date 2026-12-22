@@ -9,6 +9,7 @@
  *  transport.rate.edit      운송 단가표 등록·수정
  *  transport.settlement.view / confirm / close
  *  quote.view / edit / delete  견적    quote.cost  견적 원가·손익 보기 (견적서에는 안 나감)
+ *  quote.unconfirm  확정 견적을 다른 상태로 되돌리기 (12-22 사용자: 대표·수석만)
  *  master.view / master.edit  (고객사·청구처·수송사·차량·센터)
  *  users.manage
  *
@@ -31,7 +32,7 @@ return [
         'senior' => [
             'transport.dispatch.*', 'transport.amount.*', 'transport.attachment.upload', 'transport.rate.edit',
             'transport.settlement.view', 'transport.settlement.confirm',
-            'quote.*',
+            'quote.view', 'quote.edit', 'quote.cost', 'quote.delete',
             'master.view', 'master.edit',
         ],
         'manager' => [
