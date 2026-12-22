@@ -81,6 +81,7 @@ class Auth
         'transport.amount.sale', 'transport.amount.purchase', 'transport.attachment.upload', 'transport.rate.edit',
         'transport.settlement.view', 'transport.settlement.confirm', 'transport.settlement.unconfirm', 'transport.settlement.close',
         'quote.view', 'quote.edit', 'quote.cost', 'quote.delete', 'quote.unconfirm',
+        'contract.view', 'contract.edit', 'contract.cost', 'contract.delete',
         'master.view', 'master.edit', 'users.manage',
     ];
     /** 외부 계정이 받을 수 있는 권한 (그 밖은 화면에서 켜도 저장·적용 안 됨: 협력사에 매출, 고객사에 매입 금액 금지) */

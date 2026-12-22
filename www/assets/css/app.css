@@ -312,3 +312,23 @@ pre.msg { white-space: pre-wrap; font-family: inherit; margin: 0; padding: 12px;
 }
 /* 견적 목록 상태 고르기: 상태 색 글자 */
 select.q-st { font-weight: 600; } select.q-st.orange { color: #C2410C; } select.q-st.navy { color: var(--navy); } select.q-st.green { color: #15803D; }
+
+/* 계약관리 */
+.ct-v { font-size: 14px; font-weight: 400; color: var(--text); padding: 4px 0; }
+.t.ct-chain td { padding: 8px 10px; }
+.t.ct-price th { text-align: center; padding: 8px; line-height: 1.4; }
+.t.ct-price th span { font-weight: 400; }
+.t.ct-price td { padding: 6px 8px; text-align: center; }
+.t.ct-price td.tx { white-space: normal; word-break: keep-all; min-width: 64px; }
+.t.ct-price td.cost, .t.ct-price td.g { min-width: 84px; font-variant-numeric: tabular-nums; }
+.t.ct-price td b { font-weight: 600; }
+.t.ct-price .g { background: var(--navy-ll); border-left: 1px solid var(--line); }
+.t.ct-price .cost b { font-weight: 400; }
+.t.ct-price small { display: block; margin-top: 2px; font-size: 11px; color: var(--muted); }
+.t.ct-price small.neg { color: var(--orange); font-weight: 700; }
+.ct-price .inp { padding: 0 6px; } .ct-price .inp.bad { border-color: var(--orange); color: var(--orange); }
+.ct-fill { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 0 20px 14px; font-size: 13px; }
+.ct-fill select.inp { width: auto; }
+.ct-fill .unit-wrap .inp { padding-right: 34px; }
+.ct-remarks { margin: 0; padding: 0; list-style: none; font-size: 13px; font-weight: 400; color: var(--text); line-height: 1.6; }
+.ct-remarks li { white-space: pre-line; }

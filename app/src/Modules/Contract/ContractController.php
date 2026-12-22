@@ -1,0 +1,487 @@
+<?php
+declare(strict_types=1);
+
+namespace App\Modules\Contract;
+
+use App\Core\Audit;
+use App\Core\Auth;
+use App\Core\Db;
+use App\Core\HttpException;
+use App\Core\Input;
+use App\Core\Request;
+use App\Modules\Quote\QuoteController;
+use App\Modules\Quote\Sections;
+
+/**
+ * 계약관리 (12-22 사용자, 엑셀 참조). 내부 직원만.
+ *  - 확정 견적 1건 = 계약 1건. 고객사 단가(= 계약사 단가)는 견적에서 복사해 고정, 단가가 바뀌면 새 차수 견적 → 새 계약
+ *  - 항목마다 정산구조 + 1~4차 협력사, 줄마다 하불 단가 1~4차
+ *  - 하불 단가·손익은 contract.cost 권한이 없으면 내려주지 않음. 등록·수정은 contract.edit 와 contract.cost 둘 다 필요
+ */
+class ContractController
+{
+    /** 정산구조 (엑셀 "정산구조"). 동급 = 같은 단계라 모두 바로 위 업체에게 받음 */
+    public const STRUCTURES = [
+        'seq' => '순차하불', '1-2' => '1-2차 동급', '1-3' => '1-3차 동급', '1-4' => '1-4차 동급',
+        '2-3' => '2-3차 동급', '2-4' => '2-4차 동급', '3-4' => '3-4차 동급',
+    ];
+    /** 하불 단가를 적는 칸 (견적 항목별). 택배비 청구합계는 화면에서 더해서 보여 줌 */
+    public const PRICE_KEYS = [
+        'install' => ['metro', 'local', 'jeju'], 'parcel' => ['fee', 'work', 'pack'], 'handling' => ['price'], 'storage' => ['price'],
+        'transport' => ['price'], 'delivery' => ['pct'], 'extra' => ['price', 'per_floor', 'removal'], 'as' => ['check'],
+    ];
+    /** 견적의 원가 칸 → 하불 단가 칸. [이름, {하불 칸: 견적 원가 칸}] */
+    private const QUOTE_COSTS = [
+        'install' => [['설치팀 단가', ['metro' => 'team', 'local' => 'local_base', 'jeju' => 'jeju_base']]],
+        'parcel' => [['택배원가', ['fee' => 'cost']]],
+        'handling' => [['운영사 단가', ['price' => 'operator']], ['하불 단가', ['price' => 'sub']]],
+        'transport' => [['견적단가 1', ['price' => 'haul1_price']], ['견적단가 2', ['price' => 'haul2_price']]],
+        'as' => [['내부 단가', ['check' => 'price']]],
+    ];
+    private const TIERS = 4;
+
+    public function index(Request $req): array
+    {
+        QuoteController::internal();
+        $where = '1=1';
+        $p = [];
+        if ($q = trim((string)$req->query('q', ''))) {
+            $like = '%' . addcslashes($q, '%_\\') . '%';
+            $where .= " AND (CONCAT_WS(' ', c.customer_name, c.contract_name, c.title, c.contract_no) LIKE ?
+                        OR EXISTS (SELECT 1 FROM contract_sections s WHERE s.contract_id = c.id AND CONCAT_WS(' ', s.tier1_name, s.tier2_name, s.tier3_name, s.tier4_name) LIKE ?))";
+            $p = [$like, $like];
+        }
+        if (isset(Sections::SECTIONS[$section = (string)$req->query('section', '')])) {
+            $where .= ' AND FIND_IN_SET(?, c.section_order)';
+            $p[] = $section;
+        }
+        $today = date('Y-m-d');
+        $state = [
+            'active' => " AND c.status <> 'ended' AND c.start_date <= '$today' AND (c.end_date IS NULL OR c.end_date >= '$today')",
+            'planned' => " AND c.status <> 'ended' AND c.start_date > '$today'",
+            'ended' => " AND (c.status = 'ended' OR c.end_date < '$today')",
+        ][(string)$req->query('state', '')] ?? '';
+        $rows = Db::all("SELECT c.id, c.contract_no, c.customer_name, c.contract_name, c.title, c.start_date, c.end_date, c.status, c.section_order
+                         FROM contracts c WHERE $where$state ORDER BY c.customer_name, c.start_date DESC, c.id DESC LIMIT 500", $p);
+        $chains = [];
+        if ($rows) {
+            $ids = array_map(fn($r) => (int)$r['id'], $rows);
+            foreach (Db::all('SELECT * FROM contract_sections WHERE contract_id IN (' . implode(',', $ids) . ')') as $s) {
+                $chains[(int)$s['contract_id']][$s['section']] = self::chain($s);
+            }
+        }
+        $items = [];
+        foreach ($rows as $r) {
+            $id = (int)$r['id'];
+            $sections = [];
+            foreach (self::split($r['section_order']) as $s) {
+                $sections[] = ['key' => $s] + ($chains[$id][$s] ?? self::chain([]));
+            }
+            $items[] = ['id' => $id, 'state' => self::state($r), 'sections' => $sections]
+                + array_intersect_key($r, array_flip(['contract_no', 'customer_name', 'contract_name', 'title', 'start_date', 'end_date']));
+        }
+        return [
+            'items' => $items,
+            'section_labels' => array_map(fn($d) => $d['label'], Sections::SECTIONS),
+            // 확정했지만 아직 계약이 없는 견적
+            'waiting' => self::canEdit() ? Db::all("SELECT q.id, q.quote_no, q.quote_date, q.revision, q.customer_name, q.contract_name, q.title FROM quotes q
+                WHERE q.status = 'won' AND NOT EXISTS (SELECT 1 FROM contracts c WHERE c.quote_id = q.id) ORDER BY q.updated_at DESC, q.id DESC LIMIT 100") : [],
+        ];
+    }
+
+    public function show(Request $req): array
+    {
+        QuoteController::internal();
+        $c = self::find($req->id());
+        $id = (int)$c['id'];
+        $cost = Auth::can('contract.cost');
+        $items = [];
+        foreach (Db::all('SELECT id, section, data, subs FROM contract_items WHERE contract_id = ? ORDER BY section, sort, id', [$id]) as $r) {
+            $items[$r['section']][] = ['id' => (int)$r['id'], 'data' => (object)self::json($r['data'])] + ($cost ? ['subs' => (object)self::json($r['subs'])] : []);
+        }
+        $chains = [];
+        foreach (Db::all('SELECT * FROM contract_sections WHERE contract_id = ?', [$id]) as $s) {
+            $chains[$s['section']] = self::chain($s);
+        }
+        $out = array_intersect_key($c, array_flip(['contract_no', 'customer_name', 'contract_name', 'title', 'contract_date', 'start_date', 'end_date', 'memo']));
+        return $out + self::common() + [
+            'id' => $id,
+            'version' => (int)$c['version'],
+            'state' => self::state($c),
+            'ended' => $c['status'] === 'ended',
+            'sections' => self::split($c['section_order']),
+            'remarks' => (object)self::json($c['remarks']),
+            'labels' => (object)Sections::labels(self::json($c['labels']), false),
+            'chains' => (object)$chains,
+            'items' => (object)$items,
+            'quote' => $c['quote_id'] ? Db::one('SELECT id, quote_no, quote_date, revision FROM quotes WHERE id = ?', [$c['quote_id']]) : null,
+            'prev' => $c['prev_contract_id'] ? Db::one('SELECT id, contract_no FROM contracts WHERE id = ?', [$c['prev_contract_id']]) : null,
+            'next' => Db::one('SELECT id, contract_no FROM contracts WHERE prev_contract_id = ? ORDER BY id DESC LIMIT 1', [$id]),
+        ];
+    }
+
+    /** 확정 견적으로 만드는 새 계약의 첫 내용. 같은 고객사·계약사의 이전 계약이 있으면 구조와, 같은 줄의 하불 단가를 이어받음 */
+    public function draft(Request $req): array
+    {
+        self::requireEdit();
+        $q = self::wonQuote($req->id());
+        $olds = Db::all('SELECT id, contract_no, title, start_date, end_date, status FROM contracts WHERE customer_name = ? AND contract_name = ? ORDER BY title = ? DESC, start_date DESC, id DESC', [$q['customer_name'], $q['contract_name'], $q['title']]);
+        $chains = $prices = [];
+        foreach ($olds as $o) { // 같은 제목, 최근 계약 먼저
+            foreach (Db::all('SELECT * FROM contract_sections WHERE contract_id = ?', [$o['id']]) as $s) {
+                $chains[$s['section']] ??= self::chain($s) + ['from' => (int)$o['id']];
+            }
+        }
+        foreach ($chains as $section => $ch) {
+            foreach (Db::all('SELECT data, subs FROM contract_items WHERE contract_id = ? AND section = ? ORDER BY sort, id', [$ch['from'], $section]) as $r) {
+                $prices[$section][self::rowKey($section, self::json($r['data']))] ??= self::json($r['subs']);
+            }
+        }
+        $quoteCost = Auth::can('quote.cost');
+        $items = [];
+        foreach (self::quoteRows((int)$q['id']) as [$itemId, $section, $data]) {
+            $costs = [];
+            foreach ($quoteCost ? self::QUOTE_COSTS[$section] ?? [] : [] as [, $map]) {
+                $costs[] = (object)array_filter(array_map(fn($k) => $data[$k] ?? null, $map), fn($v) => $v !== null);
+            }
+            $items[$section][] = [
+                'id' => $itemId,
+                'data' => (object)self::printable($section, $data),
+                'subs' => (object)($prices[$section][self::rowKey($section, $data)] ?? []),
+                'costs' => $costs,
+            ];
+        }
+        $sections = self::split($q['section_order']);
+        $live = array_values(array_filter($olds, fn($o) => self::state($o) !== 'ended'));
+        $same = array_values(array_filter($live, fn($o) => $o['title'] === $q['title']));
+        return self::common() + [
+            'quote' => ['id' => (int)$q['id'], 'quote_no' => $q['quote_no'], 'quote_date' => $q['quote_date'], 'revision' => (int)$q['revision']],
+            'customer_name' => $q['customer_name'],
+            'contract_name' => $q['contract_name'],
+            'title' => $q['title'],
+            'contract_date' => date('Y-m-d'),
+            'start_date' => date('Y-m-d'),
+            'end_date' => null,
+            'memo' => null,
+            'sections' => $sections,
+            'remarks' => (object)self::json($q['remarks']),
+            'labels' => (object)Sections::labels(self::json($q['labels']), false),
+            'chains' => (object)array_intersect_key($chains, array_flip($sections)),
+            'items' => (object)$items,
+            'cost_names' => $quoteCost ? array_map(fn($list) => array_column($list, 0), self::QUOTE_COSTS) : (object)[],
+            'replaceable' => array_map(fn($o) => ['id' => (int)$o['id'], 'contract_no' => $o['contract_no'], 'title' => $o['title'], 'start_date' => $o['start_date'], 'end_date' => $o['end_date']], $live),
+            'replace_id' => $same ? (int)$same[0]['id'] : null,
+        ];
+    }
+
+    public function store(Request $req): array
+    {
+        self::requireEdit();
+        $in = $req->input();
+        $head = self::head($in);
+        $id = Db::transaction(function () use ($in, $head) {
+            $q = self::wonQuote((int)($in['quote_id'] ?? 0), true);
+            $sections = self::split($q['section_order']);
+            $chains = self::chains($in, $sections);
+            $n = (int)Db::value("SELECT MAX(CAST(SUBSTRING_INDEX(contract_no, '-', -1) AS UNSIGNED)) FROM contracts WHERE contract_no LIKE ? FOR UPDATE", ['C' . date('ymd') . '-%']);
+            $prev = self::replace((int)($in['replace_id'] ?? 0), $q, $head['start_date']);
+            try {
+                $id = Db::insert('contracts', $head + [
+                    'contract_no' => sprintf('C%s-%02d', date('ymd'), $n + 1),
+                    'quote_id' => (int)$q['id'],
+                    'customer_partner_id' => $q['customer_partner_id'],
+                    'customer_name' => $q['customer_name'],
+                    'contract_partner_id' => $q['contract_partner_id'],
+                    'contract_name' => $q['contract_name'],
+                    'title' => $q['title'],
+                    'section_order' => implode(',', $sections),
+                    'remarks' => $q['remarks'],
+                    'labels' => ($labels = Sections::labels(self::json($q['labels']), false)) ? json_encode($labels, JSON_UNESCAPED_UNICODE) : null,
+                    'prev_contract_id' => $prev,
+                    'created_by' => Auth::id(),
+                ]);
+            } catch (\PDOException $e) {
+                if ($e->getCode() === '23000') {
+                    throw new HttpException(409, '같은 시각에 다른 계약이 등록됐습니다. 다시 저장해 주세요.');
+                }
+                throw $e;
+            }
+            self::saveChains($id, $chains);
+            $sort = 0;
+            foreach (self::quoteRows((int)$q['id']) as [$itemId, $section, $data]) {
+                $subs = self::subs($section, $in['subs'][$itemId] ?? null, $chains[$section]);
+                Db::insert('contract_items', ['contract_id' => $id, 'section' => $section, 'sort' => $sort++, 'data' => json_encode((object)self::printable($section, $data), JSON_UNESCAPED_UNICODE),
+                    'subs' => $subs ? json_encode($subs, JSON_UNESCAPED_UNICODE) : null]);
+            }
+            Audit::log('contract', 'contract', $id, 'create', ['quote_no' => $q['quote_no'], 'customer' => $q['customer_name'], 'title' => $q['title'], 'replaces' => $prev]);
+            return $id;
+        });
+        return ['id' => $id];
+    }
+
+    public function update(Request $req): array
+    {
+        self::requireEdit();
+        $id = $req->id();
+        $in = $req->input();
+        $head = self::head($in);
+        Db::transaction(function () use ($id, $in, $head) {
+            $c = self::find($id, true);
+            if ((int)($in['version'] ?? 0) !== (int)$c['version']) {
+                throw new HttpException(409, '다른 직원이 먼저 고친 계약입니다. 새로 열어 확인한 뒤 다시 저장하세요.');
+            }
+            $chains = self::chains($in, self::split($c['section_order']));
+            $log = Audit::diff($c, $head);
+            $before = [];
+            foreach (Db::all('SELECT * FROM contract_sections WHERE contract_id = ?', [$id]) as $s) {
+                $before[$s['section']] = self::chain($s);
+            }
+            foreach ($chains as $section => $ch) {
+                if (($before[$section] ?? null) != $ch) {
+                    $log['chains'][$section] = [$before[$section] ?? null, $ch];
+                }
+            }
+            Db::update('contracts', $head + ['version' => (int)$c['version'] + 1, 'updated_by' => Auth::id(), 'updated_at' => date('Y-m-d H:i:s')], $id);
+            Db::query('DELETE FROM contract_sections WHERE contract_id = ?', [$id]);
+            self::saveChains($id, $chains);
+            foreach (Db::all('SELECT id, section, subs FROM contract_items WHERE contract_id = ?', [$id]) as $r) {
+                $subs = self::subs($r['section'], $in['subs'][$r['id']] ?? null, $chains[$r['section']]);
+                $old = self::json($r['subs']);
+                if ($old != $subs) {
+                    Db::update('contract_items', ['subs' => $subs ? json_encode($subs, JSON_UNESCAPED_UNICODE) : null], (int)$r['id']);
+                    $log['subs'][$r['id']] = [$old, $subs];
+                }
+            }
+            Audit::log('contract', 'contract', $id, 'update', $log);
+        });
+        return ['id' => $id];
+    }
+
+    /** 직접 종료 / 다시 진행 */
+    public function end(Request $req): array
+    {
+        QuoteController::internal();
+        $id = $req->id();
+        $c = self::find($id);
+        $to = $req->get('ended') ? 'ended' : 'active';
+        Db::update('contracts', ['status' => $to, 'version' => (int)$c['version'] + 1, 'updated_by' => Auth::id(), 'updated_at' => date('Y-m-d H:i:s')], $id);
+        Audit::log('contract', 'contract', $id, 'status', ['status' => [$c['status'], $to]]);
+        return ['ok' => true];
+    }
+
+    public function destroy(Request $req): array
+    {
+        QuoteController::internal();
+        $id = $req->id();
+        Db::transaction(function () use ($id) {
+            $c = self::find($id, true);
+            // 지운 뒤에도 하불 단가를 확인할 수 있게 이력에 전체를 남김
+            $items = array_map(fn($r) => [$r['section'], self::json($r['data']), self::json($r['subs'])], Db::all('SELECT section, data, subs FROM contract_items WHERE contract_id = ? ORDER BY sort', [$id]));
+            $chains = Db::all('SELECT section, structure, tier1_name, tier2_name, tier3_name, tier4_name FROM contract_sections WHERE contract_id = ?', [$id]);
+            Db::query('UPDATE contracts SET prev_contract_id = NULL WHERE prev_contract_id = ?', [$id]);
+            Db::query('DELETE FROM contracts WHERE id = ?', [$id]);
+            Audit::log('contract', 'contract', $id, 'delete', ['contract_no' => $c['contract_no'], 'quote_id' => $c['quote_id'], 'customer' => $c['customer_name'], 'title' => $c['title'], 'start_date' => $c['start_date'], 'end_date' => $c['end_date'], 'chains' => $chains, 'items' => $items]);
+        });
+        return ['ok' => true];
+    }
+
+    /** @return array 계약 기본 정보 (고객사·계약사·제목은 견적을 따름) */
+    private static function head(array $in): array
+    {
+        $date = fn($k) => ($v = Input::datetime($in, $k)) ? substr($v, 0, 10) : null;
+        $head = ['contract_date' => $date('contract_date'), 'start_date' => $date('start_date'), 'end_date' => $date('end_date'), 'memo' => Input::str($in, 'memo', 1000)];
+        Input::required($head, ['start_date' => '적용 시작일']);
+        if ($head['end_date'] && $head['end_date'] < $head['start_date']) {
+            throw HttpException::validation(['end_date' => '종료일이 시작일보다 빠릅니다.']);
+        }
+        return $head;
+    }
+
+    /** 이전 계약을 새 계약 시작 전날로 끝냄 @return int|null 대체한 계약 */
+    private static function replace(int $id, array $quote, string $start): ?int
+    {
+        if (!$id) {
+            return null;
+        }
+        $o = self::find($id, true);
+        if ($o['customer_name'] !== $quote['customer_name'] || $o['contract_name'] !== $quote['contract_name']) {
+            throw HttpException::validation(['replace_id' => '같은 고객사·계약사의 계약만 대체할 수 있습니다.']);
+        }
+        $last = date('Y-m-d', strtotime("$start -1 day"));
+        // 시작일이 이전 계약과 같거나 빠르면 겹치는 날이 없으므로 바로 종료 처리
+        $set = $last < $o['start_date'] ? ['status' => 'ended'] : ['end_date' => $o['end_date'] ? min($o['end_date'], $last) : $last];
+        Db::update('contracts', $set + ['version' => (int)$o['version'] + 1, 'updated_by' => Auth::id(), 'updated_at' => date('Y-m-d H:i:s')], $id);
+        Audit::log('contract', 'contract', $id, 'update', Audit::diff($o, $set));
+        return $id;
+    }
+
+    /** 입력한 계약 구조 검사 @return array<string, array{structure:string,tiers:array}> */
+    private static function chains(array $in, array $sections): array
+    {
+        $out = [];
+        foreach ($sections as $s) {
+            $label = Sections::SECTIONS[$s]['label'];
+            $row = is_array($in['chains'][$s] ?? null) ? $in['chains'][$s] : [];
+            $structure = (string)($row['structure'] ?? 'seq');
+            if (!isset(self::STRUCTURES[$structure])) {
+                throw HttpException::validation(['chains' => "$label: 정산구조를 고르세요."]);
+            }
+            $names = [];
+            for ($i = 0; $i < self::TIERS; $i++) {
+                $v = $row['tiers'][$i] ?? '';
+                $names[] = is_string($v) ? mb_substr(trim($v), 0, 100) : '';
+            }
+            while ($names && end($names) === '') {
+                array_pop($names);
+            }
+            if (in_array('', $names, true)) {
+                throw HttpException::validation(['chains' => "$label: " . (array_search('', $names, true) + 1) . '차 협력사가 비어 있습니다. 앞에서부터 채워 주세요.']);
+            }
+            if ($structure !== 'seq' && count($names) < (int)substr($structure, 2)) {
+                throw HttpException::validation(['chains' => "$label: " . self::STRUCTURES[$structure] . '이면 ' . substr($structure, 2) . '차 협력사까지 적어야 합니다.']);
+            }
+            $out[$s] = ['structure' => $structure, 'tiers' => $names];
+        }
+        return $out;
+    }
+
+    private static function saveChains(int $id, array $chains): void
+    {
+        foreach ($chains as $section => $ch) {
+            $row = ['contract_id' => $id, 'section' => $section, 'structure' => $ch['structure']];
+            foreach ($ch['tiers'] as $i => $name) {
+                $n = $i + 1;
+                $row["tier{$n}_name"] = $name;
+                $row["tier{$n}_id"] = Db::value("SELECT id FROM partners WHERE COALESCE(NULLIF(short_name, ''), name) = ? ORDER BY status = 'active' DESC, id LIMIT 1", [$name]) ?: null;
+            }
+            Db::insert('contract_sections', $row);
+        }
+    }
+
+    /** 한 줄의 하불 단가 정리: 있는 칸, 적힌 협력사 단계까지만. {칸: [1차, 2차, …]} (빈 단계는 null) */
+    private static function subs(string $section, $in, array $chain): array
+    {
+        $out = [];
+        $types = array_column(Sections::SECTIONS[$section]['cols'], 2, 0);
+        foreach (self::PRICE_KEYS[$section] as $k) {
+            $list = is_array($in) && is_array($in[$k] ?? null) ? $in[$k] : [];
+            $row = [];
+            foreach ($chain['tiers'] as $i => $name) {
+                $v = $list[$i] ?? null;
+                $v = is_scalar($v) && !is_bool($v) ? trim((string)$v) : '';
+                $n = str_replace([',', ' '], '', $v);
+                if ($v === '') {
+                    $row[] = null;
+                } elseif (preg_match('/^\d{1,11}(\.\d+)?$/', $n)) {
+                    $row[] = $n + 0;
+                } elseif ($types[$k] === 'any') {
+                    $row[] = mb_substr($v, 0, 100);
+                } else {
+                    throw HttpException::validation(['subs' => Sections::SECTIONS[$section]['label'] . " $name 단가에는 0 이상의 숫자만 적을 수 있습니다. ($v)"]);
+                }
+            }
+            if (array_filter($row, fn($v) => $v !== null)) {
+                $out[$k] = $row;
+            }
+        }
+        return $out;
+    }
+
+    /** @return array<int, array{0:int,1:string,2:array}> 견적 줄 [번호, 항목, 내용(원가 포함)] */
+    private static function quoteRows(int $quoteId): array
+    {
+        $out = [];
+        foreach (Db::all('SELECT id, section, data FROM quote_items WHERE quote_id = ? ORDER BY section, sort, id', [$quoteId]) as $r) {
+            if (isset(Sections::SECTIONS[$r['section']])) {
+                $out[] = [(int)$r['id'], $r['section'], self::json($r['data'])];
+            }
+        }
+        return $out;
+    }
+
+    /** 견적서에 나가는 칸만 (원가 칸은 계약에 옮기지 않음) */
+    private static function printable(string $section, array $data): array
+    {
+        return array_diff_key($data, array_flip(Sections::costKeys(Sections::SECTIONS[$section])));
+    }
+
+    /** 같은 줄인지 보는 값: 금액·비고를 뺀 칸 (품목·규격, 하차지·톤수 …) */
+    private static function rowKey(string $section, array $data): string
+    {
+        $skip = array_flip(array_merge(self::PRICE_KEYS[$section], ['total', 'note']));
+        return json_encode(array_map('strval', array_merge(array_fill_keys(array_diff(array_column(Sections::SECTIONS[$section]['cols'], 0), array_keys($skip)), ''),
+            array_diff_key(self::printable($section, $data), $skip))), JSON_UNESCAPED_UNICODE);
+    }
+
+    private static function wonQuote(int $id, bool $lock = false): array
+    {
+        $q = Db::one('SELECT * FROM quotes WHERE id = ?' . ($lock ? ' FOR UPDATE' : ''), [$id]);
+        if (!$q) {
+            throw new HttpException(404, '견적을 찾을 수 없습니다.');
+        }
+        if ($q['status'] !== 'won') {
+            throw new HttpException(409, '확정된 견적만 계약으로 등록할 수 있습니다.');
+        }
+        if (Db::value('SELECT id FROM contracts WHERE quote_id = ?', [$id])) {
+            throw new HttpException(409, '이미 계약으로 등록한 견적입니다. 계약 조회에서 확인하세요.');
+        }
+        return $q;
+    }
+
+    private static function common(): array
+    {
+        return [
+            'defs' => Sections::describe(Sections::SECTIONS, false),
+            'price_keys' => self::PRICE_KEYS,
+            'structures' => self::STRUCTURES,
+            'partners' => self::canEdit() ? array_column(Db::all("SELECT DISTINCT COALESCE(NULLIF(short_name, ''), name) AS name FROM partners WHERE status = 'active' AND (is_carrier = 1 OR is_operator = 1) ORDER BY 1"), 'name') : [],
+        ];
+    }
+
+    /** @return array{structure:string,tiers:string[]} */
+    private static function chain(array $s): array
+    {
+        return ['structure' => $s['structure'] ?? 'seq', 'tiers' => array_values(array_filter([$s['tier1_name'] ?? null, $s['tier2_name'] ?? null, $s['tier3_name'] ?? null, $s['tier4_name'] ?? null], fn($x) => $x !== null))];
+    }
+
+    /** active 진행중 / planned 시작 전 / ended 종료 */
+    private static function state(array $c): string
+    {
+        $today = date('Y-m-d');
+        if ($c['status'] === 'ended' || ($c['end_date'] && $c['end_date'] < $today)) {
+            return 'ended';
+        }
+        return $c['start_date'] > $today ? 'planned' : 'active';
+    }
+
+    private static function canEdit(): bool
+    {
+        return Auth::can('contract.edit') && Auth::can('contract.cost');
+    }
+
+    private static function requireEdit(): void
+    {
+        QuoteController::internal();
+        Auth::require('contract.edit');
+        Auth::require('contract.cost');
+    }
+
+    private static function split(?string $s): array
+    {
+        return array_values(array_filter(explode(',', (string)$s), fn($x) => isset(Sections::SECTIONS[$x])));
+    }
+
+    private static function json(?string $s): array
+    {
+        return json_decode((string)$s, true) ?: [];
+    }
+
+    private static function find(int $id, bool $lock = false): array
+    {
+        $c = Db::one('SELECT * FROM contracts WHERE id = ?' . ($lock ? ' FOR UPDATE' : ''), [$id]);
+        if (!$c) {
+            throw new HttpException(404, '계약을 찾을 수 없습니다.');
+        }
+        return $c;
+    }
+}

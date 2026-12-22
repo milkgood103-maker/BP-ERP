@@ -10,6 +10,8 @@
  *  transport.settlement.view / confirm / close
  *  quote.view / edit / delete  견적    quote.cost  견적 원가·손익 보기 (견적서에는 안 나감)
  *  quote.unconfirm  확정 견적을 다른 상태로 되돌리기 (12-22 사용자: 대표·수석만)
+ *  contract.view 계약 조회 (고객사 단가·계약 구조)    contract.cost  계약 하불 단가·손익 보기
+ *  contract.edit 계약 등록·수정 (contract.cost 도 있어야 함)    contract.delete  계약 삭제
  *  master.view / master.edit  (고객사·청구처·수송사·차량·센터)
  *  users.manage
  *
@@ -28,16 +30,17 @@ return [
     'internal' => ['ceo', 'lead', 'senior', 'manager', 'temp'],
     'roles' => [
         'ceo' => ['*'],
-        'lead' => ['transport.*', 'quote.*', 'master.*', 'users.manage'],
+        'lead' => ['transport.*', 'quote.*', 'contract.*', 'master.*', 'users.manage'],
         'senior' => [
             'transport.dispatch.*', 'transport.amount.*', 'transport.attachment.upload', 'transport.rate.edit',
             'transport.settlement.view', 'transport.settlement.confirm',
             'quote.view', 'quote.edit', 'quote.cost', 'quote.delete',
+            'contract.view', 'contract.edit', 'contract.cost',
             'master.view', 'master.edit',
         ],
         'manager' => [
             'transport.dispatch.view', 'transport.dispatch.edit', 'transport.amount.*',
-            'transport.attachment.upload', 'quote.view', 'quote.edit', 'quote.cost', 'master.view',
+            'transport.attachment.upload', 'quote.view', 'quote.edit', 'quote.cost', 'contract.view', 'master.view',
         ],
         'temp' => [
             'transport.dispatch.view', 'transport.attachment.upload', 'master.view',

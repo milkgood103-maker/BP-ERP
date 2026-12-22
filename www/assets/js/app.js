@@ -10,6 +10,7 @@ import * as rates from './pages/rates.js';
 import * as places from './pages/places.js';
 import * as optionsPage from './pages/options.js';
 import * as quotes from './pages/quotes.js';
+import * as contracts from './pages/contracts.js';
 import * as quotePresets from './pages/quote-presets.js';
 
 const ROUTES = {
@@ -20,6 +21,7 @@ const ROUTES = {
   rates: { page: rates, title: '수송단가', crumb: '수송관리', perm: 'transport.amount.sale' },
   quotes: { page: quotes, title: '견적 등록', crumb: '견적관리', perm: 'quote.view' },
   'quote-presets': { page: quotePresets, title: '견적 기준값', crumb: '견적관리', perm: 'quote.view' },
+  contracts: { page: contracts, title: '계약 조회', crumb: '계약관리', perm: 'contract.view' },
   places: { page: places, title: '센터 등록', crumb: '기준정보', perm: 'master.view' },
   options: { page: optionsPage, title: '배차 기준정보', crumb: '기준정보', perm: 'master.view' },
   partners: { page: partners, title: '거래처 관리', crumb: '기준정보', perm: 'master.view' },
@@ -59,6 +61,7 @@ function layout(current) {
       ${navLink('quotes', '견적 등록', icon.doc, current)}
       ${navLink('quote-presets', '견적 기준값', icon.wallet, current)}
       ${soon('고객사별 단가표', icon.doc)}</div>
+    ${canSee('contracts') ? `<div class="nav nav-group"><div class="nav-title">계약관리</div>${navLink('contracts', '계약 조회', icon.doc, current)}</div>` : ''}
     <div class="nav nav-group"><div class="nav-title">근태관리</div>${soon('출퇴근·근태 현황', icon.clock)}</div>` : ''}
     <div class="nav nav-group"><div class="nav-title">기준정보</div>
       ${navLink('partners', '거래처 관리', icon.bldg, current)}

@@ -1,11 +1,16 @@
 // 견적 등록 (12-22 사용자, 엑셀 "고객사별 견적 관리 내역" 참조): 목록 · 작성(항목별 단가 + 원가·손익) · 견적서 미리보기/인쇄(PDF)
 // 항목별 칸은 서버(Modules/Quote/Sections.php)가 알려 준 대로 그림. 원가 칸은 quote.cost 권한만 내려옴
 import { api, can, esc, fail, icon, modal, nameOptions, state, toast, today, won } from '../core.js';
+import { askContract } from './contracts.js';
 import { editPartner } from './partners.js';
 import { download, makeStyledXlsx } from '../xlsx.js';
 
 export const STATUS_PILL = { draft: 'orange', sent: 'navy', won: 'green', lost: '' };
 let filter = { q: '', status: '', section: '', latest: '1' };
+
+/** 확정 견적의 계약: 있으면 보기, 없으면 등록 */
+const contractLink = x => x.contract_id ? (can('contract.view') ? `<a class="btn sm" href="#/contracts/${x.contract_id}" style="text-decoration:none">계약 보기</a>` : '')
+  : x.status === 'won' && can('contract.edit') && can('contract.cost') ? `<a class="btn sm warn" href="#/contracts/new/${x.id}" style="text-decoration:none">계약 등록</a>` : '';
 
 export async function render(page, actions, rest) {
   if (rest[0]) return editor(page, actions, rest[0]);
@@ -26,10 +31,10 @@ export async function render(page, actions, rest) {
     const box = page.querySelector('[data-list]');
     if (my !== seq || !box) return;
     page.querySelector('[data-count]').textContent = `${items.length}건`;
-    box.innerHTML = items.length ? `<table class="t"><thead><tr><th>견적일</th><th>견적번호</th><th>차수</th><th>고객사</th><th>계약사</th><th>제목</th><th>견적 항목</th><th>상태</th><th>작성자</th></tr></thead><tbody>
+    box.innerHTML = items.length ? `<table class="t"><thead><tr><th>견적일</th><th>견적번호</th><th>차수</th><th>고객사</th><th>계약사</th><th>제목</th><th>견적 항목</th><th>상태</th><th>작성자</th><th>계약</th></tr></thead><tbody>
       ${items.map(x => `<tr class="click" data-id="${x.id}" tabindex="0"><td>${esc(x.quote_date)}</td><td>${esc(x.quote_no)}</td><td>${x.revision}차</td><td><b>${esc(x.customer_name)}</b></td><td>${esc(x.contract_name)}</td>
         <td class="wrap" style="min-width:200px">${esc(x.title)}</td><td class="wrap" style="min-width:220px">${x.sections.map(s => `<span class="tag" style="margin:1px 0">${esc(label[s])}</span>`).join(' ')}</td>
-        <td>${can('quote.edit') && (x.status !== 'won' || can('quote.unconfirm')) ? `<select class="inp sm q-st ${STATUS_PILL[x.status]}" data-st="${x.id}" aria-label="${esc(x.quote_no)} 상태" style="width:auto">${Object.entries(meta.statuses).map(([k, l]) => `<option value="${k}"${x.status === k ? ' selected' : ''}>${l}</option>`).join('')}</select>` : `<span class="pill ${STATUS_PILL[x.status]}">${esc(meta.statuses[x.status])}</span>`}</td><td>${esc(x.created_name || '—')}</td></tr>`).join('')}</tbody></table>`
+        <td>${can('quote.edit') && (x.status !== 'won' || can('quote.unconfirm')) ? `<select class="inp sm q-st ${STATUS_PILL[x.status]}" data-st="${x.id}" aria-label="${esc(x.quote_no)} 상태" style="width:auto">${Object.entries(meta.statuses).map(([k, l]) => `<option value="${k}"${x.status === k ? ' selected' : ''}>${l}</option>`).join('')}</select>` : `<span class="pill ${STATUS_PILL[x.status]}">${esc(meta.statuses[x.status])}</span>`}</td><td>${esc(x.created_name || '—')}</td><td>${contractLink(x)}</td></tr>`).join('')}</tbody></table>`
       : `<div class="empty">${filter.q || filter.status || filter.section ? '조건에 맞는 견적이 없습니다.' : '등록된 견적이 없습니다. [견적 등록]을 눌러 시작하세요.'}</div>`;
     // 목록에서 바로 상태 바꾸기 (사용자 12-22). 줄 클릭(열기)과 겹치지 않게 막음
     box.querySelectorAll('[data-st]').forEach(sel => {
@@ -39,12 +44,12 @@ export async function render(page, actions, rest) {
         const msg = was === 'won' ? '확정을 풀면 이 견적을 다시 고칠 수 있게 됩니다. 바꿀까요?' : { won: '확정하면 이 견적은 고칠 수 없습니다. 확정할까요?', lost: '미채택으로 바꿀까요?' }[sel.value];
         if (msg && !confirm(msg)) { sel.value = was; return; }
         sel.disabled = true;
-        try { await api(`/quotes/${sel.dataset.st}/status`, { method: 'POST', body: { status: sel.value } }); toast('상태를 바꿨습니다.'); load().catch(fail); }
+        try { await api(`/quotes/${sel.dataset.st}/status`, { method: 'POST', body: { status: sel.value } }); toast('상태를 바꿨습니다.'); load().catch(fail); if (sel.value === 'won') askContract(sel.dataset.st); }
         catch (e) { fail(e); sel.value = was; sel.disabled = false; }
       });
     });
     box.querySelectorAll('[data-id]').forEach(tr => {
-      tr.onclick = () => { location.hash = `#/quotes/${tr.dataset.id}`; };
+      tr.onclick = e => { if (!e?.target?.closest?.('a')) location.hash = `#/quotes/${tr.dataset.id}`; };
       tr.onkeydown = e => { if (e.key === 'Enter') tr.onclick(); };
     });
   }
@@ -162,7 +167,7 @@ async function editor(page, actions, idText) {
     drawActions();
     if (view === 'sheet') { page.innerHTML = `<div class="quote-paper">${sheet(q, meta)}</div>`; return; }
     page.innerHTML = `
-    ${q.status === 'won' ? '<div class="notice navy"><span>확정된 견적이라 고칠 수 없습니다. 단가가 바뀌면 [새 차수 만들기]를 쓰세요.</span></div>' : ''}
+    ${q.status === 'won' ? `<div class="notice navy" style="align-items:center"><span>확정된 견적이라 고칠 수 없습니다. 단가가 바뀌면 [새 차수 만들기]를 쓰세요.</span><span style="margin-left:auto">${contractLink(q)}</span></div>` : ''}
     <section class="card"><div class="card-h"><h2>견적 정보</h2>
         ${isNew ? '<span class="sub">견적번호와 차수는 등록할 때 자동으로 붙습니다</span>' : `<span class="sub">${esc(q.quote_no)}</span>
         ${q.revisions.length > 1 ? `<select class="inp sm" data-rev style="width:auto" aria-label="차수">${q.revisions.map(r => `<option value="${r.id}"${Number(r.id) === q.id ? ' selected' : ''}>${r.revision}차 · ${esc(r.quote_date)} · ${esc(meta.statuses[r.status])}</option>`).join('')}</select>` : `<span class="tag">${q.revision}차</span>`}
@@ -221,7 +226,7 @@ async function editor(page, actions, idText) {
     page.querySelector('[data-rev]')?.addEventListener('change', e => { if (leaveOk()) { dirty = false; location.hash = `#/quotes/${e.target.value}`; } else e.target.value = q.id; });
     page.querySelector('[data-status]')?.addEventListener('change', async e => {
       if (dirty) { toast('먼저 저장한 뒤 상태를 바꿔 주세요.', true); e.target.value = q.status; return; }
-      try { await api(`/quotes/${q.id}/status`, { method: 'POST', body: { status: e.target.value } }); toast('상태를 바꿨습니다.'); reload(); }
+      try { await api(`/quotes/${q.id}/status`, { method: 'POST', body: { status: e.target.value } }); toast('상태를 바꿨습니다.'); if (e.target.value === 'won') askContract(q.id, reload); else reload(); }
       catch (err) { fail(err); e.target.value = q.status; }
     });
     page.querySelector('[data-del]')?.addEventListener('click', async () => {
@@ -580,13 +585,13 @@ export function sheet(q, meta) {
 }
 
 /** 회계 표시: 숫자면 천 단위 쉼표(1,250,000), 숫자가 아니면 그대로 */
-function comma(v) {
+export function comma(v) {
   if (v == null || v === '') return '';
   const m = String(v).replace(/,/g, '').match(/^(-?)(\d+)(\.\d*)?$/);
   return m ? m[1] + m[2].replace(/^0+(?=\d)/, '').replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (m[3] || '') : String(v);
 }
 /** 입력 중인 칸에 쉼표를 붙이고 커서는 같은 숫자 뒤에 둠 */
-function liveComma(inp) {
+export function liveComma(inp) {
   const v = inp.value, next = comma(v);
   if (next === v) return;
   const before = v.slice(0, inp.selectionStart ?? v.length).replace(/,/g, '').length;

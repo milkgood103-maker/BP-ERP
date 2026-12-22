@@ -24,7 +24,7 @@ use App\Core\Router;
 
 $router = new Router();
 // 모듈별 라우트. 새 모듈(견적·근태·비품·지출·손익)은 여기에 한 줄씩 추가
-foreach (['Core', 'Transport', 'Quote'] as $module) {
+foreach (['Core', 'Transport', 'Quote', 'Contract'] as $module) {
     require APP_ROOT . "/src/Modules/$module/routes.php";
 }
 
