@@ -42,7 +42,7 @@ function bpErpPost(since) {
   const res = UrlFetchApp.fetch(BP_ERP_URL, {
     method: 'post',
     contentType: 'application/json',
-    payload: JSON.stringify({ key: BP_ERP_KEY, sheet_id: book.getId(), title: book.getName(), tabs }),
+    payload: JSON.stringify({ key: BP_ERP_KEY, sheet_id: book.getId(), title: book.getName(), since: since ? Utilities.formatDate(new Date(since), zone, 'yyyy-MM-dd HH:mm:ss') : null, tabs }),
     muteHttpExceptions: true,
   });
   if (res.getResponseCode() !== 200) throw new Error('ERP 전송 실패 ' + res.getResponseCode() + ': ' + res.getContentText().slice(0, 300));
