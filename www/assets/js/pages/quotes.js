@@ -10,7 +10,7 @@ let filter = { q: '', status: '', section: '', latest: '1' };
 
 /** 확정 견적의 계약: 있으면 보기, 없으면 등록 */
 const contractLink = x => x.contract_id ? (can('contract.view') ? `<a class="btn sm" href="#/contracts/${x.contract_id}" style="text-decoration:none">계약 보기</a>` : '')
-  : x.status === 'won' && can('contract.edit') && can('contract.cost') ? `<a class="btn sm warn" href="#/contracts/new/${x.id}" style="text-decoration:none">계약 등록</a>` : '';
+  : x.status === 'won' && can('contract.edit') && can('contract.cost') ? `<a class="btn sm warn" href="#/contract-new/${x.id}" style="text-decoration:none">계약 등록</a>` : '';
 
 export async function render(page, actions, rest) {
   if (rest[0]) return editor(page, actions, rest[0]);

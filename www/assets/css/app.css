@@ -332,3 +332,5 @@ select.q-st { font-weight: 600; } select.q-st.orange { color: #C2410C; } select.
 .ct-fill .unit-wrap .inp { padding-right: 34px; }
 .ct-remarks { margin: 0; padding: 0; list-style: none; font-size: 13px; font-weight: 400; color: var(--text); line-height: 1.6; }
 .ct-remarks li { white-space: pre-line; }
+.t.ct-price td.tx .inp { min-width: 96px; }
+.t.ct-price td .inp.num { min-width: 78px; }

@@ -4,7 +4,9 @@ use App\Modules\Contract\ContractController;
 /** @var App\Core\Router $router */
 $c = '/contracts';
 
-// 새 계약의 첫 내용 (주소가 {id} 와 겹치지 않게 먼저)
+// 새 계약: 고를 견적, 첫 내용 (주소가 {id} 와 겹치지 않게 먼저)
+$router->add('GET', "$c/quotes", [ContractController::class, 'quotes'], 'contract.edit');
+$router->add('GET', "$c/blank", [ContractController::class, 'blank'], 'contract.edit');
 $router->add('GET', "$c/draft/{id}", [ContractController::class, 'draft'], 'contract.edit');
 
 $router->add('GET', $c, [ContractController::class, 'index'], 'contract.view');

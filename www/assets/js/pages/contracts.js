@@ -1,6 +1,6 @@
 // 계약관리 (12-22 사용자, 엑셀 "고객사별 정산 운영 관리 리스트" 참조): 확정 견적 → 계약 구조(정산구조, 1~4차 협력사) → 하불 단가, 직원 조회
 // 하불 단가·손익은 contract.cost 권한만 서버가 내려줌. 등록·수정은 contract.edit + contract.cost
-import { api, can, esc, fail, modal, toast } from '../core.js';
+import { api, can, esc, fail, icon, modal, toast } from '../core.js';
 import { comma, liveComma } from './quotes.js';
 
 const STATE = { active: ['진행중', 'green'], planned: ['시작 전', 'navy'], ended: ['종료', ''] };
@@ -11,8 +11,8 @@ const pill = s => `<span class="pill ${STATE[s][1]}">${STATE[s][0]}</span>`;
 let filter = { q: '', state: 'active', section: '' };
 
 export async function render(page, actions, rest) {
-  if (rest[0] === 'new') return detail(page, actions, await api(`/contracts/draft/${Number(rest[1])}`));
   if (rest[0]) return detail(page, actions, await api(`/contracts/${Number(rest[0])}`));
+  if (canEdit()) actions.innerHTML = `<a class="btn primary" href="#/contract-new" style="text-decoration:none;color:#fff">${icon.plus}계약 등록</a>`;
   page.innerHTML = `<div data-wait></div><section class="card">
     <div style="padding:14px 16px;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:10px;align-items:center">
       <div class="seg" aria-label="상태">${[['', '전체'], ...Object.entries(STATE).map(([k, [l]]) => [k, l])].map(([k, l]) => `<button type="button" data-s="${k}" aria-pressed="${filter.state === k}">${l}</button>`).join('')}</div>
@@ -29,12 +29,12 @@ export async function render(page, actions, rest) {
     if (sel.options.length === 1) sel.insertAdjacentHTML('beforeend', Object.entries(r.section_labels).map(([k, l]) => `<option value="${k}"${filter.section === k ? ' selected' : ''}>${esc(l)}</option>`).join(''));
     page.querySelector('[data-count]').textContent = `${r.items.length}건`;
     page.querySelector('[data-wait]').innerHTML = r.waiting.length ? `<section class="card"><div class="card-h"><h2>계약 등록을 기다리는 확정 견적 ${r.waiting.length}건</h2></div><div class="scroll-x"><table class="t"><tbody>
-      ${r.waiting.map(x => `<tr><td><b>${esc(x.customer_name)}</b></td><td>${esc(x.contract_name)}</td><td class="wrap">${esc(x.title)}</td><td>${esc(x.quote_date)} · ${x.revision}차</td><td class="r"><a class="btn sm primary" href="#/contracts/new/${x.id}" style="text-decoration:none;color:#fff">계약 등록</a></td></tr>`).join('')}</tbody></table></div></section>` : '';
+      ${r.waiting.map(x => `<tr><td><b>${esc(x.customer_name)}</b></td><td>${esc(x.contract_name)}</td><td class="wrap">${esc(x.title)}</td><td>${esc(x.quote_date)} · ${x.revision}차</td><td class="r"><a class="btn sm primary" href="#/contract-new/${x.id}" style="text-decoration:none;color:#fff">계약 등록</a></td></tr>`).join('')}</tbody></table></div></section>` : '';
     box.innerHTML = r.items.length ? `<table class="t"><thead><tr><th>고객사</th><th>계약사</th><th>제목</th><th>항목별 협력사</th><th>적용 기간</th><th>상태</th><th>계약번호</th></tr></thead><tbody>
       ${r.items.map(c => `<tr class="click" data-id="${c.id}" tabindex="0"><td><b>${esc(c.customer_name)}</b></td><td>${esc(c.contract_name)}</td><td class="wrap" style="min-width:160px">${esc(c.title)}</td>
         <td class="wrap" style="min-width:280px"><div class="stack">${groupChains(c.sections).map(([names, tiers, structure]) => `<span><span class="tag">${names.map(k => esc(r.section_labels[k])).join(' · ')}</span> ${tiers.length ? esc(chainText(structure, tiers)) : '<span class="sub">협력사 없음</span>'}</span>`).join('')}</div></td>
         <td>${esc(period(c))}</td><td>${pill(c.state)}</td><td class="sub">${esc(c.contract_no)}</td></tr>`).join('')}</tbody></table>`
-      : `<div class="empty">${filter.q || filter.state || filter.section ? '조건에 맞는 계약이 없습니다.' : '등록된 계약이 없습니다. 견적을 확정하면 계약으로 등록할 수 있습니다.'}</div>`;
+      : `<div class="empty">${filter.q || filter.state || filter.section ? '조건에 맞는 계약이 없습니다.' : '등록된 계약이 없습니다. 위 [계약 등록]을 눌러 시작하세요.'}</div>`;
     box.querySelectorAll('[data-id]').forEach(tr => {
       tr.onclick = () => { location.hash = `#/contracts/${tr.dataset.id}`; };
       tr.onkeydown = e => { if (e.key === 'Enter') tr.onclick(); };
@@ -50,6 +50,33 @@ export async function render(page, actions, rest) {
   page.querySelector('[data-q]').oninput = e => { clearTimeout(t); t = setTimeout(() => { filter.q = e.target.value.trim(); load().catch(fail); }, 200); };
   await load();
 }
+
+/** 메뉴 [계약 등록] (12-22 사용자): 견적을 고르면 바로 등록 화면. 확정 전 견적은 확정까지 함께 */
+export const create = { async render(page, actions, rest) {
+  if (!can('contract.cost')) { page.innerHTML = '<section class="card"><div class="empty">계약을 등록하려면 "계약 하불 단가·손익 보기" 권한도 있어야 합니다. 대표에게 요청하세요.</div></section>'; return; }
+  if (rest[0] === 'direct') return detail(page, actions, await api('/contracts/blank', { query: { from: Number(rest[1]) || '' } }));
+  if (rest[0]) return detail(page, actions, await api(`/contracts/draft/${Number(rest[0])}`));
+  const { items } = await api('/contracts/quotes');
+  page.innerHTML = `<section class="card"><div class="card-h"><h2>견적 없이 등록</h2><span class="sub">고객사, 항목, 단가를 직접 적습니다</span><a class="btn primary" href="#/contract-new/direct" style="text-decoration:none;color:#fff">직접 등록</a></div></section>
+    <section class="card"><div class="card-h"><h2>견적으로 등록</h2><span class="sub">고객사 단가가 견적에서 그대로 들어옵니다</span></div><div style="padding:14px 16px;border-bottom:1px solid var(--line);display:flex;gap:10px;align-items:center"><input class="inp" data-q placeholder="고객사, 계약사, 제목, 견적번호 검색" aria-label="견적 검색" style="max-width:420px"></div><div class="scroll-x" data-list></div></section>`;
+  const box = page.querySelector('[data-list]'), inp = page.querySelector('[data-q]');
+  const ST = { won: ['확정', 'green'], sent: ['발송', 'navy'], draft: ['작성중', 'orange'] };
+  const draw = () => {
+    const q = inp.value.trim().toLowerCase();
+    const list = items.filter(x => [x.customer_name, x.contract_name, x.title, x.quote_no].join(' ').toLowerCase().includes(q));
+    box.innerHTML = list.length ? `<table class="t"><thead><tr><th>상태</th><th>고객사</th><th>계약사</th><th>제목</th><th>견적일</th><th></th></tr></thead><tbody>${list.map(x => `<tr><td><span class="pill ${ST[x.status][1]}">${ST[x.status][0]}</span></td><td><b>${esc(x.customer_name)}</b></td><td>${esc(x.contract_name)}</td><td class="wrap" style="min-width:160px">${esc(x.title)}</td><td>${esc(x.quote_date)} · ${x.revision}차</td>
+      <td class="r">${x.status === 'won' ? `<a class="btn sm primary" href="#/contract-new/${x.id}" style="text-decoration:none;color:#fff">계약 등록</a>` : can('quote.edit') ? `<button type="button" class="btn sm" data-win="${x.id}">확정하고 계약 등록</button>` : '<span class="sub">견적 확정 필요</span>'}</td></tr>`).join('')}</tbody></table>`
+      : `<div class="empty">${q ? '조건에 맞는 견적이 없습니다.' : '계약할 견적이 없습니다. 위 [직접 등록]으로 견적 없이 등록할 수 있습니다.'}</div>`;
+    box.querySelectorAll('[data-win]').forEach(b => b.onclick = async () => {
+      if (!confirm('이 견적을 확정하고 계약을 등록할까요? 확정하면 견적은 고칠 수 없습니다.')) return;
+      b.disabled = true;
+      try { await api(`/quotes/${b.dataset.win}/status`, { method: 'POST', body: { status: 'won' } }); location.hash = `#/contract-new/${b.dataset.win}`; }
+      catch (e) { toast(Object.values(e.fields || {}).join(' ') || e.message, true); b.disabled = false; }
+    });
+  };
+  inp.oninput = draw;
+  draw();
+} };
 
 /** 순차는 →, 같은 단계(동급)는 / 로 이음. 예) 1차 → 2차 / 3차 */
 const chainText = (structure, tiers) => tiers.map((t, i) => (i ? payer(structure, i + 1) === payer(structure, i) ? ' / ' : ' → ' : '') + t).join('');
@@ -72,7 +99,9 @@ const ROUND = { 100: ['100원 올림', v => Math.ceil(v / 100) * 100], 500: ['50
 
 /* ---------- 계약 한 건: 새로 등록 · 조회 · 수정 ---------- */
 function detail(page, actions, c) {
-  const isNew = !c.id, cost = can('contract.cost');
+  const isNew = !c.id, cost = can('contract.cost'), free = !!c.free; // free = 견적 없이 직접 적은 계약: 고객사 단가도 여기서 고침
+  let newId = 0;
+  const newRow = () => ({ id: --newId, data: {}, subs: {} });
   let edit = isNew, cur = c.sections[0] || '', dirty = false, busy = false;
   const touch = () => { dirty = true; };
   for (const k of c.sections) { c.chains[k] ||= { structure: 'seq', tiers: [] }; c.items[k] ||= []; }
@@ -97,6 +126,7 @@ function detail(page, actions, c) {
       ${edit ? `${isNew ? '' : '<button type="button" class="btn" data-cancel>취소</button>'}<button type="button" class="btn primary" data-save>${isNew ? '계약 등록' : '저장'}</button>` : `
       ${can('contract.delete') ? '<button type="button" class="btn" data-del>삭제</button>' : ''}
       ${can('contract.edit') && (c.ended || c.state !== 'ended') ? `<button type="button" class="btn" data-end>${c.ended ? '종료 취소' : '계약 종료'}</button>` : ''}
+      ${free && canEdit() ? `<a class="btn" href="#/contract-new/direct/${c.id}" style="text-decoration:none">복사해 새 계약</a>` : ''}
       ${canEdit() ? '<button type="button" class="btn primary" data-edit>수정</button>' : ''}`}`;
     const on = (k, fn) => actions.querySelector(`[data-${k}]`)?.addEventListener('click', fn);
     on('save', save);
@@ -112,33 +142,39 @@ function detail(page, actions, c) {
     });
   }
 
+  const opts = list => list.map(p => `<option value="${esc(p)}">`).join('');
   function draw() {
     drawActions();
     const text = (l, v) => `<div class="field">${l}<span class="ct-v">${v || '—'}</span></div>`;
     const quote = c.quote ? `${esc(c.quote.quote_no)} (${c.quote.revision}차, ${esc(c.quote.quote_date)})` : '';
     page.innerHTML = `
-    ${isNew ? '<div class="notice navy"><span>확정 견적의 고객사 단가를 그대로 가져왔습니다. ① 항목별 협력사를 정하고 ② 하불 단가를 적은 뒤 [계약 등록]을 누르세요.</span></div>' : ''}
+    ${isNew ? free ? '<div class="notice navy"><span>① 고객사와 계약사를 적고 ② 계약 항목을 고른 뒤 ③ 협력사와 단가를 적고 [계약 등록]을 누르세요.</span></div>' : '<div class="notice navy"><span>확정 견적의 고객사 단가를 그대로 가져왔습니다. ① 항목별 협력사를 정하고 ② 하불 단가를 적은 뒤 [계약 등록]을 누르세요.</span></div>' : ''}
     ${c.next ? `<div class="notice"><span>새 계약 <a href="#/contracts/${c.next.id}">${esc(c.next.contract_no)}</a>으로 바뀐 이전 계약입니다.</span></div>` : ''}
     <section class="card"><div class="card-h"><h2>계약 정보</h2>${isNew ? '' : `<span class="sub">${esc(c.contract_no)}</span>${pill(c.state)}`}</div>
       <form class="card-b" data-head onsubmit="return false"><div class="grid g3">
-        ${text('고객사', `<b>${esc(c.customer_name)}</b>`)}${text('계약사', `<b>${esc(c.contract_name)}</b>`)}${text('제목', esc(c.title))}
+        ${edit && free ? `<label class="field">고객사<input class="inp" name="customer_name" list="ct-cust" value="${esc(c.customer_name)}" maxlength="100" autocomplete="off" placeholder="거래처에서 고르거나 직접 입력"></label>
+        <label class="field">계약사<input class="inp" name="contract_name" list="ct-all" value="${esc(c.contract_name)}" maxlength="100" autocomplete="off" placeholder="고객사와 계약한 회사"></label>
+        <label class="field">제목<input class="inp" name="title" list="ct-titles" value="${esc(c.title)}" maxlength="200" autocomplete="off" placeholder="예) 설치·배송 운영 계약"></label>` : `${text('고객사', `<b>${esc(c.customer_name)}</b>`)}${text('계약사', `<b>${esc(c.contract_name)}</b>`)}${text('제목', esc(c.title))}`}
         ${edit ? `<label class="field">계약일<input class="inp" type="date" name="contract_date" value="${esc(c.contract_date || '')}"></label>
         <label class="field">적용 시작일<input class="inp" type="date" name="start_date" value="${esc(c.start_date)}" required></label>
         <label class="field">종료일 (비우면 계속)<input class="inp" type="date" name="end_date" value="${esc(c.end_date || '')}"></label>`
         : `${text('계약일', esc(c.contract_date || ''))}${text('적용 기간', esc(period(c)))}`}
-        ${text('바탕 견적', c.quote && can('quote.view') ? `<a href="#/quotes/${c.quote.id}">${quote}</a>` : quote)}
+        ${free ? isNew ? '' : text('바탕 견적', '없음 (직접 등록)') : text('바탕 견적', c.quote && can('quote.view') ? `<a href="#/quotes/${c.quote.id}">${quote}</a>` : quote)}
         ${c.prev ? text('이전 계약', `<a href="#/contracts/${c.prev.id}">${esc(c.prev.contract_no)}</a>`) : ''}
         ${isNew && c.replaceable.length ? `<label class="field" style="grid-column:span 2">대체할 이전 계약<select class="inp" name="replace_id"><option value="">대체하지 않음 (이전 계약도 계속 진행)</option>${c.replaceable.map(o => `<option value="${o.id}"${o.id === c.replace_id ? ' selected' : ''}>${esc(o.contract_no)} · ${esc(o.title)} · ${esc(period(o))}</option>`).join('')}</select><span class="sub" style="font-weight:400">고르면 이전 계약은 새 계약 시작 전날에 끝납니다.</span></label>` : ''}
         </div>
         ${edit ? `<label class="field">메모 (계약을 보는 직원 모두에게 보입니다. 하불 단가는 적지 마세요)<textarea class="inp" name="memo" maxlength="1000" style="min-height:56px">${esc(c.memo || '')}</textarea></label>` : c.memo ? `<div class="field">메모<span class="ct-v" style="white-space:pre-line">${esc(c.memo)}</span></div>` : ''}
       </form></section>
+    ${edit && free ? '<section class="card"><div class="card-h"><h2>계약 항목</h2><span class="sub">누르면 추가되고, 한 번 더 누르면 빠집니다</span></div><div class="card-b"><div class="q-chips" data-pick></div></div></section>' : ''}
     <section class="card"><div class="card-h"><h2>계약 구조</h2><span class="sub">${edit ? '동급은 같은 단계라는 뜻입니다. 예) 2-3차 동급 = 2차와 3차 모두 1차에게 받음' : '왼쪽 업체가 오른쪽 업체에 맡깁니다. 동급끼리는 바로 위의 같은 업체에게 받습니다'}</span></div><div class="scroll-x" data-chains></div>
-      ${edit && c.sections.length > 1 ? '<div class="card-b"><div><button type="button" class="btn sm" data-copy>첫 줄을 모든 항목에 똑같이</button></div></div>' : ''}</section>
+      ${edit ? '<div class="card-b" data-copy-box><div><button type="button" class="btn sm" data-copy>첫 줄을 모든 항목에 똑같이</button></div></div>' : ''}</section>
     <section class="card"><div class="card-h"><h2>계약 단가</h2><span class="sub">VAT 별도 (단위 : 원)</span></div>
       <div class="card-b" style="padding-bottom:16px"><div class="q-chips" data-chips></div></div><div data-prices></div></section>
-    <datalist id="ct-partners">${c.partners.map(p => `<option value="${esc(p)}">`).join('')}</datalist>`;
+    <datalist id="ct-partners">${opts(c.partners)}</datalist>
+    ${edit && free ? `<datalist id="ct-cust">${opts(c.customers)}</datalist><datalist id="ct-all">${opts(c.all_partners)}</datalist><datalist id="ct-titles">${opts(c.titles)}</datalist>` : ''}`;
     const f = page.querySelector('[data-head]');
     f.oninput = e => { c[e.target.name] = e.target.value; touch(); };
+    if (edit && free) { f.elements.contract_name.onchange = () => { drawChains(); drawPrices(); }; drawPick(); }
     drawChains();
     drawPrices();
     page.querySelector('[data-copy]')?.addEventListener('click', () => {
@@ -149,8 +185,28 @@ function detail(page, actions, c) {
     });
   }
 
+  /** 직접 등록: 계약에 넣을 항목 고르기 */
+  function drawPick() {
+    const box = page.querySelector('[data-pick]');
+    box.innerHTML = c.defs.map(d => `<button type="button" class="q-chip${c.sections.includes(d.key) ? ' on' : ''}" data-k="${d.key}" aria-pressed="${c.sections.includes(d.key)}">${c.sections.includes(d.key) ? '' : '+ '}${esc(d.label)}</button>`).join('');
+    box.querySelectorAll('[data-k]').forEach(b => b.onclick = () => {
+      const k = b.dataset.k, i = c.sections.indexOf(k);
+      if (i >= 0) {
+        if (c.items[k].some(filled) && !confirm(`${def(k).label}에 적은 단가를 계약에서 뺄까요?`)) return;
+        c.sections.splice(i, 1); delete c.items[k]; delete c.chains[k]; delete c.remarks[k];
+        if (cur === k) cur = c.sections[0] || '';
+      } else {
+        c.sections.push(k); c.items[k] = [newRow()]; c.chains[k] = { structure: 'seq', tiers: [] }; cur = k;
+      }
+      touch(); drawPick(); drawChains(); drawPrices();
+    });
+  }
+  const filled = r => Object.values(r.data).some(v => !empty(v)) || Object.values(r.subs || {}).flat().some(v => !empty(v));
+
   function drawChains() {
-    const box = page.querySelector('[data-chains]');
+    const box = page.querySelector('[data-chains]'), copy = page.querySelector('[data-copy-box]');
+    if (copy) copy.hidden = c.sections.length < 2;
+    if (!c.sections.length) { box.innerHTML = '<div class="empty">위에서 계약 항목을 먼저 고르세요.</div>'; return; }
     const most = edit ? TIERS : Math.max(0, ...c.sections.map(k => tiersOf(k).length));
     box.innerHTML = `<table class="t ct-chain"><thead><tr><th>항목</th><th>정산구조</th><th>계약사</th>${Array.from({ length: most }, (_, i) => `<th>${i + 1}차 협력사</th>`).join('')}</tr></thead><tbody>
       ${c.sections.map(k => `<tr><td><b>${esc(def(k).label)}</b></td>
@@ -165,17 +221,21 @@ function detail(page, actions, c) {
     page.querySelector('[data-chips]').innerHTML = c.sections.map((k, i) => `<button type="button" class="q-chip on" data-open="${k}" aria-pressed="${k === cur}"><b>${i + 1}</b>${esc(def(k).label)}<small>${c.items[k].length}줄</small></button>`).join('');
     page.querySelectorAll('[data-open]').forEach(b => b.onclick = () => { cur = b.dataset.open; drawPrices(); });
     const box = page.querySelector('[data-prices]');
-    if (!cur) { box.innerHTML = '<div class="empty">단가가 없습니다.</div>'; return; }
+    if (!cur) { box.innerHTML = `<div class="empty">${edit && free ? '계약 항목을 고르면 단가를 적는 표가 나옵니다.' : '단가가 없습니다.'}</div>`; return; }
     const list = c.items[cur], keys = c.price_keys[cur], tiers = cost ? tiersOf(cur) : [], st = c.chains[cur].structure;
-    const used = col => list.some(r => !empty(r.data[col.key]));
+    const open1 = edit && free; // 고객사 단가·품목 칸도 고침
+    const used = col => open1 || list.some(r => !empty(r.data[col.key]));
     const info = def(cur).cols.filter(x => !keys.includes(x.key) && x.key !== 'note' && x.key !== 'total' && used(x));
     const prices = def(cur).cols.filter(x => (keys.includes(x.key) || x.key === 'total') && used(x));
     const note = def(cur).cols.filter(x => x.key === 'note' && used(x));
-    const cols = prices.flatMap(p => Array.from({ length: tiers.length + 1 }, (_, t) => ({ p, t })));
+    const pcols = prices.flatMap(p => Array.from({ length: tiers.length + 1 }, (_, t) => ({ p, t })));
+    // 표의 칸 전체. t: -1 품목 등 설명 칸 / 0 계약사(고객사) 단가 / 1~4 하불 단가
+    const cols = [...info.map(p => ({ p, t: -1 })), ...pcols, ...note.map(p => ({ p, t: -1 }))];
+    const canType = ({ p, t }) => edit && p.key !== 'total' && (t > 0 || open1);
     const fmt = (p, v) => empty(v) ? '' : n(v) == null || p.type === 'text' ? String(v) : comma(n(v)) + (p.type === 'pct' ? '%' : '');
     /** 한 칸의 값. 청구합계의 하불은 택배비+작업비+합포장비 */
     const val = (r, p, t) => {
-      if (t === 0) return r.data[p.key];
+      if (t <= 0) return r.data[p.key];
       if (p.key !== 'total') return r.subs?.[p.key]?.[t - 1];
       const v = keys.map(k => n(r.subs?.[k]?.[t - 1])).filter(x => x != null);
       return v.length ? v.reduce((a, b) => a + b, 0) : null;
@@ -186,24 +246,34 @@ function detail(page, actions, c) {
     const group = tiers.length > 0;
     box.innerHTML = `${edit ? fillBar(tiers) : ''}
       ${list.length ? `<div class="scroll-x"><table class="t ct-price"><thead>
-        <tr>${info.map(x => `<th${group ? ' rowspan="2"' : ''}>${esc(head(cur, x))}</th>`).join('')}${prices.map(p => `<th class="g" colspan="${tiers.length + 1}">${esc(head(cur, p))}</th>`).join('')}${note.map(x => `<th${group ? ' rowspan="2"' : ''}>${esc(head(cur, x))}</th>`).join('')}</tr>
-        ${group ? `<tr>${cols.map(({ t }) => `<th class="${t ? 'cost' : 'g'}">${t ? `${t}차` : '계약사'}<br><span>${esc(names[t])}</span></th>`).join('')}</tr>` : ''}</thead><tbody>
-        ${list.map((r, y) => `<tr data-y="${y}">${info.map(x => `<td class="${x.type === 'text' ? 'tx' : ''}">${esc(fmt(x, r.data[x.key]))}</td>`).join('')}
-          ${cols.map(({ p, t }, x) => `<td class="${t ? 'cost' : 'g'}" data-c="${x}">${edit && t && p.key !== 'total' ? `<input class="inp sm num" data-x="${x}" value="${esc(fmt(p, val(r, p, t)))}" aria-label="${y + 1}번째 줄 ${esc(head(cur, p))} ${esc(names[t])}" autocomplete="off">` : `<b>${esc(fmt(p, val(r, p, t))) || '—'}</b>`}${t ? `<span data-m>${marginHtml(r, p, t)}</span>` : ''}</td>`).join('')}
-          ${note.map(x => `<td class="tx">${esc(r.data[x.key] || '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : '<div class="empty">이 항목에는 단가 줄이 없습니다.</div>'}
-      <div class="card-b">${group ? `<span class="sub">금액 아래 %는 손익률입니다. (주는 업체가 받는 단가 − 주는 단가) ÷ 받는 단가${edit ? ' · 엑셀에서 복사한 금액을 칸에 붙여 넣으면 여러 줄이 한 번에 들어갑니다' : ''}</span>` : edit ? '<span class="sub">위 계약 구조에 협력사를 적으면 하불 단가 칸이 생깁니다.</span>' : ''}
-        ${(c.remarks[cur] || []).length ? `<div class="field">운영 비고<ul class="ct-remarks">${c.remarks[cur].map(t => `<li>${esc(t)}</li>`).join('')}</ul></div>` : ''}</div>`;
+        <tr>${info.map(x => `<th${group ? ' rowspan="2"' : ''}>${esc(head(cur, x))}</th>`).join('')}${prices.map(p => `<th class="g" colspan="${tiers.length + 1}">${esc(head(cur, p))}</th>`).join('')}${note.map(x => `<th${group ? ' rowspan="2"' : ''}>${esc(head(cur, x))}</th>`).join('')}${open1 ? `<th${group ? ' rowspan="2"' : ''}></th>` : ''}</tr>
+        ${group ? `<tr>${pcols.map(({ t }) => `<th class="${t ? 'cost' : 'g'}">${t ? `${t}차` : '계약사'}<br><span>${esc(names[t])}</span></th>`).join('')}</tr>` : ''}</thead><tbody>
+        ${list.map((r, y) => `<tr data-y="${y}">${cols.map((col, x) => {
+          const { p, t } = col, v = fmt(p, val(r, p, t));
+          return `<td class="${t > 0 ? 'cost' : t === 0 ? 'g' : p.type === 'text' ? 'tx' : ''}" data-c="${x}">${canType(col) ? `<input class="inp sm${p.type === 'text' ? '' : ' num'}" data-x="${x}" value="${esc(v)}" aria-label="${y + 1}번째 줄 ${esc(head(cur, p))}${t >= 0 ? ` ${esc(names[t])}` : ''}" autocomplete="off">` : t < 0 ? esc(v) : `<b>${esc(v) || '—'}</b>`}${t > 0 ? `<span data-m>${marginHtml(r, p, t)}</span>` : ''}</td>`;
+        }).join('')}${open1 ? `<td><button type="button" class="btn sm" data-rm="${y}" aria-label="${y + 1}번째 줄 삭제" title="줄 삭제">×</button></td>` : ''}</tr>`).join('')}</tbody></table></div>` : '<div class="empty">이 항목에는 단가 줄이 없습니다.</div>'}
+      <div class="card-b">${open1 ? '<div><button type="button" class="btn sm" data-row>+ 줄 추가</button></div>' : ''}${group ? `<span class="sub">금액 아래 %는 손익률입니다. (주는 업체가 받는 단가 − 주는 단가) ÷ 받는 단가${edit ? ' · 엑셀에서 복사한 금액을 칸에 붙여 넣으면 여러 줄이 한 번에 들어갑니다' : ''}</span>` : edit ? `<span class="sub">위 계약 구조에 협력사를 적으면 하불 단가 칸이 생깁니다.${open1 ? ' 엑셀에서 복사한 표를 붙여 넣으면 여러 줄이 한 번에 들어갑니다.' : ''}</span>` : ''}
+        ${open1 ? `<label class="field">운영 비고 (한 줄에 하나씩)<textarea class="inp" data-remark>${esc((c.remarks[cur] || []).join('\n'))}</textarea></label>` : (c.remarks[cur] || []).length ? `<div class="field">운영 비고<ul class="ct-remarks">${c.remarks[cur].map(t => `<li>${esc(t)}</li>`).join('')}</ul></div>` : ''}</div>`;
     if (!edit) return;
 
     const tbody = box.querySelector('tbody');
     const refresh = y => tbody.querySelectorAll(`tr[data-y="${y}"] [data-c]`).forEach(td => {
       const { p, t } = cols[td.dataset.c];
-      if (t) td.querySelector('[data-m]').innerHTML = marginHtml(list[y], p, t);
-      if (t && p.key === 'total') td.querySelector('b').textContent = fmt(p, val(list[y], p, t)) || '—';
+      if (t > 0) td.querySelector('[data-m]').innerHTML = marginHtml(list[y], p, t);
+      if (p.key === 'total') td.querySelector('b').textContent = fmt(p, val(list[y], p, t)) || '—';
     });
     const put = (y, { p, t }, text) => {
       const raw = String(text).trim(), plain = raw.replace(/[,\s원%]/g, '');
-      const v = p.type === 'any' && !/^\d+(\.\d+)?$/.test(plain) ? raw : plain;
+      const v = p.type === 'text' || (p.type === 'any' && !/^\d+(\.\d+)?$/.test(plain)) ? raw : plain;
+      if (t <= 0) {
+        list[y].data[p.key] = v;
+        if (cur === 'parcel' && t === 0) { // 청구합계 = 택배비 + 작업비 + 합포장비
+          const sum = keys.map(k => n(list[y].data[k])).filter(x => x != null);
+          list[y].data.total = sum.length ? sum.reduce((a, b) => a + b, 0) : '';
+        }
+        touch();
+        return;
+      }
       const arr = ((list[y].subs ||= {})[p.key] ||= []);
       while (arr.length < TIERS) arr.push(null);
       arr[t - 1] = v === '' ? null : v;
@@ -212,33 +282,38 @@ function detail(page, actions, c) {
     if (tbody) {
       const at = e => { const inp = e.target.closest('[data-x]'); return inp && { inp, y: Number(inp.closest('tr').dataset.y), x: Number(inp.dataset.x) }; };
       tbody.addEventListener('focusin', e => at(e)?.inp.select());
-      tbody.addEventListener('input', e => { const a = at(e); if (!a) return; if (cols[a.x].p.type !== 'pct') liveComma(a.inp); put(a.y, cols[a.x], a.inp.value); refresh(a.y); });
+      tbody.addEventListener('input', e => { const a = at(e); if (!a) return; if (!['pct', 'text'].includes(cols[a.x].p.type)) liveComma(a.inp); put(a.y, cols[a.x], a.inp.value); refresh(a.y); });
       tbody.addEventListener('focusout', e => {
         const a = at(e); if (!a) return;
-        const { p, t } = cols[a.x], v = val(list[a.y], p, t), bad = p.type !== 'any' && !empty(v) && n(v) == null;
+        const { p, t } = cols[a.x], v = val(list[a.y], p, t), bad = !['any', 'text'].includes(p.type) && !empty(v) && n(v) == null;
         a.inp.classList.toggle('bad', bad);
         if (!bad) a.inp.value = fmt(p, v);
       });
       tbody.addEventListener('keydown', e => {
         const a = at(e); if (!a || e.key !== 'Enter' || e.isComposing) return;
         e.preventDefault();
-        tbody.querySelector(`tr[data-y="${a.y + 1}"] [data-x="${a.x}"]`)?.focus();
+        if (open1 && a.y === list.length - 1) { list.push(newRow()); touch(); drawPrices(); }
+        page.querySelector(`[data-prices] tr[data-y="${a.y + 1}"] [data-x="${a.x}"]`)?.focus();
       });
       tbody.addEventListener('paste', e => {
         const a = at(e), text = e.clipboardData.getData('text/plain').replace(/\r/g, '').replace(/\n+$/, '');
         if (!a || !/[\t\n]/.test(text)) return;
         e.preventDefault();
-        const open = cols.map((x, i) => i).filter(i => i >= a.x && cols[i].t && cols[i].p.key !== 'total'); // 입력할 수 있는 칸에만 차례로
+        const open = cols.map((x, i) => i).filter(i => i >= a.x && canType(cols[i])); // 입력할 수 있는 칸에만 차례로
         let over = 0;
         text.split('\n').forEach((line, dy) => {
+          if (!list[a.y + dy] && open1 && list.length < 300) list.push(newRow());
           if (!list[a.y + dy]) { over++; return; }
           line.split('\t').forEach((v, dx) => { if (open[dx] != null) put(a.y + dy, cols[open[dx]], v); });
         });
         drawPrices();
-        if (over) toast(`견적에 없는 ${over}줄은 넣지 않았습니다.`, true);
+        if (over) toast(open1 ? `한 항목은 300줄까지라 ${over}줄은 넣지 않았습니다.` : `견적에 없는 ${over}줄은 넣지 않았습니다.`, true);
       });
     }
-    bindFill(tiers, st, keys, list, put, cols);
+    box.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { list.splice(Number(b.dataset.rm), 1); if (!list.length) list.push(newRow()); touch(); drawPrices(); });
+    box.querySelector('[data-row]')?.addEventListener('click', () => { list.push(newRow()); touch(); drawPrices(); page.querySelector('[data-prices] tbody tr:last-child [data-x]').focus(); });
+    box.querySelector('[data-remark]')?.addEventListener('input', e => { c.remarks[cur] = e.target.value.split('\n').map(x => x.trim()).filter(Boolean); touch(); });
+    bindFill(tiers, st, keys, list, put);
   }
 
   /** 하불 단가 한 번에 채우기: 위 단계 × 비율, 또는 견적의 원가 */
@@ -292,7 +367,9 @@ function detail(page, actions, c) {
       const body = {
         contract_date: f.contract_date.value, start_date: f.start_date.value, end_date: f.end_date.value, memo: f.memo.value,
         chains: c.chains, subs: Object.fromEntries(Object.values(c.items).flat().filter(r => r.subs).map(r => [r.id, r.subs])),
-        ...(isNew ? { quote_id: c.quote.id, replace_id: f.replace_id?.value || null } : { version: c.version }),
+        ...(free ? { customer_name: c.customer_name, contract_name: c.contract_name, title: c.title, sections: c.sections, remarks: c.remarks, labels: c.labels,
+          items: Object.fromEntries(c.sections.map(k => [k, c.items[k].map(r => ({ ...r.data, id: r.id }))])) } : {}),
+        ...(isNew ? { quote_id: c.quote?.id, replace_id: f.replace_id?.value || null } : { version: c.version }),
       };
       const r = await api(isNew ? '/contracts' : `/contracts/${c.id}`, { method: isNew ? 'POST' : 'PUT', body });
       dirty = false;
@@ -309,5 +386,5 @@ export function askContract(quoteId, done) {
   let go = false;
   const m = modal('견적을 확정했습니다', '<p style="margin:0">이어서 계약을 등록할까요? 협력사 구조와 하불 단가를 적으면 직원들이 계약 조회에서 볼 수 있습니다.</p><p class="sub" style="margin:0">나중에 계약관리 &gt; 계약 조회 맨 위에서 등록해도 됩니다.</p>',
     { footer: '<button type="button" class="btn" data-close>나중에</button><button type="button" class="btn primary" data-ok>계약 등록</button>', onClose: () => { if (!go) done?.(); } });
-  m.el.querySelector('[data-ok]').onclick = () => { go = true; m.close(); location.hash = `#/contracts/new/${quoteId}`; };
+  m.el.querySelector('[data-ok]').onclick = () => { go = true; m.close(); location.hash = `#/contract-new/${quoteId}`; };
 }
