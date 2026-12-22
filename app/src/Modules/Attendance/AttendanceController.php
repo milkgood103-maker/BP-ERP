@@ -43,7 +43,7 @@ class AttendanceController
     {
         $this->ready();
         $set = $this->all();
-        return ['grace' => $this->grace($set), 'sync' => $this->sync($set)];
+        return ['grace' => $this->grace($set), 'sync' => $this->sync($set), 'sheet_id' => $set['sheet_id'] ?? null];
     }
 
     public function saveSettings(Request $req): array
@@ -67,8 +67,12 @@ class AttendanceController
     public function newKey(Request $req): array
     {
         $this->ready();
+        $sheet = (string)Input::str($req->input(), 'sheet_id', 100);
+        if (!preg_match('/^[\w\-]{20,100}$/', $sheet)) {
+            throw HttpException::validation(['sheet' => '구글 시트 주소를 그대로 붙여넣어 주세요.']);
+        }
         $key = bin2hex(random_bytes(24));
-        $this->save(['key_hash' => hash('sha256', $key)]);
+        $this->save(['key_hash' => hash('sha256', $key), 'sheet_id' => $sheet]);
         Audit::log('attendance', 'key', null, 'create');
         return ['key' => $key];
     }
@@ -85,14 +89,15 @@ class AttendanceController
     public function push(Request $req): array
     {
         $this->ready();
-        $hash = $this->all()['key_hash'] ?? null;
+        $set = $this->all();
+        $hash = $set['key_hash'] ?? null;
         $key = $req->get('key');
         if (!$hash || !is_string($key) || !hash_equals($hash, hash('sha256', $key))) {
             throw new HttpException(403, '연결 키가 맞지 않습니다. ERP 근태현황의 [시트 연결]에서 새 코드를 받아 주세요.');
         }
         $source = Input::str($req->input(), 'sheet_id', 100);
-        if ($source === null || $source === 'file') {
-            throw new HttpException(422, '시트 정보가 없습니다.');
+        if ($source === null || $source !== ($set['sheet_id'] ?? null)) {
+            throw new HttpException(422, '연결한 시트가 아닙니다.');
         }
         $r = $this->store($this->parse($req), $source);
         $this->save(['push_at' => date('Y-m-d H:i:s'), 'push_title' => Input::str($req->input(), 'title', 200), 'push_skipped' => $r['skipped']]);

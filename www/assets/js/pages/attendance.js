@@ -209,17 +209,18 @@ export async function render(page, actions) {
     const s = await api('/attendance/settings');
     const c = s.sync;
     const m = modal('구글 시트 연결', `
-      <div class="notice navy">${icon.link}<div>${c.connected ? (c.at ? `<b>${esc(c.title || '구글 시트')}</b>와 연결되어 있습니다. 마지막으로 받은 시각 ${esc(mdhm(c.at))}` : '연결 코드를 만들었고, 시트에서 첫 전송을 기다리고 있습니다.') : '시트를 공개하지 않아도 됩니다. 시트가 직접 ERP로 기록을 보내고, 새 출퇴근이 등록될 때와 10분마다 맞춰집니다.'}</div></div>
-      <section><b>연결 방법</b> <span class="sub">시트를 고칠 수 있는 구글 계정으로 한 번만 합니다</span>
+      <div class="notice navy">${icon.link}<div>${c.connected ? (c.at ? `<b>${esc(c.title || '구글 시트')}</b>와 연결되어 있습니다. 마지막으로 받은 시각 ${esc(mdhm(c.at))}` : '연결 코드를 만들었고, 시트에서 첫 전송을 기다리고 있습니다.') : '시트를 공개하지 않아도 됩니다. 구글이 ERP로 기록을 보내고, 새 출퇴근이 등록될 때와 10분마다 맞춰집니다.'}</div></div>
+      <section><b>연결 방법</b> <span class="sub">시트를 볼 수 있는 구글 계정으로 한 번만 합니다</span>
         <ol style="margin:8px 0 0;padding-left:20px;line-height:1.9">
-          <li><button type="button" class="btn sm primary" data-key>${c.connected ? '새 연결 코드 만들어 복사' : '연결 코드 만들어 복사'}</button>${c.connected ? ' <span class="sub">새로 만들면 이전 코드는 멈춥니다</span>' : ''}</li>
-          <li>출퇴근 시트에서 <b>확장 프로그램 › Apps Script</b>를 엽니다.</li>
-          <li>왼쪽 파일 옆 <b>+ › 스크립트</b>로 새 파일을 만들고, 안의 글을 지운 뒤 붙여넣고 저장합니다. 이미 있던 파일은 그대로 두세요.</li>
+          <li>출퇴근 시트의 주소를 붙여넣고 코드를 복사합니다.${c.connected ? ' <span class="sub">새로 만들면 이전 코드는 멈춥니다</span>' : ''}
+            <form data-s style="display:flex;gap:6px;align-items:flex-start;margin:4px 0"><label class="field" style="flex:1"><input class="inp sm" name="sheet" value="${s.sheet_id ? `https://docs.google.com/spreadsheets/d/${esc(s.sheet_id)}/edit` : ''}" placeholder="https://docs.google.com/spreadsheets/d/..." aria-label="구글 시트 주소"></label><button class="btn sm primary" data-key>${c.connected ? '새 코드 복사' : '코드 복사'}</button></form></li>
+          <li><a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener">구글 Apps Script 새 프로젝트</a>를 엽니다. 시트 안의 Apps Script가 아닙니다.</li>
+          <li>적혀 있던 글을 모두 지우고 붙여넣은 뒤 저장합니다.</li>
           <li>위쪽 함수 목록에서 <b>bpErpConnect</b>를 고르고 <b>실행</b>을 누릅니다.</li>
           <li>구글이 권한을 물으면 허용합니다. "확인하지 않은 앱"이 나오면 고급 › 이동을 누릅니다.</li>
         </ol>
         <textarea class="inp" data-code readonly rows="5" hidden style="margin-top:8px;font-family:monospace;font-size:12px" aria-label="연결 코드"></textarea>
-        <span class="sub">코드 안에 연결 키가 들어 있습니다. 카톡이나 메일로 보내지 마세요.</span></section>
+        <span class="sub">코드 안에 연결 키가 들어 있습니다. 카톡이나 메일로 보내거나 이 프로젝트를 공유하지 마세요.</span></section>
       <section style="border-top:1px solid var(--line);padding-top:14px"><b>판정 기준</b><form class="grid g2" data-f style="margin-top:8px">
         <label class="field">지각 봐주는 시간 (분)<input class="inp num" name="late_grace" inputmode="numeric" value="${s.grace.late_grace}"></label>
         <label class="field">조기퇴근 봐주는 시간 (분)<input class="inp num" name="early_grace" inputmode="numeric" value="${s.grace.early_grace}"></label></form>
@@ -227,14 +228,17 @@ export async function render(page, actions) {
       <section style="border-top:1px solid var(--line);padding-top:14px"><b>지난 기록 올리기</b><p class="sub" style="margin:4px 0 8px">시트를 엑셀이나 CSV로 내려받아 올립니다. 이미 있는 기록은 두 번 들어가지 않습니다.</p><input type="file" accept=".xlsx,.csv" data-file aria-label="근태 파일"></section>`,
     { wide: true, footer: `${c.connected ? '<button type="button" class="btn warn" data-drop>연결 끊기</button><span class="spacer"></span>' : ''}<button type="button" class="btn" data-close>닫기</button><button type="button" class="btn primary" data-save>기준 저장</button>` });
     const $ = q => m.el.querySelector(q);
-    $('[data-key]').onclick = async () => {
-      if (c.connected && !confirm('새 코드를 만들면 지금 시트에 넣어 둔 코드는 더 이상 보내지 못합니다. 계속할까요?')) return;
+    $('[data-s]').onsubmit = async e => {
+      e.preventDefault();
+      const sheetId = ($('[name=sheet]').value.match(/\/spreadsheets\/d\/([\w-]+)/) || [])[1] || '';
+      if (!sheetId) return showErrors($('[data-s]'), { fields: { sheet: '구글 시트 주소를 그대로 붙여넣어 주세요.' } });
+      if (c.connected && !confirm('새 코드를 만들면 지금 쓰는 코드는 더 이상 보내지 못합니다. 계속할까요?')) return;
       try {
-        const { key } = await api('/attendance/key', { method: 'POST' });
+        const { key } = await api('/attendance/key', { method: 'POST', body: { sheet_id: sheetId } });
         const code = $('[data-code]');
-        code.value = sheetScript(new URL('api/attendance/push', location.href.split('#')[0]).href, key);
+        code.value = sheetScript(new URL('api/attendance/push', location.href.split('#')[0]).href, key, sheetId);
         code.hidden = false; code.focus(); code.select();
-        try { await navigator.clipboard.writeText(code.value); toast('복사했습니다. 시트의 Apps Script에 붙여넣으세요.'); } catch { toast('코드가 선택되어 있습니다. Ctrl+C로 복사하세요.'); }
+        try { await navigator.clipboard.writeText(code.value); toast('복사했습니다. 새 Apps Script 프로젝트에 붙여넣으세요.'); } catch { toast('코드가 선택되어 있습니다. Ctrl+C로 복사하세요.'); }
       } catch (e) { fail(e); }
     };
     $('[data-drop]')?.addEventListener('click', async () => {
