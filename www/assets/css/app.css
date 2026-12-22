@@ -361,7 +361,7 @@ select.q-st { font-weight: 600; } select.q-st.orange { color: #C2410C; } select.
 .ps-guide { padding: 14px 20px; display: flex; flex-direction: column; gap: 12px; } .ps-guide ol { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 22px; font-size: 13px; color: var(--muted); }
 .ps-guide li { display: flex; align-items: center; gap: 7px; } .ps-guide i { font-style: normal; font-size: 12px; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line); display: grid; place-items: center; } .ps-guide li.now { color: var(--navy); font-weight: 700; } .ps-guide li.now i { background: var(--navy); border-color: var(--navy); color: #fff; } .ps-guide li b { color: var(--orange); }
 .ps-guide > div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
-.ps-vs { white-space: nowrap; font-size: 12px; color: var(--muted); } .ps-vs b { color: var(--text); font-variant-numeric: tabular-nums; } .ps-vs b.off, .ps-off b, td.ps-off { color: var(--orange); font-weight: 700; }
+.ps-vs > span { white-space: nowrap; display: inline-block; margin-right: 4px; } .t.ps-rows td, .t.ps-rows th { padding-left: 6px; padding-right: 6px; } .ps-vs { font-size: 12px; color: var(--muted); } .ps-vs b { color: var(--text); font-variant-numeric: tabular-nums; } .ps-vs b.off, .ps-off b, td.ps-off { color: var(--orange); font-weight: 700; }
 .ps-region { border: 1px solid var(--line); border-radius: 6px; background: #fff; font: inherit; font-size: 12px; padding: 1px 4px; color: var(--text-2); }
 /* 정산 금액: 공급가액·부가세·합계 */
 .kpi-money { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 4px 0 0; font-size: 14px; font-variant-numeric: tabular-nums; }
@@ -384,3 +384,5 @@ select.q-st { font-weight: 600; } select.q-st.orange { color: #C2410C; } select.
   body.print-quote .no-print { display: none !important; }
   .sd-doc + .sd-doc { margin-top: 0; break-before: page; }
 }
+.ps-find { display: flex; flex-flow: row wrap; gap: 8px; align-items: center; padding: 12px 16px; } .ps-find .inp { width: auto; } .ps-find input[type="search"] { flex: 0 1 260px; min-width: 160px; }
+.ps-dates { display: inline-flex; align-items: center; gap: 6px; } .scroll-x + .ps-find, .ps-find + .scroll-x { border-top: 1px solid var(--line); }
