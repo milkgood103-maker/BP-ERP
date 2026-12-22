@@ -102,6 +102,15 @@ const applyRate = (v, rate, round) => { const x = Math.round(v * rate * 1e4) / 1
 /** 업체 이름 비교: 대소문자·띄어쓰기·(주) 무시. 예) Dct로지스 = DCT로지스 */
 const plainName = s => (s || '').toLowerCase().replace(/\(주\)|㈜|주식회사|\s/g, '');
 
+/** 계약 년수 → 종료일 (12-22 사용자): 시작일부터 N년 뒤의 전날. 예) 2027-01-01 + 1년 = 2027-12-31 */
+const YEARS = [1, 2, 3, 4, 5];
+const endAfter = (start, years) => {
+  const [y, m, d] = (start || '').split('-').map(Number);
+  return y > 999 && m && d ? new Date(Date.UTC(y + years, m - 1, d - 1)).toISOString().slice(0, 10) : '';
+};
+/** 저장된 날짜에서 년수를 알아냄. '' = 계속, 'date' = 년수로 떨어지지 않는 날짜 */
+const termOf = c => !c.end_date ? '' : String(YEARS.find(y => endAfter(c.start_date, y) === c.end_date) || 'date');
+
 /* ---------- 계약 한 건: 새로 등록 · 조회 · 수정 ---------- */
 function detail(page, actions, c) {
   const isNew = !c.id, cost = can('contract.cost'), free = !!c.free; // free = 견적 없이 직접 적은 계약: 고객사 단가도 여기서 고침
@@ -205,7 +214,7 @@ function detail(page, actions, c) {
         <label class="field">제목<input class="inp" name="title" list="ct-titles" value="${esc(c.title)}" maxlength="200" autocomplete="off" placeholder="예) 설치·배송 운영 계약"></label>` : `${text('고객사', `<b>${esc(c.customer_name)}</b>`)}${text('계약사', `<b>${esc(c.contract_name)}</b>`)}${text('제목', esc(c.title))}`}
         ${edit ? `<label class="field">계약일<input class="inp" type="date" name="contract_date" value="${esc(c.contract_date || '')}"></label>
         <label class="field">적용 시작일<input class="inp" type="date" name="start_date" value="${esc(c.start_date)}" required></label>
-        <label class="field">종료일 (비우면 계속)<input class="inp" type="date" name="end_date" value="${esc(c.end_date || '')}"></label>`
+        <div class="field">계약 년수 · 종료일<div class="ct-term"><select class="inp" name="term" aria-label="계약 년수">${[['', '계속 (종료일 없음)'], ...YEARS.map(y => [String(y), `${y}년`]), ['date', '직접 입력']].map(([v, l]) => `<option value="${v}"${termOf(c) === v ? ' selected' : ''}>${l}</option>`).join('')}</select><input class="inp" type="date" name="end_date" value="${esc(c.end_date || '')}" aria-label="종료일"></div></div>`
         : `${text('계약일', esc(c.contract_date || ''))}${text('적용 기간', esc(period(c)))}`}
         ${free ? isNew ? '' : text('바탕 견적', '없음 (직접 등록)') : text('바탕 견적', c.quote && can('quote.view') ? `<a href="#/quotes/${c.quote.id}">${quote}</a>` : quote)}
         ${c.prev ? text('이전 계약', `<a href="#/contracts/${c.prev.id}">${esc(c.prev.contract_no)}</a>`) : ''}
@@ -222,10 +231,21 @@ function detail(page, actions, c) {
     <datalist id="ct-partners">${opts(c.partners)}</datalist>
     ${edit && free ? `<datalist id="ct-cust">${opts(c.customers)}</datalist><datalist id="ct-all">${opts(c.all_partners)}</datalist><datalist id="ct-titles">${opts(c.titles)}</datalist>` : ''}`;
     const f = page.querySelector('[data-head]');
+    // 년수를 고르면 종료일은 시작일을 따라가고, [직접 입력]일 때만 날짜를 적음
+    const syncTerm = () => {
+      const term = f.elements.term?.value, end = f.elements.end_date;
+      if (term == null) return;
+      if (term !== 'date') end.value = c.end_date = term ? endAfter(c.start_date, Number(term)) : '';
+      end.readOnly = term !== 'date';
+      end.hidden = term === '';
+    };
+    syncTerm();
     f.oninput = e => {
-      c[e.target.name] = e.target.value; touch();
+      if (e.target.name !== 'term') c[e.target.name] = e.target.value;
+      touch();
       if (e.target.name === 'start_date') startSync = isNew && c.start_date === c.contract_date;
       if (e.target.name === 'contract_date' && startSync && c.contract_date) f.elements.start_date.value = c.start_date = c.contract_date;
+      syncTerm();
     };
     if (edit && free) {
       const el = f.elements.contract_name;

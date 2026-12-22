@@ -354,3 +354,4 @@ select.q-st { font-weight: 600; } select.q-st.orange { color: #C2410C; } select.
 .t.ct-rules td { padding: 6px 8px; } .t.ct-rules select.inp { width: auto; }
 .ct-top { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; } .ct-top .btn { flex: none; }
 .t.ct-price .ck { width: 34px; min-width: 34px; } .t.ct-price .ck input { width: 16px; height: 16px; accent-color: var(--navy); cursor: pointer; }
+.ct-term { display: flex; gap: 8px; } .ct-term .inp { flex: 1 1 0; min-width: 0; } .ct-term .inp[readonly] { background: var(--bg); color: var(--muted-2); }
