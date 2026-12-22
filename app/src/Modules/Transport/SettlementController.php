@@ -45,6 +45,7 @@ class SettlementController
                     SUM(COALESCE(d.haul_amount, 0)) + SUM(COALESCE((SELECT SUM(e.haul_amount) FROM dispatch_extras e WHERE e.dispatch_id = d.id), 0)) AS haul,
                     SUM(COALESCE((SELECT SUM(e.haul_amount) FROM dispatch_extras e WHERE e.dispatch_id = d.id), 0)) AS extra_haul,
                     SUM(COALESCE(d.purchase_amount, 0) + d.extra_purchase) AS purchase,
+                    SUM(IF(d.billing_type = 'customer', d.sale_amount + d.extra_sale, 0)) AS sale,
                     GROUP_CONCAT(DISTINCT c1.name ORDER BY c1.name SEPARATOR ', ') AS via_names,
                     SUM(d.haul_amount IS NULL) AS no_amount
              FROM dispatches d JOIN carriers ca ON ca.id = d.haul_carrier_id LEFT JOIN carriers c1 ON c1.id = d.carrier_id
@@ -84,7 +85,7 @@ class SettlementController
         }
         unset($r);
         foreach ($hauls as &$r) {
-            $r = $this->ints($r, ['party_id', 'trips', 'haul', 'extra_haul', 'purchase', 'no_amount']);
+            $r = $this->ints($r, ['party_id', 'trips', 'haul', 'extra_haul', 'purchase', 'sale', 'no_amount']);
             $r['confirmed_at'] = $conf['haul'][$r['party_id']] ?? null;
         }
         unset($r);
@@ -179,6 +180,61 @@ class SettlementController
         return $out;
     }
 
+    /**
+     * 정산 줄의 배차별 내역 (12-22 사용자): 상차지·경유지·하차지·톤수, 매출·매입·추가비(실비)
+     * type = sales(청구처: partner_id 또는 customer_ids) | purchases(carrier_id) | hauls(haul_carrier_id)
+     */
+    public function details(Request $req): array
+    {
+        $ym = $this->ym($req);
+        [$from, $to] = $this->range($ym);
+        $type = (string)$req->query('type', 'sales');
+        $id = (int)$req->query('id', 0);
+        $ids = array_values(array_filter(array_map('intval', explode(',', (string)$req->query('ids', '')))));
+        $exHaul = "COALESCE((SELECT SUM(e.haul_amount) FROM dispatch_extras e WHERE e.dispatch_id = d.id), 0)";
+        $cols = "d.id, d.dispatch_no, d.load_at, d.origin, d.waypoints, d.destination, d.vehicle_type, d.billing_type, d.fault_reason,
+                 c.name AS customer, ca.name AS carrier, hc.name AS haul_carrier,
+                 (SELECT GROUP_CONCAT(CONCAT(e.kind, IF(e.waypoint IS NULL, '', CONCAT('(', e.waypoint, ')'))) ORDER BY e.sort SEPARATOR ', ') FROM dispatch_extras e WHERE e.dispatch_id = d.id) AS extra_kinds";
+        $joins = "JOIN customers c ON c.id = d.customer_id LEFT JOIN carriers ca ON ca.id = d.carrier_id LEFT JOIN carriers hc ON hc.id = d.haul_carrier_id";
+        $base = "d.load_at >= ? AND d.load_at < ? AND d.status <> 'cancelled'";
+        $p = [$from, $to];
+        if ($type === 'sales') {
+            if ($id) {
+                $where = 'COALESCE(b.bill_partner_id, pc.id) = ?';
+                $p[] = $id;
+            } elseif ($ids) {
+                $where = 'b.bill_partner_id IS NULL AND pc.id IS NULL AND x.customer_id IN (' . implode(',', $ids) . ')';
+            } else {
+                return ['rows' => []];
+            }
+            $rows = Db::all(
+                "SELECT $cols, x.amount AS sale, ROUND(d.extra_sale * x.ratio) AS extra_sale,
+                        ROUND(d.purchase_amount * x.ratio) AS purchase, ROUND(d.extra_purchase * x.ratio) AS extra_purchase,
+                        d.haul_amount AS haul, $exHaul AS extra_haul, x.ratio
+                 FROM dispatch_charges x JOIN dispatches d ON d.id = x.dispatch_id $joins
+                 LEFT JOIN billing_accounts b ON b.id = x.billing_account_id LEFT JOIN partners pc ON pc.customer_id = x.customer_id
+                 WHERE $base AND d.billing_type = 'customer' AND $where ORDER BY d.load_at, d.dispatch_no",
+                $p
+            );
+        } else {
+            $col = $type === 'hauls' ? 'd.haul_carrier_id' : 'd.carrier_id';
+            $p[] = $id;
+            $rows = Db::all(
+                "SELECT $cols, IF(d.billing_type = 'customer', d.sale_amount, 0) AS sale, IF(d.billing_type = 'customer', d.extra_sale, 0) AS extra_sale,
+                        d.purchase_amount AS purchase, d.extra_purchase, d.haul_amount AS haul, $exHaul AS extra_haul, 1 AS ratio
+                 FROM dispatches d $joins WHERE $base AND $col = ? ORDER BY d.load_at, d.dispatch_no",
+                $p
+            );
+        }
+        foreach ($rows as &$r) {
+            $r = $this->ints($r, ['id', 'sale', 'extra_sale', 'purchase', 'extra_purchase', 'extra_haul']);
+            $r['haul'] = $r['haul'] === null ? null : (int)$r['haul'];
+            $r['waypoints'] = DispatchController::waypointList($r['waypoints'] ?? '');
+        }
+        unset($r);
+        return ['rows' => $rows];
+    }
+
     public function confirm(Request $req): array
     {
         $ym = $this->ym($req, true);
@@ -247,8 +303,8 @@ class SettlementController
                 $rows = array_map(fn($r) => [$r['name'], $r['kind'] === 'own' ? '자사 차량' : '협력사', $r['trips'], $r['distance_km'], $r['purchase'], $r['extra_purchase'], $r['pod_ok'] . '/' . $r['delivered'], $r['fault_trips'], $r['confirmed_at'] ? '확정' : '미확정'], $data['purchases']);
                 Response::csv("운영사정산_$ym.csv", ['운영사(1차 협력사)', '구분', '건수', '운송거리(km)', '지급액(추가비 포함)', '그중 추가비', '인수증', '당사귀책 건', '상태'], $rows);
             } else {
-                $rows = array_map(fn($r) => [$r['name'], $r['via_names'], $r['trips'], $r['distance_km'], $r['haul'], $r['extra_haul'], $r['no_amount'], $r['purchase'], $r['confirmed_at'] ? '확정' : '미확정'], $data['hauls']);
-                Response::csv("수송사정산_$ym.csv", ['수송사(수송협력사)', '운영사(1차)', '건수', '운송거리(km)', '수송 운임(추가비 포함)', '그중 추가비', '운임 미입력 건', '운영사 지급액', '상태'], $rows);
+                $rows = array_map(fn($r) => [$r['name'], $r['via_names'], $r['trips'], $r['distance_km'], $r['sale'], $r['haul'] - $r['extra_haul'], $r['extra_haul'], $r['haul'], $r['no_amount'], $r['purchase'], $r['confirmed_at'] ? '확정' : '미확정'], $data['hauls']);
+                Response::csv("수송사정산_$ym.csv", ['수송사(수송협력사)', '운영사(1차)', '건수', '운송거리(km)', '고객사 청구(추가비 포함)', '수송 운임', '실비(추가비)', '수송 합계', '운임 미입력 건', '운영사 지급액', '상태'], $rows);
             }
             return;
         }
