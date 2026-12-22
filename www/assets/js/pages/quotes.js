@@ -603,7 +603,7 @@ export function liveComma(inp) {
 
 /** PDF 만들기 도구는 처음 누를 때만 불러옴 (약 0.9MB) */
 let h2p;
-function loadHtml2pdf() {
+export function loadHtml2pdf() {
   if (window.html2pdf) return Promise.resolve(window.html2pdf);
   return h2p ||= new Promise((ok, no) => {
     const sc = document.createElement('script');
@@ -660,7 +660,7 @@ export function sheetRows(q, meta) {
 }
 
 /** 보내기 전 메일(.eml, MIME). X-Unsent: 1 이면 아웃룩이 새 메일 작성 창으로 엶 */
-async function eml({ to, subject, text, files }) {
+export async function eml({ to, subject, text, files }) {
   const b64 = async blob => { const u8 = new Uint8Array(await blob.arrayBuffer()); let bin = ''; for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode(...u8.subarray(i, i + 0x8000)); return btoa(bin).replace(/.{76}/g, '$&\r\n'); };
   const utf8b64 = t => btoa(String.fromCharCode(...new TextEncoder().encode(t)));
   const word = t => `=?UTF-8?B?${utf8b64(t)}?=`; // 한글 머리글(RFC 2047)

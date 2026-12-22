@@ -1,0 +1,184 @@
+<?php
+declare(strict_types=1);
+
+namespace App\Modules\Settlement;
+
+/**
+ * 거래명세서·정산서 금액 (DB 를 쓰지 않는 계산만). 양식은 사용자 엑셀의 "거래명세서"·"정산서" 시트.
+ * 문서 하나 = 정산월 + 고객사 + 공급자(party). 공급자가 계약 구조에서 받는 금액만 담고, 다른 단계의 금액은 넣지 않음.
+ *   role customer: 계약사(0단계)가 고객사에게 청구하는 문서,  role partner: 협력사(1~4차)의 정산서
+ */
+class Documents
+{
+    /** 정산서의 구분 → [이름, 내역] (엑셀 순서) */
+    public const FORM = [
+        'install' => ['설치비', ['설치수수료', '통행료', '사다리차', '양중비', '내림서비스', '기타 추가비']],
+        'parcel' => ['택배비', ['택배비', '기타비용', '작업비', '합포장비']],
+        'return' => ['반품비', ['택배비', '기타비용', '반품비', '작업비', '합포장비']],
+        'transport' => ['운송비', ['용차비', '추가비']],
+        'storage' => ['보관비', ['보관료']],
+        'handling' => ['입출고비', ['입출고비', '컨테이너', '수작업비', '작업비']],
+        'etc' => ['기타 정산', ['패널티', '관리비', '사고처리', '비품구매', '제품변제', '운반비', '인력지원비', '기타']],
+        'labor' => ['도급비', ['도급비']],
+    ];
+    private const EXTRA_ITEMS = ['toll' => '통행료', 'ladder' => '사다리차', 'lift' => '양중비', 'lower' => '내림서비스'];
+    /** 세부 내역에 내보내는 칸. 협력사가 청구한 단가·금액과 메모는 다른 업체에 보이지 않게 넣지 않음 */
+    private const DETAIL = ['date', 'order_no', 'recipient', 'address', 'item_code', 'item', 'type', 'order_type', 'status', 'from', 'to', 'ton', 'kind', 'load', 'size', 'qty', 'stock'];
+
+    public static function key(string $customer, string $party, string $role): string
+    {
+        return implode('|', [$role, Calc::plain($customer), Calc::plain($party)]);
+    }
+
+    /**
+     * 확정한 정산본들의 줄 → 문서별 줄
+     * @param array $rows [{settlement_id, partner_name, section, customer_name, order_no, data, calc, resolve_as}]
+     * @return array{docs:array<string,array>,missing:array<string,int>} missing = 고객사 금액을 알 수 없는 줄 수
+     */
+    public static function collect(array $rows): array
+    {
+        $docs = $missing = [];
+        foreach ($rows as $r) {
+            if ($r['resolve_as'] === 'exclude') {
+                continue;
+            }
+            $calc = $r['calc'];
+            $levels = $calc['levels'] ?? [];
+            if (!$levels) { // 계약 없이 [청구대로] 확정했거나 기타 항목: 이 협력사에게 줄 금액만 앎
+                $missing[$r['customer_name']] = ($missing[$r['customer_name']] ?? 0) + 1;
+                $levels = [['level' => null, 'name' => $r['partner_name'], 'amount' => $calc['settled'] ?? null]];
+            }
+            $seen = [];
+            foreach ($levels as $i => $l) {
+                $plain = Calc::plain($l['name']);
+                if (isset($seen[$plain])) {
+                    continue; // 한 업체가 두 단계를 맡으면 위 단계 하나로
+                }
+                $seen[$plain] = true;
+                $role = $l['level'] === 0 ? 'customer' : 'partner';
+                $k = self::key($r['customer_name'], $l['name'], $role);
+                $docs[$k] ??= ['customer' => $r['customer_name'], 'party' => $l['name'], 'role' => $role, 'levels' => [], 'payers' => [], 'rows' => []];
+                if ($l['level'] !== null) {
+                    $docs[$k]['levels'][$l['level']] = true;
+                }
+                if ($i > 0) {
+                    $docs[$k]['payers'][$levels[$i - 1]['name']] = true;
+                }
+                $docs[$k]['rows'][] = self::line($r, $l, $i === count($levels) - 1);
+            }
+        }
+        foreach ($docs as &$d) {
+            $d['rows'] = self::once($d['rows']);
+            $d['levels'] = array_keys($d['levels']);
+            sort($d['levels']);
+            $d['payers'] = array_map('strval', array_keys($d['payers']));
+        }
+        unset($d);
+        return ['docs' => $docs, 'missing' => $missing];
+    }
+
+    /** 한 줄에서 이 공급자가 받는 금액과 내역별 나눔 */
+    private static function line(array $r, array $level, bool $last): array
+    {
+        $data = $r['data'];
+        $calc = $r['calc'];
+        $claimed = $last && isset($calc['claim']) && ($calc['settled'] ?? null) == $calc['claim'];
+        $amount = $last ? ($calc['settled'] ?? null) : $level['amount'];
+        // 추가비: 청구대로 확정한 금액이면 정산본의 칸, 계약 금액이면 이 단계의 계약 실비
+        $extras = array_filter(array_map('floatval', $claimed ? array_intersect_key($data, Calc::EXTRAS) : ($level['extras'] ?? [])));
+        $section = $r['section'];
+        $text = Calc::squash(implode(' ', array_map(fn($k) => $data[$k] ?? '', ['order_type', 'status', 'kind', 'load', 'size'])));
+        $group = $section === 'parcel' && preg_match('/반품|회수/u', $text) ? 'return' : $section;
+        $items = [];
+        if ($amount !== null) {
+            foreach ($extras as $k => $v) {
+                $name = $section === 'install' ? (self::EXTRA_ITEMS[$k] ?? '기타 추가비') : ($section === 'transport' ? '추가비' : null);
+                if ($name) {
+                    $items[$name] = ($items[$name] ?? 0) + $v;
+                }
+            }
+            $main = match ($group) {
+                'install' => '설치수수료', 'parcel' => '택배비', 'return' => '반품비', 'transport' => '용차비', 'storage' => '보관료',
+                'handling' => preg_match('/cont|컨테이너|컨/u', $text) ? '컨테이너' : (preg_match('/수작업|벌크/u', $text) ? '수작업비' : '입출고비'),
+                default => self::etc((string)($data['item'] ?? '')),
+            };
+            $items[$main] = ($items[$main] ?? 0) + $amount - array_sum($items);
+        }
+        $region = $calc['region'] ?? null;
+        return [
+            'settlement_id' => $r['settlement_id'], 'own' => $last, 'group' => $group, 'amount' => $amount, 'items' => $items,
+            'cod' => $group === 'install' ? (float)($data['cod'] ?? 0) : 0.0,
+            'dup' => ($r['order_no'] ?? null) === null ? null : implode('|', [$section, $r['order_no'], Calc::squash(Calc::source($section, $data)), Calc::squash(($data['order_type'] ?? '') . '|' . ($data['status'] ?? ''))]),
+            'detail' => array_intersect_key($data, array_flip(self::DETAIL)) + [
+                'region' => $region ? Calc::REGIONS[$region] : null, 'cod' => $group === 'install' ? ($data['cod'] ?? null) : null, 'extra' => array_sum($extras) ?: null,
+                'unit' => $claimed ? ($data['unit'] ?? null) : ($level['unit'] ?? null), 'rate' => $claimed ? ($data['rate'] ?? $level['rate'] ?? null) : ($level['rate'] ?? null),
+                'charge_qty' => $calc['qty'] ?? null, 'amount' => $amount,
+            ],
+        ];
+    }
+
+    private static function etc(string $item): string
+    {
+        foreach (self::FORM['etc'][1] as $name) {
+            if ($name !== '기타' && str_contains(Calc::squash($item), $name)) {
+                return $name;
+            }
+        }
+        return '기타';
+    }
+
+    /** 1차와 3차가 정산본을 따로 보내면 같은 주문이 두 번 들어옴. 이 공급자가 직접 보낸 정산본을 쓰고, 없으면 먼저 올린 것 */
+    private static function once(array $rows): array
+    {
+        $pick = [];
+        foreach ($rows as $r) {
+            if ($r['dup'] !== null) {
+                $now = $pick[$r['dup']] ?? null;
+                if (!$now || ($r['own'] && !$now[1])) {
+                    $pick[$r['dup']] = [$r['settlement_id'], $r['own']];
+                }
+            }
+        }
+        return array_values(array_filter($rows, fn($r) => $r['dup'] === null || $pick[$r['dup']][0] === $r['settlement_id']));
+    }
+
+    /**
+     * 정산서 표와 합계
+     * @param array $rows collect() 의 rows, @param array $lines 직접 추가한 줄 [{section, item, amount}]
+     * @return array{groups:array,cod:float,supply:float,vat:float,total:float,unknown:int}
+     */
+    public static function totals(array $rows, array $lines): array
+    {
+        $sum = [];
+        $cod = 0.0;
+        $unknown = 0;
+        foreach ($rows as $r) {
+            if ($r['amount'] === null) {
+                $unknown++;
+                continue;
+            }
+            $cod += $r['cod'];
+            foreach ($r['items'] as $name => $v) {
+                $sum[$r['group']][$name] = ($sum[$r['group']][$name] ?? 0) + $v;
+            }
+        }
+        foreach ($lines as $l) {
+            $sum[$l['section']][$l['item']] = ($sum[$l['section']][$l['item']] ?? 0) + (float)$l['amount'];
+        }
+        $codSupply = round($cod / 1.1); // 착불비는 부가세가 든 금액 (Calc::totals 와 같음)
+        $groups = [];
+        $supply = 0.0;
+        foreach (self::FORM as $k => [$label, $names]) {
+            $items = [];
+            foreach (array_unique(array_merge($names, array_keys($sum[$k] ?? []))) as $name) {
+                $items[] = ['name' => (string)$name, 'amount' => round($sum[$k][$name] ?? 0)];
+            }
+            $subtotal = array_sum(array_column($items, 'amount'));
+            $total = $subtotal - ($k === 'install' ? $codSupply : 0);
+            $groups[] = ['key' => $k, 'label' => $label, 'items' => $items, 'subtotal' => $subtotal, 'total' => $total];
+            $supply += $total;
+        }
+        $vat = round($supply * 0.1);
+        return ['groups' => $groups, 'cod' => $codSupply, 'supply' => $supply, 'vat' => $vat, 'total' => $supply + $vat, 'unknown' => $unknown];
+    }
+}

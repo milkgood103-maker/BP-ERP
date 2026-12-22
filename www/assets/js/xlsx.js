@@ -147,14 +147,16 @@ export function download(blob, filename) {
  * merges: ['A1:F1', ...], widths: 열 너비, heights: { 줄번호(1부터): 높이 }
  */
 export const STYLE = { text: 0, bold: 1, title: 2, head: 3, cell: 4, num: 5, pct: 6, muted: 7, section: 8, note: 9 };
-export function makeStyledXlsx(rows, { sheet = 'Sheet1', widths = [], merges = [], heights = {}, landscape = false } = {}) {
+export const makeStyledXlsx = (rows, opt = {}) => makeStyledBook([{ rows, ...opt }]);
+/** 시트 여러 장: [{ rows, sheet, widths, merges, heights, landscape }] */
+export function makeStyledBook(list) {
   const cellXml = (v, i, j) => {
     const o = v != null && typeof v === 'object' ? v : { v };
     const s = STYLE[o.s] ?? 0, r = `${colName(j)}${i + 1}`;
     if (o.v == null || o.v === '') return s ? `<c r="${r}" s="${s}"/>` : '';
     return typeof o.v === 'number' ? `<c r="${r}" s="${s}"><v>${o.v}</v></c>` : `<c r="${r}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${escX(o.v)}</t></is></c>`;
   };
-  const sheetXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView workbookViewId="0" showGridLines="0"/></sheetViews>`
+  const sheetXml = ({ rows, widths = [], merges = [], heights = {}, landscape = false }) => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView workbookViewId="0" showGridLines="0"/></sheetViews>`
     + (widths.length ? `<cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>` : '')
     + `<sheetData>${rows.map((r, i) => `<row r="${i + 1}"${heights[i + 1] ? ` ht="${heights[i + 1]}" customHeight="1"` : ''}>${(r || []).map((v, j) => cellXml(v, i, j)).join('')}</row>`).join('')}</sheetData>`
     + (merges.length ? `<mergeCells count="${merges.length}">${merges.map(m => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` : '')
@@ -172,11 +174,11 @@ export function makeStyledXlsx(rows, { sheet = 'Sheet1', widths = [], merges = [
     + `<cellXfs count="10">${xf(0, 0, 0, 0, 'horizontal="left"')}${xf(0, 1, 0, 0, 'horizontal="left"')}${xf(0, 2, 0, 2, 'horizontal="center"')}${xf(0, 1, 2, 1, 'horizontal="center"', 'fit')}${xf(0, 0, 0, 1, 'horizontal="center"', 'fit')}${xf(164, 0, 0, 1, 'horizontal="center"', 'fit')}${xf(165, 0, 0, 1, 'horizontal="center"', 'fit')}${xf(0, 3, 0, 0, 'horizontal="right"', false)}${xf(0, 4, 0, 0, 'horizontal="left"')}${xf(0, 0, 0, 1, 'horizontal="left" indent="1"')}</cellXfs>`
     + `<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
   return zip([
-    ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>'],
+    ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' + list.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('') + '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>'],
     ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
-    ['xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${escX(sheet)}" sheetId="1" r:id="rId1"/></sheets></workbook>`],
-    ['xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>'],
+    ['xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${list.map((x, i) => `<sheet name="${escX(x.sheet || `Sheet${i + 1}`)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets></workbook>`],
+    ['xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + list.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('') + `<Relationship Id="rId${list.length + 1}" ` + 'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>'],
     ['xl/styles.xml', styles],
-    ['xl/worksheets/sheet1.xml', sheetXml],
+    ...list.map((x, i) => [`xl/worksheets/sheet${i + 1}.xml`, sheetXml(x)]),
   ]);
 }

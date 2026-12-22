@@ -1,0 +1,45 @@
+<?php
+// 거래명세서·정산서 금액 (가상 자료): php tests/SettlementDocumentsTest.php
+declare(strict_types=1);
+require __DIR__ . '/../app/bootstrap.php';
+
+use App\Modules\Settlement\Documents;
+
+$fail = 0;
+function check(string $name, bool $ok): void
+{
+    global $fail;
+    echo ($ok ? 'PASS ' : 'FAIL ') . $name . "\n";
+    $fail += $ok ? 0 : 1;
+}
+$lv = fn(int $l, string $n, ?float $a, array $x = []) => ['level' => $l, 'name' => $n, 'amount' => $a, 'extras' => $x];
+$row = fn(array $o) => $o + ['settlement_id' => 1, 'partner_name' => '다라물류', 'section' => 'install', 'customer_name' => '소리악기', 'order_no' => null, 'resolve_as' => null, 'data' => [], 'calc' => []];
+$doc = fn(array $r, string $party, string $role) => $r['docs'][Documents::key('소리악기', $party, $role)] ?? null;
+
+$a = $row(['order_no' => 'A1', 'data' => ['item' => '피아노', 'amount' => 60000, 'unit' => 60000, 'ladder' => 60000, 'cod' => 11000, 'note' => '메모'],
+    'calc' => ['claim' => 120000.0, 'settled' => 120000.0, 'levels' => [$lv(0, '계약택배', 170000, ['ladder' => 70000]), $lv(1, '가나로지스', 150000, ['ladder' => 60000]), $lv(3, '다라물류', 118000)]]]);
+$r = Documents::collect([$a, $row(['resolve_as' => 'exclude', 'calc' => ['levels' => [$lv(0, '계약택배', 9e6)], 'settled' => 0.0]])]);
+$t = Documents::totals($doc($r, '계약택배', 'customer')['rows'], []);
+check('고객사 문서: 계약사 금액 170,000에서 착불비 11,000÷1.1을 뺌', $t['supply'] === 160000.0 && $t['vat'] === 16000.0 && $t['total'] === 176000.0);
+check('설치비 내역: 설치수수료 100,000 + 사다리차 70,000', array_column($t['groups'][0]['items'], 'amount', 'name')['설치수수료'] === 100000.0 && array_column($t['groups'][0]['items'], 'amount', 'name')['사다리차'] === 70000.0);
+$p = $doc($r, '다라물류', 'partner');
+check('협력사 정산서는 확정 금액, 추가비는 청구한 칸', Documents::totals($p['rows'], [])['groups'][0]['subtotal'] === 120000.0 && $p['rows'][0]['items']['사다리차'] === 60000.0 && $p['payers'] === ['가나로지스']);
+$json = json_encode($doc($r, '계약택배', 'customer')['rows'], JSON_UNESCAPED_UNICODE);
+check('고객사 문서에 협력사 금액·메모가 없음', !str_contains($json, '120000') && !str_contains($json, '150000') && !str_contains($json, '메모'));
+$json = json_encode($p['rows'], JSON_UNESCAPED_UNICODE);
+check('협력사 정산서에 위 단계 금액이 없음', !str_contains($json, '170000') && !str_contains($json, '150000'));
+
+$up = $row(['settlement_id' => 2, 'partner_name' => '가나로지스', 'order_no' => 'A1', 'data' => ['item' => '피아노'], 'calc' => ['claim' => 151000.0, 'settled' => 151000.0, 'levels' => [$lv(0, '계약택배', 170000), $lv(1, '가나로지스', 150000)]]]);
+$r = Documents::collect([$a, $up]);
+check('1차와 3차 정산본에 같은 주문이 있으면 한 번만, 1차는 자기 정산본 금액', count($doc($r, '계약택배', 'customer')['rows']) === 1 && $doc($r, '가나로지스', 'partner')['rows'][0]['amount'] === 151000.0 && count($doc($r, '가나로지스', 'partner')['rows']) === 1);
+$r = Documents::collect([$a, $a]);
+check('한 정산본 안에서 중복을 인정하고 확정한 줄은 둘 다', count($doc($r, '계약택배', 'customer')['rows']) === 2);
+
+$r = Documents::collect([$row(['section' => 'etc', 'data' => ['item' => '비품구매 박스'], 'calc' => ['claim' => 5000.0, 'settled' => 5000.0, 'levels' => []]])]);
+check('계약 단계가 없는 줄은 협력사 문서에만, 고객사 쪽은 빠진 건수로', $r['missing'] === ['소리악기' => 1] && count($r['docs']) === 1 && $doc($r, '다라물류', 'partner')['rows'][0]['items'] === ['비품구매' => 5000.0]);
+$r = Documents::collect([$row(['section' => 'parcel', 'data' => ['order_type' => '반품'], 'calc' => ['settled' => 3000.0, 'levels' => [$lv(0, '계약택배', null), $lv(1, '다라물류', 3000)]]])]);
+check('반품 택배는 반품비, 금액 모르는 줄은 세어 알림', $doc($r, '다라물류', 'partner')['rows'][0]['group'] === 'return' && Documents::totals($doc($r, '계약택배', 'customer')['rows'], [])['unknown'] === 1);
+$t = Documents::totals([], [['section' => 'storage', 'item' => '보관료', 'amount' => 50000], ['section' => 'etc', 'item' => '패널티', 'amount' => -20000]]);
+check('직접 추가한 보관료와 음수 패널티', $t['supply'] === 30000.0 && $t['total'] === 33000.0);
+echo $fail ? "실패 $fail\n" : "모두 통과\n";
+exit($fail ? 1 : 0);

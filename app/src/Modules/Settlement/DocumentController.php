@@ -1,0 +1,198 @@
+<?php
+declare(strict_types=1);
+
+namespace App\Modules\Settlement;
+
+use App\Core\Audit;
+use App\Core\Auth;
+use App\Core\Db;
+use App\Core\HttpException;
+use App\Core\Input;
+use App\Core\Request;
+use App\Modules\Quote\QuoteController;
+
+/**
+ * 거래명세서·정산서 (12-22 사용자): 확정한 정산본으로 고객사용·협력사용 문서를 냄. 확정 전 정산본은 넣지 않음.
+ * 문서마다 그 공급자의 금액만 응답에 담음 (협력사 문서에 고객사 단가·다른 단계 금액이 섞이지 않게).
+ */
+class DocumentController
+{
+    /** 정산월의 문서 목록 */
+    public function index(Request $req): array
+    {
+        self::guard();
+        $ym = self::ym($req->query('ym', date('Y-m')));
+        ['docs' => $docs, 'missing' => $missing] = Documents::collect(self::rows($ym));
+        $lines = $logs = [];
+        foreach (Db::all('SELECT * FROM settlement_doc_lines WHERE ym = ? ORDER BY id', [$ym]) as $l) {
+            $k = Documents::key($l['customer_name'], $l['party_name'], $l['party_role']);
+            $docs[$k] ??= self::blank($l['customer_name'], $l['party_name'], $l['party_role']);
+            $lines[$k][] = $l;
+        }
+        foreach (Db::all('SELECT * FROM settlement_doc_logs WHERE ym = ? ORDER BY id', [$ym]) as $l) {
+            $logs[Documents::key($l['customer_name'], $l['party_name'], $l['party_role'])] = $l; // 마지막 기록
+        }
+        $items = [];
+        foreach ($docs as $k => $d) {
+            $t = Documents::totals($d['rows'], $lines[$k] ?? []);
+            $log = $logs[$k] ?? null;
+            $items[] = ['customer' => $d['customer'], 'party' => $d['party'], 'role' => $d['role'], 'levels' => $d['levels'], 'rows' => count($d['rows']), 'lines' => count($lines[$k] ?? []),
+                'supply' => $t['supply'], 'vat' => $t['vat'], 'total' => $t['total'], 'unknown' => $t['unknown'],
+                'mailed_at' => $log['created_at'] ?? null, 'mail_changed' => $log && (float)$log['supply'] !== $t['supply']];
+        }
+        usort($items, fn($a, $b) => [$a['customer'], $a['role'], $a['levels'][0] ?? 9, $a['party']] <=> [$b['customer'], $b['role'], $b['levels'][0] ?? 9, $b['party']]);
+        return ['ym' => $ym, 'items' => $items, 'missing' => (object)$missing,
+            'drafts' => Db::all("SELECT id, partner_name, customer_list FROM partner_settlements WHERE ym = ? AND status <> 'confirmed' ORDER BY id", [$ym]),
+            'months' => array_column(Db::all('SELECT DISTINCT ym FROM partner_settlements ORDER BY ym DESC LIMIT 60'), 'ym')];
+    }
+
+    /** 문서 하나 ?ym&customer&party&role */
+    public function show(Request $req): array
+    {
+        self::guard();
+        [$ym, $customer, $party, $role] = self::target(['ym' => $req->query('ym'), 'customer' => $req->query('customer'), 'party' => $req->query('party'), 'role' => $req->query('role')]);
+        ['docs' => $docs, 'missing' => $missing] = Documents::collect(self::rows($ym, $customer));
+        $d = $docs[Documents::key($customer, $party, $role)] ?? self::blank($customer, $party, $role);
+        $args = [$ym, $customer, $party, $role];
+        $where = 'ym = ? AND customer_name = ? AND party_name = ? AND party_role = ?';
+        $lines = array_map(fn($l) => ['id' => (int)$l['id'], 'section' => $l['section'], 'item' => $l['item'], 'amount' => (float)$l['amount'], 'note' => $l['note']], Db::all("SELECT * FROM settlement_doc_lines WHERE $where ORDER BY id", $args));
+        $from = self::company($party);
+        $to = $role === 'customer' ? [self::company($customer)] : array_map([self::class, 'company'], $d['payers']);
+        $mail = $role === 'customer' ? $to[0] : $from; // 고객사 문서는 고객사에게, 협력사 정산서는 그 협력사에게
+        $details = [];
+        foreach ($d['rows'] as $r) {
+            if ($r['amount'] !== null) {
+                $details[$r['group']][] = $r['detail'];
+            }
+        }
+        $sources = array_values(array_unique(array_column($d['rows'], 'settlement_id')));
+        return ['ym' => $ym, 'customer' => $customer, 'party' => $party, 'role' => $role, 'customer_info' => self::company($customer), 'from' => $from, 'to' => $to, 'mail_name' => $mail['short'],
+            'contacts' => $mail['id'] ? Db::all("SELECT name, email, duty, recv_email FROM partner_contacts WHERE partner_id = ? AND COALESCE(email, '') <> '' ORDER BY recv_email DESC, is_primary DESC, sort, id", [$mail['id']]) : [],
+            'lines' => $lines, 'details' => (object)$details, 'missing' => $role === 'customer' ? ($missing[$customer] ?? 0) : 0,
+            'sources' => $sources ? Db::all('SELECT id, partner_name, file_name FROM partner_settlements WHERE id IN (' . implode(',', array_fill(0, count($sources), '?')) . ') ORDER BY id', $sources) : [],
+            'logs' => Db::all("SELECT l.created_at, l.mail_to, l.files, l.supply, u.name AS user_name FROM settlement_doc_logs l LEFT JOIN users u ON u.id = l.created_by WHERE l.ym = ? AND l.customer_name = ? AND l.party_name = ? AND l.party_role = ? ORDER BY l.id DESC LIMIT 20", $args),
+            'form' => array_map(fn($f) => ['label' => $f[0], 'items' => $f[1]], Documents::FORM)] + Documents::totals($d['rows'], $lines);
+    }
+
+    /** 정산본에 없는 항목 추가 {ym, customer, party, role, section, item, amount, note} */
+    public function addLine(Request $req): array
+    {
+        self::guard();
+        $in = $req->input();
+        [$ym, $customer, $party, $role] = self::target($in);
+        $section = (string)($in['section'] ?? '');
+        $item = Input::str($in, 'item', 50);
+        $amount = is_scalar($in['amount'] ?? null) ? str_replace([',', ' '], '', (string)$in['amount']) : '';
+        $err = [];
+        if (!isset(Documents::FORM[$section])) {
+            $err['section'] = '구분을 고르세요.';
+        }
+        if (!$item) {
+            $err['item'] = '내역을 적어 주세요.';
+        }
+        if (!is_numeric($amount) || (float)$amount == 0.0 || abs((float)$amount) > 1e11) {
+            $err['amount'] = '금액을 숫자로 적어 주세요. 빼는 금액은 앞에 -를 붙입니다.';
+        }
+        if ($err) {
+            throw HttpException::validation($err);
+        }
+        $row = ['ym' => $ym, 'customer_name' => $customer, 'party_name' => $party, 'party_role' => $role, 'section' => $section, 'item' => $item, 'amount' => round((float)$amount), 'note' => Input::str($in, 'note', 200)];
+        $id = Db::transaction(function () use ($row) {
+            $id = Db::insert('settlement_doc_lines', $row + ['created_by' => Auth::id()]);
+            Audit::log('settlement', 'doc_line', $id, 'create', $row);
+            return $id;
+        });
+        return ['id' => $id];
+    }
+
+    public function deleteLine(Request $req): array
+    {
+        self::guard();
+        $l = Db::one('SELECT * FROM settlement_doc_lines WHERE id = ?', [$req->id()]);
+        if (!$l) {
+            throw new HttpException(404, '이미 삭제한 항목입니다.');
+        }
+        Db::transaction(function () use ($l) {
+            Db::query('DELETE FROM settlement_doc_lines WHERE id = ?', [$l['id']]);
+            Audit::log('settlement', 'doc_line', (int)$l['id'], 'delete', $l);
+        });
+        return ['ok' => true];
+    }
+
+    /** 메일 파일을 만든 기록 {ym, customer, party, role, to[], files, supply} */
+    public function log(Request $req): array
+    {
+        self::guard();
+        $in = $req->input();
+        [$ym, $customer, $party, $role] = self::target($in);
+        $to = array_slice(array_values(array_filter(is_array($in['to'] ?? null) ? $in['to'] : [], fn($x) => is_string($x) && filter_var($x, FILTER_VALIDATE_EMAIL))), 0, 20);
+        Db::insert('settlement_doc_logs', ['ym' => $ym, 'customer_name' => $customer, 'party_name' => $party, 'party_role' => $role, 'mail_to' => mb_substr(implode(', ', $to), 0, 1000),
+            'files' => (string)Input::str($in, 'files', 100), 'supply' => round((float)Input::num($in, 'supply')), 'created_by' => Auth::id()]);
+        return ['ok' => true];
+    }
+
+    private static function blank(string $customer, string $party, string $role): array
+    {
+        return ['customer' => $customer, 'party' => $party, 'role' => $role, 'levels' => [], 'payers' => [], 'rows' => []];
+    }
+
+    /** 그 달에 확정한 정산본의 줄 */
+    private static function rows(string $ym, ?string $customer = null): array
+    {
+        $out = [];
+        foreach (Db::all("SELECT r.settlement_id, s.partner_name, r.section, r.customer_name, r.order_no, r.data, r.calc, r.resolve_as FROM partner_settlement_rows r JOIN partner_settlements s ON s.id = r.settlement_id
+            WHERE s.ym = ? AND s.status = 'confirmed'" . ($customer === null ? '' : ' AND r.customer_name = ?') . ' ORDER BY s.id, r.sort, r.id', $customer === null ? [$ym] : [$ym, $customer]) as $r) {
+            $out[] = ['settlement_id' => (int)$r['settlement_id'], 'data' => json_decode((string)$r['data'], true) ?: [], 'calc' => json_decode((string)$r['calc'], true) ?: []] + $r;
+        }
+        return $out;
+    }
+
+    /** 거래처 정보. 문서에는 약칭이 아니라 정식 상호명을 씀 */
+    private static function company(string $name): array
+    {
+        static $all = null;
+        $all ??= Db::all("SELECT id, name, short_name, biz_no, ceo_name, biz_type, biz_item, address FROM partners ORDER BY status = 'active' DESC, id");
+        foreach (['short_name', 'name'] as $col) {
+            foreach ($all as $p) {
+                if (trim((string)$p[$col]) !== '' && Calc::plain($p[$col]) === Calc::plain($name)) {
+                    return ['id' => (int)$p['id'], 'short' => $name] + $p;
+                }
+            }
+        }
+        return ['id' => null, 'short' => $name, 'name' => $name, 'biz_no' => null, 'ceo_name' => null, 'biz_type' => null, 'biz_item' => null, 'address' => null];
+    }
+
+    /** @return array{0:string,1:string,2:string,3:string} */
+    private static function target(array $in): array
+    {
+        $customer = Input::str($in, 'customer', 100);
+        $party = Input::str($in, 'party', 100);
+        $role = $in['role'] ?? '';
+        if (!$customer || !$party || !in_array($role, ['customer', 'partner'], true)) {
+            throw HttpException::validation(['party' => '고객사와 공급자를 고르세요.']);
+        }
+        return [self::ym($in['ym'] ?? ''), $customer, $party, $role];
+    }
+
+    private static function ym($v): string
+    {
+        if (!is_string($v) || !preg_match('/^20\d\d-(0[1-9]|1[0-2])$/', $v)) {
+            throw HttpException::validation(['ym' => '정산월을 고르세요.']);
+        }
+        return $v;
+    }
+
+    private static function guard(): void
+    {
+        QuoteController::internal();
+        Auth::require('contract.cost');
+        try { // 업로드 뒤 setup.php(051) 전: 서버 오류 대신 안내
+            Db::value('SELECT 1 FROM settlement_doc_logs LIMIT 1');
+        } catch (\PDOException $e) {
+            if ($e->getCode() === '42S02') {
+                throw new HttpException(409, '프로그램 업데이트(setup.php)를 마친 뒤 쓸 수 있습니다.');
+            }
+            throw $e;
+        }
+    }
+}

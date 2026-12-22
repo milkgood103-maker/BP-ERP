@@ -294,6 +294,7 @@ class Calc
         $path = self::path($contract['chains'][$section]['structure'] ?? 'seq', $level);
         $names = self::names($contract, $section);
         $base = array_fill_keys($path, 0.0);
+        $units = $extras = []; // 단계별 단가·추가비 (거래명세서·정산서의 내역)
 
         $hasBase = $noClaim || (float)($row['amount'] ?? 0) != 0.0 || isset($row['unit']);
         if ($hasBase || !array_filter(array_intersect_key($row, self::EXTRAS))) {
@@ -333,6 +334,7 @@ class Calc
             $keys = $section === 'install' ? [$out['region']] : self::UNIT[$section];
             foreach ($path as $k) {
                 $p = self::price($it, $keys, $k);
+                $units[$k] = $p === 'real' ? null : $p;
                 if ($p === 'real') {
                     $base[$k] = $noClaim ? null : (float)($row['amount'] ?? 0); // 실비로 정한 단가는 청구 금액 그대로. 청구 금액이 없으면 모름
                 } else {
@@ -367,10 +369,12 @@ class Calc
             }
             foreach ($path as $l) {
                 $e = $hit ? $hit['levels'][$l] : null;
+                $extras[$l][$k] = $e;
                 $base[$l] = $base[$l] === null || $e === null ? null : $base[$l] + $e;
             }
         }
-        $out['levels'] = array_map(fn($k) => ['level' => $k, 'name' => $names[$k], 'amount' => $base[$k] === null ? null : round($base[$k], 2)], $path);
+        $out['levels'] = array_map(fn($k) => ['level' => $k, 'name' => $names[$k], 'amount' => $base[$k] === null ? null : round($base[$k], 2),
+            'unit' => $units[$k] ?? null, 'rate' => $section === 'install' ? ($rates[$k] ?? null) : null] + (isset($extras[$k]) ? ['extras' => $extras[$k]] : []), $path);
         $out['expected'] = $base[$level] === null ? null : round($base[$level], 2);
         if ($out['expected'] !== null && !$noClaim) {
             $out['diff'] = round($out['claim'] - $out['expected'], 2);

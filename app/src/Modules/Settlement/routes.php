@@ -1,5 +1,6 @@
 <?php
 use App\Modules\Settlement\CarrierBillController;
+use App\Modules\Settlement\DocumentController;
 use App\Modules\Settlement\SettlementController;
 
 /** @var App\Core\Router $router */
@@ -30,3 +31,11 @@ $router->add('POST', "$c/{id}/finish", [CarrierBillController::class, 'finish'],
 $router->add('POST', "$c/{id}/map", [CarrierBillController::class, 'map'], 'settle.edit');
 $router->add('PUT', "$c/{id}/rows", [CarrierBillController::class, 'updateRows'], 'settle.edit');
 $router->add('DELETE', "$c/{id}", [CarrierBillController::class, 'destroy'], 'settle.edit');
+
+// 거래명세서·정산서
+$d = '/settlement-docs';
+$router->add('GET', $d, [DocumentController::class, 'index'], 'settle.view');
+$router->add('GET', "$d/view", [DocumentController::class, 'show'], 'settle.view');
+$router->add('POST', "$d/lines", [DocumentController::class, 'addLine'], 'settle.edit');
+$router->add('DELETE', "$d/lines/{id}", [DocumentController::class, 'deleteLine'], 'settle.edit');
+$router->add('POST', "$d/logs", [DocumentController::class, 'log'], 'settle.view');

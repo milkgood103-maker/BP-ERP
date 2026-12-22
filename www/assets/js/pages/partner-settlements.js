@@ -229,6 +229,7 @@ async function detail(page, actions, id) {
     const m = s.summary, done = s.status === 'confirmed', edit = editable();
     actions.innerHTML = `<a class="btn" href="#/partner-settlements" style="text-decoration:none">목록</a><button type="button" class="btn" data-xlsx>${icon.down}오차 내역 엑셀</button>
       ${edit ? '<button type="button" class="btn warn" data-del>삭제</button>' : ''}
+      ${done ? `<a class="btn primary" href="#/settlement-docs/${s.ym}" style="text-decoration:none;color:#fff">거래명세서·정산서</a>` : ''}
       ${done ? (can('settle.unconfirm') ? '<button type="button" class="btn warn" data-confirm="0">확정 해제</button>' : '') : can('settle.confirm') ? `<button type="button" class="btn primary" data-confirm="1"${m.pending ? ' disabled title="확인할 주문을 모두 처리하면 확정할 수 있습니다"' : ''}>정산 확정</button>` : ''}`;
     const gap = s.sheet_supply == null ? 0 : s.sheet_supply - m.claim_total.supply;
     page.innerHTML = `<section class="card"><div class="card-h" style="border-bottom:0"><h2>${esc(s.partner_name)} · ${ymText(s.ym)}</h2><span class="sub">${esc(s.customer_list)}${s.file_name ? ` · ${esc(s.file_name)}` : ''}</span>${statusPill(s)}${done ? `<span class="sub">${esc(s.confirmed_name || '')} ${esc((s.confirmed_at || '').slice(0, 16))}</span>` : ''}</div></section>
