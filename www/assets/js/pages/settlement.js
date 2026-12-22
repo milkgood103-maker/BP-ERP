@@ -124,9 +124,10 @@ async function openDetail(ym, type, key, name) {
       <td>${esc(x.origin || '')}</td><td>${x.waypoints.length ? x.waypoints.map(esc).join('<br>') : '—'}</td><td>${esc(x.destination || '')}</td><td>${esc(x.vehicle_type || '')}</td>${type !== 'purchases' ? `<td>${esc(x.carrier || '—')}</td>` : ''}
       <td class="r">${won(x.sale)}</td><td class="r">${won(x.purchase)}</td><td class="r">${x.extra_sale ? won(x.extra_sale) : '—'}</td><td class="r" title="${esc(x.extra_kinds || '')}">${x.extra_purchase ? won(x.extra_purchase) : '—'}</td>
       ${haul ? `<td class="r">${x.haul == null ? '<span class="sub">미입력</span>' : won(x.haul)}</td><td class="r">${x.extra_haul ? won(x.extra_haul) : '—'}</td><td class="r"><b>${won((x.haul || 0) + x.extra_haul)}</b></td>` : ''}</tr>`).join('')}
-    </tbody><tfoot><tr><td colspan="${type === 'sales' || type === 'purchases' ? 6 : 7}">합계 ${rows.length}건</td><td class="r">${won(sum('sale'))}</td><td class="r">${won(sum('purchase'))}</td><td class="r">${won(sum('extra_sale'))}</td><td class="r">${won(sum('extra_purchase'))}</td>
+    </tbody><tfoot><tr><td colspan="${type === 'hauls' ? 8 : 7}">합계 ${rows.length}건</td><td class="r">${won(sum('sale'))}</td><td class="r">${won(sum('purchase'))}</td><td class="r">${won(sum('extra_sale'))}</td><td class="r">${won(sum('extra_purchase'))}</td>
       ${haul ? `<td class="r">${won(sum('haul'))}</td><td class="r">${won(sum('extra_haul'))}</td><td class="r">${won(sum('haul') + sum('extra_haul'))}</td>` : ''}</tr></tfoot></table></div>
     <p class="sub" style="margin:8px 0 0">매출·매입은 운임, 추가비(경유비·회차비·대기비 등 실비)는 따로 표시합니다. 줄을 누르면 배차 창이 열립니다.</p>` : '<div class="empty">내역이 없습니다.</div>', { wide: true });
+  m.el.classList.add('xwide'); // 열이 많아 넓게
   m.el.querySelectorAll('[data-open]').forEach(tr => tr.onclick = () => { m.close(); location.hash = `#/dispatch/${tr.dataset.open}`; });
 }
 

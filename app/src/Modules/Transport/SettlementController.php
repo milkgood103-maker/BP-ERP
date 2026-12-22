@@ -191,6 +191,11 @@ class SettlementController
         $ym = $this->ym($req);
         [$from, $to] = $this->range($ym);
         $type = (string)$req->query('type', 'sales');
+        if (!in_array($type, ['sales', 'purchases', 'hauls'], true)) {
+            throw HttpException::validation(['type' => '내역 종류가 올바르지 않습니다.']);
+        }
+        $canSale = Auth::can('transport.amount.sale');
+        $canBuy = Auth::can('transport.amount.purchase');
         $id = (int)$req->query('id', 0);
         $ids = array_values(array_filter(array_map('intval', explode(',', (string)$req->query('ids', '')))));
         $exHaul = "COALESCE((SELECT SUM(e.haul_amount) FROM dispatch_extras e WHERE e.dispatch_id = d.id), 0)";
@@ -232,6 +237,13 @@ class SettlementController
             $r = $this->ints($r, ['id', 'sale', 'extra_sale', 'purchase', 'extra_purchase', 'extra_haul']);
             $r['haul'] = $r['haul'] === null ? null : (int)$r['haul'];
             $r['waypoints'] = DispatchController::waypointList($r['waypoints'] ?? '');
+            // 금액 권한이 없는 직원에게는 그 금액을 빼고 보냄 (정산 보기 권한만 따로 받은 경우 대비)
+            if (!$canSale) {
+                $r['sale'] = $r['extra_sale'] = null;
+            }
+            if (!$canBuy) {
+                $r['purchase'] = $r['extra_purchase'] = $r['haul'] = $r['extra_haul'] = null;
+            }
         }
         unset($r);
         return ['rows' => $rows];
