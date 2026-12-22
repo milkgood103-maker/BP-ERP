@@ -597,7 +597,7 @@ export function sheetRows(q, meta) {
     rows.push(hr); span(rows.length, 0, W - 3); span(rows.length, W - 2, W - 1); // VAT 안내는 오른쪽 두 칸을 합쳐 한 줄로
     if (b.list.length) {
       const last = b.cols.length - 1;
-      const line = (cells, style) => { const r = cells.slice(); while (r.length < W) r.push({ v: '', s: style }); rows.push(r); span(rows.length, last, W - 1); };
+      const line = (cells, style) => { const r = cells.slice(); while (r.length < W) r.push({ v: '', s: style }); rows.push(r); heights[rows.length] = 21; span(rows.length, last, W - 1); };
       line(b.cols.map(c => ({ v: head(q, b.k, c), s: 'head' })), 'head');
       for (const r of b.list) line(b.cols.map(c => {
         const v = r[c.key];
@@ -609,5 +609,12 @@ export function sheetRows(q, meta) {
     for (const t of b.remarks) { rows.push([`· ${t}`]); span(rows.length, 0, W - 1); }
   });
   if (!blocks.length) rows.push(['적힌 단가가 없습니다.']);
-  return { rows, merges, widths: Array.from({ length: W }, (_, i) => i === 0 ? 16 : 14), heights };
+  // 열 너비: 표 칸 글자 길이에 맞춤(한글 2칸), 8~40. 남는 글자는 셀에 맞춤(줄여서 한 줄)
+  const wide = v => [...String(v ?? '')].reduce((a, ch) => a + (/[\u1100-\uFFDC]/.test(ch) ? 2 : 1), 0);
+  const widths = Array.from({ length: W }, (_, i) => i === 0 ? 10 : 8);
+  blocks.forEach(b => {
+    const fmt = (c, v) => empty(v) ? '' : c.type !== 'text' && n(v) != null ? Number(v).toLocaleString('ko-KR') + (c.type === 'pct' ? '%' : '') : v;
+    b.cols.forEach((c, j) => { widths[j] = Math.max(widths[j], wide(head(q, b.k, c)) + 3, ...b.list.map(r => wide(fmt(c, r[c.key])) + 3)); });
+  });
+  return { rows, merges, widths: widths.map(w => Math.min(40, w)), heights };
 }
