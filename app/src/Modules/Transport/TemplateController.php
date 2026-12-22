@@ -19,7 +19,9 @@ class TemplateController
     /** 담지 않는 값 */
     private const DROP = ['load_at', 'unload_at', 'eta_at', 'arrived_at', 'status', 'plate_no', 'driver_name', 'driver_phone', 'vehicle_id',
         'sale_amount', 'purchase_amount', 'target_amount', 'haul_amount', 'sale_rate_id', 'purchase_rate_id', 'load_now', 'unload_now',
-        'fault_reason', 'fault_note', 'charges', 'split_basis', 'center_contacts', 'vehicle_note', 'eta_h', 'eta_m', 'unload_date', 'unload_time', 'load_date', 'load_time'];
+        'fault_reason', 'fault_note', 'charges', 'split_basis', 'center_contacts', 'vehicle_note', 'eta_h', 'eta_m', 'unload_date', 'unload_time', 'load_date', 'load_time',
+        'extras', 'extra_sale', 'extra_purchase', 'id', 'dispatch_no', 'assigned_at', 'carrier_note', 'carrier_submitted_at', 'submission_checked_at', 'submission_checked_by',
+        'created_by', 'created_at', 'updated_by', 'updated_at'];
 
     public function index(Request $req): array
     {
@@ -28,6 +30,10 @@ class TemplateController
                          FROM dispatch_templates t LEFT JOIN customers c ON c.id = t.customer_id ORDER BY t.use_count DESC, t.name');
         foreach ($rows as &$r) {
             $r['data'] = json_decode((string)$r['data'], true) ?: [];
+            // 매출 권한이 없으면 배차 창처럼 청구처 정보는 빼고 보냄
+            if (!Auth::can('transport.amount.sale')) {
+                unset($r['data']['billing_account_id'], $r['data']['bill_partner_id'], $r['data']['billing_type']);
+            }
             $r['id'] = (int)$r['id'];
             $r['use_count'] = (int)$r['use_count'];
         }
