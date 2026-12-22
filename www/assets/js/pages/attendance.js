@@ -1,0 +1,259 @@
+// 근태현황: 구글 시트(출퇴근 설문 응답)에서 받은 기록을 일별·월별로 보기. 기록은 시트에서만 고침
+import { api, can, d, esc, fail, formData, icon, md, mdhm, modal, options, pad, showErrors, toast } from '../core.js';
+import { download, makeFormBook, readBook } from '../xlsx.js';
+import { sheetScript } from '../attendance-script.js';
+
+const FLAG = {
+  late: ['지각', 'orange'], early: ['조기퇴근', 'orange'], half: ['반차', 'navy'], check: ['확인 필요', 'orange'],
+  no_in: ['출근 기록 없음', 'orange'], no_out: ['퇴근 기록 없음', 'orange'], working: ['근무 중', 'navy'],
+};
+const NEEDS = ['check', 'no_in', 'no_out'];
+const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
+const iso = x => `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}`;
+const shiftDay = (s, n) => { const x = d(s + ' 00:00:00'); x.setDate(x.getDate() + n); return iso(x); };
+const monthEnd = ym => { const [y, m] = ym.split('-').map(Number); return iso(new Date(y, m, 0)); };
+const weekday = s => WEEK[d(s + ' 00:00:00').getDay()];
+const dur = m => !m ? '—' : [Math.floor(m / 60) && `${Math.floor(m / 60)}시간`, m % 60 && `${m % 60}분`].filter(Boolean).join(' ');
+const hours = m => Math.round(m / 6) / 10;
+const has = (x, ...f) => x.flags.some(k => f.includes(k));
+const sum = (list, k) => list.reduce((a, x) => a + (x[k] || 0), 0);
+const uniq = list => [...new Set(list.filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ko'));
+
+export function pills(x) {
+  const list = x.flags.map(k => {
+    const [label, color] = FLAG[k];
+    const text = k === 'late' ? `지각 ${x.late}분` : k === 'early' ? `조기퇴근 ${dur(x.early)}` : label;
+    return `<span class="pill ${color}"${k === 'check' ? ` title="${esc(x.why)}"` : ''}>${text}</span>`;
+  });
+  if (!list.length) list.push('<span class="pill green">정상</span>');
+  if (x.holiday) list.push('<span class="pill violet">휴일특근</span>');
+  return `<div style="display:flex;gap:4px;flex-wrap:wrap">${list.join('')}</div>`;
+}
+const extraText = x => x.ot ? `<b>${dur(x.ot)}</b>` : x.over ? `<span class="sub">미신청 ${dur(x.over)}</span>` : '—';
+const shiftText = x => x.start ? `${x.start} 출근` : (x.shift || '—').replace('~', ' ~ ');
+
+/** 사람별 한 달 합계 */
+export function byWorker(items) {
+  const map = new Map();
+  for (const x of items) {
+    if (!map.has(x.key)) map.set(x.key, { key: x.key, days: [] });
+    map.get(x.key).days.push(x);
+  }
+  return [...map.values()].map(w => {
+    const last = w.days.at(-1), n = (...f) => w.days.filter(x => has(x, ...f)).length;
+    return { ...w, worker: last.worker, center: last.center, company: last.company, job: last.job, count: w.days.length, late: n('late'), lateMin: sum(w.days, 'late'), early: n('early'), half: n('half'), needs: n(...NEEDS), ot: sum(w.days, 'ot'), over: sum(w.days, 'over'), holiday: w.days.filter(x => x.holiday).length, work: sum(w.days, 'work') };
+  }).sort((a, b) => (a.center || '').localeCompare(b.center || '', 'ko') || (a.company || '').localeCompare(b.company || '', 'ko') || a.worker.localeCompare(b.worker, 'ko'));
+}
+
+export async function render(page, actions) {
+  const editable = can('attendance.edit');
+  const f = { view: 'day', date: '', center: '', company: '', q: '', only: '' };
+  let data = null, today = '', loaded = '';
+
+  actions.innerHTML = `<button type="button" class="btn" data-xlsx>${icon.down}월간 근태 엑셀</button>${editable ? `<button type="button" class="btn" data-link>${icon.link}시트 연결</button>` : ''}`;
+  actions.querySelector('[data-xlsx]').onclick = excel;
+  actions.querySelector('[data-link]')?.addEventListener('click', () => connect().catch(fail));
+
+  // 그 달 전체 + 앞 7일(최근에 나온 사람 확인용)을 한 번에 받아 화면에서 나눔
+  async function load(force) {
+    const ym = (f.date || iso(new Date())).slice(0, 7);
+    if (force || loaded !== ym) {
+      data = await api('/attendance', { query: { from: shiftDay(`${ym}-01`, -7), to: monthEnd(ym) } });
+      loaded = ym; today = data.today;
+      if (!f.date) f.date = today;
+    }
+    draw();
+  }
+  const month = () => data.items.filter(x => x.date.startsWith(f.date.slice(0, 7)));
+  const match = x => (!f.center || x.center === f.center) && (!f.company || x.company === f.company) && (!f.q || x.worker.toLowerCase().includes(f.q.toLowerCase()));
+
+  function draw() {
+    const s = data.sync, m = month();
+    page.innerHTML = `
+      ${notice(s)}
+      <section class="card"><div class="card-b" style="padding:14px 20px"><div class="filters">
+        <div class="seg" role="group" aria-label="보기">${[['day', '일별'], ['month', '월별']].map(([k, l]) => `<button type="button" data-view="${k}" aria-pressed="${f.view === k}">${l}</button>`).join('')}</div>
+        <div style="display:flex;gap:6px;align-items:center"><button type="button" class="btn sm" data-move="-1" aria-label="이전">‹</button>
+          ${f.view === 'day' ? `<input class="inp sm" type="date" name="date" value="${f.date}" aria-label="날짜" style="width:150px">` : `<input class="inp sm" type="month" name="month" value="${f.date.slice(0, 7)}" aria-label="월" style="width:150px">`}
+          <button type="button" class="btn sm" data-move="1" aria-label="다음">›</button><button type="button" class="btn sm" data-today>${f.view === 'day' ? '오늘' : '이번 달'}</button></div>
+        <select class="inp sm" name="center" aria-label="근무지" style="width:150px">${options(uniq(data.items.map(x => x.center)).map(x => ({ id: x, name: x })), f.center, { empty: '근무지 전체' })}</select>
+        <select class="inp sm" name="company" aria-label="소속" style="width:150px">${options(uniq(data.items.map(x => x.company)).map(x => ({ id: x, name: x === '없음' ? '소속 없음' : x })), f.company, { empty: '소속 전체' })}</select>
+        <input class="inp sm" name="q" value="${esc(f.q)}" placeholder="이름 찾기" aria-label="이름 찾기" style="width:140px">
+        <span class="spacer"></span>${s.at ? `<span class="sub">시트에서 받은 시각 ${esc(mdhm(s.at))}</span>` : ''}
+      </div></div></section>
+      <div data-body style="display:flex;flex-direction:column;gap:16px"></div>`;
+    page.querySelectorAll('[data-view]').forEach(b => { b.onclick = () => { f.view = b.dataset.view; f.only = ''; draw(); }; });
+    const go = date => { f.date = date; load().catch(fail); };
+    page.querySelectorAll('[data-move]').forEach(b => {
+      b.onclick = () => {
+        const n = Number(b.dataset.move);
+        if (f.view === 'day') return go(shiftDay(f.date, n));
+        const [y, mm] = f.date.split('-').map(Number);
+        go(iso(new Date(y, mm - 1 + n, 1)));
+      };
+    });
+    page.querySelector('[data-today]').onclick = () => go(today);
+    page.querySelector('[name=date]')?.addEventListener('change', e => e.target.value && go(e.target.value));
+    page.querySelector('[name=month]')?.addEventListener('change', e => e.target.value && go(`${e.target.value}-01`));
+    for (const k of ['center', 'company']) page.querySelector(`[name=${k}]`).onchange = e => { f[k] = e.target.value; body(m); };
+    page.querySelector('[name=q]').oninput = e => { f.q = e.target.value.trim(); body(m); };
+    page.querySelector('[data-open-link]')?.addEventListener('click', () => connect().catch(fail));
+    body(m);
+  }
+
+  function notice(s) {
+    const btn = editable ? ' <button type="button" class="btn link sm" data-open-link style="height:auto;padding:0">시트 연결 열기</button>' : '';
+    if (!s.connected && !s.at) return `<div class="notice navy">${icon.link}<div>아직 구글 시트와 연결되지 않았습니다. 연결하면 출퇴근 기록이 자동으로 들어옵니다.${btn}</div></div>`;
+    if (s.stale) return `<div class="notice">${icon.clock}<div>구글 시트에서 1시간 넘게 새 소식이 없습니다. 마지막으로 받은 시각은 ${esc(mdhm(s.at))}입니다.${btn}</div></div>`;
+    if (s.skipped) return `<div class="notice">${icon.clock}<div>시트에서 이름·시각·출퇴근을 읽지 못한 줄이 ${s.skipped}개 있습니다. 시트의 그 줄을 확인해 주세요.</div></div>`;
+    return '';
+  }
+
+  const body = m => (f.view === 'day' ? day(m) : monthly(m));
+
+  function day(m) {
+    const box = page.querySelector('[data-body]');
+    const all = data.items.filter(x => x.date === f.date && match(x));
+    const n = (...k) => all.filter(x => has(x, ...k)).length;
+    const ONLY = { late: x => has(x, 'late'), early: x => has(x, 'early', 'half'), needs: x => has(x, ...NEEDS), ot: x => x.ot || x.over };
+    const list = ONLY[f.only] ? all.filter(ONLY[f.only]) : all;
+    const mm = m.filter(match), ym = Number(f.date.slice(5, 7));
+    // 최근 7일 안에 나왔는데 이 날 기록이 없는 사람
+    const here = new Set(all.map(x => x.key)), from = shiftDay(f.date, -7);
+    const absent = !all.length || f.date > today ? [] : byWorker(data.items.filter(x => x.date >= from && x.date < f.date && match(x))).filter(w => !here.has(w.key));
+    const late = byWorker(mm).filter(w => w.late).sort((a, b) => b.late - a.late || b.lateMin - a.lateMin).slice(0, 5);
+    const kpi = (key, label, value, sub, warn) => `<button type="button" class="kpi${warn ? ' warn' : ''}" data-only="${key}" aria-pressed="${f.only === key}" style="text-align:left;${key && f.only === key ? 'outline:2px solid var(--navy)' : ''}"><span class="l">${label}</span><span class="v">${value}<small>명</small></span><span class="sub">${sub}</span></button>`;
+    box.innerHTML = `<div class="kpis" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">
+      ${kpi('', '출근', all.length, n('working') ? `근무 중 ${n('working')}명` : '하루 근무 인원')}
+      ${kpi('late', '지각', n('late'), n('late') ? `합계 ${dur(sum(all, 'late'))}` : '없음', n('late'))}
+      ${kpi('early', '조기퇴근·반차', n('early', 'half'), n('half') ? `반차 ${n('half')}명 포함` : '근무조 끝보다 일찍', n('early'))}
+      ${kpi('needs', '확인 필요', n(...NEEDS), '기록이 빠졌거나 잘못 고름', n(...NEEDS))}
+      ${kpi('ot', '추가근무', all.filter(x => x.ot).length, sum(all, 'ot') ? `이 날 ${dur(sum(all, 'ot'))}` : '신청 없음')}
+      <div class="kpi dark"><span class="l">${ym}월 추가근무 누적</span><span class="v">${hours(sum(mm, 'ot')).toLocaleString('ko-KR')}<small>시간</small></span><span class="sub">신청한 시간만</span></div></div>
+    <div class="split"><section class="card list"><div class="card-h"><h2>${md(f.date)} (${weekday(f.date)}) 직원별 출퇴근</h2><span class="sub">${list.length}명 · 줄을 누르면 한 달 기록</span></div>
+      ${list.length ? `<div class="scroll-x"><table class="t"><thead><tr><th>직원</th><th>근무지</th><th>근무조</th><th>출근</th><th>퇴근</th><th>상태</th><th>추가근무</th><th>요청사항</th></tr></thead><tbody>
+      ${list.map(x => `<tr class="click" data-w="${esc(x.key)}"><td><div class="stack"><b>${esc(x.worker)}</b><span class="sub">${esc([x.company === '없음' ? '소속 없음' : x.company, x.job].filter(Boolean).join(' · '))}</span></div></td><td>${esc(x.center || '—')}</td><td>${esc(shiftText(x))}</td><td>${x.in || '—'}</td><td>${x.out || '—'}</td><td>${pills(x)}${x.why ? `<span class="sub o">${esc(x.why)}</span>` : ''}</td><td>${extraText(x)}</td><td class="wrap">${esc(x.note || '')}</td></tr>`).join('')}
+      </tbody></table></div>` : `<div class="empty">${all.length ? '이 조건에 맞는 직원이 없습니다.' : '이 날 출퇴근 기록이 없습니다.'}</div>`}</section>
+    <aside style="flex:1 1 280px;min-width:0;display:flex;flex-direction:column;gap:16px">
+      ${headcount(all)}
+      ${absent.length ? `<section class="card"><div class="card-h"><h2>기록 없는 직원</h2><span class="pill orange">${absent.length}</span></div><div class="card-b" style="gap:8px">${absent.map(w => `<div style="display:flex;gap:8px"><span style="flex:1">${esc(w.worker)} <span class="sub">${esc(w.center || '')}</span></span><span class="sub">마지막 ${md(w.days.at(-1).date)}</span></div>`).join('')}<span class="sub">최근 7일 안에 나온 사람 기준입니다. 쉬는 날인 사람도 들어 있을 수 있습니다.</span></div></section>` : ''}
+      <section class="card"><div class="card-h"><h2>${ym}월 지각 많은 순</h2></div><div class="card-b" style="gap:8px">${late.map(w => `<div style="display:flex;gap:8px"><span style="flex:1">${esc(w.worker)} <span class="sub">${esc(w.center || '')}</span></span><b style="${w.late >= 3 ? 'color:var(--orange)' : ''}">${w.late}회</b><span class="sub">${w.lateMin}분</span></div>`).join('') || '<span class="sub">지각이 없습니다.</span>'}</div></section>
+    </aside></div>`;
+    box.querySelectorAll('[data-only]').forEach(b => { b.onclick = () => { f.only = f.only === b.dataset.only ? '' : b.dataset.only; day(m); }; });
+    bindRows(box, m);
+  }
+
+  /** 소속별 × 근무지별 인원 (협력사 인건비 확인용) */
+  function headcount(all) {
+    if (!all.length) return '';
+    const centers = uniq(all.map(x => x.center)), companies = uniq(all.map(x => x.company));
+    const cnt = (c, p) => all.filter(x => (c == null || x.center === c) && (p == null || x.company === p)).length;
+    const row = (label, p, tag = 'td') => `<tr><${tag}>${esc(label)}</${tag}>${centers.map(c => `<td class="r">${cnt(c, p) || '—'}</td>`).join('')}<td class="r"><b>${cnt(null, p)}</b></td></tr>`;
+    return `<section class="card"><div class="card-h"><h2>소속별 인원</h2></div><div class="scroll-x"><table class="t"><thead><tr><th>소속</th>${centers.map(c => `<th class="r">${esc(c)}</th>`).join('')}<th class="r">합계</th></tr></thead><tbody>${companies.map(p => row(p === '없음' ? '소속 없음' : p, p)).join('')}</tbody><tfoot>${row('합계', null)}</tfoot></table></div></section>`;
+  }
+
+  function mark(x) {
+    if (!x) return '';
+    const [t, c, label] = has(x, ...NEEDS) ? ['!', 'orange', '확인 필요'] : has(x, 'late') ? ['지', 'orange', '지각'] : has(x, 'early') ? ['조', 'orange', '조기퇴근'] : has(x, 'half') ? ['반', 'navy', '반차'] : x.holiday ? ['휴', 'violet', '휴일특근'] : x.ot ? ['추', 'teal', '추가근무'] : ['○', 'green', has(x, 'working') ? '근무 중' : '정상'];
+    return `<span class="pill ${c}" style="padding:2px 6px" title="${label} · ${x.in || '—'} ~ ${x.out || '—'}">${t}</span>`;
+  }
+
+  function monthly(m) {
+    const box = page.querySelector('[data-body]');
+    const list = byWorker(m.filter(match)), ym = f.date.slice(0, 7);
+    const days = Array.from({ length: Number(monthEnd(ym).slice(8)) }, (_, i) => `${ym}-${pad(i + 1)}`);
+    const T = (k) => list.reduce((a, w) => a + w[k], 0);
+    const stick = 'position:sticky;left:0;z-index:1;background:';
+    box.innerHTML = `<section class="card"><div class="card-h"><h2>${Number(ym.slice(5))}월 직원별 근태</h2><span class="sub">○ 정상 · 추 추가근무 · 휴 휴일특근 · 지 지각 · 조 조기퇴근 · 반 반차 · ! 확인 필요</span></div>
+      ${list.length ? `<div class="scroll-x"><table class="t"><thead><tr><th style="${stick}var(--th)">직원</th><th class="r">출근일</th><th class="r">지각</th><th class="r">조기퇴근</th><th class="r">확인 필요</th><th class="r">추가근무</th><th class="r">휴일특근</th><th class="r">인정 시간</th>${days.map(x => `<th style="padding:10px 4px;text-align:center;${['토', '일'].includes(weekday(x)) ? 'color:var(--orange)' : ''}">${Number(x.slice(8))}<br>${weekday(x)}</th>`).join('')}</tr></thead><tbody>
+      ${list.map(w => { const at = Object.fromEntries(w.days.map(x => [x.date, x])); return `<tr class="click" data-w="${esc(w.key)}"><td style="${stick}#fff"><div class="stack"><b>${esc(w.worker)}</b><span class="sub">${esc([w.center, w.company === '없음' ? '소속 없음' : w.company].filter(Boolean).join(' · '))}</span></div></td><td class="r">${w.count}일</td><td class="r">${w.late ? `<b style="color:var(--orange)">${w.late}회</b> <span class="sub">${w.lateMin}분</span>` : '—'}</td><td class="r">${w.early ? `${w.early}회` : '—'}</td><td class="r">${w.needs ? `<span class="sub o">${w.needs}일</span>` : '—'}</td><td class="r">${dur(w.ot)}</td><td class="r">${w.holiday ? `${w.holiday}일` : '—'}</td><td class="r">${hours(w.work)}시간</td>${days.map(x => `<td style="padding:8px 2px;text-align:center">${mark(at[x])}</td>`).join('')}</tr>`; }).join('')}
+      </tbody><tfoot><tr><td style="${stick}var(--th)">합계 ${list.length}명</td><td class="r">${T('count')}일</td><td class="r">${T('late')}회</td><td class="r">${T('early')}회</td><td class="r">${T('needs')}일</td><td class="r">${dur(T('ot'))}</td><td class="r">${T('holiday')}일</td><td class="r">${hours(T('work'))}시간</td>${days.map(x => `<td style="padding:8px 2px;text-align:center">${list.filter(w => w.days.some(y => y.date === x)).length || ''}</td>`).join('')}</tr></tfoot></table></div>` : '<div class="empty">이 달 출퇴근 기록이 없습니다.</div>'}</section>
+      <span class="sub">인정 시간 = 근무조 시작부터 퇴근까지에서 휴게시간(8시간 넘으면 1시간, 4시간 넘으면 30분)과 신청하지 않은 연장을 뺀 시간입니다. 출근이나 퇴근 기록이 없는 날은 0으로 셉니다.</span>`;
+    bindRows(box, m);
+  }
+
+  function bindRows(box, m) {
+    box.querySelectorAll('[data-w]').forEach(tr => { tr.onclick = () => person(byWorker(m).find(w => w.key === tr.dataset.w)); });
+  }
+
+  function person(w) {
+    if (!w) return;
+    modal(`${w.worker} · ${Number(f.date.slice(5, 7))}월 근태`, `<div class="kpis" style="grid-template-columns:repeat(4,1fr);gap:8px">${[['출근', `${w.count}일`], ['지각', `${w.late}회 ${w.lateMin ? `(${w.lateMin}분)` : ''}`], ['추가근무', dur(w.ot)], ['인정 시간', `${hours(w.work)}시간`]].map(([l, v]) => `<div class="kpi" style="padding:12px"><span class="l">${l}</span><b>${v}</b></div>`).join('')}</div>
+      <div class="scroll-x"><table class="t"><thead><tr><th>날짜</th><th>근무지</th><th>근무조</th><th>출근</th><th>퇴근</th><th>상태</th><th>추가근무</th><th>요청사항</th></tr></thead><tbody>${w.days.map(x => `<tr><td>${md(x.date)} (${weekday(x.date)})</td><td>${esc(x.center || '—')}</td><td>${esc(shiftText(x))}</td><td>${x.in || '—'}</td><td>${x.out || '—'}</td><td>${pills(x)}</td><td>${extraText(x)}</td><td class="wrap">${esc(x.note)}</td></tr>`).join('')}</tbody></table></div>
+      <span class="sub">잘못된 기록은 구글 시트에서 고치면 10분 안에 여기에도 바뀝니다.</span>`, { wide: true }).el.style.maxWidth = '980px';
+  }
+
+  function excel() {
+    const m = month().filter(match), list = byWorker(m), ym = f.date.slice(0, 7);
+    if (!list.length) return toast('내려받을 기록이 없습니다.', true);
+    const line = { sz: 10, bd: 'tttt', h: 'center' };
+    const H = a => a.map(v => ({ v, s: { ...line, b: true, bg: 'B4C6E7' } }));
+    const state = x => [...x.flags.map(k => FLAG[k][0]), x.holiday && '휴일특근'].filter(Boolean).join(', ') || '정상';
+    // 시간은 소수로 (1시간 30분 = 1.5). 숫자 칸이라 엑셀에서 합계를 낼 수 있음
+    const h = v => ({ v: v ? Math.round(v / 0.6) / 100 : '', s: { ...line, f: '0.00' } });
+    const row = a => a.map(v => v && typeof v === 'object' ? v : { v: v ?? '', s: line });
+    // makeFormBook 은 줄·열 번호가 1부터
+    const sheet = (name, widths, rows) => ({ name, widths, heights: [], merges: [], landscape: true, titles: 1, cells: [null, ...rows.map(r => [null, ...r])] });
+    const book = makeFormBook([
+      sheet('직원별 합계', [12, 12, 14, 18, 9, 9, 11, 10, 8, 10, 12, 12, 10, 12],
+        [H(['직원', '근무지', '소속', '근무 형태', '출근일', '지각(회)', '지각(분)', '조기퇴근', '반차', '확인 필요', '추가근무(시간)', '미신청 연장(시간)', '휴일특근', '인정 시간']),
+          ...list.map(w => row([w.worker, w.center, w.company, w.job, w.count, w.late, w.lateMin, w.early, w.half, w.needs, h(w.ot), h(w.over), w.holiday, h(w.work)]))]),
+      sheet('일별 내역', [12, 6, 12, 12, 14, 18, 14, 9, 9, 18, 9, 12, 12, 12, 30],
+        [H(['날짜', '요일', '직원', '근무지', '소속', '근무 형태', '근무조', '출근', '퇴근', '상태', '지각(분)', '추가근무(시간)', '미신청 연장(시간)', '인정 시간', '요청사항']),
+          ...m.map(x => row([x.date, weekday(x.date), x.worker, x.center, x.company, x.job, x.shift, x.in, x.out, state(x), x.late, h(x.ot), h(x.over), h(x.work), x.note]))]),
+    ]);
+    download(book, `근태현황_${ym}.xlsx`);
+  }
+
+  async function connect() {
+    const s = await api('/attendance/settings');
+    const c = s.sync;
+    const m = modal('구글 시트 연결', `
+      <div class="notice navy">${icon.link}<div>${c.connected ? (c.at ? `<b>${esc(c.title || '구글 시트')}</b>와 연결되어 있습니다. 마지막으로 받은 시각 ${esc(mdhm(c.at))}` : '연결 코드를 만들었고, 시트에서 첫 전송을 기다리고 있습니다.') : '시트를 공개하지 않아도 됩니다. 시트가 직접 ERP로 기록을 보내고, 새 출퇴근이 등록될 때와 10분마다 맞춰집니다.'}</div></div>
+      <section><b>연결 방법</b> <span class="sub">시트를 고칠 수 있는 구글 계정으로 한 번만 합니다</span>
+        <ol style="margin:8px 0 0;padding-left:20px;line-height:1.9">
+          <li><button type="button" class="btn sm primary" data-key>${c.connected ? '새 연결 코드 만들어 복사' : '연결 코드 만들어 복사'}</button>${c.connected ? ' <span class="sub">새로 만들면 이전 코드는 멈춥니다</span>' : ''}</li>
+          <li>출퇴근 시트에서 <b>확장 프로그램 › Apps Script</b>를 엽니다.</li>
+          <li>왼쪽 파일 옆 <b>+ › 스크립트</b>로 새 파일을 만들고, 안의 글을 지운 뒤 붙여넣고 저장합니다. 이미 있던 파일은 그대로 두세요.</li>
+          <li>위쪽 함수 목록에서 <b>bpErpConnect</b>를 고르고 <b>실행</b>을 누릅니다.</li>
+          <li>구글이 권한을 물으면 허용합니다. "확인하지 않은 앱"이 나오면 고급 › 이동을 누릅니다.</li>
+        </ol>
+        <textarea class="inp" data-code readonly rows="5" hidden style="margin-top:8px;font-family:monospace;font-size:12px" aria-label="연결 코드"></textarea>
+        <span class="sub">코드 안에 연결 키가 들어 있습니다. 카톡이나 메일로 보내지 마세요.</span></section>
+      <section style="border-top:1px solid var(--line);padding-top:14px"><b>판정 기준</b><form class="grid g2" data-f style="margin-top:8px">
+        <label class="field">지각 봐주는 시간 (분)<input class="inp num" name="late_grace" inputmode="numeric" value="${s.grace.late_grace}"></label>
+        <label class="field">조기퇴근 봐주는 시간 (분)<input class="inp num" name="early_grace" inputmode="numeric" value="${s.grace.early_grace}"></label></form>
+        <span class="sub">0이면 1분만 늦어도 지각입니다. 바꾸면 지난 기록에도 같은 기준이 적용됩니다.</span></section>
+      <section style="border-top:1px solid var(--line);padding-top:14px"><b>지난 기록 올리기</b><p class="sub" style="margin:4px 0 8px">시트를 엑셀이나 CSV로 내려받아 올립니다. 이미 있는 기록은 두 번 들어가지 않습니다.</p><input type="file" accept=".xlsx,.csv" data-file aria-label="근태 파일"></section>`,
+    { wide: true, footer: `${c.connected ? '<button type="button" class="btn warn" data-drop>연결 끊기</button><span class="spacer"></span>' : ''}<button type="button" class="btn" data-close>닫기</button><button type="button" class="btn primary" data-save>기준 저장</button>` });
+    const $ = q => m.el.querySelector(q);
+    $('[data-key]').onclick = async () => {
+      if (c.connected && !confirm('새 코드를 만들면 지금 시트에 넣어 둔 코드는 더 이상 보내지 못합니다. 계속할까요?')) return;
+      try {
+        const { key } = await api('/attendance/key', { method: 'POST' });
+        const code = $('[data-code]');
+        code.value = sheetScript(new URL('api/attendance/push', location.href.split('#')[0]).href, key);
+        code.hidden = false; code.focus(); code.select();
+        try { await navigator.clipboard.writeText(code.value); toast('복사했습니다. 시트의 Apps Script에 붙여넣으세요.'); } catch { toast('코드가 선택되어 있습니다. Ctrl+C로 복사하세요.'); }
+      } catch (e) { fail(e); }
+    };
+    $('[data-drop]')?.addEventListener('click', async () => {
+      if (!confirm('시트에서 더 이상 기록을 받지 않습니다. 이미 받은 기록은 남습니다. 연결을 끊을까요?')) return;
+      try { await api('/attendance/key', { method: 'DELETE' }); m.close(); toast('연결을 끊었습니다.'); load(true); } catch (e) { fail(e); }
+    });
+    $('[data-save]').onclick = async () => {
+      try { await api('/attendance/settings', { method: 'PUT', body: formData($('[data-f]')) }); m.close(); toast('저장했습니다.'); load(true); } catch (e) { showErrors($('[data-f]'), e); }
+    };
+    $('[data-file]').onchange = async e => {
+      const file = e.target.files[0];
+      if (!file) return;
+      try {
+        const book = await readBook(file);
+        const r = await api('/attendance/upload', { method: 'POST', body: { tabs: book.map(b => b.rows) } });
+        m.close(); toast(`${r.rows}건을 읽었습니다.${r.skipped ? ` 읽지 못한 줄 ${r.skipped}개` : ''}`); load(true);
+      } catch (err) { fail(err); e.target.value = ''; }
+    };
+  }
+
+  await load(true);
+}

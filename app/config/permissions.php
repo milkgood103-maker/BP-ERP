@@ -14,6 +14,7 @@
  *  contract.edit 계약 등록·수정 (contract.cost 도 있어야 함)    contract.delete  계약 삭제
  *  settle.view / edit / confirm  협력사 정산본 조회 / 올리기·오차 처리 / 확정 (모두 contract.cost 도 있어야 함)
  *  settle.unconfirm  협력사 정산 확정 해제 (수송 정산과 같게 대표·수석만)
+ *  attendance.view 근태현황 보기 (직원 개인정보)    attendance.edit  시트 연결·파일 올리기·판정 기준
  *  master.view / master.edit  (고객사·청구처·수송사·차량·센터)
  *  users.manage
  *
@@ -32,13 +33,14 @@ return [
     'internal' => ['ceo', 'lead', 'senior', 'manager', 'temp'],
     'roles' => [
         'ceo' => ['*'],
-        'lead' => ['transport.*', 'quote.*', 'contract.*', 'settle.*', 'master.*', 'users.manage'],
+        'lead' => ['transport.*', 'quote.*', 'contract.*', 'settle.*', 'attendance.*', 'master.*', 'users.manage'],
         'senior' => [
             'transport.dispatch.*', 'transport.amount.*', 'transport.attachment.upload', 'transport.rate.edit',
             'transport.settlement.view', 'transport.settlement.confirm',
             'quote.view', 'quote.edit', 'quote.cost', 'quote.delete',
             'contract.view', 'contract.edit', 'contract.cost',
             'settle.view', 'settle.edit', 'settle.confirm',
+            'attendance.view',
             'master.view', 'master.edit',
         ],
         'manager' => [
