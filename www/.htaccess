@@ -6,6 +6,10 @@ RewriteEngine On
 # Authorization 헤더 전달 (일부 호스팅에서 지워짐)
 RewriteCond %{HTTP:Authorization} .
 RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+# 새 주소에 http 로 들어오면 https 로 (웹 루트 .htaccess 규칙은 이 폴더에 적용되지 않아 여기에 둠)
+RewriteCond %{HTTP_HOST} ^erp\.bpfriends\.co\.kr(:\d+)?$ [NC]
+RewriteCond %{HTTP:X-Forwarded-Proto} =http [NC]
+RewriteRule ^ https://erp.bpfriends.co.kr%{REQUEST_URI} [R=302,L]
 # /api/... → api/index.php
 RewriteCond %{REQUEST_URI} ^(.*/)?api/
 RewriteCond %{REQUEST_FILENAME} !-f
