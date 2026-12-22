@@ -606,6 +606,14 @@ class SettlementController
     {
         QuoteController::internal();
         Auth::require('contract.cost');
+        try { // 업로드 뒤 setup.php(050) 전: 서버 오류 대신 안내
+            Db::value('SELECT 1 FROM partner_settlements LIMIT 1');
+        } catch (\PDOException $e) {
+            if ($e->getCode() === '42S02') {
+                throw new HttpException(409, '프로그램 업데이트(setup.php)를 마친 뒤 쓸 수 있습니다.');
+            }
+            throw $e;
+        }
     }
 
     private static function json(?string $s): array
