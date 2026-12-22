@@ -566,7 +566,7 @@ function loadHtml2pdf() {
   if (window.html2pdf) return Promise.resolve(window.html2pdf);
   return h2p ||= new Promise((ok, no) => {
     const sc = document.createElement('script');
-    sc.src = 'assets/vendor/html2pdf.bundle.min.js?v=0.10.2';
+    sc.src = 'assets/vendor/html2pdf.bundle.min.js?v=0.14.0';
     sc.onload = () => window.html2pdf ? ok(window.html2pdf) : no(new Error('PDF 도구를 불러오지 못했습니다.'));
     sc.onerror = () => { h2p = null; no(new Error('PDF 도구를 불러오지 못했습니다. 새로고침 후 다시 눌러 주세요.')); };
     document.head.appendChild(sc);
