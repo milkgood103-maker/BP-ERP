@@ -288,6 +288,7 @@ pre.msg { white-space: pre-wrap; font-family: inherit; margin: 0; padding: 12px;
 .q-remarks label { display: flex; gap: 8px; align-items: flex-start; }
 .quote-paper { overflow-x: auto; }
 .quote-doc { width: 210mm; min-height: 297mm; margin: 0 auto; padding: 16mm 14mm; background: #fff; border: 1px solid var(--line); font-size: 12.5px; line-height: 1.55; color: #101828; }
+.quote-doc.pdf-out { width: 190mm; min-height: 0; padding: 0; border: 0; }
 .quote-doc h1 { margin: 0 0 18px; padding-bottom: 12px; border-bottom: 3px solid var(--navy); text-align: center; font-size: 26px; letter-spacing: .3em; text-indent: .3em; }
 .quote-doc dl { display: grid; grid-template-columns: 64px 1fr; gap: 5px 12px; margin: 0 0 14px; }
 .quote-doc dt { color: var(--muted-2); } .quote-doc dd { margin: 0; } .quote-doc dd small { color: var(--muted-2); }

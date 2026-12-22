@@ -2,6 +2,7 @@
 // 항목별 칸은 서버(Modules/Quote/Sections.php)가 알려 준 대로 그림. 원가 칸은 quote.cost 권한만 내려옴
 import { api, can, esc, fail, icon, modal, nameOptions, state, toast, today, won } from '../core.js';
 import { editPartner } from './partners.js';
+import { download, makeStyledXlsx } from '../xlsx.js';
 
 export const STATUS_PILL = { draft: 'orange', sent: 'navy', won: 'green', lost: '' };
 let filter = { q: '', status: '', section: '', latest: '1' };
@@ -130,13 +131,15 @@ async function editor(page, actions, idText) {
   function drawActions() {
     actions.innerHTML = `<a class="btn" href="#/quotes" style="text-decoration:none">목록</a>
       <div class="seg"><button type="button" data-v="edit" aria-pressed="${view === 'edit'}">작성</button><button type="button" data-v="sheet" aria-pressed="${view === 'sheet'}">견적서 미리보기</button></div>
-      ${view === 'sheet' ? `<button type="button" class="btn" data-mail>메일 쓰기</button><button type="button" class="btn" data-print>${icon.down}PDF 저장·인쇄</button>` : ''}
+      ${view === 'sheet' ? `<button type="button" class="btn" data-pdf>${icon.down}PDF</button><button type="button" class="btn" data-xlsx>${icon.down}엑셀</button><button type="button" class="btn" data-print>인쇄</button><button type="button" class="btn" data-mail>메일 쓰기</button>` : ''}
       ${!isNew && can('quote.edit') ? '<button type="button" class="btn" data-revise>새 차수 만들기</button>' : ''}
       ${editable ? `<button type="button" class="btn primary" data-save>${isNew ? '등록' : '저장'}</button>` : ''}`;
     actions.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { view = b.dataset.v; draw(); });
     actions.querySelector('[data-save]')?.addEventListener('click', save);
     actions.querySelector('[data-print]')?.addEventListener('click', print);
     actions.querySelector('[data-mail]')?.addEventListener('click', mail);
+    actions.querySelector('[data-pdf]')?.addEventListener('click', e => busyBtn(e.currentTarget, savePdf));
+    actions.querySelector('[data-xlsx]')?.addEventListener('click', saveXlsx);
     actions.querySelector('[data-revise]')?.addEventListener('click', async () => {
       if (!leaveOk() || !confirm(`${q.revision}차 견적을 복사해 다음 차수를 만들까요? 지금 견적은 그대로 남습니다.`)) return;
       try { const r = await api(`/quotes/${q.id}/revise`, { method: 'POST' }); dirty = false; toast('새 차수를 만들었습니다.'); location.hash = `#/quotes/${r.id}`; } catch (e) { fail(e); }
@@ -475,17 +478,47 @@ async function editor(page, actions, idText) {
     } catch (e) { toast(Object.values(e.fields || {}).join(' ') || e.message, true); } finally { busy = false; }
   }
 
+  const fileBase = () => `${q.customer_name || '견적서'}_${String(q.quote_date).replace(/-/g, '')}_견적서`.replace(/[\\/:*?"<>|]/g, ' ');
+  async function busyBtn(b, fn) {
+    if (b.disabled) return;
+    b.disabled = true;
+    try { await fn(); } catch (e) { fail(e); } finally { b.disabled = false; }
+  }
+  /** 견적서 미리보기 그대로 PDF 파일로 내려받기 (A4) */
+  async function savePdf() {
+    const doc = page.querySelector('.quote-doc');
+    if (!doc) throw new Error('견적서 미리보기에서 눌러 주세요.');
+    const html2pdf = await loadHtml2pdf();
+    doc.classList.add('pdf-out');
+    try {
+      await html2pdf().set({
+        margin: [10, 10, 12, 10], filename: `${fileBase()}.pdf`, image: { type: 'jpeg', quality: 0.96 },
+        html2canvas: { scale: 2, backgroundColor: '#ffffff', useCORS: true },
+        jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
+        pagebreak: { mode: ['css', 'legacy'], avoid: ['tr', '.qd-block h3', '.quote-doc dl'] },
+      }).from(doc).save();
+    } finally { doc.classList.remove('pdf-out'); }
+  }
+  /** 견적서 양식 그대로 엑셀(.xlsx) 내려받기. 원가 칸은 넣지 않음 */
+  function saveXlsx() {
+    const { rows, merges, widths, heights } = sheetRows(q, meta);
+    download(makeStyledXlsx(rows, { sheet: '견적서', widths, merges, heights }), `${fileBase()}.xlsx`);
+  }
   function print() {
     const old = document.title;
-    document.title = `${q.customer_name || '견적서'}_${String(q.quote_date).replace(/-/g, '')}_견적서`.replace(/[\\/:*?"<>|]/g, ' '); // PDF 파일 이름
+    document.title = fileBase(); // PDF 파일 이름
     document.body.classList.add('print-quote');
     window.addEventListener('afterprint', () => { document.title = old; document.body.classList.remove('print-quote'); }, { once: true });
     window.print();
   }
-  function mail() {
+  async function mail() {
     const subject = `${q.customer_name} ${q.title} 송부 件`;
     const text = `안녕하세요 ${state.user.name}입니다.\n\n요청하신 내용을 기반으로 견적서를 첨부와 같이 송부드립니다.\n검토 부탁드리며 문의 사항이 있으시면 편하게 회신 부탁드립니다.\n\n감사합니다.`;
-    toast('메일 창에서 저장한 견적서 PDF를 첨부해 보내세요.');
+    const b = actions.querySelector('[data-mail]');
+    if (b?.disabled) return;
+    if (b) b.disabled = true;
+    try { saveXlsx(); await savePdf(); } catch (e) { fail(e); return; } finally { if (b) b.disabled = false; }
+    toast('견적서 PDF·엑셀을 내려받았습니다. 메일 창에 두 파일을 끌어다 붙여 보내세요.');
     location.href = `mailto:${(q.emails || []).map(encodeURIComponent).join(',')}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(text.replace(/\n/g, '\r\n'))}`;
   }
   draw();
@@ -525,4 +558,56 @@ function liveComma(inp) {
   let i = 0, n = 0;
   while (i < next.length && n < before) { if (next[i] !== ',') n++; i++; }
   inp.setSelectionRange(i, i);
+}
+
+/** PDF 만들기 도구는 처음 누를 때만 불러옴 (약 0.9MB) */
+let h2p;
+function loadHtml2pdf() {
+  if (window.html2pdf) return Promise.resolve(window.html2pdf);
+  return h2p ||= new Promise((ok, no) => {
+    const sc = document.createElement('script');
+    sc.src = 'assets/vendor/html2pdf.bundle.min.js?v=0.10.2';
+    sc.onload = () => window.html2pdf ? ok(window.html2pdf) : no(new Error('PDF 도구를 불러오지 못했습니다.'));
+    sc.onerror = () => { h2p = null; no(new Error('PDF 도구를 불러오지 못했습니다. 새로고침 후 다시 눌러 주세요.')); };
+    document.head.appendChild(sc);
+  });
+}
+
+/** 견적서 엑셀 칸 배치 (미리보기 sheet() 와 같은 내용, print 칸만) */
+export function sheetRows(q, meta) {
+  const blocks = q.sections.map(k => {
+    const s = meta.sections.find(x => x.key === k), list = (q.items[k] || []).filter(r => s.cols.some(c => c.print && !empty(r[c.key])));
+    return { k, s, list, remarks: q.remarks[k] || [], cols: s.cols.filter(c => c.print && list.some(r => !empty(r[c.key]))) };
+  }).filter(b => b.list.length || b.remarks.length);
+  const W = Math.max(6, ...blocks.map(b => b.cols.length));
+  const L = i => { let t = ''; i++; while (i) { const m = (i - 1) % 26; t = String.fromCharCode(65 + m) + t; i = Math.floor((i - 1) / 26); } return t; };
+  const rows = [], merges = [], heights = {};
+  const span = (r, a, b) => { if (b > a) merges.push(`${L(a)}${r}:${L(b)}${r}`); };
+  const pad = (arr, style = 'text') => { while (arr.length < W) arr.push({ v: '', s: style }); return arr; };
+  rows.push(pad([{ v: '견 적 서', s: 'title' }], 'title')); span(1, 0, W - 1); heights[1] = 36;
+  rows.push([]);
+  for (const [label, v] of [['발 신', q.sender_name || q.contract_name], ['주 소', q.sender_address], ['수 신', q.customer_name], ['제 목', q.title], ['견적일', `${q.quote_date || ''}${q.quote_no ? `  (견적번호 ${q.quote_no})` : ''}`]]) {
+    rows.push([{ v: label, s: 'bold' }, { v: v || '', s: label === '제 목' ? 'bold' : 'text' }]); span(rows.length, 1, W - 1);
+  }
+  rows.push([]);
+  for (const t of ['1. 귀사의 일익 번창하심을 기원합니다.', '2. 귀사의 제품에 대한 견적서를 첨부하오니 검토 부탁드립니다.']) { rows.push([t]); span(rows.length, 0, W - 1); }
+  blocks.forEach((b, x) => {
+    rows.push([]);
+    const hr = [{ v: `${x + 1}. ${b.s.label}`, s: 'section' }]; while (hr.length < W - 1) hr.push(''); hr.push({ v: 'VAT 별도 (단위 : 원)', s: 'muted' });
+    rows.push(hr); span(rows.length, 0, W - 2);
+    if (b.list.length) {
+      const last = b.cols.length - 1;
+      const line = (cells, style) => { const r = cells.slice(); while (r.length < W) r.push({ v: '', s: style }); rows.push(r); span(rows.length, last, W - 1); };
+      line(b.cols.map(c => ({ v: head(q, b.k, c), s: 'head' })), 'head');
+      for (const r of b.list) line(b.cols.map(c => {
+        const v = r[c.key];
+        if (empty(v)) return { v: '', s: 'cell' };
+        if (c.type !== 'text' && n(v) != null) return { v: Number(v), s: c.type === 'pct' ? 'pct' : 'num' };
+        return { v: String(v), s: 'cell' };
+      }), 'cell');
+    }
+    for (const t of b.remarks) { rows.push([`· ${t}`]); span(rows.length, 0, W - 1); }
+  });
+  if (!blocks.length) rows.push(['적힌 단가가 없습니다.']);
+  return { rows, merges, widths: Array.from({ length: W }, (_, i) => i === 0 ? 16 : 14), heights };
 }

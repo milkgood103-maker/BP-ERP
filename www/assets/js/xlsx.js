@@ -126,3 +126,41 @@ export function download(blob, filename) {
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
+
+/**
+ * 서식 있는 시트(견적서 엑셀 등). rows: 줄마다 칸 배열, 칸은 글자/숫자 또는 { v, s } (s = 아래 STYLE 이름)
+ * merges: ['A1:F1', ...], widths: 열 너비, heights: { 줄번호(1부터): 높이 }
+ */
+export const STYLE = { text: 0, bold: 1, title: 2, head: 3, cell: 4, num: 5, pct: 6, muted: 7, section: 8 };
+export function makeStyledXlsx(rows, { sheet = 'Sheet1', widths = [], merges = [], heights = {}, landscape = false } = {}) {
+  const cellXml = (v, i, j) => {
+    const o = v != null && typeof v === 'object' ? v : { v };
+    const s = STYLE[o.s] ?? 0, r = `${colName(j)}${i + 1}`;
+    if (o.v == null || o.v === '') return s ? `<c r="${r}" s="${s}"/>` : '';
+    return typeof o.v === 'number' ? `<c r="${r}" s="${s}"><v>${o.v}</v></c>` : `<c r="${r}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${escX(o.v)}</t></is></c>`;
+  };
+  const sheetXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView workbookViewId="0" showGridLines="0"/></sheetViews>`
+    + (widths.length ? `<cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>` : '')
+    + `<sheetData>${rows.map((r, i) => `<row r="${i + 1}"${heights[i + 1] ? ` ht="${heights[i + 1]}" customHeight="1"` : ''}>${(r || []).map((v, j) => cellXml(v, i, j)).join('')}</row>`).join('')}</sheetData>`
+    + (merges.length ? `<mergeCells count="${merges.length}">${merges.map(m => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` : '')
+    + `<pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="${landscape ? 'landscape' : 'portrait'}" fitToWidth="1" fitToHeight="0"/></worksheet>`;
+  const font = (b, sz, color) => `<font>${b ? '<b/>' : ''}<sz val="${sz}"/>${color ? `<color rgb="${color}"/>` : ''}<name val="맑은 고딕"/></font>`;
+  const thin = '<left style="thin"><color rgb="FFC9D0DB"/></left><right style="thin"><color rgb="FFC9D0DB"/></right><top style="thin"><color rgb="FFC9D0DB"/></top><bottom style="thin"><color rgb="FFC9D0DB"/></bottom><diagonal/>';
+  const xf = (numFmt, font, fill, border, align) => `<xf numFmtId="${numFmt}" fontId="${font}" fillId="${fill}" borderId="${border}" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment ${align} vertical="center" wrapText="1"/></xf>`;
+  const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`
+    + `<numFmts count="2"><numFmt numFmtId="164" formatCode="#,##0;[Red]-#,##0"/><numFmt numFmtId="165" formatCode="0.##&quot;%&quot;"/></numFmts>`
+    + `<fonts count="5">${font(0, 10)}${font(1, 10)}${font(1, 20, 'FF0B2F6B')}${font(0, 9, 'FF667085')}${font(1, 11, 'FF0B2F6B')}</fonts>`
+    + `<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFEEF2F9"/><bgColor indexed="64"/></patternFill></fill></fills>`
+    + `<borders count="3"><border><left/><right/><top/><bottom/><diagonal/></border><border>${thin}</border><border><left/><right/><top/><bottom style="medium"><color rgb="FF0B2F6B"/></bottom><diagonal/></border></borders>`
+    + `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>`
+    + `<cellXfs count="9">${xf(0, 0, 0, 0, 'horizontal="left"')}${xf(0, 1, 0, 0, 'horizontal="left"')}${xf(0, 2, 0, 2, 'horizontal="center"')}${xf(0, 1, 2, 1, 'horizontal="center"')}${xf(0, 0, 0, 1, 'horizontal="left"')}${xf(164, 0, 0, 1, 'horizontal="right"')}${xf(165, 0, 0, 1, 'horizontal="right"')}${xf(0, 3, 0, 0, 'horizontal="right"')}${xf(0, 4, 0, 0, 'horizontal="left"')}</cellXfs>`
+    + `<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+  return zip([
+    ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>'],
+    ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
+    ['xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${escX(sheet)}" sheetId="1" r:id="rId1"/></sheets></workbook>`],
+    ['xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>'],
+    ['xl/styles.xml', styles],
+    ['xl/worksheets/sheet1.xml', sheetXml],
+  ]);
+}
