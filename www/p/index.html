@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>BP프렌즈 배차 정보 입력</title>
+<link rel="icon" href="../assets/img/favicon.png">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+KR:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/css/app.css?v=1">
+<style>
+  body { background: var(--bg); }
+  .wrap { max-width: 480px; margin: 0 auto; min-height: 100vh; display: flex; flex-direction: column; }
+  .hd { background: var(--navy); color: #fff; padding: 18px 20px; display: flex; align-items: center; gap: 12px; }
+  .hd img { width: 36px; height: 36px; border-radius: 8px; }
+  .hd b { display: block; font-size: 16px; } .hd small { color: #C3CEE2; font-size: 12px; }
+  .body { padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+  .inp { height: 48px; font-size: 16px; }
+  .btn.lg { height: 52px; font-size: 16px; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chips button { border: 1px solid var(--input); background: #fff; border-radius: 99px; padding: 8px 12px; font-size: 13px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hd"><img src="../assets/img/symbol-reverse.svg" alt="BP프렌즈 로고"><div><b>BP프렌즈 배차 정보 입력</b><small data-carrier>불러오는 중…</small></div></div>
+  <main class="body" id="main"><div class="card empty">불러오는 중…</div></main>
+</div>
+<script>
+(function () {
+  var token = new URLSearchParams(location.search).get('t') || '';
+  var api = '../api/public/carrier-links/' + encodeURIComponent(token);
+  var main = document.getElementById('main');
+  function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function when(s, now) { if (!s) return '-'; var d = new Date(String(s).replace(' ', 'T')); var w = '일월화수목금토'[d.getDay()]; return (d.getMonth() + 1) + '/' + d.getDate() + '(' + w + ') ' + (now || (String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'))); }
+  function local(s) { return s ? String(s).slice(0, 16).replace(' ', 'T') : ''; }
+  function fail(msg) { main.innerHTML = '<div class="card empty" role="alert">' + esc(msg) + '</div>'; document.querySelector('[data-carrier]').textContent = ''; }
+
+  fetch(api).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); }).then(function (res) {
+    if (!res.ok) return fail(res.j.error || '링크를 열 수 없습니다.');
+    var x = res.j, d = x.dispatch, v = x.values || {};
+    document.querySelector('[data-carrier]').textContent = x.carrier_name + ' 담당자님';
+    var cargo = [d.vehicle_type, d.body_type, d.pallets ? '파렛트 ' + Number(d.pallets) : '', d.handling].filter(Boolean).join(' · ');
+    var addr = function (a) { return a ? '<span class="sub">' + esc(a) + '</span><br>' : ''; };
+    var site = function (c) { return c ? '<span class="sub">현장 담당 ' + esc(c) + '</span><br>' : ''; };
+    main.innerHTML =
+      (x.submitted_at ? '<div class="notice navy">이미 입력하셨습니다. 바뀐 내용이 있으면 고쳐서 다시 보내 주세요.</div>' : '') +
+      '<section class="card"><div class="card-b" style="gap:10px">' +
+        '<span class="sub">' + esc(d.dispatch_no) + '</span>' +
+        '<div class="route"><div class="dots"><i></i><s></s><i class="f"></i></div><div style="flex:1;display:flex;flex-direction:column;gap:14px">' +
+          '<div><b>' + esc(d.origin) + '</b><br>' + addr(d.origin_address) + site(d.origin_contact) + '<span class="sub">' + esc(d.load_now ? when(d.load_at, '즉시상차') : when(d.load_at) + ' 상차') + '</span></div>' +
+          (d.waypoints || []).map(function (w, i) { return '<div><b>' + esc(w) + '</b><br>' + addr((d.waypoint_addresses || [])[i]) + site((d.waypoint_contacts || [])[i]) + '<span class="sub">경유</span></div>'; }).join('') +
+          '<div><b>' + esc(d.destination) + '</b><br>' + addr(d.destination_address) + site(d.destination_contact) + '<span class="sub">' + (d.requested_arrival_at ? esc(d.unload_now ? when(d.requested_arrival_at, '즉시하차') : when(d.requested_arrival_at) + ' 하차') : '하차 시간 협의') + '</span></div>' +
+        '</div>' + (d.distance_km ? '<div style="align-self:center;font-size:20px;font-weight:700">' + Math.round(d.distance_km) + '<span class="sub"> km</span></div>' : '') + '</div>' +
+        (cargo ? '<span class="sub">화물: ' + esc(cargo) + '</span>' : '') +
+      '</div></section>' +
+      '<form class="card" novalidate><div class="card-b">' +
+        (x.vehicles.length ? '<div class="field">등록 차량에서 고르기<div class="chips">' + x.vehicles.map(function (c, i) { return '<button type="button" data-v="' + i + '">' + esc(c.plate_no) + (c.driver_name ? ' · ' + esc(c.driver_name) : '') + '</button>'; }).join('') + '</div></div>' : '') +
+        '<label class="field">차량번호 (필수)<input class="inp" name="plate_no" required value="' + esc(v.plate_no) + '" placeholder="예: 경기81바6610"></label>' +
+        '<label class="field">기사명<input class="inp" name="driver_name" value="' + esc(v.driver_name) + '" placeholder="기재 필수 아님"></label>' +
+        '<label class="field">기사 연락처<input class="inp" name="driver_phone" type="tel" inputmode="tel" value="' + esc(v.driver_phone) + '" placeholder="010-0000-0000 (기재 필수 아님)"></label>' +
+        '<label class="field">비고<textarea class="inp" name="note" rows="2" maxlength="300" placeholder="기재 필수 아님. 전달할 내용이 있으면 적어 주세요">' + esc(v.note) + '</textarea></label>' +
+        '<label class="field">안내 단가 (원, 부가세 별도)<input class="inp num" name="amount" inputmode="numeric" value="' + (v.amount ? Number(v.amount).toLocaleString() : '') + '" placeholder="기재 필수 아님"></label>' +
+        '<button class="btn primary lg">등록하기</button>' +
+        '<span class="sub">입력하신 정보는 BP프렌즈 배차 담당자에게 바로 전달됩니다.</span>' +
+      '</div></form>';
+    var f = main.querySelector('form');
+    main.querySelectorAll('[data-v]').forEach(function (b) {
+      b.onclick = function () { var c = x.vehicles[b.dataset.v]; f.plate_no.value = c.plate_no || ''; f.driver_name.value = c.driver_name || ''; f.driver_phone.value = c.driver_phone || ''; };
+    });
+    // 숫자만 쳐도 하이픈이 들어감
+    f.driver_phone.addEventListener('change', function () { var n = f.driver_phone.value.replace(/[\s-]/g, ''); if (/^01\d{8,9}$/.test(n)) f.driver_phone.value = n.replace(/^(\d{3})(\d{3,4})(\d{4})$/, '$1-$2-$3'); });
+    f.amount.addEventListener('input', function () { var n = f.amount.value.replace(/[^\d]/g, ''); f.amount.value = n ? Number(n).toLocaleString() : ''; });
+    f.onsubmit = function (e) {
+      e.preventDefault();
+      f.querySelectorAll('.err').forEach(function (el) { el.remove(); });
+      var body = { plate_no: f.plate_no.value, driver_name: f.driver_name.value, driver_phone: f.driver_phone.value, note: f.note.value, amount: f.amount.value.replace(/[^\d]/g, '') };
+      var btn = f.querySelector('button.primary'); btn.disabled = true;
+      fetch(api, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+        .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+        .then(function (res) {
+          btn.disabled = false;
+          if (res.ok) {
+            main.innerHTML = '<section class="card"><div class="card-b" style="align-items:center;text-align:center;padding:40px 20px"><div style="width:56px;height:56px;border-radius:50%;background:var(--green-l);color:var(--green);display:flex;align-items:center;justify-content:center;font-size:28px">✓</div><b style="font-size:18px">등록되었습니다</b><span class="sub">감사합니다. 변경이 생기면 같은 링크로 다시 입력해 주세요.</span><button type="button" class="btn" onclick="location.reload()">입력 내용 다시 보기</button></div></section>';
+            return;
+          }
+          var fields = (res.j && res.j.fields) || {}, map = { purchase_amount: 'amount' }, shown = false;
+          Object.keys(fields).forEach(function (k) {
+            var el = f.querySelector('[name="' + (map[k] || k) + '"]');
+            if (el) { el.closest('.field').insertAdjacentHTML('beforeend', '<span class="err">' + esc(fields[k]) + '</span>'); shown = true; }
+          });
+          if (!shown) alert(res.j.error || '등록하지 못했습니다.');
+        })
+        .catch(function () { btn.disabled = false; alert('네트워크 오류입니다. 다시 시도해 주세요.'); });
+    };
+  }).catch(function () { fail('네트워크 오류입니다. 잠시 후 다시 열어 주세요.'); });
+})();
+</script>
+</body>
+</html>
