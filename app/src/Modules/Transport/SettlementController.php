@@ -270,9 +270,11 @@ class SettlementController
             foreach (Db::all("SELECT party_id FROM settlement_confirmations WHERE ym = ? AND party_type = 'customer'", [$ym]) as $r) {
                 $conf[(int)$r['party_id']] = true;
             }
+            $billConf = array_map('intval', array_column(Db::all("SELECT party_id FROM settlement_confirmations WHERE ym = ? AND party_type = 'bill'", [$ym]), 'party_id'));
             $groups = $this->billingGroups("d.load_at >= ? AND d.load_at < ? AND d.status <> 'cancelled'", [$from, $to]);
             foreach ($groups as $g) {
-                if (in_array($g['partner_id'], $ids, true)) {
+                // 청구처 확정으로 잡혀 있던 줄은 그 확정만 지우면 됨 (예전 고객사 확정은 건드리지 않음)
+                if (in_array($g['partner_id'], $ids, true) && !in_array($g['partner_id'], $billConf, true)) {
                     $legacy = array_merge($legacy, array_column($g['shippers'], 'customer_id'));
                 }
             }

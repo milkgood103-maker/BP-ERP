@@ -174,10 +174,6 @@ class DispatchController
         }
         $extras = self::syncWaypointExtras($extras, $data);
         $data = self::withExtraSums($data, $extras);
-        // 경유지를 바꿔 경유비 줄이 생기거나 없어지는 등 추가비가 바뀌면 정산 금액이 바뀜: [추가비] 저장과 같이 확정 거래처면 막음
-        if (self::extraSig($oldExtras) !== self::extraSig($extras)) {
-            $this->assertNotConfirmed($before);
-        }
         $saved = 0;
         $centerIn = $req->input();
         Db::transaction(function () use ($before, $data, $charges, $extras, $oldExtras, $centerIn, &$saved) {
@@ -200,6 +196,20 @@ class DispatchController
             $newCharges = $this->charges($id);
             if ($this->chargeSig($oldCharges) !== $this->chargeSig($newCharges)) {
                 $diff['charges'] = [$this->chargeSig($oldCharges), $this->chargeSig($newCharges)];
+            }
+            // 정산 확정 후 운임 수정 (12-22 사용자: 확정 후는 운임 수정 불가, 권한자만 수정 가능)
+            // 정산에 들어가는 값(운임·청구 라인·추가비·거래처·상차월·청구 구분)이 바뀌었고 확정된 거래처가 걸려 있으면
+            // 정산 확정 권한(transport.settlement.confirm)이 있는 직원만 저장, 아니면 되돌림(트랜잭션 취소)
+            $monthMoved = substr((string)$before['load_at'], 0, 7) !== substr((string)$data['load_at'], 0, 7);
+            if ($monthMoved || array_intersect_key($diff, array_flip(self::AMOUNT_KEYS))) {
+                $after = array_merge($before, $data, ['id' => $id]);
+                $names = array_values(array_unique(array_merge($this->confirmedNames($before), $this->confirmedNames($after))));
+                if ($names) {
+                    if (!Auth::can('transport.settlement.confirm')) {
+                        throw new HttpException(409, substr($before['load_at'], 0, 7) . ' 정산이 확정된 거래처(' . implode(', ', $names) . ')의 배차라 운임·청구·추가비를 고칠 수 없습니다. 정산 확정 권한이 있는 직원에게 요청하거나 확정을 먼저 해제하세요.');
+                    }
+                    $diff['confirmed_edit'] = implode(', ', $names);
+                }
             }
             if ($diff) {
                 Audit::log('transport', 'dispatch', $id, 'update', $diff);
@@ -607,16 +617,20 @@ class DispatchController
         $this->requireInternal();
         $d = $this->find($req->id());
         $this->assertOpenMonth($d['load_at']);
-        $this->assertNotConfirmed($d); // 추가비는 정산 금액이 바뀜: 확정된 고객사·협력사가 걸려 있으면 확정을 먼저 풀어야 함
+        // 추가비는 정산 금액이 바뀜: 확정된 거래처가 걸려 있으면 정산 확정 권한자만 (12-22 사용자)
+        $confirmedEdit = $this->confirmedNames($d);
+        if ($confirmedEdit && !Auth::can('transport.settlement.confirm')) {
+            $this->assertNotConfirmed($d);
+        }
         $in = $req->input();
         $old = self::extras((int)$d['id']);
         $extras = self::extrasFrom($in, $old, $d);
         $sums = self::withExtraSums([], $extras);
-        Db::transaction(function () use ($d, $extras, $old, $sums) {
+        Db::transaction(function () use ($d, $extras, $old, $sums, $confirmedEdit) {
             self::saveExtras((int)$d['id'], $extras);
             Db::update('dispatches', $sums + ['updated_by' => Auth::id(), 'updated_at' => date('Y-m-d H:i:s')], (int)$d['id']);
             if (self::extraSig($old) !== self::extraSig($extras)) {
-                Audit::log('transport', 'dispatch', (int)$d['id'], 'update', ['extras' => [self::extraSig($old), self::extraSig($extras)]]);
+                Audit::log('transport', 'dispatch', (int)$d['id'], 'update', ['extras' => [self::extraSig($old), self::extraSig($extras)]] + ($confirmedEdit ? ['confirmed_edit' => implode(', ', $confirmedEdit)] : []));
             }
         });
         return ['ok' => true, 'extras' => self::presentExtras(self::extras((int)$d['id']))];
@@ -823,8 +837,21 @@ class DispatchController
         return (bool)Db::value('SELECT ym FROM settlement_closings WHERE ym = ?', [substr($loadAt, 0, 7)]);
     }
 
+    /** 바뀌면 정산 금액이 달라지는 배차 값 (+ 청구 라인 charges, 추가비 extras) */
+    private const AMOUNT_KEYS = ['sale_amount', 'purchase_amount', 'haul_amount', 'extra_sale', 'extra_purchase', 'billing_type', 'split_basis',
+        'customer_id', 'carrier_id', 'haul_carrier_id', 'billing_account_id', 'charges', 'extras'];
+
     /** 이 배차가 들어간 정산(고객사·합적 고객사·수송사)이 그 달에 확정돼 있으면 막음 */
     private function assertNotConfirmed(array $d): void
+    {
+        $names = $this->confirmedNames($d);
+        if ($names) {
+            throw new HttpException(409, substr($d['load_at'], 0, 7) . ' 정산이 확정된 거래처(' . implode(', ', $names) . ')의 배차입니다. 수송 정산에서 확정을 먼저 해제하세요.');
+        }
+    }
+
+    /** 이 배차가 걸린 그 달 확정 거래처 이름들 */
+    private function confirmedNames(array $d): array
     {
         $names = Db::all(
             "SELECT DISTINCT CASE sc.party_type WHEN 'customer' THEN c.name WHEN 'bill' THEN COALESCE(bp.short_name, bp.name) ELSE r.name END AS name
@@ -841,9 +868,7 @@ class DispatchController
                 OR (sc.party_type = 'haul' AND sc.party_id = ?))",
             [substr($d['load_at'], 0, 7), (int)$d['customer_id'], (int)$d['id'], (int)$d['id'], (int)($d['carrier_id'] ?? 0), (int)($d['haul_carrier_id'] ?? 0)]
         );
-        if ($names) {
-            throw new HttpException(409, substr($d['load_at'], 0, 7) . ' 정산이 확정된 거래처(' . implode(', ', array_column($names, 'name')) . ')의 배차입니다. 수송 정산에서 확정을 먼저 해제하세요.');
-        }
+        return array_column($names, 'name');
     }
 
     private function assertOpenMonth(string $loadAt): void
