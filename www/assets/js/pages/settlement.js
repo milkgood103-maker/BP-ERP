@@ -125,12 +125,15 @@ async function fillSubRows(page, ym, tab) {
     if (tab === 'purchases') return `<td></td><td></td><td class="r sub">${x.distance_km ? num(x.distance_km) + ' km' : ''}</td><td class="r">${w(buy)}</td><td class="r">${w(x.extra_purchase)}</td><td></td><td></td>`;
     return `<td class="sub">${esc(x.carrier || '')}</td><td></td><td class="r">${w(sale)}</td><td class="r">${x.haul == null ? '<span class="sub">미입력</span>' : w(x.haul)}</td><td class="r">${w(x.extra_haul)}</td><td class="r">${w((x.haul || 0) + (x.extra_haul || 0))}</td><td class="r">${w(buy)}</td><td></td>`;
   };
+  // 업체마다 부르지 않고 그 탭 전체를 한 번에 받아 업체별로 나눔 (업체가 많아도 요청 1번)
+  let all;
+  try { all = (await api('/transport/settlement/details', { query: { ym, type: tab, all: 1 } })).rows; } catch { return; }
   for (const tr of page.querySelectorAll('tr[data-detail]')) {
-    const [type, key] = tr.dataset.detail.split(':');
-    let r;
-    try { r = await api('/transport/settlement/details', { query: { ym, type, ...(key.startsWith('c') ? { ids: key.slice(1) } : { id: key }) } }); } catch { continue; }
     if (!tr.isConnected) return;
-    tr.insertAdjacentHTML('afterend', r.rows.map(x => `<tr data-open="${x.id}" style="cursor:pointer;background:#FAFBFC"><td style="padding-left:28px">${route(x)}</td>${cells(x)}</tr>`).join(''));
+    const [, key] = tr.dataset.detail.split(':');
+    const cids = key.startsWith('c') ? key.slice(1).split(',').map(Number) : null;
+    const rows = all.filter(x => cids ? x.grp == null && cids.includes(x.grp_customer) : x.grp === Number(key));
+    tr.insertAdjacentHTML('afterend', rows.map(x => `<tr data-open="${x.id}" style="cursor:pointer;background:#FAFBFC"><td style="padding-left:28px">${route(x)}</td>${cells(x)}</tr>`).join(''));
     tr.nextElementSibling && [...tr.parentNode.querySelectorAll('tr[data-open]')].forEach(s => s.onclick = () => { location.hash = `#/dispatch/${s.dataset.open}`; });
   }
 }
