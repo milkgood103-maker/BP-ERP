@@ -3,6 +3,7 @@ import { api, can, esc, fail, icon, setToken, state, token } from './core.js';
 import * as dashboard from './pages/dashboard.js';
 import * as dispatch from './pages/dispatch.js';
 import * as settlement from './pages/settlement.js';
+import * as analytics from './pages/analytics.js';
 import * as partners from './pages/partners.js';
 import * as users from './pages/users.js';
 import * as rates from './pages/rates.js';
@@ -13,6 +14,7 @@ const ROUTES = {
   dashboard: { page: dashboard, title: '대시보드', crumb: '홈' },
   dispatch: { page: dispatch, title: '배차 관리', crumb: '수송관리', perm: 'transport.dispatch.view' },
   settlement: { page: settlement, title: '수송 정산', crumb: '수송관리', perm: 'transport.settlement.view' },
+  analytics: { page: analytics, title: '손익 분석', crumb: '수송관리', perm: 'transport.settlement.view' },
   rates: { page: rates, title: '수송단가', crumb: '수송관리', perm: 'transport.amount.sale' },
   places: { page: places, title: '센터 등록', crumb: '기준정보', perm: 'master.view' },
   options: { page: optionsPage, title: '배차 기준정보', crumb: '기준정보', perm: 'master.view' },
@@ -46,6 +48,7 @@ function layout(current) {
     <div class="nav nav-group"><div class="nav-title">수송관리</div>
       ${navLink('dispatch', '배차 관리', icon.truck, current, '<span class="badge" data-sub-badge hidden></span>')}
       ${navLink('settlement', '수송 정산', icon.chart, current)}
+      ${navLink('analytics', '손익 분석', icon.chart, current)}
       ${navLink('rates', '수송단가', icon.doc, current)}
     </div>
     ${u.internal ? `<div class="nav nav-group"><div class="nav-title">견적관리</div>${soon('고객사별 단가표', icon.doc)}${soon('견적서 작성', icon.doc)}</div>
@@ -55,7 +58,7 @@ function layout(current) {
       ${navLink('places', '센터 등록', icon.pin, current)}
       ${navLink('options', '배차 기준정보', icon.truck, current)}
     </div>
-    ${u.internal ? `<div class="nav nav-group"><div class="nav-title">준비중</div>${soon('비품관리', icon.box)}${soon('지출관리', icon.wallet)}${soon('손익관리', icon.chart)}</div>` : ''}
+    ${u.internal ? `<div class="nav nav-group"><div class="nav-title">준비중</div>${soon('비품관리', icon.box)}${soon('지출관리', icon.wallet)}</div>` : ''}
     ${canSee('users') ? `<div class="nav nav-group"><div class="nav-title">설정</div>${navLink('users', '권한 관리', icon.shield, current)}</div>` : ''}
     <div class="me"><div class="av">${esc(u.name.slice(0, 1))}</div><div><b>${esc(u.name)}</b><small>${esc(u.role_label)}</small></div><button type="button" data-logout>로그아웃</button></div>
   </nav>

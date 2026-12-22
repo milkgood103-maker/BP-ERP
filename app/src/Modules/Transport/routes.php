@@ -1,4 +1,5 @@
 <?php
+use App\Modules\Transport\AnalyticsController;
 use App\Modules\Transport\AttachmentController;
 use App\Modules\Transport\CarrierController;
 use App\Modules\Transport\CustomerController;
@@ -47,6 +48,7 @@ $router->add('GET', '/public/carrier-links/{token}', [PublicLinkController::clas
 $router->add('POST', '/public/carrier-links/{token}', [PublicLinkController::class, 'submit'], 'public');
 
 // 정산
+$router->add('GET', "$t/analytics", [AnalyticsController::class, 'index'], 'transport.settlement.view');
 $router->add('GET', "$t/settlement", [SettlementController::class, 'index'], 'transport.settlement.view');
 $router->add('GET', "$t/settlement/details", [SettlementController::class, 'details'], 'transport.settlement.view');
 $router->add('GET', "$t/settlement/export", [SettlementController::class, 'export'], 'transport.settlement.view');
