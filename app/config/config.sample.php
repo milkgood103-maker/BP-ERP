@@ -17,7 +17,7 @@ return [
     // 설치 키는 같은 폴더의 setup.key 파일에서 읽습니다. 파일이 없으면 설치 화면(setup.php)이 잠깁니다.
     'setup_key' => is_file(__DIR__ . '/setup.key') ? trim((string)file_get_contents(__DIR__ . '/setup.key')) : '',
     // 웹 주소 (협력사 입력 링크를 만들 때 사용). 끝에 / 없이
-    'base_url' => 'https://bpfriends.mycafe24.com/erp',
+    'base_url' => 'https://erp.bpfriends.co.kr/erp',
     'link_days' => 3,               // 협력사 입력 링크 유효 기간(일)
 
     // 카카오톡 공유하기(채팅방 선택): developers.kakao.com 에서 앱 생성 → JavaScript 키,
