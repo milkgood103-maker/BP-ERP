@@ -26,8 +26,8 @@ const NOTES = {
   unit: ['원자료 단가 다름', '원자료에 적힌 단가가 그 협력사의 계약 단가와 다릅니다'],
   ratio: ['원자료 청구율 다름', '원자료에 적힌 청구율이 그 협력사의 계약 청구율과 다릅니다'],
   diff: ['원자료 금액 다름', '원자료에 적힌 금액이 그 협력사의 계약 금액과 다릅니다'],
-  srcgone: ['원자료 삭제됨', '가져온 뒤 택배·수송 정산서가 삭제됐습니다. 정산 금액은 그대로입니다'],
-  srcchanged: ['원자료 바뀜', '가져온 뒤 택배·수송 정산서에서 고객사나 제외 여부가 바뀌었습니다. 정산에 넣을 주문인지 확인해 주세요'],
+  srcgone: ['원자료 삭제됨', '가져온 뒤 청구데이터가 삭제됐습니다. 정산 금액은 그대로입니다'],
+  srcchanged: ['원자료 바뀜', '가져온 뒤 청구데이터에서 고객사나 제외 여부가 바뀌었습니다. 정산에 넣을 주문인지 확인해 주세요'],
   math: ['원자료 계산 오류', '원자료 안에서 단가 × 수량 × 청구율이 금액과 다릅니다'],
 };
 const infoOf = k => ISSUES[k] || NOTES[k];
@@ -160,7 +160,7 @@ async function upload(page, actions, [customer0, section0]) {
   const $ = q => page.querySelector(q), body = $('[data-body]');
   /** 양식 이름: 카테고리마다 따로 저장되게 */
   const autoName = () => [st.customer, CATS.filter(([k]) => st.cats.has(k)).map(x => x[1]).join('·'), '양식'].filter(Boolean).join(' ');
-  /** 올려 둔 택배·수송 정산서에서 가져오기. 고객사와 카테고리를 정하면 가져올 것이 있는지 바로 보여 줌 */
+  /** 청구데이터에서 가져오기. 고객사와 카테고리를 정하면 가져올 것이 있는지 바로 보여 줌 */
   const FROM_BILL = ['parcel', 'return', 'transport'];
   let asked = 0;
   async function bills() {
@@ -170,9 +170,9 @@ async function upload(page, actions, [customer0, section0]) {
     let items;
     try { ({ items } = await api('/partner-settlements/bills', { query: { ym: st.ym, customer: st.customer, sections: sections.join(',') } })); } catch (e) { if (turn === asked) toast(errText(e), true); return; }
     if (turn !== asked || !items.some(x => x.cnt || x.used || x.extra_cnt)) return; // 그사이 다른 것을 골랐으면 버림
-    $('[data-or]').textContent = '택배·수송 정산서에서 가져오지 않고 엑셀로 올릴 때';
+    $('[data-or]').textContent = '청구데이터에서 가져오지 않고 엑셀로 올릴 때';
     const made = items.filter(x => x.made && (x.cnt || x.extra_cnt)), count = () => items.reduce((a, x) => a + x.cnt, 0) + box.querySelectorAll('[data-extra]:checked').length;
-    box.innerHTML = `<section class="card"><div class="card-h"><h2>2. 올려 둔 택배·수송 정산서에서 가져오기</h2><span class="sub">${esc(st.customer)} · ${ymText(st.ym)}</span></div>
+    box.innerHTML = `<section class="card"><div class="card-h"><h2>2. 청구데이터에서 가져오기</h2><span class="sub">${esc(st.customer)} · ${ymText(st.ym)}</span></div>
       <div class="scroll-x"><table class="t"><thead><tr><th>카테고리</th><th>가져올 자료</th><th class="r">건수</th><th class="r">원자료 금액 (공급가)</th><th class="r">이미 정산에 넣은 건</th></tr></thead><tbody>${items.map(x => `<tr><td><b>${esc(S.sections[x.section])}</b></td><td class="wrap">${x.cnt || x.used ? (x.side === 'buy' ? `협력사 정산서(매입)${x.carriers.length ? ` · ${esc(x.carriers.join(', '))}` : ''}` : '고객사 정산서(매출) · 협력사 정산서가 없어 대신 씁니다') : '<span class="sub">올려 둔 정산서가 없습니다</span>'}</td><td class="r">${won(x.cnt)}건</td><td class="r">${won(x.supply)}</td><td class="r">${x.used ? `${won(x.used)}건` : '—'}</td></tr>`).join('')}</tbody></table></div>
       ${items.filter(x => x.extra_cnt).map(x => `<details class="ps-extra"><summary>고객사 정산서에만 있는 ${esc(S.sections[x.section])} ${won(x.extra_cnt)}건 확인</summary><span class="sub">협력사 정산서에서 짝을 찾지 못했습니다. 장소 표기만 다른 같은 운행이면 두 번 청구되니, 정말 빠진 것만 골라 주세요.${x.extra_cnt > x.extra.length ? ` ${won(x.extra.length)}건까지만 보입니다.` : ''}</span>
         <div class="scroll-x"><table class="t ps"><thead><tr><th></th><th>일자</th><th>번호</th><th>구간·품목</th><th>타입·톤수</th><th class="r">공급가</th></tr></thead><tbody>${x.extra.map(e => `<tr><td><input type="checkbox" data-extra="${e.id}" aria-label="${esc(e.date || '')} 함께 가져오기"></td><td>${esc(e.date?.slice(5) || '—')}</td><td>${esc(e.no || '—')}</td><td class="wrap">${esc([e.from, e.via, e.to].filter(Boolean).join(' → ') || e.item || '—')}</td><td>${esc(e.size || '—')}</td><td class="r">${won(e.supply)}</td></tr>`).join('')}</tbody></table></div></details>`).join('')}
@@ -338,7 +338,7 @@ async function detail(page, actions, id, from) {
     const m = s.summary, done = s.status === 'confirmed', edit = editable();
     actions.innerHTML = `<a class="btn" href="#/partner-settlements" style="text-decoration:none">목록</a><button type="button" class="btn" data-xlsx>${icon.down}단계별 내역 엑셀</button>
       ${edit ? '<button type="button" class="btn warn" data-del>삭제</button>' : ''}
-      ${done ? `<a class="btn primary" href="#/settlement-docs/${s.ym}" style="text-decoration:none;color:#fff">거래명세서·정산서</a>` : ''}
+      ${done ? `<a class="btn primary" href="#/settlement-docs/${s.ym}" style="text-decoration:none;color:#fff">정산서 출력</a>` : ''}
       ${done ? (can('settle.unconfirm') ? '<button type="button" class="btn warn" data-confirm="0">확정 해제</button>' : '') : can('settle.confirm') ? `<button type="button" class="btn primary" data-confirm="1"${m.pending ? ' disabled title="확인할 주문을 모두 처리하면 확정할 수 있습니다"' : ''}>정산 확정</button>` : ''}`;
     const top = m.stages.filter(x => x.level === 0), gain = top.reduce((a, x) => a + (x.gain ?? x.supply), 0), bill = m.settled_total.supply, wait = m.pending && !done ? `확인할 주문 ${won(m.pending_orders)}건 제외` : '';
     page.innerHTML = `<section class="card"><div class="card-h" style="border-bottom:0"><h2>${esc(s.customer_list)} · ${ymText(s.ym)} ${esc(catName())}</h2>${statusPill(s)}${done ? `<span class="sub">${esc(s.confirmed_name || '')} ${esc((s.confirmed_at || '').slice(0, 16))}</span>` : ''}<span class="sub">원자료 ${esc(s.file_name || '이름 없음')}${s.partner_name ? ` · ${esc(s.partner_name)} 제공` : ''}</span></div></section>

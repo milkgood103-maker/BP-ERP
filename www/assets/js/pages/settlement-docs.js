@@ -1,4 +1,4 @@
-// 정산관리 > 거래명세서·정산서 (12-22 사용자: 출력물이 나오고 메일로 보낼 수 있게)
+// 정산관리 > 정산서 출력 (12-22 사용자: 출력물이 나오고 메일로 보낼 수 있게)
 // 확정한 정산 → 고객사용(계약사 이름) 거래명세서·정산서, 협력사용 정산서. 양식은 사용자 엑셀의 "거래명세서"·"정산서" 시트
 import { api, can, esc, fail, icon, modal, nameOptions, pad, state, toast, today, won } from '../core.js';
 import { download, makeStyledBook } from '../xlsx.js';
@@ -16,7 +16,7 @@ const link = (ym, d) => `#/settlement-docs/${ym}/${d.role}/${encodeURIComponent(
 let ym = '';
 
 export async function render(page, actions, rest) {
-  if (!can('contract.cost')) { page.innerHTML = '<section class="card"><div class="empty">거래명세서·정산서를 보려면 "계약 하불 단가·손익 보기" 권한도 있어야 합니다. 대표에게 요청하세요.</div></section>'; return; }
+  if (!can('contract.cost')) { page.innerHTML = '<section class="card"><div class="empty">정산서 출력을 보려면 "계약 하불 단가·손익 보기" 권한도 있어야 합니다. 대표에게 요청하세요.</div></section>'; return; }
   if (/^20\d\d-\d\d$/.test(rest[0] || '')) ym = rest[0];
   if (rest[3]) return detail(page, actions, { ym: rest[0], role: rest[1], customer: decodeURIComponent(rest[2]), party: decodeURIComponent(rest[3]) });
   return list(page, actions);

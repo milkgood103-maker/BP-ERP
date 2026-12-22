@@ -1,4 +1,4 @@
-// 정산관리 > 택배·수송 정산서 (12-22 사용자): 여러 고객사가 섞인 롯데택배·수송 정산서를 올려 고객사별로 나눠 둠
+// 정산관리 > 청구데이터 (12-22 사용자): 여러 고객사가 섞인 롯데택배·수송 정산서를 올려 고객사별로 나눠 둠
 // 고객사에 청구한 정산서(매출)와 협력사가 보낸 정산서(매입)를 나눠 모으고, 같은 운행끼리 이어 손익을 봄 (12-22 사용자)
 // 고객사 정산과는 따로 보관하고, 나중에 고객사 정산에서 배차번호·운송장번호·주문번호·상차일로 찾아 맞춤. 금액이 모두 매입이라 contract.cost 권한도 필요
 import { api, can, esc, fail, icon, pad, toast, won } from '../core.js';
@@ -15,7 +15,7 @@ const link = (href, text, cls = '') => `<a class="btn ${cls}" href="${href}" sty
 let ym = '', tab = 'bills';
 
 export async function render(page, actions, rest) {
-  if (!can('contract.cost')) { page.innerHTML = '<section class="card"><div class="empty">택배·수송 정산서를 보려면 "계약 하불 단가·손익 보기" 권한도 있어야 합니다. 대표에게 요청하세요.</div></section>'; return; }
+  if (!can('contract.cost')) { page.innerHTML = '<section class="card"><div class="empty">청구데이터를 보려면 "계약 하불 단가·손익 보기" 권한도 있어야 합니다. 대표에게 요청하세요.</div></section>'; return; }
   if (rest[0] === 'new' && can('settle.edit')) return upload(page, actions);
   if (Number(rest[0])) return detail(page, actions, Number(rest[0]));
   return list(page, actions);
@@ -27,13 +27,13 @@ async function list(page, actions) {
   let r = await api('/carrier-bills', { query: { ym } });
   const months = [...new Set([ym, month(0), month(1), ...r.months])].sort().reverse();
   actions.innerHTML = `<select class="inp" data-ym aria-label="정산월" style="width:auto">${months.map(m => `<option value="${m}"${m === ym ? ' selected' : ''}>${ymText(m)}</option>`).join('')}</select>
-    ${can('settle.edit') ? link('#/carrier-bills/new', `${icon.plus}정산서 올리기`, 'primary') : ''}`;
+    ${can('settle.edit') ? link('#/carrier-bills/new', `${icon.plus}청구데이터 올리기`, 'primary') : ''}`;
   actions.querySelector('[data-ym]').onchange = async e => { ym = e.target.value; try { r = await api('/carrier-bills', { query: { ym } }); draw(); } catch (err) { fail(err); } };
 
   const sees = side => r.sides.includes(side); // 매출·매입 금액 권한
   function draw() {
     if (!r.items.length) {
-      page.innerHTML = `<section class="card"><div class="empty">${ymText(r.ym)}에 올린 택배·수송 정산서가 없습니다.${can('settle.edit') ? ' 위 [정산서 올리기]를 눌러 시작하세요.' : ''}</div></section>`;
+      page.innerHTML = `<section class="card"><div class="empty">${ymText(r.ym)}에 올린 청구데이터가 없습니다.${can('settle.edit') ? ' 위 [청구데이터 올리기]를 눌러 시작하세요.' : ''}</div></section>`;
       return;
     }
     const sum = (f, side, kind) => r.items.filter(b => (!side || b.side === side) && (!kind || b.kind === kind)).reduce((a, b) => a + f(b), 0), none = sum(b => b.unlinked), both = split().filter(x => x.both.length), margin = both.reduce((a, x) => a + x.margin, 0);

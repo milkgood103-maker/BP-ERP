@@ -659,6 +659,13 @@ export function sheetRows(q, meta) {
   return { rows: rows.map(r => [null, ...r]), merges, widths: [5, ...widths], heights };
 }
 
+/** 메일 본문: 맑은 고딕 9pt (12-22 사용자). 글자만 보내면 글꼴을 정할 수 없어 HTML 로 만듦. 아웃룩이 바깥 글꼴을 잇지 않으므로 줄마다 적음 */
+export function mailHtml(text) {
+  const font = "font-family:'맑은 고딕','Malgun Gothic',sans-serif;font-size:9.0pt";
+  return `<html><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8"><style>body, p.MsoNormal, td, th { ${font}; } p.MsoNormal { margin: 0; }</style></head><body lang="KO" style="${font}">`
+    + text.split(/\r?\n/).map(l => `<p class="MsoNormal" style="margin:0;${font}"><span style="${font}">${l.trim() ? esc(l) : '&nbsp;'}</span></p>`).join('\r\n') + '</body></html>';
+}
+
 /** 보내기 전 메일(.eml, MIME). X-Unsent: 1 이면 아웃룩이 새 메일 작성 창으로 엶 */
 export async function eml({ to, subject, text, files }) {
   const b64 = async blob => { const u8 = new Uint8Array(await blob.arrayBuffer()); let bin = ''; for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode(...u8.subarray(i, i + 0x8000)); return btoa(bin).replace(/.{76}/g, '$&\r\n'); };
@@ -668,7 +675,7 @@ export async function eml({ to, subject, text, files }) {
   const head = [
     'MIME-Version: 1.0', 'X-Unsent: 1', `To: ${to.filter(e => /^[^\s@<>,;:"()\[\]\\]+@[^\s@<>,;:"()\[\]\\]+$/.test(e)).join(', ')}`, `Subject: ${word(subject)}`,
     `Content-Type: multipart/mixed; boundary="${bd}"`, '',
-    `--${bd}`, 'Content-Type: text/plain; charset="UTF-8"', 'Content-Transfer-Encoding: base64', '', (await b64(new Blob([text.replace(/\n/g, '\r\n')]))), '',
+    `--${bd}`, 'Content-Type: text/html; charset="UTF-8"', 'Content-Transfer-Encoding: base64', '', (await b64(new Blob([mailHtml(text)]))), '',
   ];
   for (const f of files) {
     const enc = encodeURIComponent(f.name).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());

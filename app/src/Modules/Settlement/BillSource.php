@@ -53,7 +53,7 @@ class BillSource
                         $carriers = array_unique(array_column(array_filter($part, fn($r) => $r['side'] === 'buy'), 'carrier_name'));
                         $ids[] = SettlementController::create([
                             'ym' => $ym, 'category' => $section, 'customer_list' => $customer, 'partner_name' => mb_substr(implode(', ', $carriers), 0, 100),
-                            'file_name' => '올려 둔 ' . ($section === 'transport' ? '수송' : '택배') . ' 정산서' . (count($parts) > 1 ? ' (' . ($n + 1) . '/' . count($parts) . ')' : ''),
+                            'file_name' => '청구데이터 (' . ($section === 'transport' ? '수송' : '택배') . ')' . (count($parts) > 1 ? ' (' . ($n + 1) . '/' . count($parts) . ')' : ''),
                         ], array_map(fn($r, $i) => [$i, $section, $customer, self::data($section, $r), (int)$r['id']], $part, array_keys($part)));
                     }
                 }
