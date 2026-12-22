@@ -354,3 +354,8 @@ select.q-st { font-weight: 600; } select.q-st.orange { color: #C2410C; } select.
 .ct-term { display: flex; gap: 8px; } .ct-term .inp { flex: 1 1 0; min-width: 0; } .ct-term .inp[readonly] { background: var(--bg); color: var(--muted-2); }
 .ct-link { border: 0; background: none; padding: 2px 0 0; font: inherit; font-size: 12px; color: var(--navy); text-decoration: underline; cursor: pointer; white-space: nowrap; }
 .t.ct-chain tr.follow .inp { background: var(--bg); color: var(--muted-2); }
+
+/* 협력사 정산 */
+.ps-chain { display: flex; align-items: center; gap: 12px; } .ps-chain > div { display: flex; flex-direction: column; gap: 2px; } .ps-chain b { font-variant-numeric: tabular-nums; } .ps-chain small { font-size: 12px; color: var(--muted); } .ps-chain small.neg { color: var(--orange); font-weight: 700; } .ps-chain i { font-style: normal; color: var(--muted); }
+.t.ps td { padding: 9px 10px; } .t.ps th { padding: 10px; } .t.ps input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--navy); }
+.ps-region { border: 1px solid var(--line); border-radius: 6px; background: #fff; font: inherit; font-size: 12px; padding: 1px 4px; color: var(--text-2); }

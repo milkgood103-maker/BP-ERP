@@ -1,0 +1,78 @@
+<?php
+// 실행: php tests/SettlementCalcTest.php  (업체·금액은 모두 지어낸 값)
+declare(strict_types=1);
+
+require dirname(__DIR__) . '/app/src/Modules/Settlement/Calc.php';
+
+use App\Modules\Settlement\Calc;
+
+$fail = 0;
+function check(string $name, bool $ok): void
+{
+    global $fail;
+    echo ($ok ? 'PASS ' : 'FAIL ') . $name . PHP_EOL;
+    $fail += $ok ? 0 : 1;
+}
+
+$chain = ['structure' => '2-3', 'tiers' => ['가나로지스', '설치팀', '다라물류']];
+$c = ['id' => 1, 'contract_name' => '계약택배', 'chains' => ['install' => $chain, 'delivery' => $chain, 'extra' => $chain, 'storage' => $chain, 'transport' => $chain], 'items' => [
+    'install' => [
+        ['data' => ['settle' => '피아노', 'item' => '피아노', 'metro' => 100000, 'local' => 120000], 'subs' => ['metro' => [90000, 50000, 60000], 'local' => [110000, 50000, 70000]]],
+        ['data' => ['settle' => '의자', 'item' => '의자', 'metro' => 20000], 'subs' => ['metro' => [18000, null, null]]],
+    ],
+    'delivery' => [
+        ['data' => ['kind' => '설치', 'pct' => 100], 'subs' => ['pct' => [100, 100, 100]]],
+        ['data' => ['kind' => '출발후취소', 'pct' => 80], 'subs' => ['pct' => [80, 50, 50]]],
+    ],
+    'extra' => [
+        ['data' => ['kind' => '사다리차', 'floor' => '2층', 'price' => 60000], 'subs' => ['price' => [60000, 60000, 60000]]],
+        ['data' => ['kind' => '양중비', 'floor' => '2층', 'price' => 20000, 'per_floor' => 10000], 'subs' => ['price' => [20000, 20000, 15000], 'per_floor' => [10000, 10000, 5000]]],
+        ['data' => ['kind' => '통행료', 'price' => '실비청구'], 'subs' => ['price' => ['실비청구', '실비청구', '실비청구']]],
+    ],
+    'storage' => [['data' => ['basis' => '평', 'price' => 40000], 'subs' => ['price' => [38000, null, 30000]]]],
+    'transport' => [['data' => ['dest' => '부산센터', 'ton' => '5톤', 'price' => 400000], 'subs' => ['price' => [380000, null, 350000]]]],
+]];
+$none = fn() => null;
+$run = fn(array $row, string $section = 'install', ?callable $t = null) => Calc::row($section, $row, '(주)다라 물류', $c, $t ?? $none);
+
+check('권역: 경기 → 수도권, 제주 → 제주권, 부산 → 지방권, 빈 주소 → 모름', [Calc::region('경기 광주시'), Calc::region('제주특별자치도'), Calc::region('부산 연제구'), Calc::region('')] === ['metro', 'jeju', 'local', null]);
+check('2-3차 동급의 3차는 1차에게 받음', Calc::path('2-3', 3) === [0, 1, 3] && Calc::path('seq', 3) === [0, 1, 2, 3]);
+
+$r = $run(['type' => '피아노', 'address' => '인천 서구', 'qty' => 1, 'amount' => 60000, 'status' => '배송완료', 'order_type' => '익일(설치)']);
+check('맞는 줄: 오차 없음, 단계별 100,000 → 90,000 → 60,000', !$r['issues'] && array_column($r['levels'], 'amount') === [100000.0, 90000.0, 60000.0]);
+$r = $run(['type' => '피아노', 'address' => '인천 서구', 'qty' => 2, 'amount' => 130000]);
+check('수량 2, 청구가 10,000 많음', $r['issues'] === ['diff'] && $r['diff'] === 10000.0);
+$r = $run(['type' => '피아노', 'address' => '인천 서구', 'amount' => 30000, 'status' => '시공전회수(80%)', 'order_type' => '일반오더']);
+check('출발후취소: 고객사 80%, 협력사 50%', !$r['issues'] && $r['expected'] === 30000.0 && $r['levels'][0]['amount'] === 80000.0);
+$r = $run(['type' => '피아노', 'address' => '인천 서구', 'amount' => 60000, 'status' => '개봉후회수(150%)']);
+check('계약에 없는 청구율은 확인 필요, 계약 금액은 모름', $r['issues'] === ['rate'] && $r['expected'] === null);
+$r = $run(['type' => '의자', 'address' => '서울 중구', 'amount' => 10000]);
+check('하불 단가가 빈 줄', $r['issues'] === ['price'] && $r['expected'] === null);
+check('모르는 품목', $run(['item' => '드럼', 'address' => '서울 중구', 'amount' => 1])['issues'] === ['item']);
+check('이어 둔 품목은 그 단가로', !$run(['item' => '드럼', 'address' => '서울 중구', 'amount' => 60000], 'install', fn($k) => $k === 'item' ? '피아노' : null)['issues']);
+check('주소가 없으면 권역 확인', $run(['type' => '피아노', 'amount' => 60000])['issues'] === ['region']);
+check('권역을 직접 고르면 그 권역', $run(['type' => '피아노', 'region' => 'local', 'amount' => 70000])['issues'] === []);
+
+$base = ['type' => '피아노', 'address' => '서울 중구', 'amount' => 60000];
+$r = $run($base + ['ladder' => 60000, 'toll' => 7000]);
+check('사다리차 정액 + 통행료 실비', !$r['issues'] && $r['claim'] === 127000.0 && $r['levels'][0]['amount'] === 167000.0);
+$r = $run($base + ['lift' => 25000]);
+check('양중비 2층 추가: 협력사 15,000+5,000×2, 고객사 20,000+10,000×2', !$r['issues'] && $r['levels'][0]['amount'] === 140000.0);
+$r = $run($base + ['bs' => 5000]);
+check('계약에 없는 추가비', $r['issues'] === ['extra'] && $r['expected'] === null);
+
+check('정산본 안의 계산 오류', in_array('math', $run(['type' => '피아노', 'address' => '서울', 'unit' => 60000, 'qty' => 2, 'amount' => 60000])['issues'], true));
+$r = $run(['qty' => 10, 'days' => 7, 'unit' => 30000, 'amount' => 70000], 'storage');
+check('창고비: 평수 × 일수/30, 천원 올림', !$r['issues'] && $r['expected'] === 70000.0);
+$r = $run(['from' => '용인', 'to' => '부산 센터', 'ton' => '5T', 'amount' => 350000], 'transport');
+check('용차비: 하차지·톤수로 찾음', !$r['issues'] && $r['expected'] === 350000.0);
+check('기타는 사람이 확인', $run(['item' => '폐기비', 'amount' => 1000], 'etc')['issues'] === ['etc']);
+check('계약 없음', Calc::row('install', $base, '다라물류', null, $none)['issues'] === ['contract']);
+check('구조에 없는 협력사', Calc::row('install', $base, '없는회사', $c, $none)['issues'] === ['chain']);
+
+$bad = $run(['type' => '피아노', 'address' => '서울', 'amount' => 65000]);
+check('처리 전 null, 청구대로·계약 단가로·제외', [Calc::settled($bad, null), Calc::settled($bad, 'claim'), Calc::settled($bad, 'contract'), Calc::settled($bad, 'exclude')] === [null, 65000.0, 60000.0, 0.0]);
+check('착불비는 1.1 로 나눠 뺌', Calc::totals(1000000, 110000) === ['supply' => 900000.0, 'vat' => 90000.0, 'total' => 990000.0]);
+
+echo $fail ? "실패 $fail\n" : "모두 통과\n";
+exit($fail ? 1 : 0);

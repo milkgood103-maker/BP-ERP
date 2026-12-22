@@ -1,0 +1,189 @@
+// 협력사 정산본 읽기: 시트마다 무슨 항목인지, 어느 열이 무엇인지 짐작하고 줄로 바꿈 (화면 요소를 쓰지 않는 계산만)
+// 양식이 협력사마다 달라 짐작한 값은 사람이 고칠 수 있고, 고친 지정은 양식으로 저장해 다시 씀 (12-22 사용자)
+
+export const SECTIONS = { install: '설치비·배송비', transport: '운송비(용차)', handling: '입출고비(상하차)', storage: '보관비(창고)', parcel: '택배비', etc: '기타', statement: '거래명세표(합계 확인용)' };
+
+const DATE = ['시공일', '배송일', '배송확정일', '일자', '날짜', '확정일', '등록일', '접수일'];
+const CUSTOMER = ['화주', '고객사명', '고객사', '거래처명', '거래처'];
+const NOTE = ['비고', '기사메모', '메모'];
+/** 항목별 칸: [열쇠, 이름, 머리글 후보(앞이 먼저), 꼭 필요한지] */
+export const FIELDS = {
+  install: [
+    ['date', '시공일·배송일', DATE], ['customer', '고객사', CUSTOMER], ['order_no', '주문번호', ['고객사주문번호', '주문번호', '오더번호', 'AL오더', '오더']], ['order_no2', '다른 주문번호', ['AL오더', '오더번호', '주문번호']],
+    ['recipient', '수취인', ['수취인', '고객명', '받는분', '수령인', '성명']], ['address', '주소', ['주소', '배송지']],
+    ['item_code', '품목코드', ['상품코드', '품목코드', '모델코드', '모델명']], ['item', '품목명', ['상품명', '품목명', '품목', '제품명'], true], ['type', '유형', ['유형', '품목유형', '정산등급']], ['qty', '수량', ['수량', '출고수량']],
+    ['order_type', '주문유형', ['주문유형', '등록구분', '오더구분']], ['status', '주문상태', ['주문상태', '배송구분', '배송상태', '상태']],
+    ['rate', '청구율', ['업체청구', '청구율', '청구비율', '요율']], ['unit', '단가', ['배송비청구단가', '배송비단가', '설치단가', '설치비단가', '시공단가', '단가']], ['amount', '금액', ['배송비청구합', '설치합계', '설치비합계', '청구합계', '청구합', '합계금액', '금액', '합계'], true],
+    ['region_fee', '권역비', ['권역비']], ['ladder', '사다리차', ['사다리']], ['lift', '양중비', ['양중']], ['lower', '내림서비스', ['내림']], ['toll', '통행료', ['통행료', '도선료']], ['bs', 'BS비용', ['BS비용', 'BS']], ['other', '기타비용', ['기타비용', '추가비']],
+    ['cod', '착불비(현금수금)', ['착불비', '현금수금', '착불']], ['note', '비고', NOTE],
+  ],
+  transport: [['date', '일자', ['상차일', ...DATE]], ['customer', '고객사', CUSTOMER], ['ton', '톤수', ['톤급', '톤수', '차량톤수', '차종', '차량']], ['from', '상차지', ['상차지', '출발지']], ['to', '하차지', ['하차지', '도착지']], ['qty', '대수', ['대수', '회전수']], ['unit', '단가', ['단가']],
+    ['amount', '금액', ['운송임', '운송비', '운임', '합계금액', '금액', '합계'], true], ['other', '추가비', ['추가비', '경유비', '기타비용']], ['note', '비고', NOTE]],
+  handling: [['date', '일자', ['입고일자', '입고일', '출고일', ...DATE]], ['customer', '고객사', CUSTOMER], ['item', '품목', ['품목명', '품목', '상품명']], ['kind', '구분', ['구분']], ['size', '크기', ['CONT/용차크기', '용차크기', '크기', '규격', '사용기준']], ['load', '벌크·팔레트', ['벌크/팔레트', '수작업여부', '벌크', '적재기준']],
+    ['qty', '수량', ['수량']], ['unit', '단가', ['상하차비단가', '단가']], ['amount', '금액', ['합계금액', '금액', '상하차비합계', '합계', '상하차비'], true], ['note', '비고', NOTE]],
+  storage: [['date', '입고일', ['입고일', '시작일', ...DATE]], ['customer', '고객사', CUSTOMER], ['days', '추가 사용일', ['추가사용일', '사용일수', '일수']], ['qty', '평수', ['사용평수', '평수', '수량', 'PLT']], ['unit', '단가', ['창고비단가', '보관비단가', '보관단가', '단가', '임대료']], ['amount', '금액', ['창고비합계', '보관비합계', '합계금액', '금액', '합계', '창고비', '보관비'], true], ['item', '구분', ['구분', '품목명', '품목', '센터']], ['note', '비고', NOTE]],
+  parcel: [['date', '일자', ['집하일', '발송일', ...DATE]], ['customer', '고객사', CUSTOMER], ['order_no', '운송장번호', ['운송장번호', '송장번호', '주문번호']], ['recipient', '받는 분', ['수하인명', '고객명', '수취인', '받는분']], ['address', '주소', ['주소', '수하인주소']], ['item', '품목명', ['품목명', '상품명', '품목']], ['size', '세변합·운임타입', ['세변합', 'BCR합계', '운임타입']],
+    ['qty', '수량', ['박스수량', '수량']], ['rate', '청구율', ['청구율']], ['unit', '단가', ['택배단가', '기본운임', '단가']], ['amount', '금액', ['택배비합계', '운임합계', '합계금액', '금액', '합계', '운임'], true], ['note', '비고', NOTE]],
+  etc: [['date', '일자', DATE], ['customer', '고객사', CUSTOMER], ['item', '내용', ['품목', '항목', '내용', '적요', '구분'], true], ['qty', '수량', ['수량']], ['unit', '단가', ['단가']], ['amount', '금액', ['합계금액', '공급가', '금액', '합계'], true], ['note', '비고', NOTE]],
+};
+const NUM = new Set(['qty', 'rate', 'unit', 'amount', 'cod', 'days', 'ladder', 'lift', 'lower', 'toll', 'region_fee', 'bs', 'other']);
+export const EXTRA_KEYS = ['region_fee', 'ladder', 'lift', 'lower', 'toll', 'bs', 'other'];
+
+export const squash = v => String(v ?? '').replace(/\s+/g, '').toLowerCase();
+/** 업체 이름 비교: 띄어쓰기·대소문자·(주) 무시 (서버 Calc::plain 과 같음) */
+export const plain = v => squash(v).replace(/\(주\)|㈜|주식회사/g, '');
+
+/** 엑셀은 긴 번호를 2.02E+15 처럼 저장하기도 하므로 숫자로 풀어 씀 */
+export function cellText(v) {
+  const s = String(v ?? '').trim();
+  return /^-?\d(\.\d+)?E\+?\d+$/i.test(s) && Number.isSafeInteger(Number(s)) ? String(Number(s)) : s;
+}
+/** 숫자 칸. 숫자가 아니면 null */
+export function cellNum(v) {
+  const s = String(v ?? '').replace(/[,\s₩원]/g, '').replace(/^\((.+)\)$/, '-$1');
+  if (s === '' || s === '-') return null;
+  if (/^-?\d+(\.\d+)?%$/.test(s)) return Number(s.slice(0, -1)) / 100;
+  return Number.isFinite(Number(s)) ? Number(s) : null;
+}
+/** 20261013, 2026.10.13, 2026-10-13 09:00, 엑셀 날짜 번호 → 2026-10-13. 모르면 '' */
+export function cellDate(v) {
+  const s = String(v ?? '').trim();
+  if (/^\d{5}(\.\d+)?$/.test(s)) return new Date(Date.UTC(1899, 11, 30) + Math.floor(Number(s)) * 864e5).toISOString().slice(0, 10);
+  const m = /^(20\d\d)[-./년\s]*(\d{1,2})[-./월\s]*(\d{1,2})/.exec(s) && (/^(20\d\d)(\d\d)(\d\d)/.exec(s) || /^(20\d\d)[-./년\s]+(\d{1,2})[-./월\s]+(\d{1,2})/.exec(s));
+  if (!m) return '';
+  const d = new Date(Date.UTC(+m[1], m[2] - 1, +m[3]));
+  return d.getUTCMonth() === m[2] - 1 && d.getUTCDate() === +m[3] ? d.toISOString().slice(0, 10) : '';
+}
+
+/** 시트 이름으로 항목 짐작 */
+export function guessSection(name) {
+  const n = squash(name);
+  if (/명세|청구서/.test(n)) return 'statement';
+  if (/용차|운송|수송|배차|간선/.test(n)) return 'transport';
+  if (/상하차|입출고|입고|출고/.test(n)) return 'handling';
+  if (/창고|보관|임대/.test(n)) return 'storage';
+  if (/택배/.test(n)) return 'parcel';
+  if (/배송|설치|시공/.test(n)) return 'install';
+  return '';
+}
+
+/** 머리글 줄에서 칸마다 열 찾기: 똑같은 이름 → 그 글자로 시작 → 그 글자가 들어감. 한 열은 한 번만 */
+export function guessCols(section, header) {
+  const heads = (header || []).map(squash), cols = {}, used = new Set();
+  const tests = [(h, w) => h === w, (h, w) => h.startsWith(w), (h, w) => h.includes(w)];
+  for (const test of tests) for (const [key, , words] of FIELDS[section]) {
+    if (key in cols) continue;
+    for (const w of words.map(squash)) {
+      const i = heads.findIndex((h, j) => h && !used.has(j) && test(h, w));
+      if (i >= 0) { cols[key] = i; used.add(i); break; }
+    }
+  }
+  return cols;
+}
+
+/** 머리글 줄 짐작: 앞 30줄 가운데 아는 머리글이 가장 많은 줄 */
+export function guessHeader(section, rows) {
+  let best = 0, most = 0;
+  rows.slice(0, 30).forEach((r, i) => {
+    const n = Object.keys(guessCols(section, r)).length;
+    if (n > most) { most = n; best = i; }
+  });
+  return best;
+}
+
+export function setSection(sheet, section) {
+  sheet.section = section;
+  if (section && section !== 'statement') {
+    sheet.header = guessHeader(section, sheet.rows);
+    sheet.cols = guessCols(section, sheet.rows[sheet.header]);
+  } else { sheet.header = 0; sheet.cols = {}; }
+  return sheet;
+}
+
+/** 파일을 처음 열었을 때 */
+export const guessBook = book => book.map(s => setSection({ ...s }, s.hidden ? '' : guessSection(s.name)));
+
+/* ---------- 양식 저장·적용: 열 번호가 아니라 머리글 글자로 기억 (열이 하나 늘어도 찾게). 같은 머리글이 여럿이면 #순서 ---------- */
+const headKeys = row => { const n = {}; return (row || []).map(h => { const s = squash(h); if (!s) return ''; n[s] = (n[s] || 0) + 1; return n[s] > 1 ? `${s}#${n[s]}` : s; }); };
+export function toConfig(sheets) {
+  return { sheets: sheets.filter(s => s.section).map(s => {
+    const heads = headKeys(s.rows[s.header]);
+    return { name: s.name, section: s.section, cols: Object.fromEntries(Object.entries(s.cols).filter(([, i]) => heads[i]).map(([k, i]) => [k, heads[i]])) };
+  }) };
+}
+/** 저장한 양식이 이 파일에 맞으면 지정을 입힌 시트 목록, 아니면 null. 줄이 있는 시트가 하나라도 안 맞으면 맞지 않는 것으로 봄 */
+export function applyConfig(book, config) {
+  const out = book.map(s => ({ ...s, section: '', header: 0, cols: {} }));
+  let hits = 0;
+  for (const c of config.sheets || []) {
+    const s = out.find(x => squash(x.name) === squash(c.name));
+    if (!s || (c.section !== 'statement' && !FIELDS[c.section])) return null;
+    s.section = c.section;
+    const want = Object.entries(c.cols || {});
+    if (c.section === 'statement') continue;
+    const at = s.rows.slice(0, 30).findIndex(r => { const h = headKeys(r); return want.length && want.every(([, t]) => h.includes(t)); });
+    if (at < 0) return null;
+    const heads = headKeys(s.rows[at]);
+    s.header = at;
+    s.cols = Object.fromEntries(want.map(([k, t]) => [k, heads.indexOf(t)]));
+    hits += want.length;
+  }
+  return hits ? { sheets: out, hits } : null;
+}
+/** 이 파일에 맞는 저장 양식. 같은 협력사 것이 먼저, 그다음 맞는 열이 많은 것 */
+export function findFormat(book, formats, partner) {
+  return formats.map(f => ({ f, r: applyConfig(book, f.config) })).filter(x => x.r)
+    .sort((a, b) => (plain(b.f.partner_name) === plain(partner)) - (plain(a.f.partner_name) === plain(partner)) || b.r.hits - a.r.hits)[0] || null;
+}
+
+const TOTAL = /^(총|누)?(합계|소계|총계|계)(금액)?$/;
+/** 시트 한 장 → { rows, bad }. 합계 줄·빈 줄은 뺌. bad = 읽지 못한 칸 */
+export function extract(sheet, customer = '') {
+  const rows = [], bad = [];
+  if (!sheet.section || sheet.section === 'statement') return { rows, bad };
+  const fields = FIELDS[sheet.section];
+  sheet.rows.slice(sheet.header + 1).forEach((cells, i) => {
+    const line = sheet.header + 2 + i, r = { section: sheet.section };
+    if (cells.some(c => TOTAL.test(squash(c)))) return;
+    const wrong = [];
+    for (const [key, label] of fields) {
+      const col = sheet.cols[key];
+      if (col == null) continue;
+      const raw = cellText(cells[col]);
+      if (raw === '') continue;
+      if (key === 'date') { const d = cellDate(raw); if (d) r.date = d; else wrong.push([label, raw]); }
+      else if (NUM.has(key)) { const n = cellNum(raw); if (n == null) wrong.push([label, raw]); else r[key] = n; }
+      else r[key] = key === 'address' ? raw.split(/\s+/).slice(0, 3).join(' ') : raw; // 상세 주소는 서버로 보내지 않음
+    }
+    if (r.rate > 10) r.rate /= 100; // 100 = 100%
+    const money = ['amount', 'unit', 'cod', ...EXTRA_KEYS].some(k => r[k]);
+    const named = { install: r.order_no || r.item || r.recipient, transport: r.date || r.from || r.to || r.ton, handling: r.date || r.item || r.kind || r.unit, storage: r.date || r.unit || r.days, parcel: r.order_no || r.item, etc: r.item || r.date }[sheet.section];
+    if (!named || (!money && !['install', 'parcel'].includes(sheet.section))) return;
+    if (sheet.section === 'storage' && !r.amount) return;
+    for (const [label, raw] of wrong) bad.push(`${sheet.name} ${line}행 ${label}: ${raw}`);
+    if (r.amount == null && r.unit != null) r.amount = Math.round(r.unit * (r.qty ?? 1) * (r.rate ?? 1) * 100) / 100;
+    r.customer = r.customer || customer;
+    rows.push(r);
+  });
+  return { rows, bad };
+}
+
+/** 거래명세표 시트의 공급가 합계: 마지막 "합계" 줄에서 이름표 오른쪽 첫 숫자. 없으면 null */
+export function statementSupply(sheets) {
+  for (const s of sheets.filter(x => x.section === 'statement')) {
+    for (const r of [...s.rows].reverse()) {
+      const at = r.findIndex(c => TOTAL.test(squash(c)));
+      const n = at < 0 ? null : r.slice(at + 1).map(cellNum).find(x => x != null);
+      if (n != null) return n;
+    }
+  }
+  return null;
+}
+/** 정산본 금액 합계 → 공급가 (착불비는 부가세가 든 금액이라 1.1 로 나눠 뺌) */
+export const supplyOf = rows => Math.round(rows.reduce((a, r) => a + (r.amount || 0) + EXTRA_KEYS.reduce((x, k) => x + (r[k] || 0), 0) - (r.cod || 0) / 1.1, 0));
+
+/** 파일 이름·명세표에 들어 있는 업체 이름 찾기 (긴 이름 먼저) */
+export function findName(names, texts) {
+  const all = texts.map(plain);
+  return [...names].sort((a, b) => plain(b).length - plain(a).length).find(n => plain(n).length > 1 && all.some(t => t.includes(plain(n)))) || '';
+}

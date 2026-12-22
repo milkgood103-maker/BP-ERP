@@ -1,4 +1,4 @@
-// 엑셀(.xlsx) 읽기·쓰기 (라이브러리 없이 브라우저 기능만 씀). 첫 번째 시트의 글자만 다룸
+// 엑셀(.xlsx) 읽기·쓰기 (라이브러리 없이 브라우저 기능만 씀). 칸의 글자·숫자만 다룸
 // 읽기: zip 을 풀어(DecompressionStream) 시트 XML 을 읽음. 쓰기: 압축하지 않은 zip 으로 양식 파일을 만듦
 
 const td = new TextDecoder();
@@ -35,22 +35,37 @@ const colIndex = ref => { let n = 0; for (const ch of ref.replace(/\d+$/, '')) n
 
 /** .xlsx 또는 .csv 파일 → 2차원 글자 배열 (첫 번째 시트) */
 export async function readSheet(file) {
-  if (/\.csv$/i.test(file.name)) return parseCsv(await file.text());
+  return (await readBook(file, 1))[0].rows;
+}
+
+/** 모든 시트 → [{ name, hidden, rows }]. 수식 칸은 엑셀이 저장해 둔 결과 값. limit = 앞에서부터 읽을 시트 수 */
+export async function readBook(file, limit = Infinity) {
+  if (/\.csv$/i.test(file.name)) return [{ name: file.name.replace(/\.csv$/i, ''), hidden: false, rows: parseCsv(await file.text()) }];
   const get = await unzip(await file.arrayBuffer());
   const shared = [];
   const ss = await get('xl/sharedStrings.xml');
   if (ss) for (const si of els(xml(ss), 'si')) shared.push(els(si, 't').filter(t => t.parentNode.localName !== 'rPh').map(t => t.textContent).join(''));
-  // 첫 번째 시트 경로: workbook.xml 의 첫 sheet → rels
-  let path = 'xl/worksheets/sheet1.xml';
+  // 시트 경로: workbook.xml 의 sheet → rels
+  let list = [{ name: 'Sheet1', hidden: false, path: 'xl/worksheets/sheet1.xml' }];
   const wb = await get('xl/workbook.xml'), rels = await get('xl/_rels/workbook.xml.rels');
   if (wb && rels) {
-    const sheet = els(xml(wb), 'sheet')[0];
-    const rid = sheet?.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id') || sheet?.getAttribute('r:id');
-    const rel = els(xml(rels), 'Relationship').find(r => r.getAttribute('Id') === rid);
-    if (rel) { const t = rel.getAttribute('Target'); path = t.startsWith('/') ? t.slice(1) : 'xl/' + t.replace(/^\.\//, ''); }
+    const targets = Object.fromEntries(els(xml(rels), 'Relationship').map(r => [r.getAttribute('Id'), r.getAttribute('Target')]));
+    const found = els(xml(wb), 'sheet').map(sheet => {
+      const t = targets[sheet.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id') || sheet.getAttribute('r:id')];
+      return t && { name: sheet.getAttribute('name') || '', hidden: ['hidden', 'veryHidden'].includes(sheet.getAttribute('state')), path: t.startsWith('/') ? t.slice(1) : 'xl/' + t.replace(/^\.\//, '') };
+    }).filter(Boolean);
+    if (found.length) list = found;
   }
-  const sx = await get(path);
-  if (!sx) throw new Error('엑셀 시트를 찾지 못했습니다.');
+  const out = [];
+  for (const s of list.slice(0, limit)) {
+    const sx = await get(s.path);
+    if (sx) out.push({ name: s.name, hidden: s.hidden, rows: sheetRows(sx, shared) });
+  }
+  if (!out.length) throw new Error('엑셀 시트를 찾지 못했습니다.');
+  return out;
+}
+
+function sheetRows(sx, shared) {
   const rows = [];
   for (const row of els(xml(sx), 'row')) {
     const r = Number(row.getAttribute('r')) - 1, cells = [];
@@ -85,7 +100,7 @@ function parseCsv(text) {
 const crcTable = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
 const crc32 = b => { let c = 0xFFFFFFFF; for (const x of b) c = crcTable[(c ^ x) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
 const escX = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-const colName = i => { let s = ''; i++; while (i) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
+export const colName = i => { let s = ''; i++; while (i) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
 
 function zip(files) {
   const te = new TextEncoder(), parts = [], central = [];
