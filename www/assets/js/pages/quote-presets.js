@@ -52,7 +52,7 @@ export async function render(page, actions) {
       if (ok.disabled) return;
       ok.disabled = true;
       try {
-        await api(r.id ? `/quotes/presets/${r.id}` : '/quotes/presets', { method: r.id ? 'PUT' : 'POST', body: { ...formData(f), kind } });
+        await api(r.id ? `/quotes/presets/${r.id}` : '/quotes/presets', { method: r.id ? 'PUT' : 'POST', body: { preset: kind, data: formData(f) } });
         m.close(); toast('저장했습니다.'); again();
       } catch (e) { toast(Object.values(e.fields || {}).join(' ') || e.message, true); ok.disabled = false; }
     };

@@ -68,8 +68,8 @@ class PresetController
     public function store(Request $req): array
     {
         QuoteController::internal();
-        $kind = (string)$req->get('kind');
-        $data = $this->validate($kind, $req->input());
+        $kind = (string)($req->get('preset') ?? $req->get('kind'));
+        $data = $this->validate($kind, self::row($req));
         $id = $this->add($kind, $data);
         if (!$id) {
             throw HttpException::validation(['data' => '이미 같은 기준값이 있습니다.']);
@@ -82,7 +82,7 @@ class PresetController
     {
         QuoteController::internal();
         $p = $this->find($req->id());
-        $data = $this->validate($p['kind'], $req->input());
+        $data = $this->validate($p['kind'], self::row($req));
         Db::update('quote_presets', ['data' => json_encode($data, JSON_UNESCAPED_UNICODE), 'updated_at' => date('Y-m-d H:i:s')], (int)$p['id']);
         Audit::log('quote', 'quote_preset', (int)$p['id'], 'update', ['before' => json_decode((string)$p['data'], true), 'after' => $data]);
         return ['ok' => true];
@@ -161,6 +161,13 @@ class PresetController
         if (!in_array($kind, self::FREE, true)) {
             Auth::require('quote.cost');
         }
+    }
+
+    /** 기준값 한 줄. 화면은 {preset, data:{...}} 로 보냄: 칸 이름 kind(구분)가 기준값 종류와 겹치지 않게 */
+    private static function row(Request $req): array
+    {
+        $in = $req->input();
+        return is_array($in['data'] ?? null) ? $in['data'] : $in;
     }
 
     private function validate(string $kind, array $row): array
