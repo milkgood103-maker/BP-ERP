@@ -593,8 +593,8 @@ class CarrierBillController
         return $v;
     }
 
-    /** 이 직원이 볼 수 있는 쪽 */
-    private static function sides(): array
+    /** 이 직원이 볼 수 있는 쪽. SettlementController 도 씀 */
+    public static function sides(): array
     {
         return array_values(array_filter(array_keys(self::SIDES), fn($s) => Auth::can($s === 'sell' ? 'transport.amount.sale' : 'transport.amount.purchase')));
     }
