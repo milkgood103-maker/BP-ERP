@@ -4,7 +4,7 @@ import { api, can, state, esc, fail, formData, icon, lookups, modal, nameOptions
 import { addrField, addressRow, bindAddr, bindPlace, placeList, regionLabel, searchAddress } from '../address.js';
 
 let f = { rate_type: '', customer_id: '', dest_sido: '', q: '' };
-let sf = { customer_id: '', q: '' }; // 수송단가 묶음 조회
+let sf = { customer_id: '', from: '', to: '', both: 1, q: '' }; // 수송단가 묶음 조회 (구간: 상차지·하차지 주소구분)
 let editSetOpen = () => {}; // 점검 창에서 단가 열기
 
 export async function render(page, actions) {
@@ -16,6 +16,10 @@ export async function render(page, actions) {
   <div class="notice navy"><span>고객사와 상차지·경유지·하차지를 고르고, 톤수마다 <b>고객사 단가(매출)</b>, <b>1차 협력사 단가(매입)</b>, <b>수송협력사 단가(1차 협력사가 지급, 참고)</b>를 넣습니다. 배차를 등록하면 같은 센터 단가를 먼저, 없으면 같은 읍면동·시군구 단가를 찾고, 상차지와 하차지가 바뀐 역방향 배차에도 적용합니다.</span></div>
   <div class="filters" data-sf>
     <label class="field inline">고객사<select class="inp" name="customer_id">${options(L.customers, sf.customer_id, { empty: '전체' })}</select></label>
+    <label class="field inline">상차지<input class="inp" name="from" value="${esc(sf.from)}" placeholder="센터명·주소구분 (예: 용인 백암)" style="width:200px"></label>
+    <span aria-hidden="true" style="align-self:end;padding-bottom:10px">→</span>
+    <label class="field inline">하차지<input class="inp" name="to" value="${esc(sf.to)}" placeholder="센터명·주소구분 (예: 강남구)" style="width:200px"></label>
+    <label class="field inline" style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" name="both"${sf.both ? ' checked' : ''}> 역방향 포함</label>
     <label class="field inline">검색<input class="inp" name="q" value="${esc(sf.q)}" placeholder="센터명, 지역, 메모"></label>
   </div>
   <section class="card scroll-x" data-sets></section>
@@ -31,7 +35,8 @@ export async function render(page, actions) {
   </div>`;
   const sfBox = page.querySelector('[data-sf]');
   sfBox.addEventListener('change', e => { sf[e.target.name] = e.target.value; loadSets(); });
-  let sqt; sfBox.querySelector('[name=q]').addEventListener('input', e => { clearTimeout(sqt); sqt = setTimeout(() => { sf.q = e.target.value; loadSets(); }, 300); });
+  let sqt; ['q', 'from', 'to'].forEach(n => sfBox.querySelector(`[name=${n}]`).addEventListener('input', e => { clearTimeout(sqt); sqt = setTimeout(() => { sf[n] = e.target.value.trim(); loadSets(); }, 300); }));
+  sfBox.querySelector('[name=both]').addEventListener('change', e => { sf.both = e.target.checked ? 1 : ''; loadSets(); });
   const rf = page.querySelectorAll('.filters')[1];
   rf.addEventListener('change', e => { f[e.target.name] = e.target.value; load(); });
   let qt; rf.querySelector('[name=q]').addEventListener('input', e => { clearTimeout(qt); qt = setTimeout(() => { f.q = e.target.value; load(); }, 300); });

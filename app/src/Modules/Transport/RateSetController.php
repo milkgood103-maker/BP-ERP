@@ -40,6 +40,30 @@ class RateSetController
             $where .= " AND CONCAT_WS(' ', s.origin, s.destination, s.waypoints, s.origin_sido, s.origin_sigungu, s.origin_dong, s.dest_sido, s.dest_sigungu, s.dest_dong, c.name, s.memo) LIKE ?";
             $p[] = "%$q%";
         }
+        // 구간 조회 (12-22 사용자): 상차지·하차지 칸에 센터명이나 주소구분(예: 경기 용인 백암)을 적으면 낱말마다 모두 맞는 묶음. 역방향 포함 선택
+        $sideSql = function (string $side, string $text, array &$p): string {
+            $cols = $side === 'o' ? "CONCAT_WS(' ', s.origin, s.origin_sido, s.origin_sigungu, s.origin_dong)"
+                : "CONCAT_WS(' ', s.destination, s.dest_sido, s.dest_sigungu, s.dest_dong)";
+            $parts = [];
+            foreach (preg_split('/\s+/u', $text, -1, PREG_SPLIT_NO_EMPTY) as $w) {
+                $short = \App\Core\Region::sido($w) ?: $w; // 경기도 → 경기 등 시도 긴 이름
+                $parts[] = "($cols LIKE ? OR $cols LIKE ?)";
+                array_push($p, '%' . $w . '%', '%' . $short . '%');
+            }
+            return $parts ? '(' . implode(' AND ', $parts) . ')' : '1=1';
+        };
+        $from = trim((string)$req->query('from', ''));
+        $to = trim((string)$req->query('to', ''));
+        if ($from !== '' || $to !== '') {
+            $fw = [];
+            $pf = [];
+            $fw[] = '(' . ($from !== '' ? $sideSql('o', $from, $pf) : '1=1') . ' AND ' . ($to !== '' ? $sideSql('d', $to, $pf) : '1=1') . ')';
+            if ($req->query('both')) {
+                $fw[] = '(' . ($from !== '' ? $sideSql('d', $from, $pf) : '1=1') . ' AND ' . ($to !== '' ? $sideSql('o', $to, $pf) : '1=1') . ')';
+            }
+            $where .= ' AND (' . implode(' OR ', $fw) . ')';
+            array_push($p, ...$pf);
+        }
         $sets = Db::all(
             "SELECT s.*, c.name AS customer_name, fc.name AS first_carrier_name, COALESCE(cp.short_name, cp.name) AS contract_name FROM rate_sets s
              LEFT JOIN partners cp ON cp.id = s.contract_partner_id
