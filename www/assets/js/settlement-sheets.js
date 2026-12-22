@@ -195,7 +195,7 @@ function table(sh, rows) {
 }
 
 /** A4 안쪽 크기(px, 여백 10mm) */
-export const paper = sh => sh.landscape ? [1047, 718] : [718, 1047];
+const paper = sh => sh.landscape ? [1047, 718] : [718, 1047];
 /** 시트 → 쪽마다 { html, scale, landscape }. limit = 화면에 보일 쪽 수 */
 export function pages(sh, limit = Infinity) {
   const [w, h] = paper(sh), high = (a, b) => { let n = 0; for (let r = a; r <= b; r++) n += Math.round((sh.heights[r] || 20.1) * 4 / 3); return n; }, last = sh.cells.length - 1;

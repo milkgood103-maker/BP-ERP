@@ -2,9 +2,9 @@
 // 확정한 정산 → 고객사용(계약사 이름) 거래명세서·정산서, 협력사용 정산서. 양식은 사용자 엑셀의 "거래명세서"·"정산서" 시트
 import { api, can, esc, fail, icon, modal, nameOptions, pad, state, toast, today, won } from '../core.js';
 import { download, makeFormBook } from '../xlsx.js';
-import { billSheet, detailSheets, forExcel, pages, settleSheet, paper, withVat } from '../settlement-sheets.js';
+import { billSheet, detailSheets, forExcel, pages, settleSheet, withVat } from '../settlement-sheets.js';
 import { bindSignature, signatureField } from '../signature.js';
-import { eml, loadHtml2pdf } from './quotes.js';
+import { eml } from './quotes.js';
 
 const CATS = { install: '설치비', parcel: '택배비', return: '반품비', transport: '운송비', storage: '보관비', handling: '입출고비', etc: '기타 정산', labor: '도급비' };
 
@@ -32,13 +32,28 @@ async function list(page, actions) {
     ${can('settle.edit') ? `<button type="button" class="btn" data-new title="확정한 정산 없이 항목을 직접 적어 만듭니다">${icon.plus}직접 만들기</button>` : ''}`;
   actions.querySelector('[data-ym]').onchange = async e => { ym = e.target.value; try { r = await api('/settlement-docs', { query: { ym } }); draw(); } catch (err) { fail(err); } };
   actions.querySelector('[data-new]')?.addEventListener('click', create);
+  /** 카테고리별 금액 표 (12-22 사용자). 칸이 많아 그 달에 금액이 없는 카테고리는 빼고 아래에 이름만 적음 */
+  function table() {
+    const cats = Object.keys(CATS).filter(k => r.items.some(d => d.groups[k])), none = Object.keys(CATS).filter(k => !cats.includes(k));
+    const cell = v => `<td class="r">${v ? won(v) : '<span class="sub">—</span>'}</td>`;
+    // 고객사 청구와 단계별 지급은 서로 겹치는 돈이라 단계마다 따로 더함
+    const sums = new Map();
+    for (const d of r.items) {
+      const name = d.role === 'customer' ? '고객사 청구' : d.levels.map(LEVEL).join(', ') || '직접 만든 협력사 정산', t = sums.get(name) || { n: 0, order: d.role === 'customer' ? -1 : d.levels[0] ?? 9, groups: {}, supply: 0, vat: 0, total: 0 };
+      t.n++; cats.forEach(k => { t.groups[k] = (t.groups[k] || 0) + d.groups[k]; }); ['supply', 'vat', 'total'].forEach(k => { t[k] += d[k]; });
+      sums.set(name, t);
+    }
+    return `<section class="card"><div class="scroll-x"><table class="t sd-list"><thead><tr><th>순번</th><th>고객사 / 공급자</th>${cats.map(k => `<th class="r">${CATS[k]}</th>`).join('')}<th class="r">공급가액</th><th class="r">부가세</th><th class="r">합계</th><th>메일 작성</th></tr></thead><tbody>
+      ${r.items.map((d, i) => `<tr class="click" data-i="${i}" tabindex="0"><td>${i + 1}</td><td><span class="stack"><b>${esc(d.customer)}</b><span class="sub">${esc(d.party)} · ${esc(d.levels.map(LEVEL).join(', ') || '직접 만듦')}</span>${d.role === 'customer' ? '<span class="pill navy">거래명세서·정산서</span>' : '<span class="pill">협력사 정산서</span>'}</span></td>${cats.map(k => cell(d.groups[k])).join('')}
+        <td class="r">${won(d.supply)}${d.unknown ? `<div class="sub o">금액 모르는 ${won(d.unknown)}건 제외</div>` : ''}</td><td class="r">${won(d.vat)}</td><td class="r"><b>${won(d.total)}</b></td><td>${d.mailed_at ? `${esc(d.mailed_at.slice(5, 16))}${d.mail_changed ? '<div class="sub o">그 뒤 금액이 바뀜</div>' : ''}` : '<span class="sub">없음</span>'}</td></tr>`).join('')}</tbody>
+      <tfoot>${[...sums].sort((x, y) => x[1].order - y[1].order).map(([name, t]) => `<tr><td></td><td><span class="stack"><b>${esc(name)} 합계</b><span class="sub">문서 ${t.n}건</span></span></td>${cats.map(k => cell(t.groups[k])).join('')}<td class="r">${won(t.supply)}</td><td class="r">${won(t.vat)}</td><td class="r"><b>${won(t.total)}</b></td><td></td></tr>`).join('')}</tfoot></table></div>
+      ${none.length ? `<div class="sub" style="padding:10px 20px 14px">${ymText(ym)}에 금액이 없는 카테고리: ${none.map(k => CATS[k]).join(', ')}</div>` : ''}</section>`;
+  }
   function draw() {
     const missing = Object.entries(r.missing);
     page.innerHTML = `${r.drafts.length ? `<div class="notice">확정하지 않은 정산 ${r.drafts.length}건은 금액에 들어 있지 않습니다: ${r.drafts.map(d => `<a href="#/partner-settlements/${d.id}">${esc(d.customer_list)}${d.category ? ` ${esc(CATS[d.category])}` : ''}</a>`).join(', ')}. 정산검증에서 확정하면 들어갑니다.</div>` : ''}
       ${missing.length ? `<div class="notice">고객사에 청구할 금액을 알 수 없는 주문이 있어 고객사 문서에서 빠졌습니다: ${missing.map(([c, n]) => `${esc(c)} ${won(n)}건`).join(', ')}. 문서를 열어 [항목 추가]로 넣어 주세요.</div>` : ''}
-      ${r.items.length ? `<section class="card"><div class="scroll-x"><table class="t"><thead><tr><th>순번</th><th>고객사</th><th>받는 곳</th><th>문서</th><th>공급자</th><th class="r">공급가액</th><th class="r">부가세</th><th class="r">합계</th><th>메일 작성</th></tr></thead><tbody>
-      ${r.items.map((d, i) => `<tr class="click" data-i="${i}" tabindex="0"><td>${i + 1}</td><td><b>${esc(d.customer)}</b></td><td>${esc(d.role === 'customer' ? d.customer : d.party)}</td><td>${d.role === 'customer' ? '<span class="pill navy">거래명세서·정산서</span>' : '<span class="pill">협력사 정산서</span>'}</td><td><span class="stack"><span>${esc(d.party)}</span><span class="sub">${esc(d.levels.map(LEVEL).join(', ') || '직접 만듦')}</span></span></td>
-        <td class="r">${won(d.supply)}${d.unknown ? `<div class="sub o">금액 모르는 ${won(d.unknown)}건 제외</div>` : ''}</td><td class="r">${won(d.vat)}</td><td class="r"><b>${won(d.total)}</b></td><td>${d.mailed_at ? `${esc(d.mailed_at.slice(5, 16))}${d.mail_changed ? '<div class="sub o">그 뒤 금액이 바뀜</div>' : ''}` : '<span class="sub">없음</span>'}</td></tr>`).join('')}</tbody></table></div></section>`
+      ${r.items.length ? table()
       : `<section class="card"><div class="empty">${ymText(ym)}에 확정한 정산이 없습니다. 정산검증에서 정산을 확정하면 여기에 문서가 생깁니다.</div></section>`}`;
     page.querySelectorAll('[data-i]').forEach(tr => {
       tr.onclick = () => { location.hash = link(ym, r.items[tr.dataset.i]); };
@@ -71,10 +86,10 @@ async function detail(page, actions, key) {
   const guardDocs = () => { if (!sheets().length) throw new Error('내보낼 문서를 하나 이상 고르세요.'); };
 
   function draw() {
-    actions.innerHTML = `<a class="btn" href="#/settlement-docs/${d.ym}" style="text-decoration:none">목록</a><button type="button" class="btn" data-pdf>${icon.down}PDF</button><button type="button" class="btn" data-xlsx>${icon.down}엑셀</button><button type="button" class="btn" data-print>인쇄</button><button type="button" class="btn primary" data-mail>메일 쓰기</button>`;
+    actions.innerHTML = `<a class="btn" href="#/settlement-docs/${d.ym}" style="text-decoration:none">목록</a><button type="button" class="btn" data-xlsx>${icon.down}엑셀</button><button type="button" class="btn" data-print>인쇄</button><button type="button" class="btn primary" data-mail>메일 쓰기</button>`;
     const info = [['사업자번호', 'biz_no'], ['대표자명', 'ceo_name'], ['주소', 'address'], ['업태', 'biz_type'], ['종목', 'biz_item']].filter(([, k]) => !d.from[k]).map(x => x[0]);
     page.innerHTML = `<section class="card no-print"><div class="card-h" style="border-bottom:0"><h2>${esc(d.customer)} · ${ymText(d.ym)}</h2><span class="sub">공급자 ${esc(d.party)}${d.sources.length ? ` · 정산 ${d.sources.map(s => `<a href="#/partner-settlements/${s.id}">${esc(CATS[s.category] || s.file_name || '열기')}</a>`).join(', ')}` : ''}</span></div>
-      <div style="padding:0 20px 16px;display:flex;flex-wrap:wrap;gap:16px;align-items:center"><label class="ck"><input type="checkbox" data-show="bill"${show.bill ? ' checked' : ''}> 거래명세서</label><label class="ck"><input type="checkbox" data-show="sheet"${show.sheet ? ' checked' : ''}> 정산서</label><label class="ck"><input type="checkbox" data-show="detail"${show.detail ? ' checked' : ''}> 세부 정산서${details().length ? ` (${esc(details().map(x => x.sheet).join(', '))})` : ''}</label><label class="ck">작성일 <input class="inp sm" type="date" data-date value="${date}" style="width:auto"></label><span class="sub">고른 문서가 PDF·엑셀·인쇄에 똑같이 들어갑니다</span></div></section>
+      <div style="padding:0 20px 16px;display:flex;flex-wrap:wrap;gap:16px;align-items:center"><label class="ck"><input type="checkbox" data-show="bill"${show.bill ? ' checked' : ''}> 거래명세서</label><label class="ck"><input type="checkbox" data-show="sheet"${show.sheet ? ' checked' : ''}> 정산서</label><label class="ck"><input type="checkbox" data-show="detail"${show.detail ? ' checked' : ''}> 세부 정산서${details().length ? ` (${esc(details().map(x => x.sheet).join(', '))})` : ''}</label><label class="ck">작성일 <input class="inp sm" type="date" data-date value="${date}" style="width:auto"></label><span class="sub">고른 문서가 엑셀·인쇄에 들어갑니다</span></div></section>
       ${d.unknown || d.missing ? `<div class="notice no-print">${[d.unknown && `계약에서 이 공급자의 금액을 알 수 없는 주문 ${won(d.unknown)}건이 빠졌습니다.`, d.missing && `계약 단가가 없어 고객사 금액을 알 수 없는 주문 ${won(d.missing)}건이 빠졌습니다.`].filter(Boolean).join(' ')} 아래 [항목 추가]로 넣거나 정산검증에서 확정을 풀고 계약 단가를 이어 주세요.</div>` : ''}
       ${show.bill && (!d.from.id || info.length) ? `<div class="notice no-print">거래명세서의 공급자 칸이 비어 있습니다. ${d.from.id ? `거래처 관리에서 ${esc(d.party)}의 ${info.join(', ')} 칸을 채워 주세요.` : `거래처 관리에 ${esc(d.party)}이(가) 없습니다. 등록해 주세요.`} <a href="#/partners">거래처 관리</a></div>` : ''}
       ${linesCard()}
@@ -96,7 +111,7 @@ async function detail(page, actions, key) {
     big[2] += d.total - list.reduce((a, x) => a + x[2], 0);
     return list;
   };
-  /** 화면·인쇄·PDF·엑셀이 함께 쓰는 시트 목록 */
+  /** 화면·인쇄·엑셀이 함께 쓰는 시트 목록 */
   const sheets = () => [
     ...(show.bill ? [billSheet({ from: d.from, to: toName(), ym: d.ym, date, supply: d.supply, vat: d.vat, total: d.total, rows: billRows(), linked: show.sheet })] : []),
     ...(show.sheet ? [settleSheet({ customer: d.customer_info.name, from: d.from.name, ym: d.ym, groups: d.groups, cod: d.cod, supply: d.supply, vat: d.vat, total: d.total, notes: notes() })] : []),
@@ -113,7 +128,7 @@ async function detail(page, actions, key) {
   const paperHtml = limit => sheets().map(sh => {
     const list = pages(sh, limit);
     return list.map(p => `<div class="sf-page${p.landscape ? ' land' : ''}"><div style="zoom:${p.scale.toFixed(4)}">${p.html}</div></div>`).join('')
-      + (list.total > list.length ? `<div class="sub sf-more no-print">${esc(sh.sheet)} ${won(list.total)}쪽 가운데 ${list.length}쪽만 보입니다. PDF·엑셀·인쇄에는 모두 들어갑니다.</div>` : '');
+      + (list.total > list.length ? `<div class="sub sf-more no-print">${esc(sh.sheet)} ${won(list.total)}쪽 가운데 ${list.length}쪽만 보입니다. 엑셀·인쇄에는 모두 들어갑니다.</div>` : '');
   }).join('') || '<section class="card no-print"><div class="empty">보여 줄 문서를 고르세요.</div></section>';
   /** 정산서 비고: 보관 센터(12-22 사용자)와 직접 추가한 항목의 비고 */
   const notes = () => {
@@ -140,7 +155,6 @@ async function detail(page, actions, key) {
     page.querySelector('[data-date]').onchange = e => { if (e.target.value) { date = e.target.value; draw(); } };
     const run = async (b, f) => { if (b.disabled) return; b.disabled = true; try { guardDocs(); await f(); } catch (e) { fail(e); } finally { b.disabled = false; } };
     const on = (q, f) => { const b = actions.querySelector(q); b.onclick = () => run(b, f); };
-    on('[data-pdf]', async () => download(await pdfBlob(), `${base()}.pdf`));
     on('[data-xlsx]', () => download(xlsxBlob(), `${base()}.xlsx`));
     on('[data-print]', print);
     on('[data-mail]', mail);
@@ -163,30 +177,10 @@ async function detail(page, actions, key) {
   function print() {
     const old = document.title, box = page.querySelector('[data-docs]');
     box.innerHTML = paperHtml(Infinity);
-    document.title = base(); // PDF 로 저장할 때 파일 이름
+    document.title = base(); // 인쇄 창에서 파일로 저장할 때 이름
     document.body.classList.add('print-quote');
     window.addEventListener('afterprint', () => { document.title = old; document.body.classList.remove('print-quote'); box.innerHTML = paperHtml(2); }, { once: true });
     window.print();
-  }
-  /** 화면과 같은 모양의 A4 PDF. 쪽마다 따로 그려 세로·가로를 섞음 */
-  async function pdfBlob() {
-    const html2pdf = await loadHtml2pdf(), box = document.createElement('div');
-    box.className = 'sf-pdf';
-    document.body.append(box);
-    let pdf;
-    try {
-      for (const sh of sheets()) for (const p of pages(sh)) {
-        box.innerHTML = p.html;
-        const el = box.firstElementChild, side = p.landscape ? 'landscape' : 'portrait', mm = 25.4 / 96, size = [el.offsetWidth * mm + 1, el.offsetHeight * mm + 1];
-        // html2pdf 는 용지 너비에 맞춰 그리므로 용지를 표 크기로 정함
-        const canvas = await html2pdf().set({ margin: 0, pagebreak: { mode: [] }, html2canvas: { scale: 2, backgroundColor: '#ffffff', logging: false }, jsPDF: { unit: 'mm', format: size, orientation: size[0] > size[1] ? 'landscape' : 'portrait' } }).from(el).toCanvas().get('canvas');
-        if (pdf) pdf.addPage('a4', side);
-        else { pdf = await html2pdf().set({ html2canvas: { scale: 0.1, logging: false }, jsPDF: { unit: 'mm', format: 'a4', orientation: side } }).from('<i></i>').toPdf().get('pdf'); while (pdf.getNumberOfPages() > 1) pdf.deletePage(2); }
-        const w = canvas.width / 2 * mm * p.scale;
-        pdf.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', 10 + (paper(sh)[0] * mm - w) / 2, 10, w, w * canvas.height / canvas.width);
-      }
-      return pdf.output('blob');
-    } finally { box.remove(); }
   }
   const xlsxBlob = () => makeFormBook(sheets().map(forExcel));
 
@@ -200,26 +194,25 @@ async function detail(page, actions, key) {
       <label class="field">제목<input class="inp" data-subject value="${esc(subject)}"></label>
       <label class="field">본문<textarea class="inp" data-text rows="12" style="height:auto">안녕하세요. ${esc(state.user.name)}입니다.\n\n${ymText(d.ym)} ${esc(d.customer)} ${what}를 첨부와 같이 보내 드립니다.\n\n- 정산월 : ${ymText(d.ym)}\n- 공급가액 : ${won(d.supply)}원 (VAT 별도)\n- 합계금액 : ${won(d.total)}원 (VAT 포함)\n\n확인하시고 문의 사항이 있으시면 회신 부탁드립니다.\n감사합니다.</textarea></label>
       ${signatureField}
-      <span class="sub">첨부할 파일을 고르면 메일 파일이 내려받아집니다. 열면 아웃룩에 새 메일이 열리고, [보내기]를 눌러야 나갑니다.</span></div>`,
-    { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn" data-k="pdf">PDF</button><button type="button" class="btn" data-k="xlsx">엑셀</button><button type="button" class="btn primary" data-k="both">PDF + 엑셀</button>' });
+      <span class="sub">[메일 만들기]를 누르면 엑셀이 첨부된 메일 파일이 내려받아집니다. 열면 아웃룩에 새 메일이 열리고, [보내기]를 눌러야 나갑니다.</span></div>`,
+    { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>메일 만들기</button>' });
     const signed = bindSignature(m.el);
-    const $ = q => m.el.querySelector(q), all = m.el.querySelectorAll('[data-k]');
-    all.forEach(b => { b.onclick = async () => {
+    const $ = q => m.el.querySelector(q), ok = $('[data-ok]');
+    ok.onclick = async () => {
       const more = $('[data-more]').value.split(/[,;\s]+/).filter(Boolean), bad = more.filter(x => !/^[^\s@<>,;:"()[\]\\]+@[^\s@<>,;:"()[\]\\]+\.[^\s@<>,;:"()[\]\\]+$/.test(x));
       if (bad.length) { toast(`이메일 주소를 확인해 주세요: ${bad.join(', ')}`, true); return; }
       const to = [...new Set([...[...m.el.querySelectorAll('[data-to]:checked')].map(x => x.value), ...more])];
       if (!to.length && !confirm('받는 사람이 없습니다. 아웃룩에서 직접 적을까요?')) return;
-      all.forEach(x => { x.disabled = true; });
+      ok.disabled = true;
       try {
-        const k = b.dataset.k, files = [];
-        if (k !== 'xlsx') files.push({ name: `${base()}.pdf`, type: 'application/pdf', blob: await pdfBlob() });
-        if (k !== 'pdf') files.push({ name: `${base()}.xlsx`, type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', blob: xlsxBlob() });
+        // 거래명세서·정산서는 엑셀만 첨부, PDF 는 쓰지 않음 (12-22 사용자 "안써", "필요없어")
+        const files = [{ name: `${base()}.xlsx`, type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', blob: xlsxBlob() }];
         download(await eml({ to, subject: $('[data-subject]').value.trim() || subject, text: await signed($('[data-text]').value), files }), `${base()}_메일.eml`);
-        await api('/settlement-docs/logs', { method: 'POST', body: { ...key, to, files: `${what} ${{ pdf: 'PDF', xlsx: '엑셀', both: 'PDF, 엑셀' }[k]}`, supply: d.supply } });
+        await api('/settlement-docs/logs', { method: 'POST', body: { ...key, to, files: `${what} 엑셀`, supply: d.supply } });
         m.close(); await load();
         toast('메일 파일을 내려받았습니다. 열면 아웃룩에 첨부된 새 메일이 열립니다.');
-      } catch (e) { fail(e); all.forEach(x => { x.disabled = false; }); }
-    }; });
+      } catch (e) { fail(e); ok.disabled = false; }
+    };
   }
   await load();
 }

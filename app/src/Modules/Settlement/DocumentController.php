@@ -37,6 +37,7 @@ class DocumentController
             $t = Documents::totals($d['rows'], $lines[$k] ?? []);
             $log = $logs[$k] ?? null;
             $items[] = ['customer' => $d['customer'], 'party' => $d['party'], 'role' => $d['role'], 'levels' => $d['levels'], 'rows' => count($d['rows']), 'lines' => count($lines[$k] ?? []),
+                'groups' => array_column($t['groups'], 'total', 'key'), // 카테고리별 금액, 더하면 공급가액 (12-22 사용자)
                 'supply' => $t['supply'], 'vat' => $t['vat'], 'total' => $t['total'], 'unknown' => $t['unknown'],
                 'mailed_at' => $log['created_at'] ?? null, 'mail_changed' => $log && (float)$log['supply'] !== $t['supply']];
         }

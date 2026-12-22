@@ -379,7 +379,6 @@ label.ck { display: inline-flex; align-items: center; gap: 6px; }
 .sf-t { table-layout: fixed; border-collapse: collapse; background: #fff; color: #000; font-family: "Malgun Gothic", "맑은 고딕", sans-serif; font-variant-numeric: tabular-nums; }
 .sf-t td { box-sizing: border-box; padding: 0 3px; overflow: visible; white-space: nowrap; vertical-align: middle; line-height: 1.15; } .sf-t tr { break-inside: avoid; }
 .sf-d { display: flex; justify-content: space-between; } .sf-d.r { justify-content: flex-end; }
-.sf-pdf { position: absolute; left: -10000px; top: 0; width: max-content; background: #fff; }
 @media print {
   body.print-quote .no-print { display: none !important; }
   body.print-quote .sf-view { display: block; overflow: visible; } body.print-quote .sf-page { width: auto; min-height: 0; padding: 0; border: 0; page: sf-port; break-after: page; } body.print-quote .sf-page.land { page: sf-land; }
@@ -387,3 +386,9 @@ label.ck { display: inline-flex; align-items: center; gap: 6px; }
 .ps-find { display: flex; flex-flow: row wrap; gap: 8px; align-items: center; padding: 12px 16px; } .ps-find .inp { width: auto; } .ps-find input[type="search"] { flex: 0 1 260px; min-width: 160px; }
 .ps-dates { display: inline-flex; align-items: center; gap: 6px; } .scroll-x + .ps-find, .ps-find + .scroll-x { border-top: 1px solid var(--line); }
 @page sf-port { size: A4 portrait; margin: 10mm; } @page sf-land { size: A4 landscape; margin: 10mm; }
+/* 정산서 출력 목록: 카테고리 칸이 많아 옆으로 밀어도 고객사 칸은 남김 */
+.sd-list th, .sd-list td { padding-left: 8px; padding-right: 8px; white-space: nowrap; }
+.sd-list .stack { align-items: flex-start; }
+.sd-list th:nth-child(2), .sd-list td:nth-child(2) { position: sticky; left: 0; z-index: 1; background: #fff; }
+.sd-list thead th:nth-child(2), .sd-list tfoot td, .sd-list tfoot td:nth-child(2) { background: #F4F6FA; }
+.sd-list tfoot tr:first-child td { border-top: 2px solid #0B2F6B; }
