@@ -65,15 +65,19 @@ class Calc
             }
             [$a, $b] = [self::min($x['in']), self::min($x['out'])];
             $n['days']++;
-            $n['over'] += $x['over'];
             $row['type'] = $dow === 0 || isset($holidays[$date]) || ($x['holiday'] && $dow !== 6) ? 'hol' : ($dow === 6 ? 'sat' : 'day');
             if ($row['type'] === 'day') {
+                // 토요일·휴일은 머문 시간 전부를 주므로 신청하지 않은 연장이 없음
+                $n['over'] += $x['over'];
                 $half = in_array('half', $x['flags'], true);
                 $n['worked'] += $half && $p['basis'] !== 'month' ? 0.5 : 1;
                 $row['ot'] = self::down((int)$x['ot'], $set['ot_unit']);
                 $row['work'] = max(0, (int)$x['work'] - (int)$x['ot']);
                 $row['late'] = ($x['late'] > $set['late_grace'] ? $x['late'] : 0) + ($x['early'] > $set['early_grace'] ? $x['early'] : 0);
-            } elseif ($a !== null && $b !== null && $b > $a) {
+            } else {
+                $row['over'] = 0;
+            }
+            if ($row['type'] !== 'day' && $a !== null && $b !== null && $b > $a) {
                 $row['work'] = self::down(self::rest($b - $a, $set), $set['ot_unit']);
                 $row[$row['type']] = $row['work'];
             }

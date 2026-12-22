@@ -431,6 +431,10 @@ class PayrollController
         if ($last && date('Y-m-d', strtotime('+1 day', strtotime($last))) < $t['from'] && !($t['profile']['hired_on'] > $last) && $this->gap($last, $t['from'])) {
             $r['warn'][] = "지난번 확정한 급여가 {$last}까지라 그 사이가 비어 있습니다";
         }
+        $other = Db::one('SELECT period_from, period_to FROM payroll_slips WHERE user_id = ? AND result IS NOT NULL AND NOT (period_from = ? AND period_to = ?) AND period_from <= ? AND period_to >= ?', [$t['user_id'], $t['from'], $t['to'], $t['to'], $t['from']]);
+        if ($other) {
+            $r['warn'][] = "{$other['period_from']}~{$other['period_to']} 급여가 이미 확정되어 기간이 겹칩니다 (확정할 수 없음)";
+        }
         $wait = (int)Db::value("SELECT COUNT(*) FROM punch_requests WHERE user_id = ? AND status = 'wait' AND punched_at BETWEEN ? AND ?", [$t['user_id'], $t['from'], $t['to'] . ' 23:59:59']);
         if ($wait) {
             $r['warn'][] = "승인을 기다리는 출퇴근이 {$wait}건 있습니다 (승인하면 급여에 들어감)";
@@ -464,9 +468,23 @@ class PayrollController
         $out = ['user_id' => $t['user_id'], 'name' => $done ? $r['name'] : $t['user']['name'], 'from' => $t['from'], 'to' => $t['to'], 'pay_on' => $t['pay_on'],
             'id' => $s ? (int)$s['id'] : null, 'status' => $done ? 'confirmed' : ((int)($s['hold'] ?? 0) ? 'hold' : 'draft'),
             'confirmed_at' => $s['confirmed_at'] ?? null, 'sent_at' => $s['sent_at'] ?? null, 'seen_at' => $s['seen_at'] ?? null,
-            'edits' => $done ? $r['edits'] : $t['edits'], 'profile' => $done ? $r['profile'] : $t['profile'], 'result' => $r, 'changed' => $done ? $this->changed($t, $r) : [], 'late_cut' => Settings::policy()['late_cut'],
+            'edits' => $done ? $r['edits'] : $t['edits'], 'profile' => $done ? $r['profile'] : $t['profile'], 'result' => $r, 'changed' => $done ? $this->changed($t, $r) : [], 'redo' => $done ? $this->redo($t, $r) : null, 'late_cut' => Settings::policy()['late_cut'],
             'slip' => self::paper($r + ['name' => $t['user']['name'], 'paid_on' => $t['pay_on'], 'profile' => $t['profile']], $t['user_id'])];
         return $out;
+    }
+
+    /** 확정한 뒤 급여 설정·계산 기준·요율·휴무일·출퇴근이 바뀌어 지금 다시 계산하면 금액이 달라질 때 그 금액. 확정한 금액은 그대로 */
+    private function redo(array $t, array $r): ?array
+    {
+        if (!$t['profile']) {
+            return null;
+        }
+        try {
+            $now = $this->calc($t);
+        } catch (HttpException $e) {
+            return null;
+        }
+        return [$now['gross'], $now['net']] === [$r['gross'], $r['net']] ? null : ['gross' => $now['gross'], 'net' => $now['net']];
     }
 
     /** 확정한 뒤 출퇴근이 바뀐 날 */
