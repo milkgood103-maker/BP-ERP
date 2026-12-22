@@ -250,7 +250,31 @@ function showPopup() {
   popup.el.classList.add('dispatch-pop'); // 화면 가득 3단 (12-21 사용자 결정: 스크롤 없이 한눈에)
   return popup.el;
 }
-async function openPanel(page, id, editing = false) {
+/** 자주쓰는 배차 목록 (12-22 사용자, 전 직원 공유) */
+let tplList = [];
+async function loadTemplates() {
+  if (!state.user.internal) { tplList = []; return; }
+  try { tplList = (await api('/transport/dispatch-templates')).items || []; } catch { tplList = []; }
+}
+function manageTemplates(onDone) {
+  const body = () => tplList.length ? `<table class="t"><thead><tr><th>이름</th><th>고객사</th><th>구간</th><th class="r">불러온 횟수</th><th></th></tr></thead><tbody>
+    ${tplList.map(t => `<tr data-t="${t.id}"><td><input class="inp" value="${esc(t.name)}" maxlength="100" data-name style="height:34px"></td><td>${esc(t.customer_name || '—')}</td>
+      <td class="sub">${esc(t.data.origin || '')}${(t.data.waypoints || []).length ? ' → ' + t.data.waypoints.map(esc).join(' → ') : ''} → ${esc(t.data.destination || '')} · ${esc(t.data.vehicle_type || '')}</td><td class="r">${t.use_count}</td>
+      <td style="white-space:nowrap">${can('transport.dispatch.edit') ? '<button type="button" class="btn sm" data-rename>이름 저장</button> <button type="button" class="btn sm warn" data-rm>삭제</button>' : ''}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">저장한 자주쓰는 배차가 없습니다.</div>';
+  const m = modal('자주쓰는 배차 관리', `<div data-body>${body()}</div><p class="sub" style="margin:8px 0 0">배차 등록 창의 [자주쓰는 배차로 저장]으로 추가합니다. 전 직원이 함께 씁니다.</p>`, { wide: true, onClose: onDone });
+  m.el.addEventListener('click', async e => {
+    const tr = e.target.closest('[data-t]'); if (!tr) return;
+    const id = tr.dataset.t, t = tplList.find(x => String(x.id) === id);
+    try {
+      if (e.target.closest('[data-rename]')) { await api(`/transport/dispatch-templates/${id}`, { method: 'PUT', body: { name: tr.querySelector('[data-name]').value } }); toast('이름을 바꿨습니다.'); }
+      else if (e.target.closest('[data-rm]')) { if (!confirm(`"${t.name}"을 삭제할까요?`)) return; await api(`/transport/dispatch-templates/${id}`, { method: 'DELETE' }); toast('삭제했습니다.'); }
+      else return;
+      await loadTemplates(); m.el.querySelector('[data-body]').innerHTML = body();
+    } catch (err) { fail(err); }
+  });
+}
+
+async function openPanel(page, id, editing = false, prefill = null) {
   const seq = ++openSeq;
   let d = null;
   if (id) {
@@ -269,8 +293,11 @@ async function openPanel(page, id, editing = false) {
     status: 'waiting', billing_type: 'customer', center_id: filters.center_id || '', customer_id: filters.customer_id || '',
     load_at: `${oneDay() || today()} 09:00`, charges: [], attachments: [],
     handling: (L.handling_types || []).find(h => /파레트|파렛트/.test(h)) || '', // 새 배차 수작업 여부 기본 = 파레트 (12-21 사용자)
+    // 자주쓰는 배차·복사: 구간·고객사·톤수 등만 채우고 운임은 단가표에서 다시 (12-22 사용자)
+    ...(prefill ? { ...prefill, charges: prefill.billing_account_id ? [{ billing_account_id: prefill.billing_account_id }] : [] } : {}),
   };
   const isNew = !d;
+  if (isNew && state.user.internal && !prefill) { await loadTemplates(); if (seq !== openSeq) return; }
   const single = (v.charges || [])[0];
   const pending = d && pendingSubs.some(s => s.id === d.id);
   const showSale = can('transport.amount.sale'), showBuy = can('transport.amount.purchase');
@@ -284,6 +311,9 @@ async function openPanel(page, id, editing = false) {
     <h2>${isNew ? '배차 등록' : editable ? '배차 수정' : '배차 상세'}</h2></div>
     ${editable ? `<div class="ph-tools">${can('master.edit') ? `<button type="button" class="btn sm primary" data-reg-partner>${icon.plus}거래처 등록</button><button type="button" class="btn sm primary" data-reg-center>${icon.plus}센터 등록</button>` : ''}
       <a class="btn sm primary" href="${PALLET_URL}" target="_blank" rel="noopener noreferrer" title="한국파렛트풀 사이트가 새 창으로 열립니다" style="text-decoration:none">파레트 등록</a></div>` : ''}
+    ${isNew && editable ? `<div class="ph-tools" style="gap:6px"><select class="inp" data-tpl style="height:34px;width:auto;max-width:260px"><option value="">자주쓰는 배차 불러오기</option>${tplList.map(t => `<option value="${t.id}">${esc(t.name)}${t.customer_name ? ` · ${esc(t.customer_name)}` : ''}</option>`).join('')}</select>
+      <button type="button" class="btn sm" data-tpl-save>자주쓰는 배차로 저장</button>${tplList.length ? '<button type="button" class="btn sm" data-tpl-manage>관리</button>' : ''}</div>` : ''}
+    ${viewing && state.user.internal ? '<div class="ph-tools" style="gap:6px"><button type="button" class="btn sm" data-copy title="이 배차의 구간·고객사·톤수 등으로 새 배차를 엽니다 (운임·날짜·기사는 새로)">복사해서 새 배차</button><button type="button" class="btn sm" data-tpl-save>자주쓰는 배차로 저장</button></div>' : ''}
     ${!isNew ? `<span class="pill ${STATUS_PILL[v.status]}">${esc(v.status_label)}</span>` : ''}
     <button type="button" class="x-btn" data-close aria-label="닫기">×</button>
   </div>
@@ -842,6 +872,38 @@ async function openPanel(page, id, editing = false) {
   if (editable) ['customer_id', 'carrier_id', 'vehicle_type', 'load_at'].forEach(n => form[n].addEventListener('change', queueRate));
   form.sale_amount?.addEventListener('input', () => { form.sale_rate_id.value = ''; });
   if (editable) findRate(isNew);
+
+  // 자주쓰는 배차 (12-22 사용자): 지금 창의 구간·고객사·톤수 등을 담음. 운임·날짜·기사·차량은 빼고, 불러올 때 단가표에서 다시 채움
+  const tplData = () => {
+    const o = {};
+    for (const el of form.elements) {
+      if (!el.name || el.closest('[data-files-sec]')) continue;
+      if (el.type === 'checkbox') o[el.name] = el.checked ? 1 : 0; else if (el.type === 'radio') { if (el.checked) o[el.name] = el.value; } else o[el.name] = el.value;
+    }
+    for (const k of ['load_at', 'unload_at', 'eta_at', 'arrived_at', 'status', 'plate_no', 'driver_name', 'driver_phone', 'vehicle_id', 'sale_amount', 'purchase_amount', 'target_amount', 'haul_amount', 'sale_rate_id', 'purchase_rate_id', 'fault_reason', 'fault_note', 'split_basis', 'vehicle_note']) delete o[k];
+    Object.assign(o, viaBody());
+    o.origin_address = sideAddress('origin')[1]; o.destination_address = sideAddress('dest')[1];
+    o.center_id = findPlace(places, form.origin.value)?.id ?? '';
+    return o;
+  };
+  panel.querySelector('[data-tpl-save]')?.addEventListener('click', async () => {
+    const data = tplData();
+    if (!data.customer_id && !form.origin.value.trim() && !form.destination.value.trim()) { toast('고객사나 상차지·하차지를 먼저 적어 주세요.', true); return; }
+    const cname = form.customer_id.selectedOptions[0]?.value ? form.customer_id.selectedOptions[0].textContent.trim() : '';
+    const name = prompt('자주쓰는 배차 이름 (예: 그린마트 평택→이천 5톤)', [cname, [form.origin.value.trim(), form.destination.value.trim()].filter(Boolean).join('→'), form.vehicle_type.value].filter(Boolean).join(' '));
+    if (!name || !name.trim()) return;
+    try { await api('/transport/dispatch-templates', { method: 'POST', body: { name: name.trim(), data } }); tplList = null; await loadTemplates(); toast(`"${name.trim()}" 자주쓰는 배차로 저장했습니다.`); } catch (e) { fail(e); }
+  });
+  panel.querySelector('[data-copy]')?.addEventListener('click', () => { const data = tplData(); openPanel(page, null, false, data); });
+  panel.querySelector('[data-tpl]')?.addEventListener('change', e => {
+    const t = tplList.find(x => String(x.id) === e.target.value);
+    if (!t) return;
+    if (dirty && !confirm('입력한 내용을 지우고 자주쓰는 배차를 불러올까요?')) { e.target.value = ''; return; }
+    api(`/transport/dispatch-templates/${t.id}/used`, { method: 'POST' }).catch(() => {});
+    dirty = false;
+    openPanel(page, null, false, t.data).then(() => toast(`"${t.name}"을 불러왔습니다. 상차 일시와 운임을 확인해 주세요.`));
+  });
+  panel.querySelector('[data-tpl-manage]')?.addEventListener('click', () => manageTemplates(() => { if (!dirty) openPanel(page, null); }));
 
   // 저장
   const saveBtn = panel.querySelector('[data-save]');

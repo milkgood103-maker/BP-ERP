@@ -36,7 +36,8 @@ export async function render(page, actions) {
 }
 
 /* ---------- 집계 ---------- */
-const add = (a, b) => { for (const k of Object.keys(b)) a[k] = (a[k] ?? 0) + (b[k] ?? 0); return a; };
+// 금액 권한이 없어 null 로 받은 칸은 null 그대로(화면에 —)
+const add = (a, b) => { for (const k of Object.keys(b)) a[k] = b[k] === null || a[k] === null ? null : (a[k] ?? 0) + b[k]; return a; };
 /** 기간 합계: month=0 이면 1월~(올해면 이번 달까지) 누계 */
 function sumMonths(months, y, m, upto) {
   const out = {};
@@ -45,8 +46,8 @@ function sumMonths(months, y, m, upto) {
   return out;
 }
 const lastMonth = y => y === now.getFullYear() ? now.getMonth() + 1 : 12;
-const profitOf = (v, d) => d === 'hauls' ? (v.purchase ?? 0) - (v.haul ?? 0) : (v.sale ?? 0) - (v.purchase ?? 0);
-const rate = (p, base) => base ? (p / base * 100) : null;
+const profitOf = (v, d) => { const [a, b] = d === 'hauls' ? [v.purchase, v.haul] : [v.sale, v.purchase]; return a === null || b === null ? null : (a ?? 0) - (b ?? 0); };
+const rate = (p, base) => base && p != null ? (p / base * 100) : null;
 function delta(cur, prev) {
   if (cur == null || prev == null) return '';
   const diff = cur - prev;
@@ -62,7 +63,7 @@ function view(r) {
   const T = r.total;
   const cur = sumMonths(T, year, month, upto), prevY = sumMonths(T, year - 1, month, upto);
   const prevM = month ? (month > 1 ? T[ymOf(year, month - 1)] : T[ymOf(year - 1, 12)]) || {} : null;
-  const pf = v => (v.sale ?? 0) - (v.purchase ?? 0);
+  const pf = v => v.sale === null || v.purchase === null ? null : (v.sale ?? 0) - (v.purchase ?? 0);
   const label = month ? `${year}년 ${month}월` : `${year}년 1~${upto}월 누계`;
   const cmp = month ? '전월 / 전년 같은 달' : '전년 같은 기간';
   const tile = (l, v, prevs, extra = '') => `<div class="kpi"><span class="l">${l}</span><span class="v">${won(v)}<small> 원</small></span><span class="sub">${prevs.join(' · ')}${extra}</span></div>`;

@@ -58,7 +58,7 @@ function layout(current) {
       ${navLink('places', '센터 등록', icon.pin, current)}
       ${navLink('options', '배차 기준정보', icon.truck, current)}
     </div>
-    ${u.internal ? `<div class="nav nav-group"><div class="nav-title">준비중</div>${soon('비품관리', icon.box)}${soon('지출관리', icon.wallet)}</div>` : ''}
+    ${u.internal ? `<div class="nav nav-group"><div class="nav-title">준비중</div>${soon('비품관리', icon.box)}${soon('지출관리', icon.wallet)}${soon('손익관리', icon.chart)}</div>` : ''}
     ${canSee('users') ? `<div class="nav nav-group"><div class="nav-title">설정</div>${navLink('users', '권한 관리', icon.shield, current)}</div>` : ''}
     <div class="me"><div class="av">${esc(u.name.slice(0, 1))}</div><div><b>${esc(u.name)}</b><small>${esc(u.role_label)}</small></div><button type="button" data-logout>로그아웃</button></div>
   </nav>

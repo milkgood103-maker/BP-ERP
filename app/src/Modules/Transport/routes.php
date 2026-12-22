@@ -98,3 +98,9 @@ $router->add('POST', "$t/rate-sets", [App\Modules\Transport\RateSetController::c
 $router->add('PUT', "$t/rate-sets/{id}", [App\Modules\Transport\RateSetController::class, 'update'], 'transport.rate.edit');
 $router->add('DELETE', "$t/rate-sets/{id}", [App\Modules\Transport\RateSetController::class, 'destroy'], 'transport.rate.edit');
 $router->add('PUT', "$t/dispatches/{id}/extras", [App\Modules\Transport\DispatchController::class, 'saveExtrasOnly'], 'transport.dispatch.edit');
+// 자주쓰는 배차 (12-22 사용자)
+$router->add('GET', "$t/dispatch-templates", [App\Modules\Transport\TemplateController::class, 'index'], 'transport.dispatch.view');
+$router->add('POST', "$t/dispatch-templates", [App\Modules\Transport\TemplateController::class, 'store'], 'transport.dispatch.edit');
+$router->add('PUT', "$t/dispatch-templates/{id}", [App\Modules\Transport\TemplateController::class, 'update'], 'transport.dispatch.edit');
+$router->add('POST', "$t/dispatch-templates/{id}/used", [App\Modules\Transport\TemplateController::class, 'used'], 'transport.dispatch.view');
+$router->add('DELETE', "$t/dispatch-templates/{id}", [App\Modules\Transport\TemplateController::class, 'destroy'], 'transport.dispatch.edit');
