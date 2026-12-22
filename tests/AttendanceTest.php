@@ -1,0 +1,67 @@
+<?php
+// 실행: php tests/AttendanceTest.php  (이름·시각은 모두 지어낸 값)
+declare(strict_types=1);
+date_default_timezone_set('Asia/Seoul');
+require dirname(__DIR__) . '/app/src/Modules/Attendance/SheetRows.php';
+require dirname(__DIR__) . '/app/src/Modules/Attendance/Judge.php';
+
+use App\Modules\Attendance\Judge;
+use App\Modules\Attendance\SheetRows;
+
+$fail = 0;
+function check(string $name, $got, $want): void
+{
+    global $fail;
+    $ok = $got === $want;
+    echo ($ok ? 'PASS ' : 'FAIL ') . $name . ($ok ? '' : ' → ' . json_encode($got, JSON_UNESCAPED_UNICODE)) . PHP_EOL;
+    $fail += $ok ? 0 : 1;
+}
+
+$head = ['타임스탬프', '근무자명 ( ismingiz)', '근무지 센터 선택 (markaz)', '  근무 형태를 선택 (Ish turi)', '소속 형태를 선택 (Bandlik)', '근무조 선택 (smena)', '출퇴근 선택 (kelish)', '요청사항 (izoh)', '추가 근무 선택 ', '추가 근무 선택 [행 2]'];
+$row = fn($at, $kind, $shift = '08:00 ~ 17:00', $note = '', $extra = '', $name = '홍길동') => [$at, $name, '원삼면 맹리 센터 (Vonsam)', '컨테이너 상하차 (Kont)', '없음 (yo‘q)', $shift, $kind === 'in' ? '출근 (kelish)' : '퇴근 (ketish)', $note, $extra];
+$day = function (array $rows, string $now = '2026-12-10 12:00:00') use ($head): array {
+    return Judge::day(array_values(SheetRows::parse(array_merge([$head], $rows))['rows']), ['late_grace' => 0, 'early_grace' => 10], strtotime($now));
+};
+
+$p = SheetRows::parse([$head, $row('2026. 12. 1 오전 7:15:14', 'in', '08:00 ~ 17:00', 'No', '추가근무(Over Time), 휴일특근', ' Ali  Kim '), $row('2026. 12. 1 오후 12:05:00', 'out'), $row('', 'in'), ['', '', '']]);
+$r = array_values($p['rows']);
+check('칸 읽기', [$r[0]['scanned_at'], $r[0]['worker'], $r[0]['worker_key'], $r[0]['center'], $r[0]['job'], $r[0]['company'], $r[0]['shift'], $r[0]['kind'], $r[0]['note'], $r[0]['extra']], ['2026-12-01 07:15:14', 'Ali Kim', 'alikim', '원삼센터', '컨테이너 상하차', '없음', '08:00~17:00', 'in', null, '추가근무, 휴일특근']);
+check('오후 12시·못 읽은 줄', [$r[1]['scanned_at'], $p['skipped']], ['2026-12-01 12:05:00', 1]);
+check('시각 형식', [SheetRows::time('46357.5'), SheetRows::time('2026-12-01 00:10:00'), SheetRows::time('2026. 12. 1 오전 12:10:00'), SheetRows::time('어제')], ['2026-12-01 12:00:00', '2026-12-01 00:10:00', '2026-12-01 00:10:00', null]);
+check('다른 시트', SheetRows::parse([['이름', '금액'], ['가', '1']]), null);
+
+$x = $day([$row('2026-12-01 07:50:00', 'in'), $row('2026-12-01 17:03:00', 'out')]);
+check('정상', [$x['in'], $x['out'], $x['flags'], $x['ot'], $x['over'], $x['work']], ['07:50', '17:03', [], 0, 0, 480]);
+$x = $day([$row('2026-12-01 08:07:00', 'in'), $row('2026-12-01 16:00:00', 'out')]);
+check('지각·조기퇴근', [$x['late'], $x['early'], $x['flags']], [7, 60, ['late', 'early']]);
+$x = $day([$row('2026-12-01 07:50:00', 'in'), $row('2026-12-01 16:52:00', 'out')]);
+check('10분 안쪽 이른 퇴근은 정상', $x['flags'], []);
+$x = $day([$row('2026-12-01 07:50:00', 'in'), $row('2026-12-01 18:32:00', 'out', '08:00 ~ 17:00', '8시 ~ 18시 30분')]);
+check('요청사항으로 신청한 추가근무', [$x['ot'], $x['over'], $x['work']], [90, 0, 570]);
+$x = $day([$row('2026-12-01 07:50:00', 'in'), $row('2026-12-01 18:00:00', 'out', '08:00 ~ 17:00', '08:00~19:00')]);
+check('신청보다 일찍 퇴근', $x['ot'], 60);
+$x = $day([$row('2026-12-01 07:50:00', 'in'), $row('2026-12-01 18:20:00', 'out', '08:00 ~ 17:00', '', '추가근무(Over Time)')]);
+check('추가근무 선택', [$x['ot'], $x['over']], [80, 0]);
+$x = $day([$row('2026-12-01 07:50:00', 'in'), $row('2026-12-01 18:20:00', 'out')]);
+check('미신청 연장', [$x['ot'], $x['over'], $x['work']], [0, 80, 480]);
+$x = $day([$row('2026-12-01 17:35:00', 'in', '10:00 ~ 19:00', '17시30분 출근'), $row('2026-12-01 20:59:00', 'out', '10:00 ~ 19:00', '21시퇴근')]);
+check('저녁 근무자', [$x['start'], $x['late'], $x['early'], $x['ot'], $x['flags'], $x['work']], ['17:30', 5, 0, 0, ['late'], 204]);
+$x = $day([$row('2026-12-01 07:50:00', 'in'), $row('2026-12-01 17:01:00', 'in')]);
+check('퇴근을 출근으로 고름', [$x['in'], $x['out'], $x['flags']], ['07:50', '17:01', ['check']]);
+$x = $day([$row('2026-12-01 16:51:00', 'in', '09:00 ~ 18:00')]);
+check('혼자 남은 늦은 출근 기록은 지각 아님', [$x['late'], $x['flags']], [0, ['check', 'no_out']]);
+$x = $day([$row('2026-12-01 07:50:00', 'in')], '2026-12-01 13:00:00');
+check('근무 중', $x['flags'], ['working']);
+$x = $day([$row('2026-12-01 17:00:00', 'out')]);
+check('출근 기록 없음', [$x['flags'], $x['work']], [['no_in'], null]);
+$x = $day([$row('2026-12-01 08:08:00', 'in', '09:00 ~ 18:00'), $row('2026-12-01 13:00:00', 'out', '09:00 ~ 18:00', '오후반차')]);
+check('반차', $x['flags'], ['half']);
+$x = $day([$row('2026-12-05 08:38:00', 'in', '09:00 ~ 18:00', '', '휴일특근'), $row('2026-12-05 15:32:00', 'out', '09:00 ~ 18:00', '', '휴일특근')]);
+check('휴일특근', [$x['holiday'], $x['flags'], $x['ot']], [true, [], 0]);
+$x = $day([$row('2026-12-01 18:00:00', 'in', '18:00 ~ 02:00'), $row('2026-12-02 02:03:00', 'out', '18:00 ~ 02:00')]);
+check('자정 넘긴 퇴근', [$x['date'], $x['out'], $x['flags']], ['2026-12-01', '익일 02:03', []]);
+
+check('요청사항 시각', array_map(fn($a) => Judge::noted(...$a), [['08;:00~17:30', 'out'], ['08시ㅡ19시', 'out'], ['17시 30분  퇴근 30분잔업', 'out'], ['08시~19시 2시간 잔업', 'out'], ['병원때문에 1시간 일찍 퇴근', 'out'], ['170시출근', 'in'], ['16시30분', 'in']]),
+    [['in' => 480, 'out' => 1050], ['in' => 480, 'out' => 1140], ['out' => 1050], ['in' => 480, 'out' => 1140], [], [], ['in' => 990]]);
+echo $fail ? "$fail 건 실패\n" : "모두 통과\n";
+exit($fail ? 1 : 0);
