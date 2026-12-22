@@ -10,6 +10,7 @@ use App\Core\HttpException;
 use App\Core\Input;
 use App\Core\Request;
 use App\Modules\Quote\PresetController;
+use App\Modules\Core\CenterController;
 use App\Modules\Quote\QuoteController;
 use App\Modules\Quote\Sections;
 
@@ -30,6 +31,7 @@ class ContractController
     /** 계약에만 있는 칸 (엑셀 계약단가 "정산 항목", 12-22 사용자). 견적에는 없고 계약에서 적음 */
     private const GRADE_COLS = [
         'install' => [['set', '세트구분', 'text', 'print'], ['ship', '배송구분', 'text', 'print'], ['grade', '등급구분', 'text', 'print'], ['settle', '정산등급', 'text', 'print']],
+        'storage' => [['center', '센터', 'text', 'print']], // 센터마다 보관 단가가 다르면 줄을 나눠 적음. 비우면 모든 센터 (12-22 사용자)
     ];
     /** 하불 단가를 적는 칸 (견적 항목별). 택배비 청구합계는 화면에서 더해서 보여 줌 */
     public const PRICE_KEYS = [
@@ -209,7 +211,7 @@ class ContractController
             $n = 0;
             foreach (Db::all('SELECT section, data, subs FROM contract_items WHERE contract_id = ? ORDER BY section, sort, id', [$same['id']]) as $r) {
                 $data = self::json($r['data']);
-                if (isset($data[self::ADDED]) && in_array($r['section'], $sections, true) && !isset($quoted[$r['section']][self::rowKey($r['section'], $data)])) {
+                if (isset($data[self::ADDED]) && in_array($r['section'], $sections, true) && (($data['center'] ?? '') !== '' || !isset($quoted[$r['section']][self::rowKey($r['section'], $data)]))) {
                     unset($data[self::ADDED]);
                     $items[$r['section']][] = ['id' => --$n, 'data' => (object)$data, 'subs' => (object)self::json($r['subs']), 'added' => true];
                 }
@@ -753,7 +755,7 @@ class ContractController
                 }
             }
         }
-        return array_map(fn($v) => array_map('strval', array_keys($v)), $out);
+        return array_map(fn($v) => array_map('strval', array_keys($v)), $out) + ['center' => CenterController::labels()];
     }
 
     /** 견적서에 나가는 칸만 (원가 칸은 계약에 옮기지 않음) */

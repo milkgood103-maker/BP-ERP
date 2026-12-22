@@ -96,14 +96,14 @@ class Calc
     /** 품목을 계약 줄과 이을 때의 열쇠 (settlement_maps.src) */
     public static function source(string $section, array $row): string
     {
-        $keys = ['install' => ['item_code', 'item', 'type'], 'transport' => ['from', 'to', 'ton'], 'handling' => ['kind', 'load', 'size', 'item'], 'parcel' => ['item', 'size'], 'storage' => ['item'], 'etc' => ['item']][$section];
+        $keys = ['install' => ['item_code', 'item', 'type'], 'transport' => ['from', 'to', 'ton'], 'handling' => ['kind', 'load', 'size', 'item'], 'parcel' => ['item', 'size'], 'storage' => ['center', 'item'], 'etc' => ['item']][$section];
         return implode(' | ', array_filter(array_map(fn($k) => trim((string)($row[$k] ?? '')), $keys), 'strlen'));
     }
 
     /** 계약 단가 줄의 이름표. 계약이 새로 바뀌어도 같은 줄을 찾게 번호 대신 내용으로 기억 */
     public static function label(string $section, array $data): string
     {
-        $keys = ['install' => ['settle', 'item', 'spec', 'set', 'ship', 'grade'], 'transport' => ['dest', 'address', 'ton', 'trip'], 'handling' => ['load', 'basis'], 'storage' => ['basis', 'apply'], 'parcel' => ['item', 'size'], 'delivery' => ['kind', 'apply'], 'extra' => ['kind', 'item', 'floor']][$section] ?? [];
+        $keys = ['install' => ['settle', 'item', 'spec', 'set', 'ship', 'grade'], 'transport' => ['dest', 'address', 'ton', 'trip'], 'handling' => ['load', 'basis'], 'storage' => ['center', 'basis', 'apply'], 'parcel' => ['item', 'size'], 'delivery' => ['kind', 'apply'], 'extra' => ['kind', 'item', 'floor']][$section] ?? [];
         $out = [];
         foreach ($keys as $k) {
             $v = trim((string)($data[$k] ?? ''));
@@ -113,6 +113,12 @@ class Calc
             }
         }
         return implode(' · ', $out);
+    }
+
+    /** 화면에 보이는 이름표: 정산등급이 있으면 품목명·규격은 뺌 (12-22 사용자 "전자피아노는 빼") */
+    public static function short(string $section, array $data): string
+    {
+        return self::label($section, $section === 'install' && trim((string)($data['settle'] ?? '')) !== '' ? array_diff_key($data, ['item' => 1, 'spec' => 1]) : $data);
     }
 
     /** 이어 둔 것 → 없으면 글자가 똑같은 줄 하나. @return array|null 계약 단가 줄 */
@@ -126,6 +132,10 @@ class Calc
             }
         }
         $eq = fn($a, $b) => self::squash($a) !== '' && self::squash($a) === self::squash($b);
+        if ($section === 'storage') { // 그 센터의 단가 줄이 먼저, 없으면 센터를 적지 않은 줄
+            $mine = array_filter($items, fn($it) => $eq($it['data']['center'] ?? '', $row['center'] ?? ''));
+            $items = array_values($mine ?: array_filter($items, fn($it) => self::squash($it['data']['center'] ?? '') === ''));
+        }
         $hits = [];
         foreach ($items as $it) {
             $d = $it['data'];
@@ -298,11 +308,16 @@ class Calc
 
         $hasBase = $noClaim || (float)($row['amount'] ?? 0) != 0.0 || isset($row['unit']);
         if ($hasBase || !array_filter(array_intersect_key($row, self::EXTRAS))) {
+            // 보관료는 어느 센터의 재고인지 정해야 함 (12-22 사용자). 청구 금액이 있는 줄은 계약 단가가 센터별일 때만
+            $noCenter = $section === 'storage' && self::squash($row['center'] ?? '') === '' && ($noClaim || array_filter($items, fn($it) => self::squash($it['data']['center'] ?? '') !== ''));
+            if ($noCenter) {
+                $out['issues'][] = 'center';
+            }
             // 청구율과 품목 단가는 서로 기다리지 않고 따로 찾음. 한쪽을 못 찾아도 다른 쪽은 보여 줌
             $it = self::match($section, $row, $items, $target('item', $section, self::source($section, $row)));
             if ($it) {
                 $out['grade'] = self::label($section, $it['data']);
-            } else {
+            } elseif (!$noCenter) {
                 $out['issues'][] = 'item';
             }
             if ($section === 'install' && !$out['region']) {

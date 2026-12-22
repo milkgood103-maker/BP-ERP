@@ -98,7 +98,7 @@ class Documents
                 }
             }
             $main = match ($group) {
-                'install' => '설치수수료', 'parcel' => '택배비', 'return' => '반품비', 'transport' => '용차비', 'storage' => '보관료',
+                'install' => '설치수수료', 'parcel' => '택배비', 'return' => '반품비', 'transport' => '용차비', 'storage' => ($data['center'] ?? '') === '' ? '보관료' : "보관료 ({$data['center']})",
                 'handling' => preg_match('/cont|컨테이너|컨/u', $text) ? '컨테이너' : (preg_match('/수작업|벌크/u', $text) ? '수작업비' : '입출고비'),
                 default => self::etc((string)($data['item'] ?? '')),
             };
@@ -109,7 +109,7 @@ class Documents
             'settlement_id' => $r['settlement_id'], 'own' => $last, 'group' => $group, 'amount' => $amount, 'items' => $items,
             'cod' => $group === 'install' ? (float)($data['cod'] ?? 0) : 0.0,
             'dup' => ($r['order_no'] ?? null) === null ? null : implode('|', [$section, $r['order_no'], Calc::squash(Calc::source($section, $data)), Calc::squash(($data['order_type'] ?? '') . '|' . ($data['status'] ?? ''))]),
-            'detail' => array_intersect_key($data, array_flip(self::DETAIL)) + [
+            'detail' => array_intersect_key($data, array_flip(self::DETAIL)) + ($section === 'storage' ? ['center' => $data['center'] ?? null] : []) + [
                 'region' => $region ? Calc::REGIONS[$region] : null, 'cod' => $group === 'install' ? ($data['cod'] ?? null) : null, 'extra' => array_sum($extras) ?: null,
                 'unit' => $claimed ? ($data['unit'] ?? null) : ($level['unit'] ?? null), 'rate' => $claimed ? ($data['rate'] ?? $level['rate'] ?? null) : ($level['rate'] ?? null),
                 'charge_qty' => $calc['qty'] ?? null, 'amount' => $amount,
@@ -170,6 +170,9 @@ class Documents
         $supply = 0.0;
         foreach (self::FORM as $k => [$label, $names]) {
             $items = [];
+            if ($k === 'storage' && ($sum[$k] ?? []) && !isset($sum[$k]['보관료'])) {
+                $names = []; // 센터별 보관료만 있으면 빈 "보관료" 줄은 두지 않음
+            }
             foreach (array_unique(array_merge($names, array_keys($sum[$k] ?? []))) as $name) {
                 $items[] = ['name' => (string)$name, 'amount' => round($sum[$k][$name] ?? 0)];
             }

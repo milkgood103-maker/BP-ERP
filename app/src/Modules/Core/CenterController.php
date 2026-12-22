@@ -129,6 +129,14 @@ class CenterController
         return ['ok' => true];
     }
 
+    /** 고르는 목록에 쓰는 센터 이름. 같은 센터명이 여럿이면 "센터명 (운영사)" @return string[] */
+    public static function labels(): array
+    {
+        $rows = Db::all('SELECT ce.name, COALESCE(op.short_name, op.name) AS operator_name FROM centers ce LEFT JOIN partners op ON op.id = ce.operator_id WHERE ce.active = 1 ORDER BY ce.name, ce.id');
+        $same = array_count_values(array_column($rows, 'name'));
+        return array_values(array_unique(array_map(fn($r) => $same[$r['name']] > 1 && $r['operator_name'] ? "{$r['name']} ({$r['operator_name']})" : (string)$r['name'], $rows)));
+    }
+
     /**
      * 배차에 적힌 센터명 → 센터 id. 같은 센터명이 운영사별로 여럿이면 화면에 "센터명 (운영사)"로 나가므로 그 꼴도 찾음
      */

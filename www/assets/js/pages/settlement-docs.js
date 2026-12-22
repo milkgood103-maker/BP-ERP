@@ -83,9 +83,11 @@ async function detail(page, actions, key) {
   const toName = () => d.to.map(x => x.name).join(', ');
   const vat = v => Math.round(v * 1.1);
   /** 거래명세서의 줄: 기타 정산에 도급비를 합침 (엑셀과 같음) */
+  /** 거래명세서 보관비 줄의 비고: 센터 이름 (12-22 사용자) */
+  const centers = () => [...new Set((d.details.storage || []).map(x => x.center).filter(Boolean))].join(', ');
   const billRows = () => {
     const g = k => d.groups.find(x => x.key === k);
-    return ['install', 'parcel', 'return', 'transport', 'storage', 'handling', 'etc'].map(k => [g(k).label, g(k).total + (k === 'etc' ? g('labor').total : 0)]);
+    return ['install', 'parcel', 'return', 'transport', 'storage', 'handling', 'etc'].map(k => [g(k).label, g(k).total + (k === 'etc' ? g('labor').total : 0), k === 'storage' ? centers() : '']);
   };
   const amt = v => v ? won(v) : '-';
   function bill() {
@@ -95,7 +97,7 @@ async function detail(page, actions, key) {
       <div class="sd-two"><table class="sd-t"><tbody><tr><th>공급가액</th><td class="r">${won(d.supply)}</td></tr><tr><th>부가세액</th><td class="r">${won(d.vat)}</td></tr><tr><th>합계금액</th><td class="r"><b>${won(d.total)}</b></td></tr></tbody></table>
         <table class="sd-t"><tbody><tr><th>수신</th><td>${esc(toName())}</td></tr><tr><th>정산월</th><td>${ymText(d.ym)}</td></tr><tr><th>작성일</th><td>${esc(date)}</td></tr></tbody></table></div>
       <p>아래와 같이 청구합니다.</p>
-      <table class="sd-t"><thead><tr><th>구분</th><th>단가</th><th>수량</th><th>공급가액</th><th>합계</th><th>비고</th></tr></thead><tbody>${rows.map(([l, v]) => `<tr><td>${l}</td><td></td><td>1</td><td class="r">${amt(v)}</td><td class="r">${amt(vat(v))}</td><td></td></tr>`).join('')}
+      <table class="sd-t"><thead><tr><th>구분</th><th>단가</th><th>수량</th><th>공급가액</th><th>합계</th><th>비고</th></tr></thead><tbody>${rows.map(([l, v, note]) => `<tr><td>${l}</td><td></td><td>1</td><td class="r">${amt(v)}</td><td class="r">${amt(vat(v))}</td><td>${esc(note)}</td></tr>`).join('')}
         <tr class="sd-sum"><td>합계</td><td></td><td></td><td class="r">${won(d.supply)}</td><td class="r">${won(d.total)}</td><td></td></tr></tbody></table></article>`;
   }
   const notes = () => d.lines.filter(l => l.note).map(l => `${l.item}: ${l.note}`);
@@ -175,7 +177,7 @@ async function detail(page, actions, key) {
     for (const [a, b, c, e] of [['공급가액', d.supply, '수신', toName()], ['부가세액', d.vat, '정산월', ymText(d.ym)], ['합계금액', d.total, '작성일', date]]) { rows.push([null, h(a), n(b), t(), h(c), t(e), t()]); const r = rows.length; merges.push(`C${r}:D${r}`, `F${r}:G${r}`); }
     rows.push([], [null, '아래와 같이 청구합니다.'], [], [null, ...['구분', '단가', '수량', '공급가액', '합계', '비고'].map(h)]);
     merges.push(`B${rows.length - 2}:G${rows.length - 2}`);
-    for (const [l, v] of billRows()) rows.push([null, t(l), t(), n(1), n(v), n(vat(v)), t()]);
+    for (const [l, v, note] of billRows()) rows.push([null, t(l), t(), n(1), n(v), n(vat(v)), t(note)]);
     rows.push([null, h('합계'), t(), t(), n(d.supply), n(d.total), t()]);
     return { sheet: '거래명세서', rows, merges, widths: [3, 14, 18, 12, 16, 18, 18], heights: { 1: 36 } };
   }
@@ -201,7 +203,7 @@ async function detail(page, actions, key) {
     install: [['배송일', 'date'], ['고객명', 'recipient'], ['주소', 'address'], ['주문번호', 'order_no'], ['등록구분', 'order_type'], ['배송구분', 'status'], ['품목명', x => x.item || x.type], ['권역', 'region'], ['수량', x => x.qty ?? 1, 1], ['청구율', x => pct(x.rate)], ['설치비 단가', 'unit', 1], ['추가비', 'extra', 1], ['착불비', 'cod', 1], ['청구합계', 'amount', 1]],
     parcel: [['일자', 'date'], ['고객명', 'recipient'], ['주소', 'address'], ['운송장번호', 'order_no'], ['품목명', 'item'], ['세변합·운임타입', 'size'], ['수량', x => x.qty ?? 1, 1], ['단가', 'unit', 1], ['청구합계', 'amount', 1]],
     transport: [['상차일', 'date'], ['상차지', 'from'], ['하차지', 'to'], ['톤수', 'ton'], ['대수', x => x.qty ?? 1, 1], ['운반비', x => x.amount - (x.extra || 0), 1], ['추가비', 'extra', 1], ['청구합계', 'amount', 1]],
-    storage: [['품목코드', 'item_code'], ['품목명', 'item'], ['재고', 'stock', 1], ['청구 수량(평·PLT)', x => String(x.charge_qty ?? x.qty ?? '')], ['청구단가', 'unit', 1], ['청구합계', 'amount', 1]],
+    storage: [['센터', 'center'], ['품목코드', 'item_code'], ['품목명', 'item'], ['재고', 'stock', 1], ['청구 수량(평·PLT)', x => String(x.charge_qty ?? x.qty ?? '')], ['청구단가', 'unit', 1], ['청구합계', 'amount', 1]],
     handling: [['일자', 'date'], ['품목명', 'item'], ['구분', 'kind'], ['적재기준', 'load'], ['사용기준', 'size'], ['수량', x => x.qty ?? 1, 1], ['단가', 'unit', 1], ['청구합계', 'amount', 1]],
     etc: [['일자', 'date'], ['항목', 'item'], ['수량', x => x.qty ?? 1, 1], ['청구금액', 'amount', 1]],
   };

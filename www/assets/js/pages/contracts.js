@@ -431,8 +431,8 @@ function detail(page, actions, c) {
     const open1 = edit && (free || list.some(own));
     const grades = c.grade_keys[cur] || [];
     // 설치비(엑셀 계약단가 모양, 12-22 사용자): 지역마다 1~5단계 단가 뒤에 손익 1~4. 수정 중에는 협력사가 없는 단계도 잠근 칸으로 보여 줌
-    const wide = grades.length > 0, slots = wide && edit && cost ? TIERS : tiers.length;
-    const used = col => (wide && edit ? grades.includes(col.key) || (open1 && !['item', 'spec'].includes(col.key)) : open1) || list.some(r => !empty(r.data[col.key]));
+    const wide = cur === 'install', slots = wide && edit && cost ? TIERS : tiers.length;
+    const used = col => (wide && edit ? grades.includes(col.key) || (open1 && !['item', 'spec'].includes(col.key)) : open1 || (edit && grades.includes(col.key))) || list.some(r => !empty(r.data[col.key]));
     const info = def(cur).cols.filter(x => !keys.includes(x.key) && x.key !== 'note' && x.key !== 'total' && used(x));
     const every = def(cur).cols.filter(x => (keys.includes(x.key) || x.key === 'total') && used(x));
     // 한 지역씩 적기 (12-22 사용자): 수도권 → 지방권 → 제주권 탭
