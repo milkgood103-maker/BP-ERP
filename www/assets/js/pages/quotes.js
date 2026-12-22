@@ -36,7 +36,7 @@ export async function render(page, actions, rest) {
       const was = sel.value;
       ['click', 'keydown'].forEach(ev => sel.addEventListener(ev, e => e.stopPropagation()));
       sel.addEventListener('change', async () => {
-        const msg = { won: '확정하면 이 견적은 고칠 수 없습니다. 확정할까요?', lost: '미채택으로 바꿀까요?' }[sel.value];
+        const msg = was === 'won' ? '확정을 풀면 이 견적을 다시 고칠 수 있게 됩니다. 바꿀까요?' : { won: '확정하면 이 견적은 고칠 수 없습니다. 확정할까요?', lost: '미채택으로 바꿀까요?' }[sel.value];
         if (msg && !confirm(msg)) { sel.value = was; return; }
         sel.disabled = true;
         try { await api(`/quotes/${sel.dataset.st}/status`, { method: 'POST', body: { status: sel.value } }); toast('상태를 바꿨습니다.'); load().catch(fail); }
