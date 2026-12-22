@@ -180,7 +180,7 @@ export async function render(page, actions) {
     if (!w) return;
     modal(`${w.worker} · ${Number(f.date.slice(5, 7))}월 근태`, `<div class="kpis" style="grid-template-columns:repeat(4,1fr);gap:8px">${[['출근', `${w.count}일`], ['지각', `${w.late}회 ${w.lateMin ? `(${w.lateMin}분)` : ''}`], ['추가근무', dur(w.ot)], ['인정 시간', `${hours(w.work)}시간`]].map(([l, v]) => `<div class="kpi" style="padding:12px"><span class="l">${l}</span><b>${v}</b></div>`).join('')}</div>
       <div class="scroll-x"><table class="t"><thead><tr><th>날짜</th><th>근무지</th><th>근무조</th><th>출근</th><th>퇴근</th><th>상태</th><th>추가근무</th><th>요청사항</th></tr></thead><tbody>${w.days.map(x => `<tr><td>${md(x.date)} (${weekday(x.date)})</td><td>${esc(x.center || '—')}</td><td>${esc(shiftText(x))}</td><td>${x.in || '—'}</td><td>${x.out || '—'}</td><td>${pills(x)}</td><td>${extraText(x)}</td><td class="wrap">${esc(x.note)}</td></tr>`).join('')}</tbody></table></div>
-      <span class="sub">잘못된 기록은 구글 시트에서 고치면 10분 안에 여기에도 바뀝니다.</span>`, { wide: true }).el.style.maxWidth = '980px';
+      <span class="sub">잘못된 기록은 구글 시트에서 고치면 10분 안에 여기에도 바뀝니다(최근 100일 기록).</span>`, { wide: true }).el.style.maxWidth = '980px';
   }
 
   function excel() {
@@ -225,7 +225,7 @@ export async function render(page, actions) {
         <label class="field">지각 봐주는 시간 (분)<input class="inp num" name="late_grace" inputmode="numeric" value="${s.grace.late_grace}"></label>
         <label class="field">조기퇴근 봐주는 시간 (분)<input class="inp num" name="early_grace" inputmode="numeric" value="${s.grace.early_grace}"></label></form>
         <span class="sub">0이면 1분만 늦어도 지각입니다. 바꾸면 지난 기록에도 같은 기준이 적용됩니다.</span></section>
-      <section style="border-top:1px solid var(--line);padding-top:14px"><b>지난 기록 올리기</b><p class="sub" style="margin:4px 0 8px">시트를 엑셀이나 CSV로 내려받아 올립니다. 이미 있는 기록은 두 번 들어가지 않습니다.</p><input type="file" accept=".xlsx,.csv" data-file aria-label="근태 파일"></section>`,
+      <section style="border-top:1px solid var(--line);padding-top:14px"><b>지난 기록 올리기</b><p class="sub" style="margin:4px 0 8px">시트를 엑셀이나 CSV로 내려받아 올립니다. 이미 있는 기록은 두 번 들어가지 않습니다. 이름이 같은 직원은 한 사람으로 합쳐지니 설문에 "홍길동B"처럼 구분해 적어 주세요.</p><input type="file" accept=".xlsx,.csv" data-file aria-label="근태 파일"></section>`,
     { wide: true, footer: `${c.connected ? '<button type="button" class="btn warn" data-drop>연결 끊기</button><span class="spacer"></span>' : ''}<button type="button" class="btn" data-close>닫기</button><button type="button" class="btn primary" data-save>기준 저장</button>` });
     const $ = q => m.el.querySelector(q);
     $('[data-s]').onsubmit = async e => {

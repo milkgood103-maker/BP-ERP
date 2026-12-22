@@ -5,7 +5,10 @@ const BP_ERP_URL = ${JSON.stringify(url)};
 const BP_ERP_KEY = ${JSON.stringify(key)};
 const BP_SHEET_ID = ${JSON.stringify(sheetId)};
 
-// 처음 한 번만 실행: 새 응답이 들어올 때와 10분마다 자동으로 보냄
+// 자동으로 보낼 때는 최근 100일만 (시트가 몇 년 쌓여도 느려지지 않게)
+const BP_DAYS = 100;
+
+// 처음 한 번만 실행: 지금까지의 기록을 모두 보내고, 그 뒤로는 새 응답이 들어올 때와 10분마다 자동으로 보냄
 function bpErpConnect() {
   ScriptApp.getProjectTriggers()
     .filter(t => t.getHandlerFunction() === 'bpErpSend')
@@ -16,16 +19,24 @@ function bpErpConnect() {
     console.log('시트 보기 권한만 있어 10분마다 보냅니다.');
   }
   ScriptApp.newTrigger('bpErpSend').timeBased().everyMinutes(10).create();
-  bpErpSend();
+  bpErpPost(0);
 }
 
 function bpErpSend() {
+  bpErpPost(Date.now() - BP_DAYS * 86400000);
+}
+
+function bpErpPost(since) {
   const book = SpreadsheetApp.openById(BP_SHEET_ID);
   const zone = book.getSpreadsheetTimeZone();
   const tabs = book.getSheets()
     .filter(s => s.getLastRow() > 1)
     .map(s => s.getDataRange().getValues())
     .filter(v => v[0].some(h => String(h).includes('타임스탬프')) && v[0].some(h => String(h).includes('출퇴근')))
+    .map(v => {
+      const at = v[0].findIndex(h => String(h).includes('타임스탬프'));
+      return v.filter((r, i) => i === 0 || !(r[at] instanceof Date) || r[at].getTime() >= since);
+    })
     .map(v => v.map(r => r.map(c => c instanceof Date ? Utilities.formatDate(c, zone, 'yyyy-MM-dd HH:mm:ss') : String(c))));
   if (!tabs.length) throw new Error('출퇴근 응답이 있는 탭을 찾지 못했습니다.');
   const res = UrlFetchApp.fetch(BP_ERP_URL, {
