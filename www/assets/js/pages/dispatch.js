@@ -165,7 +165,7 @@ async function openExtras(d, onSaved) {
   if (!rows) { try { rows = (await api(`/transport/dispatches/${d.id}`)).extras || []; } catch (e) { fail(e); return; } }
   const fault = d.billing_type === 'company_fault';
   const kinds = (L?.extra_kinds || ['회차비', '대기비', '기타']).filter(k => k !== '경유비');
-  const kindSel = k => `<select class="inp" name="kind" style="height:34px">${options([...kinds, ...(k && !kinds.includes(k) ? [k] : [])].map(n => ({ id: n, name: n })), k, { empty: '선택' })}</select>`;
+  const kindSel = k => `<select class="inp" name="kind" style="height:34px;min-width:120px">${options([...kinds, ...(k && !kinds.includes(k) ? [k] : [])].map(n => ({ id: n, name: n })), k, { empty: '선택' })}</select>`;
   const row = x => `<tr data-x="${x.id || ''}">
     <td>${x.waypoint ? `<b>경유비</b><br><span class="sub">${esc(x.waypoint)}</span><input type="hidden" name="kind" value="${esc(x.kind || '경유비')}">` : kindSel(x.kind)}</td>
     ${showSale ? `<td>${fault ? '<span class="sub">당사 귀책</span>' : commaInput('sale_amount', x.sale_amount || '')}</td>` : ''}
@@ -174,7 +174,7 @@ async function openExtras(d, onSaved) {
     <td><input class="inp" name="note" maxlength="200" value="${esc(x.note || '')}" placeholder="예: 2시간 대기"></td>
     <td>${x.waypoint ? '' : '<button type="button" class="btn sm" data-rm>삭제</button>'}</td></tr>`;
   const m = modal(`추가비 · ${d.dispatch_no}`, `
-    <table class="t"><thead><tr><th>항목</th>${showSale ? '<th>고객사 청구</th>' : ''}${showBuy ? '<th>협력사 지급</th>' : ''}${showHaul ? '<th>수송협력사 지급 <span class="sub">참고</span></th>' : ''}<th>메모</th><th></th></tr></thead>
+    <table class="t"><thead><tr><th style="min-width:130px">항목</th>${showSale ? '<th>고객사 청구</th>' : ''}${showBuy ? '<th>협력사 지급</th>' : ''}${showHaul ? '<th>수송협력사 지급 <span class="sub">참고</span></th>' : ''}<th>메모</th><th></th></tr></thead>
     <tbody data-rows>${rows.map(row).join('')}</tbody></table>
     <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;gap:8px;flex-wrap:wrap"><button type="button" class="btn sm" data-add>${icon.plus}추가비 (회차비·대기비 등)</button><span class="sub" data-total></span></div>
     <p class="sub" style="margin:8px 0 0">협력사 지급을 적으면 고객사 청구(목표가)는 ${won(L?.extra_markup ?? 10000)}원을 더한 금액으로 채워지고 고칠 수 있습니다(1차 협력사는 그대로 넘김). 경유비는 경유지마다 자동으로 생기고, 배차 기준정보의 기본 경유비(수도권·지방, 동일권역·타권역)가 들어갑니다. 금액은 원, 부가세 별도. 정산의 매출·매입에 더해집니다.</p>`,
