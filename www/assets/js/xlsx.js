@@ -131,7 +131,7 @@ export function download(blob, filename) {
  * 서식 있는 시트(견적서 엑셀 등). rows: 줄마다 칸 배열, 칸은 글자/숫자 또는 { v, s } (s = 아래 STYLE 이름)
  * merges: ['A1:F1', ...], widths: 열 너비, heights: { 줄번호(1부터): 높이 }
  */
-export const STYLE = { text: 0, bold: 1, title: 2, head: 3, cell: 4, num: 5, pct: 6, muted: 7, section: 8 };
+export const STYLE = { text: 0, bold: 1, title: 2, head: 3, cell: 4, num: 5, pct: 6, muted: 7, section: 8, note: 9 };
 export function makeStyledXlsx(rows, { sheet = 'Sheet1', widths = [], merges = [], heights = {}, landscape = false } = {}) {
   const cellXml = (v, i, j) => {
     const o = v != null && typeof v === 'object' ? v : { v };
@@ -154,7 +154,7 @@ export function makeStyledXlsx(rows, { sheet = 'Sheet1', widths = [], merges = [
     + `<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFB4C6E7"/><bgColor indexed="64"/></patternFill></fill></fills>`
     + `<borders count="3"><border><left/><right/><top/><bottom/><diagonal/></border><border>${thin}</border><border><left/><right/><top/><bottom style="medium"><color rgb="FF000000"/></bottom><diagonal/></border></borders>`
     + `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>`
-    + `<cellXfs count="9">${xf(0, 0, 0, 0, 'horizontal="left"')}${xf(0, 1, 0, 0, 'horizontal="left"')}${xf(0, 2, 0, 2, 'horizontal="center"')}${xf(0, 1, 2, 1, 'horizontal="center"', 'fit')}${xf(0, 0, 0, 1, 'horizontal="center"', 'fit')}${xf(164, 0, 0, 1, 'horizontal="center"', 'fit')}${xf(165, 0, 0, 1, 'horizontal="center"', 'fit')}${xf(0, 3, 0, 0, 'horizontal="right"', false)}${xf(0, 4, 0, 0, 'horizontal="left"')}</cellXfs>`
+    + `<cellXfs count="10">${xf(0, 0, 0, 0, 'horizontal="left"')}${xf(0, 1, 0, 0, 'horizontal="left"')}${xf(0, 2, 0, 2, 'horizontal="center"')}${xf(0, 1, 2, 1, 'horizontal="center"', 'fit')}${xf(0, 0, 0, 1, 'horizontal="center"', 'fit')}${xf(164, 0, 0, 1, 'horizontal="center"', 'fit')}${xf(165, 0, 0, 1, 'horizontal="center"', 'fit')}${xf(0, 3, 0, 0, 'horizontal="right"', false)}${xf(0, 4, 0, 0, 'horizontal="left"')}${xf(0, 0, 0, 1, 'horizontal="left" indent="1"', 'fit')}</cellXfs>`
     + `<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
   return zip([
     ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>'],

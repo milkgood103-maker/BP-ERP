@@ -535,7 +535,7 @@ export function sheet(q, meta) {
     const cols = s.cols.filter(c => c.print && list.some(r => !empty(r[c.key]))); // 모두 빈 칸은 견적서에서 뺌
     return `<section class="qd-block"><h3><span>${++no}. ${esc(s.label)}</span><small>VAT 별도 (단위 : 원)</small></h3>
       ${list.length ? `<table><thead><tr>${cols.map(c => `<th>${esc(head(q, k, c))}</th>`).join('')}</tr></thead><tbody>${list.map(r => `<tr>${cols.map(c => `<td class="${c.type === 'text' ? '' : 'r'}">${cell(c, r[c.key])}</td>`).join('')}</tr>`).join('')}</tbody></table>` : ''}
-      ${remarks.length ? `<ul>${remarks.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}</section>`;
+      ${remarks.length ? `<table class="qd-notes"><thead><tr><th>비고</th></tr></thead><tbody>${remarks.map(t => `<tr><td>${esc(t)}</td></tr>`).join('')}</tbody></table>` : ''}</section>`;
   }).join('');
   return `<article class="quote-doc"><h1>견 적 서</h1>
     <dl><dt>발 신</dt><dd>${esc(q.sender_name || q.contract_name)}</dd><dt>주 소</dt><dd>${esc(q.sender_address)}</dd><dt>수 신</dt><dd>${esc(q.customer_name)}</dd><dt>제 목</dt><dd><b>${esc(q.title)}</b></dd><dt>견적일</dt><dd>${esc(q.quote_date)}${q.quote_no ? ` <small>(견적번호 ${esc(q.quote_no)})</small>` : ''}</dd></dl>
@@ -606,7 +606,10 @@ export function sheetRows(q, meta) {
         return { v: String(v), s: 'cell' };
       }), 'cell');
     }
-    for (const t of b.remarks) { rows.push([`· ${t}`]); span(rows.length, 0, W - 1); }
+    if (b.remarks.length) { // 비고도 표처럼: 머리글 한 줄 + 비고마다 한 줄(가로 전체 합침, 왼쪽 정렬)
+      rows.push(pad([{ v: '비고', s: 'head' }], 'head')); heights[rows.length] = 21; span(rows.length, 0, W - 1);
+      for (const t of b.remarks) { rows.push(pad([{ v: t, s: 'note' }], 'note')); heights[rows.length] = 21; span(rows.length, 0, W - 1); }
+    }
   });
   if (!blocks.length) rows.push(['적힌 단가가 없습니다.']);
   // 열 너비: 표 칸 글자 길이에 맞춤(한글 2칸), 8~40. 남는 글자는 셀에 맞춤(줄여서 한 줄)

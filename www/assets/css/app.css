@@ -299,9 +299,10 @@ pre.msg { white-space: pre-wrap; font-family: inherit; margin: 0; padding: 12px;
 .qd-block table { width: 100%; border-collapse: collapse; }
 .qd-block th, .qd-block td { border: 1px solid #000; padding: 5px 8px; text-align: center; word-break: keep-all; overflow-wrap: anywhere; }
 .qd-block th { background: #B4C6E7; color: #000; font-weight: 600; white-space: nowrap; }
-.qd-block td.r { text-align: center; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.qd-block td.r { text-align: center; white-space: nowrap; }
 .qd-block tr { break-inside: avoid; }
 .qd-block ul { margin: 6px 0 0; padding: 0; list-style: none; }
+.qd-block table.qd-notes { margin-top: -1px; } .qd-block .qd-notes td { text-align: left; }
 @media print {
   @page { size: A4; margin: 14mm; }
   body.print-quote { background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
