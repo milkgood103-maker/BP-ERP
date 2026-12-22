@@ -67,12 +67,13 @@ class QuoteController
         if ($req->query('latest')) {
             $where .= ' AND NOT EXISTS (SELECT 1 FROM quotes n WHERE n.customer_name = q.customer_name AND n.contract_name = q.contract_name AND n.title = q.title AND n.revision > q.revision)';
         }
-        $rows = Db::all("SELECT q.id, q.quote_no, q.quote_date, q.revision, q.customer_name, q.contract_name, q.title, q.section_order, q.status, u.name AS created_name, (SELECT c.id FROM contracts c WHERE c.quote_id = q.id) AS contract_id
+        $rows = Db::all("SELECT q.id, q.quote_no, q.quote_date, q.revision, q.customer_name, q.contract_name, q.title, q.section_order, q.status, u.name AS created_name
                          FROM quotes q LEFT JOIN users u ON u.id = q.created_by WHERE $where ORDER BY q.quote_date DESC, q.id DESC LIMIT 500", $p);
+        $contracts = self::contractIds(array_column($rows, 'id'));
         foreach ($rows as &$r) {
             $r['id'] = (int)$r['id'];
             $r['revision'] = (int)$r['revision'];
-            $r['contract_id'] = $r['contract_id'] !== null ? (int)$r['contract_id'] : null;
+            $r['contract_id'] = $contracts[$r['id']] ?? null;
             $r['sections'] = self::split($r['section_order']);
             unset($r['section_order']);
         }
@@ -108,7 +109,7 @@ class QuoteController
             'remarks' => (object)(json_decode((string)$q['remarks'], true) ?: []),
             'labels' => (object)Sections::labels(json_decode((string)$q['labels'], true) ?: [], Auth::can('quote.cost')),
             'items' => (object)$items,
-            'contract_id' => ($cid = Db::value('SELECT id FROM contracts WHERE quote_id = ?', [$id])) ? (int)$cid : null,
+            'contract_id' => self::contractIds([$id])[$id] ?? null,
             'emails' => $q['customer_partner_id'] ? array_column(Db::all("SELECT email FROM partner_contacts WHERE partner_id = ? AND recv_email = 1 AND COALESCE(email, '') <> '' ORDER BY is_primary DESC, sort", [$q['customer_partner_id']]), 'email') : [],
             'revisions' => Db::all('SELECT id, quote_no, revision, quote_date, status FROM quotes WHERE customer_name = ? AND contract_name = ? AND title = ? ORDER BY revision', [$q['customer_name'], $q['contract_name'], $q['title']]),
         ];
@@ -229,7 +230,7 @@ class QuoteController
             $q = self::find($id, true);
             if ($q['status'] === 'won' && $to !== 'won') {
                 Auth::require('quote.unconfirm'); // 확정 풀기는 대표·수석만 (12-22 사용자)
-                if (Db::value('SELECT id FROM contracts WHERE quote_id = ?', [$id])) {
+                if (self::contractIds([$id])) {
                     throw new HttpException(409, '이 견적으로 등록한 계약이 있어 확정을 풀 수 없습니다. 단가가 바뀌면 [새 차수 만들기]로 새 견적을 만드세요. 잘못 등록했다면 계약을 먼저 지우세요.');
                 }
             }
@@ -240,6 +241,28 @@ class QuoteController
             Audit::log('quote', 'quote', $id, 'status', ['status' => [$q['status'], $to]]);
         });
         return ['ok' => true];
+    }
+
+    /**
+     * 견적 번호 → 계약 번호. 계약 표(036)가 아직 없으면 빈 배열:
+     * 파일 업로드 뒤 setup.php 를 돌리기 전에도 견적 화면이 열리게 함 (계약 기능만 그때까지 없음)
+     * @param array<int|string> $ids @return array<int,int>
+     */
+    private static function contractIds(array $ids): array
+    {
+        $ids = array_values(array_filter(array_map('intval', $ids)));
+        if (!$ids) {
+            return [];
+        }
+        try {
+            $rows = Db::all('SELECT quote_id, id FROM contracts WHERE quote_id IN (' . implode(',', $ids) . ')');
+        } catch (\PDOException $e) {
+            if ($e->getCode() === '42S02') { // 표 없음
+                return [];
+            }
+            throw $e;
+        }
+        return array_map('intval', array_column($rows, 'id', 'quote_id'));
     }
 
     /** 새 차수: 내용(원가 포함)을 그대로 복사해 작성중으로 */
