@@ -215,11 +215,41 @@ class Calc
     private static function amount(string $section, array $row, float $unit): float
     {
         if ($section === 'storage') {
-            $area = (float)($row['qty'] ?? 1);
+            $area = (float)($row['qty'] ?? $row['stock'] ?? 1);
             $days = (float)($row['days'] ?? 0);
             return $days > 0 ? ceil(round($unit * $area * $days / 30, 4) / 1000) * 1000 : round($unit * $area, 2);
         }
         return $unit * (float)($row['qty'] ?? 1);
+    }
+
+    /** 금액 칸이 없는 정산본(재고 파일 등)의 줄: 비교할 청구 금액이 없어 계약 단가로 계산한 금액을 씀 */
+    public static function noClaim(array $row): bool
+    {
+        return !empty($row['no_amount']) && !isset($row['amount']) && !isset($row['unit']);
+    }
+
+    /**
+     * 재고 수량만 있는 보관비 줄에 곱할 수량. 계약 보관비의 사용기준을 보고 정함.
+     * 파렛트는 엑셀 식대로 재고 ÷ 1PLT 적재량을 올림. 평수는 파렛트마다 달라 사람이 적음(직접 적은 qty 가 먼저)
+     * @return array{0:?float,1:?string} [수량, 단위]
+     */
+    public static function storageQty(array $row, array $item): array
+    {
+        $text = self::squash(($item['basis'] ?? '') . ($item['apply'] ?? ''));
+        $hits = array_keys(array_filter(['평' => '/평/u', 'PLT' => '/plt|파렛|파레|팔레/u', '개' => '/개(?!월)|ea|박스|box/u'], fn($re) => preg_match($re, $text)));
+        $unit = count($hits) === 1 ? $hits[0] : null;
+        $stock = $row['stock'] ?? null;
+        $qty = $row['qty'] ?? null;
+        if ($qty === null && $stock !== null) {
+            $per = (float)($row['per_plt'] ?? 0);
+            $qty = match (true) {
+                (float)$stock == 0.0 => 0.0,
+                $unit === '개' => $stock,
+                $unit === 'PLT' && $per > 0 => ceil(round($stock / $per, 6)),
+                default => null,
+            };
+        }
+        return [$qty === null ? null : (float)$qty, $unit];
     }
 
     /** 협력사가 이 줄에 청구한 금액 (추가비 포함, 착불비 제외) */
@@ -236,7 +266,8 @@ class Calc
      */
     public static function row(string $section, array $row, string $partner, ?array $contract, callable $target): array
     {
-        $out = ['claim' => self::claim($row), 'expected' => null, 'diff' => null, 'levels' => [], 'issues' => [], 'grade' => null, 'region' => null, 'unit' => null, 'rate' => null, 'rate_name' => null, 'std' => null, 'claim_unit' => $row['unit'] ?? null, 'claim_rate' => $row['rate'] ?? null, 'unit_diff' => null, 'rate_diff' => null, 'extras' => []];
+        $noClaim = self::noClaim($row);
+        $out = ['claim' => $noClaim ? null : self::claim($row), 'expected' => null, 'diff' => null, 'levels' => [], 'issues' => [], 'grade' => null, 'region' => null, 'unit' => null, 'rate' => null, 'rate_name' => null, 'std' => null, 'claim_unit' => $row['unit'] ?? null, 'claim_rate' => $row['rate'] ?? null, 'unit_diff' => null, 'rate_diff' => null, 'extras' => []];
         // 정산본 안에서 단가 × 수량 × 청구율이 금액과 맞는지
         if (isset($row['unit'], $row['amount'])) {
             $self = self::amount($section, $row, (float)$row['unit']) * (float)($row['rate'] ?? 1);
@@ -265,7 +296,7 @@ class Calc
         $names = self::names($contract, $section);
         $base = array_fill_keys($path, 0.0);
 
-        $hasBase = (float)($row['amount'] ?? 0) != 0.0 || isset($row['unit']);
+        $hasBase = $noClaim || (float)($row['amount'] ?? 0) != 0.0 || isset($row['unit']);
         if ($hasBase || !array_filter(array_intersect_key($row, self::EXTRAS))) {
             // 청구율과 품목 단가는 서로 기다리지 않고 따로 찾음. 한쪽을 못 찾아도 다른 쪽은 보여 줌
             $it = self::match($section, $row, $items, $target('item', $section, self::source($section, $row)));
@@ -290,17 +321,25 @@ class Calc
             if (!$it || ($section === 'install' && !$out['region'])) {
                 return $out;
             }
+            if ($noClaim && $section === 'storage') {
+                [$row['qty'], $out['qty_unit']] = self::storageQty($row, $it['data']);
+                $out['qty'] = $row['qty'];
+                if ($row['qty'] === null) {
+                    $out['issues'][] = 'qty';
+                }
+            }
+            $lost = $noClaim && $section === 'storage' && $row['qty'] === null;
             $keys = $section === 'install' ? [$out['region']] : self::UNIT[$section];
             foreach ($path as $k) {
                 $p = self::price($it, $keys, $k);
                 if ($p === 'real') {
-                    $base[$k] = (float)($row['amount'] ?? 0); // 실비로 정한 단가는 청구 금액 그대로
+                    $base[$k] = $noClaim ? null : (float)($row['amount'] ?? 0); // 실비로 정한 단가는 청구 금액 그대로. 청구 금액이 없으면 모름
                 } else {
-                    $base[$k] = $p === null || $rates[$k] === null ? null : self::amount($section, $row, $p) * $rates[$k];
+                    $base[$k] = $p === null || $rates[$k] === null || $lost ? null : self::amount($section, $row, $p) * $rates[$k];
                 }
                 if ($k === $level) {
                     $out['unit'] = $p === 'real' ? null : $p;
-                    if ($p === null) {
+                    if ($p === null || ($p === 'real' && $noClaim)) {
                         $out['issues'][] = 'price';
                     } elseif ($p !== 'real' && isset($row['unit']) && $section !== 'parcel') { // 택배비 단가는 운임만 적는 곳이 많아 합계로만 비교
                         $gap = round((float)$row['unit'] - $p, 2);
@@ -332,7 +371,7 @@ class Calc
         }
         $out['levels'] = array_map(fn($k) => ['level' => $k, 'name' => $names[$k], 'amount' => $base[$k] === null ? null : round($base[$k], 2)], $path);
         $out['expected'] = $base[$level] === null ? null : round($base[$level], 2);
-        if ($out['expected'] !== null) {
+        if ($out['expected'] !== null && !$noClaim) {
             $out['diff'] = round($out['claim'] - $out['expected'], 2);
             if (abs($out['diff']) >= 1) {
                 $out['issues'][] = 'diff';
@@ -417,7 +456,7 @@ class Calc
             'claim' => $calc['claim'],
             'contract' => $calc['expected'],
             'exclude' => 0.0,
-            default => $calc['issues'] ? null : $calc['claim'],
+            default => $calc['issues'] ? null : $calc['claim'] ?? $calc['expected'], // 청구 금액이 없는 줄은 계약 단가로
         };
     }
 

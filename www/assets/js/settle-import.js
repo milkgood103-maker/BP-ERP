@@ -13,20 +13,20 @@ export const FIELDS = {
     ['recipient', '수취인', ['수취인', '고객명', '받는분', '수령인', '성명']], ['address', '주소', ['주소', '배송지']],
     ['item_code', '품목코드', ['상품코드', '품목코드', '모델코드', '모델명']], ['item', '품목명', ['상품명', '품목명', '품목', '제품명'], true], ['type', '유형', ['유형', '품목유형', '정산등급']], ['qty', '수량', ['수량', '출고수량']],
     ['order_type', '주문유형', ['주문유형', '등록구분', '오더구분']], ['status', '주문상태', ['주문상태', '배송구분', '배송상태', '상태']],
-    ['rate', '청구율', ['업체청구', '청구율', '청구비율', '요율']], ['unit', '단가', ['배송비청구단가', '배송비단가', '설치단가', '설치비단가', '시공단가', '단가']], ['amount', '금액', ['배송비청구합', '설치합계', '설치비합계', '청구합계', '청구합', '합계금액', '금액', '합계'], true],
+    ['rate', '청구율', ['업체청구', '청구율', '청구비율', '요율']], ['unit', '단가', ['배송비청구단가', '배송비단가', '설치단가', '설치비단가', '시공단가', '단가']], ['amount', '금액', ['배송비청구합', '설치합계', '설치비합계', '청구합계', '청구합', '합계금액', '금액', '합계']],
     ['region_fee', '권역비', ['권역비']], ['ladder', '사다리차', ['사다리']], ['lift', '양중비', ['양중']], ['lower', '내림서비스', ['내림']], ['toll', '통행료', ['통행료', '도선료']], ['bs', 'BS비용', ['BS비용', 'BS']], ['other', '기타비용', ['기타비용', '추가비']],
     ['cod', '착불비(현금수금)', ['착불비', '현금수금', '착불']], ['note', '비고', NOTE],
   ],
   transport: [['date', '일자', ['상차일', ...DATE]], ['customer', '고객사', CUSTOMER], ['ton', '톤수', ['톤급', '톤수', '차량톤수', '차종', '차량']], ['from', '상차지', ['상차지', '출발지']], ['to', '하차지', ['하차지', '도착지']], ['qty', '대수', ['대수', '회전수']], ['unit', '단가', ['단가']],
-    ['amount', '금액', ['운송임', '운송비', '운임', '합계금액', '금액', '합계'], true], ['other', '추가비', ['추가비', '경유비', '기타비용']], ['note', '비고', NOTE]],
+    ['amount', '금액', ['운송임', '운송비', '운임', '합계금액', '금액', '합계']], ['other', '추가비', ['추가비', '경유비', '기타비용']], ['note', '비고', NOTE]],
   handling: [['date', '일자', ['입고일자', '입고일', '출고일', ...DATE]], ['customer', '고객사', CUSTOMER], ['item', '품목', ['품목명', '품목', '상품명']], ['kind', '구분', ['구분']], ['size', '크기', ['CONT/용차크기', '용차크기', '크기', '규격', '사용기준']], ['load', '벌크·팔레트', ['벌크/팔레트', '수작업여부', '벌크', '적재기준']],
-    ['qty', '수량', ['수량']], ['unit', '단가', ['상하차비단가', '단가']], ['amount', '금액', ['합계금액', '금액', '상하차비합계', '합계', '상하차비'], true], ['note', '비고', NOTE]],
-  storage: [['date', '입고일', ['입고일', '시작일', ...DATE]], ['customer', '고객사', CUSTOMER], ['days', '추가 사용일', ['추가사용일', '사용일수', '일수']], ['qty', '평수', ['사용평수', '평수', '수량', 'PLT']], ['unit', '단가', ['창고비단가', '보관비단가', '보관단가', '단가', '임대료']], ['amount', '금액', ['창고비합계', '보관비합계', '합계금액', '금액', '합계', '창고비', '보관비'], true], ['item', '구분', ['구분', '품목명', '품목', '센터']], ['note', '비고', NOTE]],
+    ['qty', '수량', ['수량']], ['unit', '단가', ['상하차비단가', '단가']], ['amount', '금액', ['합계금액', '금액', '상하차비합계', '합계', '상하차비']], ['note', '비고', NOTE]],
+  storage: [['date', '입고일', ['입고일', '시작일', ...DATE]], ['customer', '고객사', CUSTOMER], ['days', '추가 사용일', ['추가사용일', '사용일수', '일수']], ['qty', '평수·파렛트 수', ['사용평수', '평수', 'PLT수량', 'PLT']], ['stock', '재고 수량', ['실사수량', '재고수량', '당월재고', '양품', '수량']], ['per_plt', '1파렛트 적재량', ['적재량']], ['unit', '단가', ['창고비단가', '보관비단가', '보관단가', '단가', '임대료']], ['amount', '금액', ['창고비합계', '보관비합계', '합계금액', '금액', '합계', '창고비', '보관비']], ['item_code', '품목코드', ['품목코드', '상품코드', '코드']], ['item', '구분·품목명', ['구분', '품목명', '품목', '센터', '코드명']], ['note', '비고', NOTE]],
   parcel: [['date', '일자', ['집하일', '발송일', ...DATE]], ['customer', '고객사', CUSTOMER], ['order_no', '운송장번호', ['운송장번호', '송장번호', '주문번호']], ['recipient', '받는 분', ['수하인명', '고객명', '수취인', '받는분']], ['address', '주소', ['주소', '수하인주소']], ['item', '품목명', ['품목명', '상품명', '품목']], ['size', '세변합·운임타입', ['세변합', 'BCR합계', '운임타입']],
-    ['qty', '수량', ['박스수량', '수량']], ['rate', '청구율', ['청구율']], ['unit', '단가', ['택배단가', '기본운임', '단가']], ['amount', '금액', ['택배비합계', '운임합계', '합계금액', '금액', '합계', '운임'], true], ['note', '비고', NOTE]],
+    ['qty', '수량', ['박스수량', '수량']], ['rate', '청구율', ['청구율']], ['unit', '단가', ['택배단가', '기본운임', '단가']], ['amount', '금액', ['택배비합계', '운임합계', '합계금액', '금액', '합계', '운임']], ['note', '비고', NOTE]],
   etc: [['date', '일자', DATE], ['customer', '고객사', CUSTOMER], ['item', '내용', ['품목', '항목', '내용', '적요', '구분'], true], ['qty', '수량', ['수량']], ['unit', '단가', ['단가']], ['amount', '금액', ['합계금액', '공급가', '금액', '합계'], true], ['note', '비고', NOTE]],
 };
-const NUM = new Set(['qty', 'rate', 'unit', 'amount', 'cod', 'days', 'ladder', 'lift', 'lower', 'toll', 'region_fee', 'bs', 'other']);
+const NUM = new Set(['qty', 'rate', 'unit', 'amount', 'cod', 'days', 'ladder', 'lift', 'lower', 'toll', 'region_fee', 'bs', 'other', 'stock', 'per_plt']);
 export const EXTRA_KEYS = ['region_fee', 'ladder', 'lift', 'lower', 'toll', 'bs', 'other'];
 
 export const squash = v => String(v ?? '').replace(/\s+/g, '').toLowerCase();
@@ -61,7 +61,7 @@ export function guessSection(name) {
   if (/명세|청구서/.test(n)) return 'statement';
   if (/용차|운송|수송|배차|간선/.test(n)) return 'transport';
   if (/상하차|입출고|입고|출고/.test(n)) return 'handling';
-  if (/창고|보관|임대/.test(n)) return 'storage';
+  if (/창고|보관|임대|재고/.test(n)) return 'storage';
   if (/택배/.test(n)) return 'parcel';
   if (/배송|설치|시공/.test(n)) return 'install';
   return '';
@@ -137,11 +137,13 @@ export function findFormat(book, formats, partner) {
 }
 
 const TOTAL = /^(총|누)?(합계|소계|총계|계)(금액)?$/;
+/** 금액 열도 단가 열도 없는 시트(재고 파일 등): 청구 금액 없이 올리고 계약 단가로 계산 (12-22 사용자) */
+export const noAmount = s => !!FIELDS[s.section] && s.section !== 'etc' && s.cols.amount == null && s.cols.unit == null;
 /** 시트 한 장 → { rows, bad }. 합계 줄·빈 줄은 뺌. bad = 읽지 못한 칸 */
 export function extract(sheet, customer = '') {
   const rows = [], bad = [];
   if (!sheet.section || sheet.section === 'statement') return { rows, bad };
-  const fields = FIELDS[sheet.section];
+  const fields = FIELDS[sheet.section], none = noAmount(sheet);
   sheet.rows.slice(sheet.header + 1).forEach((cells, i) => {
     const line = sheet.header + 2 + i, r = { section: sheet.section };
     if (cells.some(c => TOTAL.test(squash(c)))) return;
@@ -157,9 +159,10 @@ export function extract(sheet, customer = '') {
     }
     if (r.rate > 10) r.rate /= 100; // 100 = 100%
     const money = ['amount', 'unit', 'cod', ...EXTRA_KEYS].some(k => r[k]);
-    const named = { install: r.order_no || r.item || r.recipient, transport: r.date || r.from || r.to || r.ton, handling: r.date || r.item || r.kind || r.unit, storage: r.date || r.unit || r.days, parcel: r.order_no || r.item, etc: r.item || r.date }[sheet.section];
-    if (!named || (!money && !['install', 'parcel'].includes(sheet.section))) return;
-    if (sheet.section === 'storage' && !r.amount) return;
+    const named = { install: r.order_no || r.item || r.recipient, transport: r.date || r.from || r.to || r.ton, handling: r.date || r.item || r.kind || r.unit, storage: r.date || r.unit || r.days || (none && (r.item || r.item_code) && (r.stock ?? r.qty) != null), parcel: r.order_no || r.item, etc: r.item || r.date }[sheet.section];
+    if (!named || (!money && !none && !['install', 'parcel'].includes(sheet.section))) return;
+    if (sheet.section === 'storage' && !r.amount && !none) return;
+    if (none) r.no_amount = 1;
     for (const [label, raw] of wrong) bad.push(`${sheet.name} ${line}행 ${label}: ${raw}`);
     if (r.amount == null && r.unit != null) r.amount = Math.round(r.unit * (r.qty ?? 1) * (r.rate ?? 1) * 100) / 100;
     r.customer = r.customer || customer;

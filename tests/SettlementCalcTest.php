@@ -64,6 +64,15 @@ check('계약에 없는 추가비', $r['issues'] === ['extra'] && $r['expected']
 check('정산본 안의 계산 오류', in_array('math', $run(['type' => '피아노', 'address' => '서울', 'unit' => 60000, 'qty' => 2, 'amount' => 60000])['issues'], true));
 $r = $run(['qty' => 10, 'days' => 7, 'unit' => 30000, 'amount' => 70000], 'storage');
 check('창고비: 평수 × 일수/30, 천원 올림', !$r['issues'] && $r['expected'] === 70000.0);
+$stock = ['no_amount' => 1, 'stock' => 12, 'item' => '가상 품목'];
+$r = $run($stock, 'storage');
+check('금액 없는 재고 파일: 평 단가는 청구 수량을 적어야 함, 0원 청구로 보지 않음', $r['issues'] === ['qty'] && $r['claim'] === null && $r['expected'] === null && Calc::settled($r, null) === null);
+$r = $run($stock + ['qty' => 2.5], 'storage');
+check('청구 수량을 적으면 계약 단가로 계산, 오차 없음', !$r['issues'] && $r['diff'] === null && $r['expected'] === 75000.0 && Calc::settled($r, null) === 75000.0 && $r['levels'][0]['amount'] === 100000.0);
+check('재고 0개는 0원', $run(['stock' => 0] + $stock, 'storage')['expected'] === 0.0);
+check('보관 단위: PLT는 적재량으로 올림, 개는 재고 그대로, 모르면 비움', [Calc::storageQty(['stock' => 12, 'per_plt' => 5], ['basis' => 'PLT', 'apply' => '1개월'])[0], Calc::storageQty(['stock' => 12], ['basis' => '개당'])[0], Calc::storageQty(['stock' => 12], ['basis' => 'CBM'])[0], Calc::storageQty(['stock' => 12], ['basis' => 'PLT'])[0]] === [3.0, 12.0, null, null]);
+$r = $run(['no_amount' => 1, 'type' => '피아노', 'address' => '서울 중구', 'qty' => 2], 'install');
+check('금액 없는 설치비도 계약 단가로', !$r['issues'] && $r['claim'] === null && Calc::settled($r, null) === 120000.0);
 $r = $run(['from' => '용인', 'to' => '부산 센터', 'ton' => '5T', 'amount' => 350000], 'transport');
 check('용차비: 하차지·톤수로 찾음', !$r['issues'] && $r['expected'] === 350000.0);
 check('기타는 사람이 확인', $run(['item' => '폐기비', 'amount' => 1000], 'etc')['issues'] === ['etc']);

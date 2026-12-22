@@ -21,7 +21,7 @@ class SettlementController
 {
     public const SECTIONS = ['install' => '설치비', 'transport' => '운송비(용차)', 'handling' => '입출고비(상하차)', 'storage' => '보관비(창고)', 'parcel' => '택배비', 'etc' => '기타'];
     private const TEXT = ['date', 'order_no', 'order_no2', 'recipient', 'address', 'item_code', 'item', 'type', 'order_type', 'status', 'center', 'team', 'from', 'to', 'ton', 'kind', 'load', 'size', 'note'];
-    private const NUM = ['qty', 'rate', 'unit', 'amount', 'cod', 'days', 'ladder', 'lift', 'lower', 'toll', 'region_fee', 'bs', 'other'];
+    private const NUM = ['qty', 'rate', 'unit', 'amount', 'cod', 'days', 'ladder', 'lift', 'lower', 'toll', 'region_fee', 'bs', 'other', 'stock', 'per_plt', 'no_amount'];
     private const RESOLVE = ['claim', 'contract', 'exclude'];
     private const MAX_ROWS = 5000;
 
@@ -163,7 +163,7 @@ class SettlementController
         return self::head($s) + $r + ['sections' => self::SECTIONS, 'regions' => Calc::REGIONS];
     }
 
-    /** 오차 처리·권역·메모 {ids, resolve?, note?, region?}. 보낸 칸만 바꿈 */
+    /** 오차 처리·권역·메모·보관 청구 수량 {ids, resolve?, note?, region?, qty?}. 보낸 칸만 바꿈 */
     public function updateRows(Request $req): array
     {
         self::guard();
@@ -180,7 +180,11 @@ class SettlementController
         if ($region !== null && $region !== '' && !isset(Calc::REGIONS[$region])) {
             throw HttpException::validation(['region' => '권역을 고르세요.']);
         }
-        Db::transaction(function () use ($req, $in, $ids, $resolve, $region) {
+        $qty = array_key_exists('qty', $in) ? Input::num($in, 'qty') : null;
+        if ($qty !== null && (!is_numeric(str_replace(',', '', (string)$in['qty'])) || $qty < 0 || $qty > 1e7)) {
+            throw HttpException::validation(['qty' => '청구 수량은 0 이상의 숫자로 적어 주세요.']);
+        }
+        Db::transaction(function () use ($req, $in, $ids, $resolve, $region, $qty) {
             $s = self::draft($req->id());
             $rows = array_filter(self::rows((int)$s['id']), fn($r) => in_array((int)$r['id'], $ids, true));
             if (count($rows) !== count($ids)) {
@@ -192,6 +196,13 @@ class SettlementController
                         throw HttpException::validation(['resolve' => '계약 금액을 알 수 없는 주문이 있습니다. 먼저 계약 단가를 이어 주세요.']);
                     }
                 }
+            }
+            $noClaim = array_column(array_filter($rows, fn($r) => Calc::noClaim(self::json($r['data']))), null, 'id');
+            if ($resolve === 'claim' && $noClaim) {
+                throw HttpException::validation(['resolve' => '청구 금액이 없는 정산본은 [청구대로]로 처리할 수 없습니다. [계약 단가로]나 [제외]를 눌러 주세요.']);
+            }
+            if (array_key_exists('qty', $in) && array_filter($rows, fn($r) => $r['section'] !== 'storage' || !isset($noClaim[$r['id']]))) {
+                throw HttpException::validation(['qty' => '청구 수량은 금액이 없는 보관비에만 적을 수 있습니다.']);
             }
             $log = [];
             foreach ($rows as $r) {
@@ -207,9 +218,14 @@ class SettlementController
                     unset($data['region']);
                     $set['data'] = json_encode((object)($data + ($region ? ['region' => $region] : [])), JSON_UNESCAPED_UNICODE);
                 }
+                if (array_key_exists('qty', $in)) {
+                    $data = self::json($set['data'] ?? $r['data']);
+                    unset($data['qty']);
+                    $set['data'] = json_encode((object)($data + ($qty === null ? [] : ['qty' => $qty])), JSON_UNESCAPED_UNICODE);
+                }
                 if ($d = Audit::diff($r, $set)) {
                     Db::update('partner_settlement_rows', $set, (int)$r['id']);
-                    $log[$r['id']] = isset($d['data']) ? ['region' => $region] + array_diff_key($d, ['data' => 1]) : $d;
+                    $log[$r['id']] = isset($d['data']) ? array_filter(['region' => $region, 'qty' => $qty], fn($x) => $x !== null) + array_diff_key($d, ['data' => 1]) : $d;
                 }
             }
             if ($log) {
@@ -390,7 +406,7 @@ class SettlementController
 
     private static function summary(array $rows): array
     {
-        $sum = ['rows' => count($rows), 'claim' => 0.0, 'expected' => 0.0, 'unknown' => 0, 'orders' => 0, 'pending_orders' => 0, 'diff_orders' => 0, 'unknown_orders' => 0, 'settled' => 0.0, 'cod' => 0.0, 'pending' => 0, 'diff_rows' => 0, 'diff' => 0.0, 'issues' => [], 'sections' => [], 'profit' => []];
+        $sum = ['rows' => count($rows), 'claim' => 0.0, 'expected' => 0.0, 'unknown' => 0, 'orders' => 0, 'no_claim_orders' => 0, 'pending_orders' => 0, 'diff_orders' => 0, 'unknown_orders' => 0, 'settled' => 0.0, 'cod' => 0.0, 'pending' => 0, 'diff_rows' => 0, 'diff' => 0.0, 'issues' => [], 'sections' => [], 'profit' => []];
         $claimCod = 0.0;
         $orders = []; // 주문건수: 주문번호가 같은 줄은 한 건, 주문번호가 없는 줄은 줄마다 한 건
         foreach ($rows as $r) {
@@ -399,6 +415,9 @@ class SettlementController
             $orders['orders'][$order] = true;
             if ($c['expected'] === null) {
                 $orders['unknown_orders'][$order] = true;
+            }
+            if ($c['claim'] === null) {
+                $orders['no_claim_orders'][$order] = true;
             }
             if ($c['settled'] === null) {
                 $orders['pending_orders'][$order] = true;
