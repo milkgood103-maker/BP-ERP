@@ -126,6 +126,38 @@ class Documents
         ];
     }
 
+    /**
+     * 재고확인증 (12-22 사용자, 엑셀 "재고확인증"): 이 공급자가 보관비를 받는 재고를 품목별로 더함. 센터가 달라도 한 줄 (엑셀과 같음)
+     * @return array{items:array<int,array{code:string,name:string,qty:float}>,excluded:int} excluded = 정산에서 제외해 빠진 재고 줄 수
+     */
+    public static function stock(array $rows, string $party, string $role): array
+    {
+        $items = [];
+        $excluded = 0;
+        foreach ($rows as $r) {
+            if ($r['section'] !== 'storage' || !isset($r['data']['stock'])) {
+                continue;
+            }
+            $mine = false;
+            foreach ($r['calc']['levels'] ?? [] as $l) {
+                $mine = $mine || (Calc::plain((string)$l['name']) === Calc::plain($party) && ($l['level'] === 0) === ($role === 'customer'));
+            }
+            if (!$mine) {
+                continue;
+            }
+            if ($r['resolve_as'] === 'exclude') {
+                $excluded++;
+                continue;
+            }
+            $code = trim((string)($r['data']['item_code'] ?? ''));
+            $name = trim((string)($r['data']['item'] ?? $r['data']['type'] ?? ''));
+            $k = $code !== '' ? 'c' . $code : 'n' . $name;
+            $items[$k] ??= ['code' => $code, 'name' => $name, 'qty' => 0.0];
+            $items[$k]['qty'] += (float)$r['data']['stock'];
+        }
+        return ['items' => array_values($items), 'excluded' => $excluded];
+    }
+
     private static function etc(string $item): string
     {
         foreach (self::FORM['etc'][1] as $name) {

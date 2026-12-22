@@ -52,7 +52,7 @@ class DocumentController
     {
         self::guard();
         [$ym, $customer, $party, $role] = self::target(['ym' => $req->query('ym'), 'customer' => $req->query('customer'), 'party' => $req->query('party'), 'role' => $req->query('role')]);
-        ['docs' => $docs, 'missing' => $missing] = Documents::collect(self::rows($ym, $customer));
+        ['docs' => $docs, 'missing' => $missing] = Documents::collect($rows = self::rows($ym, $customer));
         $d = $docs[Documents::key($customer, $party, $role)] ?? self::blank($customer, $party, $role);
         $args = [$ym, $customer, $party, $role];
         $where = 'ym = ? AND customer_name = ? AND party_name = ? AND party_role = ?';
@@ -69,7 +69,7 @@ class DocumentController
         $sources = array_values(array_unique(array_column($d['rows'], 'settlement_id')));
         return ['ym' => $ym, 'customer' => $customer, 'party' => $party, 'role' => $role, 'customer_info' => self::company($customer), 'from' => $from, 'to' => $to, 'mail_name' => $mail['short'],
             'contacts' => $mail['id'] ? Db::all("SELECT name, email, duty, recv_email FROM partner_contacts WHERE partner_id = ? AND COALESCE(email, '') <> '' ORDER BY recv_email DESC, is_primary DESC, sort, id", [$mail['id']]) : [],
-            'lines' => $lines, 'details' => (object)$details, 'missing' => $role === 'customer' ? ($missing[$customer] ?? 0) : 0,
+            'lines' => $lines, 'details' => (object)$details, 'stock' => Documents::stock($rows, $party, $role), 'missing' => $role === 'customer' ? ($missing[$customer] ?? 0) : 0,
             'sources' => $sources ? Db::all('SELECT id, category, partner_name, file_name FROM partner_settlements WHERE id IN (' . implode(',', array_fill(0, count($sources), '?')) . ') ORDER BY id', $sources) : [],
             'logs' => Db::all("SELECT l.created_at, l.mail_to, l.files, l.supply, u.name AS user_name FROM settlement_doc_logs l LEFT JOIN users u ON u.id = l.created_by WHERE l.ym = ? AND l.customer_name = ? AND l.party_name = ? AND l.party_role = ? ORDER BY l.id DESC LIMIT 20", $args),
             'form' => array_map(fn($f) => ['label' => $f[0], 'items' => $f[1]], Documents::FORM)] + Documents::totals($d['rows'], $lines);

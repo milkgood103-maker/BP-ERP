@@ -2,7 +2,7 @@
 // 확정한 정산 → 고객사용(계약사 이름) 거래명세서·정산서, 협력사용 정산서. 양식은 사용자 엑셀의 "거래명세서"·"정산서" 시트
 import { api, can, esc, fail, icon, modal, nameOptions, pad, state, toast, today, won } from '../core.js';
 import { download, makeFormBook } from '../xlsx.js';
-import { billSheet, detailSheets, forExcel, pages, settleSheet, withVat } from '../settlement-sheets.js';
+import { billSheet, detailSheets, forExcel, pages, settleSheet, stockSheet, withVat } from '../settlement-sheets.js';
 import { bindSignature, signatureField } from '../signature.js';
 import { eml } from './quotes.js';
 
@@ -44,7 +44,7 @@ async function list(page, actions) {
       sums.set(name, t);
     }
     return `<section class="card"><div class="scroll-x"><table class="t sd-list"><thead><tr><th>순번</th><th>고객사 / 공급자</th>${cats.map(k => `<th class="r">${CATS[k]}</th>`).join('')}<th class="r">공급가액</th><th class="r">부가세</th><th class="r">합계</th><th>메일 작성</th></tr></thead><tbody>
-      ${r.items.map((d, i) => `<tr class="click" data-i="${i}" tabindex="0"><td>${i + 1}</td><td><span class="stack"><b>${esc(d.customer)}</b><span class="sub">${esc(d.party)} · ${esc(d.levels.map(LEVEL).join(', ') || '직접 만듦')}</span>${d.role === 'customer' ? '<span class="pill navy">거래명세서·정산서</span>' : '<span class="pill">협력사 정산서</span>'}</span></td>${cats.map(k => cell(d.groups[k])).join('')}
+      ${r.items.map((d, i) => `<tr class="click" data-i="${i}" tabindex="0"><td>${i + 1}</td><td><span class="stack"><b>${esc(d.customer)}</b><span class="sub">${esc(d.party)} · ${esc(d.levels.map(LEVEL).join(', ') || '직접 만듦')}</span>${d.role === 'customer' ? '<span class="pill navy">거래명세서·정산서</span>' : '<span class="pill">협력사 거래명세서·정산서</span>'}</span></td>${cats.map(k => cell(d.groups[k])).join('')}
         <td class="r">${won(d.supply)}${d.unknown ? `<div class="sub o">금액 모르는 ${won(d.unknown)}건 제외</div>` : ''}</td><td class="r">${won(d.vat)}</td><td class="r"><b>${won(d.total)}</b></td><td>${d.mailed_at ? `${esc(d.mailed_at.slice(5, 16))}${d.mail_changed ? '<div class="sub o">그 뒤 금액이 바뀜</div>' : ''}` : '<span class="sub">없음</span>'}</td></tr>`).join('')}</tbody>
       <tfoot>${[...sums].sort((x, y) => x[1].order - y[1].order).map(([name, t]) => `<tr><td></td><td><span class="stack"><b>${esc(name)} 합계</b><span class="sub">문서 ${t.n}건</span></span></td>${cats.map(k => cell(t.groups[k])).join('')}<td class="r">${won(t.supply)}</td><td class="r">${won(t.vat)}</td><td class="r"><b>${won(t.total)}</b></td><td></td></tr>`).join('')}</tfoot></table></div>
       ${none.length ? `<div class="sub" style="padding:10px 20px 14px">${ymText(ym)}에 금액이 없는 카테고리: ${none.map(k => CATS[k]).join(', ')}</div>` : ''}</section>`;
@@ -80,7 +80,7 @@ async function list(page, actions) {
 
 /* ---------- 문서 하나 ---------- */
 async function detail(page, actions, key) {
-  let d, date = today(), show = { bill: key.role === 'customer', sheet: true, detail: true };
+  let d, date = today(), show = { bill: true, sheet: true, detail: true, stock: true }; // 처음부터 모두 선택 (12-22 사용자)
   const load = async () => { d = await api('/settlement-docs/view', { query: key }); draw(); };
   const base = () => `${d.party}_${ymText(d.ym)} ${d.customer} ${d.role === 'customer' ? '물류비 정산 내역' : '정산서'}`.replace(/[\\/:*?"<>|]/g, ' ');
   const guardDocs = () => { if (!sheets().length) throw new Error('내보낼 문서를 하나 이상 고르세요.'); };
@@ -89,9 +89,10 @@ async function detail(page, actions, key) {
     actions.innerHTML = `<a class="btn" href="#/settlement-docs/${d.ym}" style="text-decoration:none">목록</a><button type="button" class="btn" data-xlsx>${icon.down}엑셀</button><button type="button" class="btn" data-print>인쇄</button><button type="button" class="btn primary" data-mail>메일 쓰기</button>`;
     const info = [['사업자번호', 'biz_no'], ['대표자명', 'ceo_name'], ['주소', 'address'], ['업태', 'biz_type'], ['종목', 'biz_item']].filter(([, k]) => !d.from[k]).map(x => x[0]);
     page.innerHTML = `<section class="card no-print"><div class="card-h" style="border-bottom:0"><h2>${esc(d.customer)} · ${ymText(d.ym)}</h2><span class="sub">공급자 ${esc(d.party)}${d.sources.length ? ` · 정산 ${d.sources.map(s => `<a href="#/partner-settlements/${s.id}">${esc(CATS[s.category] || s.file_name || '열기')}</a>`).join(', ')}` : ''}</span></div>
-      <div style="padding:0 20px 16px;display:flex;flex-wrap:wrap;gap:16px;align-items:center"><label class="ck"><input type="checkbox" data-show="bill"${show.bill ? ' checked' : ''}> 거래명세서</label><label class="ck"><input type="checkbox" data-show="sheet"${show.sheet ? ' checked' : ''}> 정산서</label><label class="ck"><input type="checkbox" data-show="detail"${show.detail ? ' checked' : ''}> 세부 정산서${details().length ? ` (${esc(details().map(x => x.sheet).join(', '))})` : ''}</label><label class="ck">작성일 <input class="inp sm" type="date" data-date value="${date}" style="width:auto"></label><span class="sub">고른 문서가 엑셀·인쇄에 들어갑니다</span></div></section>
+      <div style="padding:0 20px 16px;display:flex;flex-wrap:wrap;gap:16px;align-items:center"><label class="ck"><input type="checkbox" data-show="bill"${show.bill ? ' checked' : ''}> 거래명세서</label><label class="ck"><input type="checkbox" data-show="sheet"${show.sheet ? ' checked' : ''}> 정산서</label><label class="ck"><input type="checkbox" data-show="detail"${show.detail ? ' checked' : ''}> 세부 정산서${details().length ? ` (${esc(details().map(x => x.sheet).join(', '))})` : ''}</label><label class="ck"><input type="checkbox" data-show="stock"${show.stock && d.stock.items.length ? ' checked' : ''}${d.stock.items.length ? '' : ' disabled'}> 재고확인증${d.stock.items.length ? '' : ' <span class="sub">(재고 수량이 있는 보관비가 없음)</span>'}</label><label class="ck">작성일 <input class="inp sm" type="date" data-date value="${date}" style="width:auto"></label><span class="sub">고른 문서가 엑셀·인쇄에 들어갑니다</span></div></section>
       ${d.unknown || d.missing ? `<div class="notice no-print">${[d.unknown && `계약에서 이 공급자의 금액을 알 수 없는 주문 ${won(d.unknown)}건이 빠졌습니다.`, d.missing && `계약 단가가 없어 고객사 금액을 알 수 없는 주문 ${won(d.missing)}건이 빠졌습니다.`].filter(Boolean).join(' ')} 아래 [항목 추가]로 넣거나 정산검증에서 확정을 풀고 계약 단가를 이어 주세요.</div>` : ''}
       ${show.bill && (!d.from.id || info.length) ? `<div class="notice no-print">거래명세서의 공급자 칸이 비어 있습니다. ${d.from.id ? `거래처 관리에서 ${esc(d.party)}의 ${info.join(', ')} 칸을 채워 주세요.` : `거래처 관리에 ${esc(d.party)}이(가) 없습니다. 등록해 주세요.`} <a href="#/partners">거래처 관리</a></div>` : ''}
+      ${show.stock && d.stock.excluded ? `<div class="notice no-print">정산에서 제외한 재고 ${won(d.stock.excluded)}건은 재고확인증에 들어 있지 않습니다.</div>` : ''}
       ${linesCard()}
       <div class="sf-view" data-docs>${paperHtml(2)}</div>
       ${logCard()}`;
@@ -116,6 +117,7 @@ async function detail(page, actions, key) {
     ...(show.bill ? [billSheet({ from: d.from, to: toName(), ym: d.ym, date, supply: d.supply, vat: d.vat, total: d.total, rows: billRows(), linked: show.sheet })] : []),
     ...(show.sheet ? [settleSheet({ customer: d.customer_info.name, from: d.from.name, ym: d.ym, groups: d.groups, cod: d.cod, supply: d.supply, vat: d.vat, total: d.total, notes: notes() })] : []),
     ...(show.detail ? details() : []),
+    ...(show.stock && d.stock.items.length ? [stockSheet({ from: d.from, ym: d.ym, items: d.stock.items })] : []),
   ];
   /** 카테고리별 세부 정산서. 직접 추가한 항목도 넣어 정산서의 소계와 맞음 */
   function details() {
@@ -186,7 +188,7 @@ async function detail(page, actions, key) {
 
   /** 견적서와 같은 방식(12-22 사용자): 받는 사람·제목·본문·첨부가 든 메일 파일(.eml)을 내려받아 아웃룩에서 보냄 */
   function mail() {
-    const what = [show.bill && '거래명세서', show.sheet && '정산서', show.detail && details().length && '세부 정산서'].filter(Boolean).join('·');
+    const what = [show.bill && '거래명세서', show.sheet && '정산서', show.detail && details().length && '세부 정산서', show.stock && d.stock.items.length && '재고확인증'].filter(Boolean).join('·');
     const subject = d.role === 'customer' ? `${ymText(d.ym)} ${d.customer} 물류비 정산 내역 송부의 건` : `${ymText(d.ym)} ${d.customer} 정산서 송부의 건`;
     const m = modal('메일 쓰기', `<div style="display:grid;gap:12px"><div><b>받는 사람</b> <span class="sub">${esc(d.mail_name)} 담당자</span>
         ${d.contacts.length ? d.contacts.map(c => `<label class="ck" style="display:flex;gap:8px;margin-top:6px"><input type="checkbox" data-to value="${esc(c.email)}"${Number(c.recv_email) ? ' checked' : ''}> ${esc([c.name, c.duty].filter(Boolean).join(' · ') || '담당자')} <span class="sub">${esc(c.email)}</span></label>`).join('') : `<div class="notice" style="margin-top:6px">거래처 관리에 ${esc(d.mail_name)} 담당자 이메일이 없습니다. 아래에 직접 적어도 됩니다.</div>`}</div>

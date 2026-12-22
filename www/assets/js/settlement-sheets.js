@@ -145,7 +145,23 @@ function detail(key, sheet, list) {
   return Object.assign(sh, { landscape: true, head: first - 1 });
 }
 
-/* ---------- 화면·인쇄·PDF ---------- */
+/** 재고확인증 (12-22 사용자). 확인일자는 정산월 말일, 확인자는 공급자. 양식처럼 표는 적어도 15줄 */
+export function stockSheet({ from, ym, items }) {
+  const sh = start('재고확인증'), base = sh.cells[14], n = Math.max(items.length, 15), [y, m] = ym.split('-').map(Number);
+  put(sh, 'E4', `${ym}-${new Date(y, m, 0).getDate()}`, { date: 1 });
+  put(sh, 'E8', [from.name, '대표이사', from.ceo_name].filter(Boolean).join(' '));
+  for (let i = 0; i < n; i++) {
+    const r = 14 + i, x = items[i];
+    sh.cells[r] = base.map(c => c && { ...c }); sh.heights[r] = 18.95;
+    if (!x) continue;
+    put(sh, `C${r}`, i + 1); put(sh, `D${r}`, x.code, { fit: 1 }); put(sh, `E${r}`, x.name, { fit: 1 }); put(sh, `F${r}`, x.qty);
+  }
+  calc(sh, 'F11', `SUM($F$14:$F$${13 + n})`, items.reduce((a, x) => a + x.qty, 0));
+  if (n > 30) sh.head = 13;
+  return sh;
+}
+
+/* ---------- 화면·인쇄 ---------- */
 const comma = (v, d = 0) => v.toLocaleString('ko-KR', { minimumFractionDigits: d, maximumFractionDigits: d });
 /** 엑셀 표시 형식을 화면 글자로 (양식에 나오는 것만) @return [글자, 오른쪽 맞춤인지] */
 function show({ v, s }) {
@@ -202,7 +218,7 @@ export function pages(sh, limit = Infinity) {
   const fit = Math.min(1, w / sheetWidth(sh));
   if (!sh.head) return [{ html: table(sh), scale: Math.min(fit, h / high(1, last)), landscape: sh.landscape }];
   const per = Math.max(5, Math.floor((h / fit - high(1, sh.head)) / 27)), out = [];
-  for (let r = sh.head + 1; r <= last && out.length < limit; r += per) out.push({ html: table(sh, [r, Math.min(last, r + per - 1)]), scale: fit, landscape: true });
+  for (let r = sh.head + 1; r <= last && out.length < limit; r += per) out.push({ html: table(sh, [r, Math.min(last, r + per - 1)]), scale: fit, landscape: sh.landscape });
   out.total = Math.ceil((last - sh.head) / per);
   return out;
 }
