@@ -87,11 +87,14 @@ class Sections
     }
 
     /** 바꾼 머리글 정리: 있는 항목·칸만, 원래 이름과 같거나 빈 값은 뺌. {항목: {칸: 이름}} */
-    public static function labels($in): array
+    public static function labels($in, bool $cost = true): array
     {
         $out = [];
         foreach (self::SECTIONS as $s => $def) {
-            foreach ($def['cols'] as [$k, $label]) {
+            foreach ($def['cols'] as [$k, $label, , $flag]) {
+                if (!$cost && $flag === 'cost') {
+                    continue; // 원가 칸 이름은 원가 권한이 있을 때만
+                }
                 $v = is_array($in) && is_array($in[$s] ?? null) ? ($in[$s][$k] ?? null) : null;
                 $v = is_string($v) ? mb_substr(trim($v), 0, 30) : '';
                 if ($v !== '' && $v !== $label) {

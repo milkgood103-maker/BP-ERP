@@ -47,6 +47,9 @@ class PresetController
         if (!in_array($key, array_column(Sections::SECTIONS[$section]['cols'] ?? [], 0), true)) {
             throw HttpException::validation(['key' => '머리글을 찾을 수 없습니다.']);
         }
+        if (in_array($key, Sections::costKeys(Sections::SECTIONS[$section]), true)) {
+            Auth::require('quote.cost'); // 원가 칸 이름은 원가 권한이 있어야 바꿈
+        }
         $before = self::headers();
         $all = $before;
         $all[$section][$key] = (string)$req->get('label', '');
@@ -59,7 +62,7 @@ class PresetController
             Db::insert('quote_presets', ['kind' => 'header', 'data' => $json]);
         }
         Audit::log('quote', 'quote_header', null, 'update', ['section' => $section, 'key' => $key, 'label' => [$before[$section][$key] ?? null, $all[$section][$key] ?? null]]);
-        return ['headers' => (object)$all];
+        return ['headers' => (object)Sections::labels($all, Auth::can('quote.cost'))];
     }
 
     public function store(Request $req): array
