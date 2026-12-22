@@ -516,7 +516,7 @@ async function editor(page, actions, idText) {
   function mail() {
     const m = modal('메일 쓰기', `<p style="margin:0 0 12px">견적서를 어떤 파일로 첨부할까요?</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn primary" data-k="pdf">PDF</button><button type="button" class="btn primary" data-k="xlsx">엑셀</button><button type="button" class="btn" data-k="both">PDF + 엑셀</button></div>
-      <p class="sub" style="margin:14px 0 0;font-size:12.5px">고르면 메일 파일이 내려받아집니다. 내려받은 파일을 열면 아웃룩에 받는 사람·제목·본문·첨부가 들어간 새 메일이 열리고, [보내기]만 누르면 됩니다.</p>`,
+      <p class="sub" style="margin:14px 0 0;font-size:12.5px">고르면 메일 파일이 내려받아집니다. 내려받은 파일을 열면 아웃룩에 받는 사람·제목·본문·첨부가 들어간 새 메일이 열리고, [보내기]만 누르면 됩니다.<br>처음 한 번, 브라우저 다운로드 목록에서 이 파일의 [⋯] → "이 유형의 파일 항상 열기"를 고르면 다음부터 아웃룩이 바로 열립니다. 서명은 아웃룩 [삽입] → [서명]으로 넣어 주세요.</p>`,
     { footer: '<button type="button" class="btn" data-close>취소</button>' });
     m.el.querySelectorAll('[data-k]').forEach(b => b.onclick = async () => {
       if (b.disabled) return;
