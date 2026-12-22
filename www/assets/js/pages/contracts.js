@@ -2,6 +2,7 @@
 // 하불 단가·손익은 contract.cost 권한만 서버가 내려줌. 등록·수정은 contract.edit + contract.cost
 import { api, can, esc, fail, icon, modal, toast } from '../core.js';
 import { comma, liveComma } from './quotes.js';
+import { bindSuggest, onePlace } from '../address.js';
 
 // expired = 종료일이 지났지만 아직 [계약 종료]를 누르지 않은 계약. 저절로 종료되지 않고 [진행중]에도 함께 보임 (12-22 사용자: 갱신 협의 중인 계약이 있음)
 const STATE = { active: ['진행중', 'green'], expired: ['기간 지남', 'orange'], planned: ['시작 전', 'navy'], ended: ['종료', ''] };
@@ -468,9 +469,8 @@ function detail(page, actions, c) {
     const ruleText = (p, t) => { const r = edit && t && keys.includes(p.key) ? ruleAt(cur, p.key, t) : null; if (!r) return ''; const from = r.from === p.key ? '' : `${esc(head(cur, def(cur).cols.find(x => x.key === r.from)))} `; return `<br><em title="${from}${esc(r.base)} 단가 × ${r.rate}%${p.key === 'pct' ? '' : `, ${ROUND[r.round][0]}`}">${from}${tierName(r.b)}×${r.rate}%</em>`; };
     /** 보관비의 센터: 등록된 센터에서만 고름. 등록에 없는 이름이면 알려 줌 */
     const centerCell = (r, x, y, type) => {
-      const v = r.data.center || '', lost = v && !c.center_names.includes(v), names = [...new Set([...(c.grade_words.center || []), ...(v ? [v] : [])])];
-      const warn = lost ? '<div class="sub o">센터 등록에 없는 이름</div>' : '';
-      return type ? `<select class="inp sm" data-x="${x}" aria-label="${y + 1}번째 줄 센터"><option value="">모든 센터</option>${names.map(k => `<option${k === v ? ' selected' : ''}>${esc(k)}</option>`).join('')}</select>${warn}` : (esc(v) || '모든 센터') + warn;
+      const v = r.data.center || '', lost = v && !c.center_names.includes(v), warn = lost ? '<div class="sub o">센터 등록에 없는 이름</div>' : '';
+      return type ? `<input class="inp sm" data-x="${x}" data-center value="${esc(v)}" placeholder="모든 센터" aria-label="${y + 1}번째 줄 센터" autocomplete="off" maxlength="200">${warn}` : (esc(v) || '모든 센터') + warn;
     };
     const stick = p => p.key === 'settle' ? ' stick' : '';
     const recalcText = () => picked.size ? `선택 ${picked.size}줄 규칙대로 계산` : '규칙대로 다시 계산';
@@ -558,8 +558,17 @@ function detail(page, actions, c) {
       touch();
     };
     if (tbody) {
+      tbody.querySelectorAll('[data-center]').forEach(el => {
+        bindSuggest(el, c.centers, true);
+        el.addEventListener('change', () => { // 일부만 적었으면 맞는 센터가 하나일 때 그 이름으로
+          const text = el.value.trim(), hit = onePlace(c.centers, text);
+          if (text && !hit && !c.center_names.includes(text)) toast(`"${text}"에 맞는 센터를 하나로 정할 수 없습니다. 목록에서 선택해 주세요.`, true);
+          if (hit) el.value = hit.name;
+          put(Number(el.closest('tr').dataset.y), cols[el.dataset.x], el.value);
+        });
+      });
       const at = e => { const inp = e.target.closest('[data-x]'); return inp && { inp, y: Number(inp.closest('tr').dataset.y), x: Number(inp.dataset.x) }; };
-      tbody.addEventListener('focusin', e => at(e)?.inp.select?.());
+      tbody.addEventListener('focusin', e => at(e)?.inp.select());
       tbody.addEventListener('input', e => { const a = at(e); if (!a) return; if (!['pct', 'text'].includes(cols[a.x].p.type)) liveComma(a.inp); withRules(cur, () => put(a.y, cols[a.x], a.inp.value), [list[a.y]]); refresh(a.y); });
       tbody.addEventListener('focusout', e => {
         const a = at(e); if (!a) return;

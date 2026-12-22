@@ -231,7 +231,7 @@ class SettlementController
             }
         }
         $storage = in_array('storage', array_column($r['rows'], 'section'), true);
-        return self::head($s) + $r + ['short' => (object)$short, 'centers' => $storage ? CenterController::labels() : [], 'sections' => self::SECTIONS, 'regions' => Calc::REGIONS];
+        return self::head($s) + $r + ['short' => (object)$short, 'centers' => $storage ? CenterController::options() : [], 'sections' => self::SECTIONS, 'regions' => Calc::REGIONS];
     }
 
     /** 오차 처리·권역·메모·보관 청구 수량·보관 센터 {ids, resolve?, note?, region?, qty?, center?}. 보낸 칸만 바꿈 */

@@ -224,24 +224,38 @@ export function matchPlaces(places, q, limit = 30) {
   }).filter(Boolean).sort((a, b) => a.rank - b.rank || a.p.name.localeCompare(b.p.name, 'ko', { numeric: true })).slice(0, limit).map(x => x.p);
 }
 
-function bindSuggest(text, places) {
+/**
+ * 센터명을 적으면 맞는 센터 목록이 나오는 입력 칸.
+ * float: 옆으로 넘기는 표 안에서도 잘리지 않게 화면 위에 띄움. 빈칸을 눌러도 목록이 나옴
+ */
+export function bindSuggest(text, places, float = false) {
   const wrap = text.parentElement;
-  wrap.style.position = 'relative';
+  if (!float) wrap.style.position = 'relative';
   const list = document.createElement('div');
   list.className = 'pl-suggest';
   list.hidden = true;
-  wrap.appendChild(list);
+  if (float) list.style.cssText = 'position:fixed;right:auto;z-index:1000';
+  else wrap.appendChild(list);
   let items = [], on = -1, picking = false;
-  const close = () => { list.hidden = true; on = -1; };
+  const close = () => { list.hidden = true; on = -1; if (float) { list.remove(); window.removeEventListener('scroll', moved, true); } };
+  const moved = e => { if (e.target !== list) close(); };
+  /** 입력 칸 바로 아래, 아래가 좁으면 위 */
+  const place = () => {
+    const r = text.getBoundingClientRect(), w = Math.min(Math.max(r.width, 340), window.innerWidth - 16), below = window.innerHeight - r.bottom - 12, up = below < 200 && r.top > below;
+    Object.assign(list.style, { width: `${w}px`, left: `${Math.max(8, Math.min(r.left, window.innerWidth - w - 8))}px`, top: up ? 'auto' : `${r.bottom + 4}px`, bottom: up ? `${window.innerHeight - r.top + 4}px` : 'auto', maxHeight: `${Math.min(300, up ? r.top - 12 : below)}px` });
+    (text.closest('dialog') || document.body).appendChild(list);
+    window.addEventListener('scroll', moved, true);
+  };
   const mark = i => { on = i; list.querySelectorAll('[data-i]').forEach((el, k) => el.classList.toggle('on', k === on)); list.querySelector('.on')?.scrollIntoView({ block: 'nearest' }); };
   const open = () => {
     if (picking || text.disabled || text.readOnly) return; // 고른 직후의 input 이벤트로 목록이 다시 열리지 않게
-    items = matchPlaces(places, text.value);
+    items = float && !text.value.trim() ? places : matchPlaces(places, text.value);
     // 이미 등록 센터명을 정확히 적었고 비슷한 센터가 그것뿐이면 목록을 띄우지 않음
     if (!items.length || (items.length === 1 && items[0].name === text.value.trim())) { close(); return; }
     list.innerHTML = items.map((p, i) => `<div class="pl-opt" data-i="${i}"><b>${esc(p.name)}</b><span class="pl-op${p.operator ? "" : " none"}">${p.operator ? "운영사 · " + esc(p.operator) : "운영사 없음"}</span>
       <span class="pl-ad">${esc(joinAddress(roadFirst(p)[0], p.address_detail) || regionLabel(p.sido, p.sigungu, p.dong))}${roadFirst(p)[1] ? `<br>${esc(roadFirst(p)[1])}` : ''}</span></div>`).join('');
     list.hidden = false; on = -1;
+    if (float) place();
   };
   const pick = i => {
     const p = items[i];
@@ -254,7 +268,7 @@ function bindSuggest(text, places) {
     } finally { picking = false; }
   };
   text.addEventListener('input', open);
-  text.addEventListener('focus', () => { if (text.value.trim() && !findPlace(places, text.value)) open(); });
+  text.addEventListener('focus', () => { if (text.value.trim() ? !findPlace(places, text.value) : float) open(); });
   text.addEventListener('blur', close);
   text.addEventListener('keydown', e => {
     if (list.hidden) { if (e.key === 'ArrowDown' && text.value.trim()) { open(); e.preventDefault(); } return; }
@@ -266,6 +280,14 @@ function bindSuggest(text, places) {
   // 누르는 순간 칸에서 초점이 빠져 목록이 닫히지 않게
   list.addEventListener('mousedown', e => e.preventDefault());
   list.addEventListener('click', e => { const el = e.target.closest('[data-i]'); if (el) pick(+el.dataset.i); });
+}
+
+/** 적은 글자로 센터 하나를 정함: 이름이 같은 센터, 없으면 이름에 그 글자가 든 센터가 하나뿐일 때. 정할 수 없으면 null */
+export function onePlace(places, text) {
+  const key = s => String(s).replace(/\s+/g, '').toLowerCase(), q = key(text);
+  if (!q) return null;
+  const hit = places.filter(p => key(p.name).includes(q));
+  return hit.find(p => key(p.name) === q) || (hit.length === 1 ? hit[0] : null);
 }
 
 export function findPlace(places, name) {

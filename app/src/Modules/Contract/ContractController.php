@@ -770,7 +770,7 @@ class ContractController
                 }
             }
         }
-        return array_map(fn($v) => array_map('strval', array_keys($v)), $out) + ['center' => CenterController::labels()];
+        return array_map(fn($v) => array_map('strval', array_keys($v)), $out);
     }
 
     /** 견적서에 나가는 칸만 (원가 칸은 계약에 옮기지 않음) */
@@ -809,6 +809,7 @@ class ContractController
             'grade_keys' => array_map(fn($cols) => array_column($cols, 0), self::GRADE_COLS),
             'rules' => self::canEdit() ? (object)self::rules() : (object)[],
             'grade_words' => self::canEdit() ? self::gradeWords() : (object)[],
+            'centers' => self::canEdit() ? CenterController::options() : [],
             'center_names' => CenterController::labels(true),
             'price_keys' => self::PRICE_KEYS,
             'structures' => self::STRUCTURES,
