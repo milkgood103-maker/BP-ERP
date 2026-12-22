@@ -199,6 +199,7 @@ async function detail(page, actions, id) {
       <div class="kpi dark"><span class="l">정산 공급가</span><span class="v">${won(m.settled_total.supply)}<small> 원</small></span><span class="sub">부가세 ${won(m.settled_total.vat)} · 합계 ${won(m.settled_total.total)}${m.pending ? ` · 확인할 ${m.pending}줄 제외` : ''}</span></div>
     </section>
     ${Math.abs(gap) > 1 ? `<div class="notice">정산본의 거래명세표 공급가는 ${won(s.sheet_supply)}원으로, 줄 합계와 ${won(gap)}원 다릅니다. 협력사에 확인해 주세요.</div>` : ''}
+    ${done ? '' : guide(edit)}
     ${tabs()}
     ${tab === 'rows' ? rowsCard(edit) : matchCard(tab, edit)}
     ${profitCard()}`;
@@ -221,6 +222,17 @@ async function detail(page, actions, id) {
     return [...map.values()].sort((x, y) => rank(x) - rank(y));
   }
   const lostCount = list => list.filter(g => LOST.some(i => g.issues[i])).length;
+  /** 확정까지 남은 일과 지금 누를 것 (12-22 사용자 "매칭 끝난 후에 어떻게 확정해야 해") */
+  function guide(edit) {
+    // 미연결이어도 [청구대로]·[제외]로 처리한 줄은 남은 일로 세지 않음. 계약이 없는 줄은 이을 단가가 없으므로 따로 안내
+    const waiting = (kind, is) => groups(kind).filter(g => g.rows.some(r => r.calc.settled == null && r.calc.issues.includes(is))).length;
+    const item = waiting('item', 'item'), rate = waiting('rate', 'rate'), left = s.summary.pending, none = s.rows.filter(r => r.calc.settled == null && (r.calc.issues.includes('contract') || r.calc.issues.includes('chain'))).length;
+    const steps = [['품목 단가 매칭', item], ['청구율 매칭', rate], ['확인할 줄 처리', left], ['정산 확정', 1]], now = steps.findIndex(x => x[1]);
+    const text = [`계약과 이어지지 않은 품목이 ${item}개 있습니다. 계약의 단가 줄을 골라 주세요.`, `계약과 이어지지 않은 청구율이 ${rate}개 있습니다. 계약의 청구율 줄을 골라 주세요.`,
+      `확인할 줄이 ${left}개 남았습니다. 줄을 고른 뒤 [청구대로], [계약 단가로], [제외] 중 하나를 누르면 됩니다.${none ? ` 이 가운데 ${none}개는 계약이 없거나 계약 구조에 이 협력사가 없어 비교하지 못했습니다. 계약 조회에서 먼저 확인해 주세요.` : ''}`, can('settle.confirm') ? '모두 처리했습니다. [정산 확정]을 누르면 금액이 고정됩니다.' : '모두 처리했습니다. 확정은 "정산 확정" 권한이 있는 직원이 할 수 있습니다.'][now];
+    const btn = now < 3 ? (edit ? `<button type="button" class="btn primary" data-go="${['item', 'rate', 'rows'][now]}">${['품목 단가 잇기', '청구율 잇기', '확인할 줄 보기'][now]}</button>` : '') : can('settle.confirm') ? '<button type="button" class="btn primary" data-confirm="1">정산 확정</button>' : '';
+    return `<section class="card ps-guide" aria-label="확정까지 남은 일"><ol>${steps.map(([l, n], i) => `<li class="${i === now ? 'now' : i < now ? 'done' : ''}"${i === now ? ' aria-current="step"' : ''}><i>${i < now ? '✓' : i + 1}</i>${l}${i < 3 && n && i >= now ? ` <b>${n}</b>` : ''}</li>`).join('')}</ol><div><span>${text}</span>${btn}</div></section>`;
+  }
   function tabs() {
     const n = { item: lostCount(groups('item')), rate: lostCount(groups('rate')) };
     return `<div class="seg" role="group" aria-label="보기" style="align-self:flex-start">${[['rows', '줄별 비교'], ['item', '품목 단가 매칭'], ['rate', '청구율 매칭']].map(([k, l]) => `<button type="button" data-tab="${k}" aria-pressed="${tab === k}">${l}${n[k] ? ` <span class="tag o">미연결 ${n[k]}</span>` : ''}</button>`).join('')}</div>`;
@@ -296,6 +308,7 @@ async function detail(page, actions, id) {
     const each = (q, f) => page.querySelectorAll(q).forEach(f), put = b => act(() => api(`/partner-settlements/${id}/rows`, { method: 'PUT', body: b }));
     const count = () => { const el = page.querySelector('[data-picked]'); if (!el) return; el.textContent = picked.size ? `${picked.size}줄 선택` : '줄을 골라 처리하세요'; each('[data-bulk]', b => { b.disabled = !picked.size; }); };
     each('[data-tab]', b => { b.onclick = () => { tab = b.dataset.tab; draw(); }; });
+    each('[data-go]', b => { b.onclick = () => { tab = b.dataset.go; view = 'open'; issue = ''; only = null; shown = PAGE; picked.clear(); draw(); page.querySelector('[data-tab]').scrollIntoView({ block: 'start', behavior: 'smooth' }); }; });
     each('[data-only]', b => { b.onclick = () => { only = { kind: tab, k: b.dataset.only }; tab = 'rows'; view = 'all'; issue = ''; shown = PAGE; picked.clear(); draw(); }; });
     each('[data-clear]', b => { b.onclick = () => { only = null; picked.clear(); draw(); }; });
     each('[data-view]', b => { b.onclick = () => { view = b.dataset.view; shown = PAGE; picked.clear(); draw(); }; });
@@ -314,7 +327,7 @@ async function detail(page, actions, id) {
       if (!confirm('이 정산본을 삭제할까요? 처리한 내용도 함께 지워지며 되돌릴 수 없습니다. 원본 파일은 다시 올릴 수 있습니다.')) return;
       try { await api(`/partner-settlements/${id}`, { method: 'DELETE' }); toast('삭제했습니다.'); location.hash = '#/partner-settlements'; } catch (e) { fail(e); }
     });
-    actions.querySelector('[data-confirm]')?.addEventListener('click', e => {
+    for (const el of [actions.querySelector('[data-confirm]'), page.querySelector('[data-confirm]')]) el?.addEventListener('click', e => {
       const on = e.currentTarget.dataset.confirm === '1', gap = s.sheet_supply == null ? 0 : s.sheet_supply - s.summary.claim_total.supply;
       const text = on ? `${Math.abs(gap) > 1 ? `거래명세표와 줄 합계가 ${won(gap)}원 다릅니다.\n` : ''}공급가 ${won(s.summary.settled_total.supply)}원으로 확정할까요? 확정하면 나중에 계약 단가가 바뀌어도 이 금액은 그대로입니다.` : '확정을 해제할까요? 지금 계약 단가로 다시 비교합니다.';
       if (confirm(text)) act(() => api(`/partner-settlements/${id}/confirm`, { method: 'POST', body: { confirmed: on, version: s.version } })).then(ok => ok && toast(on ? '확정했습니다.' : '확정을 해제했습니다.'));
