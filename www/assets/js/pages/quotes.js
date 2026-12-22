@@ -3,6 +3,7 @@
 import { api, can, esc, fail, icon, modal, nameOptions, state, toast, today, won } from '../core.js';
 import { askContract } from './contracts.js';
 import { editPartner } from './partners.js';
+import { bindSignature, signatureField } from '../signature.js';
 import { download, makeStyledXlsx } from '../xlsx.js';
 
 export const STATUS_PILL = { draft: 'orange', sent: 'navy', won: 'green', lost: '' };
@@ -533,8 +534,10 @@ async function editor(page, actions, idText) {
   function mail() {
     const m = modal('메일 쓰기', `<p style="margin:0 0 12px">견적서를 어떤 파일로 첨부할까요?</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn primary" data-k="pdf">PDF</button><button type="button" class="btn primary" data-k="xlsx">엑셀</button><button type="button" class="btn" data-k="both">PDF + 엑셀</button></div>
-      <p class="sub" style="margin:14px 0 0;font-size:12.5px">고르면 메일 파일이 내려받아집니다. 내려받은 파일을 열면 아웃룩에 받는 사람·제목·본문·첨부가 들어간 새 메일이 열리고, [보내기]만 누르면 됩니다.<br>처음 한 번, 브라우저 다운로드 목록에서 이 파일의 [⋯] → "이 유형의 파일 항상 열기"를 고르면 다음부터 아웃룩이 바로 열립니다. 서명은 아웃룩 [삽입] → [서명]으로 넣어 주세요.</p>`,
+      <p class="sub" style="margin:14px 0 0;font-size:12.5px">고르면 메일 파일이 내려받아집니다. 내려받은 파일을 열면 아웃룩에 받는 사람·제목·본문·첨부가 들어간 새 메일이 열리고, [보내기]만 누르면 됩니다.<br>처음 한 번, 브라우저 다운로드 목록에서 이 파일의 [⋯] → "이 유형의 파일 항상 열기"를 고르면 다음부터 아웃룩이 바로 열립니다.</p>
+      <div style="margin-top:14px">${signatureField}</div>`,
     { footer: '<button type="button" class="btn" data-close>취소</button>' });
+    const signed = bindSignature(m.el);
     m.el.querySelectorAll('[data-k]').forEach(b => b.onclick = async () => {
       if (b.disabled) return;
       m.el.querySelectorAll('[data-k]').forEach(x => { x.disabled = true; });
@@ -545,7 +548,7 @@ async function editor(page, actions, idText) {
         if (k !== 'pdf') files.push({ name: `${fileBase()}.xlsx`, type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', blob: xlsxBlob() });
         const subject = `${q.customer_name} ${q.title} 송부 件`.replace(/\s+/g, " ");
         const text = `안녕하세요 ${state.user.name}입니다.\n\n요청하신 내용을 기반으로 견적서를 첨부와 같이 송부드립니다.\n검토 부탁드리며 문의 사항이 있으시면 편하게 회신 부탁드립니다.\n\n감사합니다.`;
-        download(await eml({ to: q.emails || [], subject, text, files }), `${fileBase()}_메일.eml`);
+        download(await eml({ to: q.emails || [], subject, text: await signed(text), files }), `${fileBase()}_메일.eml`);
         m.close();
         toast('메일 파일을 내려받았습니다. 열면 아웃룩에 첨부된 새 메일이 열립니다.');
       } catch (e) { fail(e); m.el.querySelectorAll('[data-k]').forEach(x => { x.disabled = false; }); b.textContent = { pdf: 'PDF', xlsx: '엑셀', both: 'PDF + 엑셀' }[b.dataset.k]; }

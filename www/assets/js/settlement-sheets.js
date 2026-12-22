@@ -1,5 +1,5 @@
 // 정산서 출력: 문서 자료를 사용자 엑셀 양식(settlement-form.js)에 채움. 같은 시트로 화면·인쇄·PDF(HTML)와 엑셀 파일을 만들어 모양이 어긋나지 않게 함
-// 시트 = { sheet, widths, heights, merges, cells: [줄][열] = { v, s }, landscape, head(쪽마다 되풀이할 윗줄 수), pages? }
+// 시트 = { sheet, widths, heights, merges, cells: [줄][열] = { v, s, fx(엑셀 수식) }, landscape, head(쪽마다 되풀이할 윗줄 수), pages? }
 import { esc } from './core.js';
 import { colName } from './xlsx.js';
 import { FORMS, STYLES } from './settlement-form.js';
@@ -13,16 +13,25 @@ function start(name, sheet = name) {
   return { sheet, widths: f.widths, heights: [0, ...f.heights], merges: [...f.merges], cells, landscape: false };
 }
 const put = (sh, a, v, style) => { const [r, c] = ref(a), row = sh.cells[r] ||= [], x = row[c] || { s: {} }; row[c] = { v: v ?? '', s: style ? { ...x.s, ...style } : x.s }; };
+/** 엑셀에서 수식이 되는 칸 (12-22 사용자: 합계는 모두 함수로). 값 v 는 화면·PDF 와, 엑셀을 처음 열 때 보임 */
+const calc = (sh, a, fx, v, style) => { put(sh, a, v, style); const [r, c] = ref(a); sh.cells[r][c].fx = fx; };
+/** 부가세를 더한 금액. 엑셀 ROUND 처럼 음수도 0에서 먼 쪽으로 반올림 */
+export const withVat = v => Math.sign(v) * Math.round(Math.abs(v) * 11 / 10);
 
-/** 거래명세서. rows = [구분, 공급가액, 합계, 비고] 7줄 */
-export function billSheet({ from, to, ym, date, supply, vat, total, rows }) {
+/** 거래명세서. rows = [구분, 공급가액, 합계, 비고] 7줄. linked = 같은 파일에 정산서 시트가 있으면 금액을 그 시트에서 가져옴 (양식과 같음) */
+export function billSheet({ from, to, ym, date, supply, vat, total, rows, linked }) {
   const sh = start('거래명세서');
   put(sh, 'B5', from.name, { fit: 1 });
   for (const [a, k] of [['F5', 'name'], ['H5', 'ceo_name'], ['F6', 'address'], ['H6', 'biz_no'], ['F7', 'biz_type'], ['H7', 'biz_item']]) put(sh, a, from[k]);
-  put(sh, 'C9', supply); put(sh, 'C10', vat); put(sh, 'C11', total);
+  calc(sh, 'C9', '$F$27', supply); calc(sh, 'C10', 'ROUND($C$9*0.1,0)', vat); calc(sh, 'C11', '$C$9+$C$10', total);
   put(sh, 'F9', to); put(sh, 'F10', `${ym}-01`, { date: 1 }); put(sh, 'F11', date, { date: 1 });
-  rows.forEach(([label, v, sum, note], i) => { const r = 16 + i; put(sh, `B${r}`, label); put(sh, `E${r}`, 1); put(sh, `F${r}`, v); put(sh, `G${r}`, sum); put(sh, `H${r}`, note, { fit: 1 }); });
-  put(sh, 'E27', rows.length); put(sh, 'F27', supply); put(sh, 'G27', total);
+  rows.forEach(([label, v, sum, note], i) => {
+    const r = 16 + i, others = rows.map((_, k) => `G${16 + k}`).filter((_, k) => k !== i).join('+');
+    put(sh, `B${r}`, label); put(sh, `E${r}`, 1); put(sh, `H${r}`, note, { fit: 1 });
+    if (linked) calc(sh, `F${r}`, i === 6 ? '정산서!$P$14+정산서!$P$15' : `정산서!$P$${8 + i}`, v); else put(sh, `F${r}`, v);
+    calc(sh, `G${r}`, sum === withVat(v) ? `ROUND($F${r}*1.1,0)` : `$C$11-(${others})`, sum); // 1원 차이를 맞춘 줄은 합계에서 나머지 줄을 뺌
+  });
+  for (const [c, v] of [['E', rows.length], ['F', supply], ['G', total]]) calc(sh, `${c}27`, `SUM(${c}16:${c}26)`, v);
   return sh;
 }
 
@@ -38,24 +47,33 @@ export function settleSheet({ customer, from, ym, groups, cod, supply, vat, tota
   const side = defs => defs.map(([key, a, b, tail]) => {
     const { items, subtotal, total: sum } = g(key), size = b - a + 1;
     const list = items.map((it, i) => ({ from: i < size ? a + i : b, name: it.name, amount: it.amount, more: i >= size }));
-    return { list, tail: tail.map((from, i) => ({ from, amount: key === 'install' ? [subtotal, -cod, sum][i] : subtotal })) };
+    return { key, list, tail: tail.map((from, i) => ({ from, amount: key === 'install' ? [subtotal, -cod, sum][i] : subtotal })) };
   });
   const L = side(LEFT), R = side(RIGHT), len = x => x.reduce((n, p) => n + p.list.length + p.tail.length, 0), rows = Math.max(len(L), len(R)), add = rows - 19;
+  const end = {}; // 구분 → 합계 줄
   const place = (parts, col) => {
+    const three = (line, f) => { for (let c = col + 2; c < col + 5; c++) line[c].fx = f(colName(c - 1)); }; // 청구금액 세 칸
     for (let k = len(parts); k < rows; k++) { const p = parts.at(-1); p.list.push({ from: p.list.at(-1).from, name: '', amount: '', more: true }); }
     let r = 8;
-    for (const x of parts.flatMap(p => [...p.list, ...p.tail])) {
+    for (const x of parts.flatMap(p => [...p.list, ...p.tail.map((t, i) => ({ ...t, part: p, i }))])) {
       const line = sh.cells[r] = r in sh.cells && col > 2 ? sh.cells[r] : [...(sh.cells[r] || [])];
       for (let c = col; c < col + 5; c++) line[c] = { ...form[x.from][c] };
       if (x.more) { line[col].v = ''; for (let c = col; c < col + 5; c++) line[c].s = { ...line[c].s, bd: (line[c].s.bd || '----').replace(/^(..)./, '$1-') }; }
       if (x.name !== undefined) line[col + 1].v = x.name;
       line[col + 2].v = x.amount; // 엑셀은 계약이 여러 벌일 때 칸 세 개를 씀. ERP 는 고객사의 계약이 하나라 첫 칸
       if (x.amount !== '') { line[col + 3].v = 0; line[col + 4].v = 0; }
+      if (x.part) {
+        const { key, list } = x.part, a = r - x.i - list.length, b = r - x.i - 1;
+        if (key !== 'install' || x.i === 0) three(line, c => `SUM(${c}${a}:${c}${b})`);
+        else if (x.i === 2) three(line, c => `${c}${r - 2}+${c}${r - 1}`); // 소계 + 착불비(음수)
+        end[key] = r;
+      }
       r++;
     }
     const line = sh.cells[r] = r === 27 || col > 2 ? sh.cells[r] : [];
     for (let c = col; c < col + 5; c++) line[c] = { ...form[27][c] };
     line[col + 2].v = parts.reduce((n, p) => n + p.tail.at(-1).amount, 0); line[col + 3].v = 0; line[col + 4].v = 0;
+    three(line, c => parts.map(p => `${c}${end[p.key]}`).join('+'));
   };
   const right = form.map(r => r && r.slice(14)); // 요약·비고(N~P)는 제자리에 둠
   if (add) {
@@ -65,9 +83,9 @@ export function settleSheet({ customer, from, ym, groups, cod, supply, vat, tota
   }
   place(L, 2); place(R, 8);
   for (let r = 8; r <= 27; r++) (right[r] || []).forEach((x, i) => { sh.cells[r][14 + i] = x; });
-  ['install', 'parcel', 'return', 'transport', 'storage', 'handling', 'etc', 'labor'].forEach((k, i) => { put(sh, `O${8 + i}`, g(k).label); put(sh, `P${8 + i}`, g(k).total); });
+  ['install', 'parcel', 'return', 'transport', 'storage', 'handling', 'etc', 'labor'].forEach((k, i) => { put(sh, `O${8 + i}`, g(k).label); const [a, b] = LEFT.some(x => x[0] === k) ? 'DF' : 'JL'; calc(sh, `P${8 + i}`, `SUM(${a}${end[k]}:${b}${end[k]})`, g(k).total); });
   const neg = v => v < 0 ? { c: 'FF0000' } : undefined; // 양식의 조건부 서식
-  for (const [a, v] of [['P16', supply], ['P17', supply], ['P18', vat], ['P19', total]]) put(sh, a, v, neg(v));
+  for (const [a, v, fx] of [['P16', supply, 'SUM(P8:P15)'], ['P17', supply, '$P$16'], ['P18', vat, 'ROUND($P$17*0.1,0)'], ['P19', total, 'SUM(P17:P18)']]) calc(sh, a, fx, v, neg(v));
   notes.forEach((n, i) => { const r = 22 + Math.min(i, 5); put(sh, `N${r}`, i > 5 ? `${sh.cells[r][14].v} / ${n}` : n, { fit: 1, sz: 10 }); });
   sh.landscape = true;
   return sh;
@@ -87,6 +105,8 @@ const DETAIL = {
   etc: ['기타청구', 5, { C: 'date', D: x => x.form || x.item, F: x => x.manual ? x.note : x.item, I: 'amount' }, 'I'],
 };
 DETAIL.labor = DETAIL.etc;
+/** 줄마다 합계금액 = 다른 칸으로 계산되는 식. 값이 식과 다르면(직접 적은 금액 등) 값 그대로 둠 */
+const ROW_SUM = { install: ['W', 'T*U*V+R'], parcel: ['Q', 'K+N+O+P'], return: ['R', 'K+O+P+Q'], transport: ['K', 'H+J'], storage: ['K', 'I*J'], handling: ['Q', 'K+P'] };
 
 /** 카테고리 세부 정산서. 재고가 여러 센터면 보관비는 센터마다 한 장 (양식에 센터 칸이 없음) */
 export function detailSheets(key, label, list) {
@@ -99,21 +119,28 @@ export function detailSheets(key, label, list) {
 }
 function detail(key, sheet, list) {
   const [name, first, cols, sums, fixed] = DETAIL[key], sh = start(name, sheet), base = sh.cells[first], get = (x, f) => typeof f === 'function' ? f(x) : x[f];
-  const no = name === '택배비' || name === '반품비' ? 1 : 2, total = {};
+  const no = name === '택배비' || name === '반품비' ? 1 : 2, total = {}, col = k => ref(`${k}1`)[1], [to, terms] = ROW_SUM[key] || [];
   list.forEach((x, i) => {
     const row = sh.cells[first + i] = base.map(c => c && { v: '', s: { ...c.s, fit: 1 } });
     row[no].v = i + 1;
     for (const [k, f] of Object.entries(cols)) {
-      const c = ref(`${k}1`)[1], v = get(x, f);
+      const c = col(k);
+      let v = get(x, f);
       if (v == null || v === '') continue;
+      if (sums.includes(k)) v = Number(v); // 글자로 두면 엑셀 SUM 이 빼놓음
       row[c].v = v;
       if (f === 'date') row[c].s.date = 1;
       if (typeof v === 'number' && !row[c].s.f) row[c].s.f = '#,##0'; // 기타청구의 금액은 양식에 형식이 없음
-      if (sums.includes(k)) total[k] = (total[k] || 0) + Number(v);
+      if (sums.includes(k)) total[k] = (total[k] || 0) + v;
+    }
+    if (to) {
+      const r = first + i, v = row[col(to)].v, got = terms.split('+').reduce((n, t) => n + t.split('*').reduce((m, k) => m * (Number(row[col(k)].v) || 0), 1), 0), fx = terms.replace(/[A-Z]/g, k => k + r);
+      if (v !== '' && got === v) row[col(to)].fx = fx;
+      else if (v !== '' && Math.sign(got) * Math.round(Math.abs(got)) === v) row[col(to)].fx = `ROUND(${fx},0)`;
     }
     sh.heights[first + i] = 20.1;
   });
-  for (const k of sums) put(sh, `${k}2`, total[k] || 0, { fit: 1 });
+  for (const k of sums) calc(sh, `${k}2`, `SUM(${k}${first}:${k}${first + Math.max(list.length, 1) - 1})`, total[k] || 0, { fit: 1 });
   for (const [a, v] of Object.entries(fixed || {})) put(sh, a, v);
   return Object.assign(sh, { landscape: true, head: first - 1 });
 }
@@ -183,5 +210,5 @@ export function pages(sh, limit = Infinity) {
 /** 엑셀 파일용: 날짜는 엑셀 날짜 번호로 */
 export function forExcel(sh) {
   const day = v => Math.round((Date.parse(`${v}T00:00:00Z`) - Date.UTC(1899, 11, 30)) / 864e5);
-  return { ...sh, cells: sh.cells.map(r => r && r.map(c => c && (c.s.date && c.v ? { v: day(c.v), s: c.s } : c))), titles: sh.head, name: sh.sheet, last: colName(sh.widths.length - 1) };
+  return { ...sh, cells: sh.cells.map(r => r && r.map(c => c && (c.s.date && c.v ? { ...c, v: day(c.v) } : c))), titles: sh.head, name: sh.sheet, last: colName(sh.widths.length - 1) };
 }

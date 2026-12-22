@@ -8,6 +8,8 @@ $router->add('POST', '/auth/login', [AuthController::class, 'login'], 'public');
 $router->add('POST', '/auth/logout', [AuthController::class, 'logout']);
 $router->add('GET', '/auth/me', [AuthController::class, 'me']);
 $router->add('POST', '/auth/password', [AuthController::class, 'changePassword']);
+$router->add('GET', '/auth/signature', [AuthController::class, 'signature']);
+$router->add('PUT', '/auth/signature', [AuthController::class, 'saveSignature']);
 
 $router->add('GET', '/users', [UserController::class, 'index'], 'users.manage');
 $router->add('POST', '/users', [UserController::class, 'store'], 'users.manage');

@@ -204,9 +204,9 @@ export function makeFormBook(list) {
   fills.at('<fill><patternFill patternType="none"/></fill>'); fills.at('<fill><patternFill patternType="gray125"/></fill>'); xf({});
   const cell = (x, r, c) => {
     const a = `${colName(c - 1)}${r}`, s = xf(x.s);
-    return x.v === '' || x.v == null ? `<c r="${a}" s="${s}"/>` : typeof x.v === 'number' ? `<c r="${a}" s="${s}"><v>${x.v}</v></c>` : `<c r="${a}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${escX(x.v)}</t></is></c>`;
+    return x.v === '' || x.v == null ? `<c r="${a}" s="${s}"/>` : typeof x.v === 'number' ? `<c r="${a}" s="${s}">${x.fx ? `<f>${escX(x.fx)}</f>` : ''}<v>${x.v}</v></c>` : `<c r="${a}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${escX(x.v)}</t></is></c>`;
   };
-  const sheets = list.map((sh, k) => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView workbookViewId="0"${k ? '' : ' tabSelected="1"'}>${sh.titles ? `<pane ySplit="${sh.titles}" topLeftCell="A${sh.titles + 1}" activePane="bottomLeft" state="frozen"/>` : ''}</sheetView></sheetViews>`
+  const sheets = list.map((sh, k) => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView showGridLines="0" workbookViewId="0"${k ? '' : ' tabSelected="1"'}>${sh.titles ? `<pane ySplit="${sh.titles}" topLeftCell="A${sh.titles + 1}" activePane="bottomLeft" state="frozen"/>` : ''}</sheetView></sheetViews>`
     + `<cols>${sh.widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>`
     + `<sheetData>${Array.from({ length: Math.max(sh.cells.length, sh.titles || 0) - 1 }, (_, i) => i + 1).map(r => `<row r="${r}" ht="${sh.heights[r] || 20.1}" customHeight="1">${[...(sh.cells[r] || [])].map((x, c) => x ? cell(x, r, c) : '').join('')}</row>`).join('')}</sheetData>`
     + (sh.merges.length ? `<mergeCells count="${sh.merges.length}">${sh.merges.map(m => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` : '')

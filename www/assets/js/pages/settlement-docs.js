@@ -2,7 +2,8 @@
 // 확정한 정산 → 고객사용(계약사 이름) 거래명세서·정산서, 협력사용 정산서. 양식은 사용자 엑셀의 "거래명세서"·"정산서" 시트
 import { api, can, esc, fail, icon, modal, nameOptions, pad, state, toast, today, won } from '../core.js';
 import { download, makeFormBook } from '../xlsx.js';
-import { billSheet, detailSheets, forExcel, pages, settleSheet, paper } from '../settlement-sheets.js';
+import { billSheet, detailSheets, forExcel, pages, settleSheet, paper, withVat } from '../settlement-sheets.js';
+import { bindSignature, signatureField } from '../signature.js';
 import { eml, loadHtml2pdf } from './quotes.js';
 
 const CATS = { install: '설치비', parcel: '택배비', return: '반품비', transport: '운송비', storage: '보관비', handling: '입출고비', etc: '기타 정산', labor: '도급비' };
@@ -84,13 +85,12 @@ async function detail(page, actions, key) {
 
   /** 받는 곳: 고객사 문서는 고객사, 협력사 거래명세서는 돈을 주는 위 단계 업체 */
   const toName = () => d.to.map(x => x.name).join(', ');
-  const vat = v => Math.round(v * 1.1);
   /** 거래명세서의 줄: 기타 정산에 도급비를 합침 (엑셀과 같음) */
   /** 거래명세서 보관비 줄의 비고: 센터 이름 (12-22 사용자) */
   const centers = () => [...new Set((d.details.storage || []).map(x => x.center).filter(Boolean))].join(', ');
   const billRows = () => {
     const g = k => d.groups.find(x => x.key === k);
-    const list = ['install', 'parcel', 'return', 'transport', 'storage', 'handling', 'etc'].map(k => { const v = g(k).total + (k === 'etc' ? g('labor').total : 0); return [g(k).label, v, vat(v), k === 'storage' ? centers() : '']; });
+    const list = ['install', 'parcel', 'return', 'transport', 'storage', 'handling', 'etc'].map(k => { const v = g(k).total + (k === 'etc' ? g('labor').total : 0); return [g(k).label, v, withVat(v), k === 'storage' ? centers() : '']; });
     // 줄마다 반올림한 합계의 합이 맨 아래 합계와 같도록, 1원 차이는 금액이 가장 큰 줄에서 맞춤
     const big = list.reduce((a, x) => Math.abs(x[1]) > Math.abs(a[1]) ? x : a);
     big[2] += d.total - list.reduce((a, x) => a + x[2], 0);
@@ -98,7 +98,7 @@ async function detail(page, actions, key) {
   };
   /** 화면·인쇄·PDF·엑셀이 함께 쓰는 시트 목록 */
   const sheets = () => [
-    ...(show.bill ? [billSheet({ from: d.from, to: toName(), ym: d.ym, date, supply: d.supply, vat: d.vat, total: d.total, rows: billRows() })] : []),
+    ...(show.bill ? [billSheet({ from: d.from, to: toName(), ym: d.ym, date, supply: d.supply, vat: d.vat, total: d.total, rows: billRows(), linked: show.sheet })] : []),
     ...(show.sheet ? [settleSheet({ customer: d.customer_info.name, from: d.from.name, ym: d.ym, groups: d.groups, cod: d.cod, supply: d.supply, vat: d.vat, total: d.total, notes: notes() })] : []),
     ...(show.detail ? details() : []),
   ];
@@ -199,8 +199,10 @@ async function detail(page, actions, key) {
       <label class="field">다른 이메일 (여러 개는 쉼표로)<input class="inp" data-more></label>
       <label class="field">제목<input class="inp" data-subject value="${esc(subject)}"></label>
       <label class="field">본문<textarea class="inp" data-text rows="12" style="height:auto">안녕하세요. ${esc(state.user.name)}입니다.\n\n${ymText(d.ym)} ${esc(d.customer)} ${what}를 첨부와 같이 보내 드립니다.\n\n- 정산월 : ${ymText(d.ym)}\n- 공급가액 : ${won(d.supply)}원 (VAT 별도)\n- 합계금액 : ${won(d.total)}원 (VAT 포함)\n\n확인하시고 문의 사항이 있으시면 회신 부탁드립니다.\n감사합니다.</textarea></label>
+      ${signatureField}
       <span class="sub">첨부할 파일을 고르면 메일 파일이 내려받아집니다. 열면 아웃룩에 새 메일이 열리고, [보내기]를 눌러야 나갑니다.</span></div>`,
     { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn" data-k="pdf">PDF</button><button type="button" class="btn" data-k="xlsx">엑셀</button><button type="button" class="btn primary" data-k="both">PDF + 엑셀</button>' });
+    const signed = bindSignature(m.el);
     const $ = q => m.el.querySelector(q), all = m.el.querySelectorAll('[data-k]');
     all.forEach(b => { b.onclick = async () => {
       const more = $('[data-more]').value.split(/[,;\s]+/).filter(Boolean), bad = more.filter(x => !/^[^\s@<>,;:"()[\]\\]+@[^\s@<>,;:"()[\]\\]+\.[^\s@<>,;:"()[\]\\]+$/.test(x));
@@ -212,7 +214,7 @@ async function detail(page, actions, key) {
         const k = b.dataset.k, files = [];
         if (k !== 'xlsx') files.push({ name: `${base()}.pdf`, type: 'application/pdf', blob: await pdfBlob() });
         if (k !== 'pdf') files.push({ name: `${base()}.xlsx`, type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', blob: xlsxBlob() });
-        download(await eml({ to, subject: $('[data-subject]').value.trim() || subject, text: $('[data-text]').value, files }), `${base()}_메일.eml`);
+        download(await eml({ to, subject: $('[data-subject]').value.trim() || subject, text: await signed($('[data-text]').value), files }), `${base()}_메일.eml`);
         await api('/settlement-docs/logs', { method: 'POST', body: { ...key, to, files: `${what} ${{ pdf: 'PDF', xlsx: '엑셀', both: 'PDF, 엑셀' }[k]}`, supply: d.supply } });
         m.close(); await load();
         toast('메일 파일을 내려받았습니다. 열면 아웃룩에 첨부된 새 메일이 열립니다.');
