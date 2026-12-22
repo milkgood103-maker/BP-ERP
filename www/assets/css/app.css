@@ -302,7 +302,7 @@ pre.msg { white-space: pre-wrap; font-family: inherit; margin: 0; padding: 12px;
 .qd-block td.r { text-align: center; white-space: nowrap; }
 .qd-block tr { break-inside: avoid; }
 .qd-block ul { margin: 6px 0 0; padding: 0; list-style: none; }
-.qd-block table.qd-notes { margin-top: -1px; } .qd-block .qd-notes td { text-align: left; white-space: pre-line; }
+.qd-block li { white-space: pre-line; }
 @media print {
   @page { size: A4; margin: 14mm; }
   body.print-quote { background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }

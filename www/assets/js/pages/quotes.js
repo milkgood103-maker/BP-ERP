@@ -525,22 +525,33 @@ async function editor(page, actions, idText) {
 }
 
 /** 견적서 양식 (엑셀 "견적서" 시트). print 칸만 쓰므로 원가는 들어가지 않음 */
-export function sheet(q, meta) {
-  const cell = (c, v) => empty(v) ? '' : c.type === 'pct' ? `${v}%` : c.type !== 'text' && n(v) != null ? won(v) : esc(v);
-  let no = 0;
+/**
+ * 견적서 표 배치 (미리보기·PDF·엑셀 같은 규칙, print 칸만이라 원가 없음)
+ * 비고 열은 표마다 칸 수를 맞추려고 둠: 내용이 있거나, 다른 표보다 칸이 적으면 맨 끝에 두고 남는 칸을 채움. 둘 다 아니면 뺌
+ */
+function layout(q, meta) {
   const blocks = q.sections.map(k => {
     const s = meta.sections.find(x => x.key === k), list = (q.items[k] || []).filter(r => s.cols.some(c => c.print && !empty(r[c.key])));
-    const remarks = q.remarks[k] || [];
-    if (!list.length && !remarks.length) return '';
-    const cols = s.cols.filter(c => c.print && list.some(r => !empty(r[c.key]))); // 모두 빈 칸은 견적서에서 뺌
-    return `<section class="qd-block"><h3><span>${++no}. ${esc(s.label)}</span><small>VAT 별도 (단위 : 원)</small></h3>
+    const base = s.cols.filter(c => c.print && c.key !== 'note' && list.some(r => !empty(r[c.key])));
+    const note = s.cols.find(c => c.print && c.key === 'note');
+    return { k, s, list, remarks: q.remarks[k] || [], base, note, noteUsed: !!note && list.some(r => !empty(r.note)) };
+  }).filter(b => b.list.length || b.remarks.length);
+  const W = Math.max(6, ...blocks.map(b => b.base.length + (b.noteUsed ? 1 : 0)));
+  blocks.forEach(b => { b.cols = b.note && b.list.length && (b.noteUsed || b.base.length < W) ? [...b.base, b.note] : b.base; });
+  return { blocks, W };
+}
+
+/** 견적서 양식 (엑셀 "견적서" 시트) */
+export function sheet(q, meta) {
+  const cell = (c, v) => empty(v) ? '' : c.type === 'pct' ? `${v}%` : c.type !== 'text' && n(v) != null ? won(v) : esc(v);
+  const { blocks } = layout(q, meta);
+  const html = blocks.map(({ k, s, list, remarks, cols }, x) => `<section class="qd-block"><h3><span>${x + 1}. ${esc(s.label)}</span><small>VAT 별도 (단위 : 원)</small></h3>
       ${list.length ? `<table><thead><tr>${cols.map(c => `<th>${esc(head(q, k, c))}</th>`).join('')}</tr></thead><tbody>${list.map(r => `<tr>${cols.map(c => `<td class="${c.type === 'text' ? '' : 'r'}">${cell(c, r[c.key])}</td>`).join('')}</tr>`).join('')}</tbody></table>` : ''}
-      ${remarks.length ? `<table class="qd-notes"><thead><tr><th>비고</th></tr></thead><tbody>${remarks.map(t => `<tr><td>${esc(t)}</td></tr>`).join('')}</tbody></table>` : ''}</section>`;
-  }).join('');
+      ${remarks.length ? `<ul>${remarks.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}</section>`).join('');
   return `<article class="quote-doc"><h1>견 적 서</h1>
     <dl><dt>발 신</dt><dd>${esc(q.sender_name || q.contract_name)}</dd><dt>주 소</dt><dd>${esc(q.sender_address)}</dd><dt>수 신</dt><dd>${esc(q.customer_name)}</dd><dt>제 목</dt><dd><b>${esc(q.title)}</b></dd><dt>견적일</dt><dd>${esc(q.quote_date)}${q.quote_no ? ` <small>(견적번호 ${esc(q.quote_no)})</small>` : ''}</dd></dl>
     <ol><li>귀사의 일익 번창하심을 기원합니다.</li><li>귀사의 제품에 대한 견적서를 첨부하오니 검토 부탁드립니다.</li></ol>
-    ${blocks || '<p class="empty">적힌 단가가 없습니다.</p>'}</article>`;
+    ${html || '<p class="empty">적힌 단가가 없습니다.</p>'}</article>`;
 }
 
 /** 회계 표시: 숫자면 천 단위 쉼표(1,250,000), 숫자가 아니면 그대로 */
@@ -573,31 +584,34 @@ function loadHtml2pdf() {
   });
 }
 
-/** 견적서 엑셀 칸 배치 (미리보기 sheet() 와 같은 내용, print 칸만) */
+/**
+ * 견적서 엑셀 칸 배치 (사용자 12-22): A열은 여백(너비 5), 내용은 B열부터. 열 너비 B·C 20, D부터 15.
+ * 줄 높이: 머리(3~7행) 20, 8행 5, 그 아래 모두 20(여러 줄 비고는 더 높게). 운영 비고 줄은 테두리 없는 글.
+ */
 export function sheetRows(q, meta) {
-  const blocks = q.sections.map(k => {
-    const s = meta.sections.find(x => x.key === k), list = (q.items[k] || []).filter(r => s.cols.some(c => c.print && !empty(r[c.key])));
-    return { k, s, list, remarks: q.remarks[k] || [], cols: s.cols.filter(c => c.print && list.some(r => !empty(r[c.key]))) };
-  }).filter(b => b.list.length || b.remarks.length);
-  const W = Math.max(6, ...blocks.map(b => b.cols.length));
-  const L = i => { let t = ''; i++; while (i) { const m = (i - 1) % 26; t = String.fromCharCode(65 + m) + t; i = Math.floor((i - 1) / 26); } return t; };
-  const rows = [], merges = [], heights = {}, notes = [];
+  const { blocks, W } = layout(q, meta);
+  const L = i => { let t = ''; i += 2; while (i) { const m = (i - 1) % 26; t = String.fromCharCode(65 + m) + t; i = Math.floor((i - 1) / 26); } return t; }; // 0번 칸 = B열
+  const rows = [], merges = [], heights = {};
   const span = (r, a, b) => { if (b > a) merges.push(`${L(a)}${r}:${L(b)}${r}`); };
   const pad = (arr, style = 'text') => { while (arr.length < W) arr.push({ v: '', s: style }); return arr; };
-  rows.push(pad([{ v: '견 적 서', s: 'title' }], 'title')); span(1, 0, W - 1); heights[1] = 36;
+  const push = (r, h = 20) => { rows.push(r); heights[rows.length] = h; return rows.length; };
+  span(push(pad([{ v: '견 적 서', s: 'title' }], 'title'), 36), 0, W - 1);
   rows.push([]);
   for (const [label, v] of [['발 신', q.sender_name || q.contract_name], ['주 소', q.sender_address], ['수 신', q.customer_name], ['제 목', q.title], ['견적일', `${q.quote_date || ''}${q.quote_no ? `  (견적번호 ${q.quote_no})` : ''}`]]) {
-    rows.push([{ v: label, s: 'bold' }, { v: v || '', s: label === '제 목' ? 'bold' : 'text' }]); span(rows.length, 1, W - 1);
+    span(push([{ v: label, s: 'bold' }, { v: v || '', s: label === '제 목' ? 'bold' : 'text' }]), 1, W - 1);
   }
-  rows.push([]);
-  for (const t of ['1. 귀사의 일익 번창하심을 기원합니다.', '2. 귀사의 제품에 대한 견적서를 첨부하오니 검토 부탁드립니다.']) { rows.push([t]); span(rows.length, 0, W - 1); }
+  push([], 5);
+  for (const t of ['1. 귀사의 일익 번창하심을 기원합니다.', '2. 귀사의 제품에 대한 견적서를 첨부하오니 검토 부탁드립니다.']) span(push([t]), 0, W - 1);
+  const wide = v => [...String(v ?? '')].reduce((a, ch) => a + (/[\u1100-\uFFDC]/.test(ch) ? 2 : 1), 0);
+  const widths = Array.from({ length: W }, (_, i) => i < 2 ? 20 : 15);
+  const total = widths.reduce((a, w) => a + w, 0) - 2;
   blocks.forEach((b, x) => {
-    rows.push([]);
+    push([]);
     const hr = [{ v: `${x + 1}. ${b.s.label}`, s: 'section' }]; while (hr.length < W - 2) hr.push(''); hr.push({ v: 'VAT 별도 (단위 : 원)', s: 'muted' }, { v: '', s: 'muted' });
-    rows.push(hr); span(rows.length, 0, W - 3); span(rows.length, W - 2, W - 1); // VAT 안내는 오른쪽 두 칸을 합쳐 한 줄로
+    const r = push(hr); span(r, 0, W - 3); span(r, W - 2, W - 1); // VAT 안내는 오른쪽 두 칸을 합쳐 한 줄로
     if (b.list.length) {
       const last = b.cols.length - 1;
-      const line = (cells, style) => { const r = cells.slice(); while (r.length < W) r.push({ v: '', s: style }); rows.push(r); heights[rows.length] = 21; span(rows.length, last, W - 1); };
+      const line = (cells, style) => { const c = cells.slice(); while (c.length < W) c.push({ v: '', s: style }); span(push(c), last, W - 1); }; // 마지막 칸(보통 비고)이 남는 칸을 채움
       line(b.cols.map(c => ({ v: head(q, b.k, c), s: 'head' })), 'head');
       for (const r of b.list) line(b.cols.map(c => {
         const v = r[c.key];
@@ -606,22 +620,11 @@ export function sheetRows(q, meta) {
         return { v: String(v), s: 'cell' };
       }), 'cell');
     }
-    if (b.remarks.length) { // 비고도 표처럼: 머리글 한 줄 + 비고마다 한 줄(가로 전체 합침, 왼쪽 정렬)
-      rows.push(pad([{ v: '비고', s: 'head' }], 'head')); heights[rows.length] = 21; span(rows.length, 0, W - 1);
-      for (const t of b.remarks) { rows.push(pad([{ v: t, s: 'note' }], 'note')); notes.push([rows.length, t]); span(rows.length, 0, W - 1); }
+    for (const t of b.remarks) { // 운영 비고: 테두리 없는 글, 길거나 여러 줄이면 줄바꿈하고 높이를 늘림
+      const lines = String(t).split('\n').reduce((a, l) => a + Math.max(1, Math.ceil(wide(l) / total)), 0);
+      span(push([{ v: t, s: 'text' }], Math.max(20, lines * 15 + 5)), 0, W - 1);
     }
   });
-  if (!blocks.length) rows.push(['적힌 단가가 없습니다.']);
-  // 열 너비: 표 칸 글자 길이에 맞춤(한글 2칸), 8~40. 남는 글자는 셀에 맞춤(줄여서 한 줄)
-  const wide = v => [...String(v ?? '')].reduce((a, ch) => a + (/[\u1100-\uFFDC]/.test(ch) ? 2 : 1), 0);
-  const widths = Array.from({ length: W }, (_, i) => i === 0 ? 10 : 8);
-  blocks.forEach(b => {
-    const fmt = (c, v) => empty(v) ? '' : c.type !== 'text' && n(v) != null ? Number(v).toLocaleString('ko-KR') + (c.type === 'pct' ? '%' : '') : v;
-    b.cols.forEach((c, j) => { widths[j] = Math.max(widths[j], wide(head(q, b.k, c)) + 3, ...b.list.map(r => wide(fmt(c, r[c.key])) + 3)); });
-  });
-  const fin = widths.map(w => Math.min(40, w));
-  // 비고는 줄바꿈으로 다 보이게: 합친 칸 너비로 줄 수를 어림해 높이를 정함 (글자 축소로 안 보이게 되지 않도록)
-  const total = fin.reduce((a, w) => a + w, 0) - 2;
-  for (const [i, t] of notes) heights[i] = Math.max(21, String(t).split('\n').reduce((a, l) => a + Math.max(1, Math.ceil(wide(l) / total)), 0) * 15 + 6);
-  return { rows, merges, widths: fin, heights };
+  if (!blocks.length) push(['적힌 단가가 없습니다.']);
+  return { rows: rows.map(r => [null, ...r]), merges, widths: [5, ...widths], heights };
 }
