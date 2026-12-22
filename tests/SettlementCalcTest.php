@@ -70,6 +70,19 @@ check('기타는 사람이 확인', $run(['item' => '폐기비', 'amount' => 100
 check('계약 없음', Calc::row('install', $base, '다라물류', null, $none)['issues'] === ['contract']);
 check('구조에 없는 협력사', Calc::row('install', $base, '없는회사', $c, $none)['issues'] === ['chain']);
 
+$p = ['type' => '피아노', 'address' => '서울 중구', 'order_type' => '일반오더', 'status' => '배송완료', 'qty' => 1];
+$r = $run($p + ['unit' => 62000, 'rate' => 1, 'amount' => 62000]);
+check('단가만 다름', $r['issues'] === ['unit', 'diff'] && $r['unit_diff'] === 2000.0 && $r['rate_diff'] === 0.0);
+$r = $run(['status' => '출발후취소'] + $p + ['unit' => 60000, 'rate' => 0.8, 'amount' => 48000]);
+check('청구율만 다름', $r['issues'] === ['ratio', 'diff'] && $r['unit_diff'] === 0.0 && $r['rate_diff'] === 0.3);
+$r = $run(['status' => '출발후취소'] + $p + ['unit' => 30000, 'rate' => 1, 'amount' => 30000]);
+check('합계는 같아도 단가와 청구율이 다르면 확인', $r['issues'] === ['ratio', 'unit'] && $r['diff'] === 0.0);
+check('청구율 칸이 없고 단가에 청구율을 곱해 적은 줄은 맞음', $run(['status' => '출발후취소'] + $p + ['unit' => 30000, 'amount' => 30000])['issues'] === []);
+$r = $run(['type' => '드럼'] + $p + ['rate' => 1, 'amount' => 1000]);
+check('품목을 몰라도 청구율은 찾음', $r['issues'] === ['item'] && $r['rate'] === 1.0 && $r['rate_name'] === '설치');
+$r = $run(['status' => '알수없음'] + $p + ['unit' => 60000, 'amount' => 60000]);
+check('청구율을 몰라도 단가는 비교, 모르는 상태는 100%로 치지 않음', $r['issues'] === ['rate'] && $r['unit'] === 60000.0 && $r['unit_diff'] === 0.0);
+
 $bad = $run(['type' => '피아노', 'address' => '서울', 'amount' => 65000]);
 check('처리 전 null, 청구대로·계약 단가로·제외', [Calc::settled($bad, null), Calc::settled($bad, 'claim'), Calc::settled($bad, 'contract'), Calc::settled($bad, 'exclude')] === [null, 65000.0, 60000.0, 0.0]);
 check('착불비는 1.1 로 나눠 뺌', Calc::totals(1000000, 110000) === ['supply' => 900000.0, 'vat' => 90000.0, 'total' => 990000.0]);

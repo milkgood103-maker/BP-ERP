@@ -6,6 +6,7 @@ namespace App\Modules\Settlement;
 /**
  * 협력사 정산본 한 줄을 계약 단가와 비교 (DB 를 쓰지 않는 계산만).
  * 규칙은 사용자 엑셀 "정산관리" 시트와 같음:
+ *   청구율(주문유형·상태 → 계약 청구율)과 품목 단가(품목·권역 → 계약 단가)를 따로 찾아 따로 비교
  *   합계 = 수량 × 청구율 × 단가 + 추가비,  권역 = 주소 앞 글자,  손익 = 받는 금액 − 주는 금액
  * 단계(level): 0 = 계약사(고객사 단가), 1~4 = 1~4차 협력사
  *
@@ -20,8 +21,8 @@ class Calc
     private const EXTRA_WORDS = ['ladder' => '사다리', 'lift' => '양중', 'lower' => '내림', 'toll' => '통행료', 'region_fee' => '권역', 'bs' => 'bs', 'other' => '기타'];
     public const REGIONS = ['metro' => '수도권', 'local' => '지방권', 'jeju' => '제주권'];
     /** 엑셀 "등록구분/배송구분 표준화". 앞에서부터 먼저 맞는 것 */
-    private const ORDER_STD = ['/교환.*(반품|회수)/u' => '교환회수', '/교환/u' => '교환배송', '/반품|회수/u' => '회수', '/a\/?s/iu' => 'AS', '/택배/u' => '택배'];
-    private const STATUS_STD = ['/취소완료|취소\/보류/u' => '취소완료', '/출발전/u' => '출발전취소', '/시공전회수|출발후/u' => '출발후취소', '/시공후회수|개봉후회수|설치후회수/u' => '설치후회수', '/기타/u' => '기타완료'];
+    private const ORDER_STD = ['/교환.*(반품|회수)/u' => '교환회수', '/교환/u' => '교환배송', '/반품|회수/u' => '회수', '/a\/?s/iu' => 'AS', '/택배/u' => '택배', '/설치|일반|직배|지정|시공|배송|정상|신규/u' => '설치'];
+    private const STATUS_STD = ['/취소완료|취소\/보류/u' => '취소완료', '/출발전/u' => '출발전취소', '/시공전회수|출발후/u' => '출발후취소', '/시공후회수|개봉후회수|설치후회수/u' => '설치후회수', '/현장회수/u' => '현장회수', '/기타/u' => '기타완료', '/완료|배송|현장보관|^\s*회수\s*$/u' => '배송완료'];
 
     /** 업체 이름 비교용: 대소문자·띄어쓰기·(주) 무시 */
     public static function plain(?string $s): string
@@ -45,7 +46,7 @@ class Calc
         return in_array($two, ['서울', '경기', '인천'], true) ? 'metro' : ($two === '제주' ? 'jeju' : 'local');
     }
 
-    /** 주문유형·주문상태 → [등록구분, 배송구분] 표준 이름 */
+    /** 주문유형·주문상태 → [등록구분, 배송구분] 표준 이름. 빈칸은 설치·배송완료로 보고, 모르는 이름은 null(미등록) @return array<?string> */
     public static function delivery(array $row): array
     {
         $find = function (array $rules, string $v, string $default) {
@@ -54,7 +55,7 @@ class Calc
                     return $name;
                 }
             }
-            return $default;
+            return trim($v) === '' ? $default : null;
         };
         return [$find(self::ORDER_STD, (string)($row['order_type'] ?? ''), '설치'), $find(self::STATUS_STD, (string)($row['status'] ?? ''), '배송완료')];
     }
@@ -172,6 +173,9 @@ class Calc
                 return $it;
             }
         }
+        if (in_array(null, $std, true)) {
+            return null; // 표준 이름을 모르면 사람이 이음
+        }
         [$order, $status] = array_map([self::class, 'squash'], $std);
         $hits = [];
         foreach ($items as $it) {
@@ -232,7 +236,7 @@ class Calc
      */
     public static function row(string $section, array $row, string $partner, ?array $contract, callable $target): array
     {
-        $out = ['claim' => self::claim($row), 'expected' => null, 'diff' => null, 'levels' => [], 'issues' => [], 'grade' => null, 'region' => null, 'unit' => null, 'rate' => null, 'rate_name' => null, 'extras' => []];
+        $out = ['claim' => self::claim($row), 'expected' => null, 'diff' => null, 'levels' => [], 'issues' => [], 'grade' => null, 'region' => null, 'unit' => null, 'rate' => null, 'rate_name' => null, 'std' => null, 'claim_unit' => $row['unit'] ?? null, 'claim_rate' => $row['rate'] ?? null, 'unit_diff' => null, 'rate_diff' => null, 'extras' => []];
         // 정산본 안에서 단가 × 수량 × 청구율이 금액과 맞는지
         if (isset($row['unit'], $row['amount'])) {
             $self = self::amount($section, $row, (float)$row['unit']) * (float)($row['rate'] ?? 1);
@@ -263,18 +267,30 @@ class Calc
 
         $hasBase = (float)($row['amount'] ?? 0) != 0.0 || isset($row['unit']);
         if ($hasBase || !array_filter(array_intersect_key($row, self::EXTRAS))) {
+            // 청구율과 품목 단가는 서로 기다리지 않고 따로 찾음. 한쪽을 못 찾아도 다른 쪽은 보여 줌
             $it = self::match($section, $row, $items, $target('item', $section, self::source($section, $row)));
-            if (!$it) {
+            if ($it) {
+                $out['grade'] = self::label($section, $it['data']);
+            } else {
                 $out['issues'][] = 'item';
-                return $out;
             }
-            $out['grade'] = self::label($section, $it['data']);
             if ($section === 'install' && !$out['region']) {
                 $out['issues'][] = 'region';
+            }
+            $rates = $section === 'install' ? self::rates($contract, $row, $names, $path, $target, $out) : array_fill_keys($path, 1.0);
+            if ($section === 'install') {
+                $out['rate'] = $rates[$level];
+                if ($out['rate'] !== null && isset($row['rate'])) {
+                    $out['rate_diff'] = round((float)$row['rate'] - $out['rate'], 4);
+                    if (abs($out['rate_diff']) >= 0.0005) {
+                        $out['issues'][] = 'ratio';
+                    }
+                }
+            }
+            if (!$it || ($section === 'install' && !$out['region'])) {
                 return $out;
             }
             $keys = $section === 'install' ? [$out['region']] : self::UNIT[$section];
-            $rates = $section === 'install' ? self::rates($contract, $row, $names, $path, $target, $out) : array_fill_keys($path, 1.0);
             foreach ($path as $k) {
                 $p = self::price($it, $keys, $k);
                 if ($p === 'real') {
@@ -284,9 +300,16 @@ class Calc
                 }
                 if ($k === $level) {
                     $out['unit'] = $p === 'real' ? null : $p;
-                    $out['rate'] = $rates[$k];
                     if ($p === null) {
                         $out['issues'][] = 'price';
+                    } elseif ($p !== 'real' && isset($row['unit']) && $section !== 'parcel') { // 택배비 단가는 운임만 적는 곳이 많아 합계로만 비교
+                        $gap = round((float)$row['unit'] - $p, 2);
+                        // 청구율 칸이 없는 양식은 단가에 청구율을 미리 곱해 적기도 함
+                        $applied = !isset($row['rate']) && $rates[$k] !== null && abs((float)$row['unit'] - $p * $rates[$k]) < 1;
+                        $out['unit_diff'] = $applied ? 0.0 : $gap;
+                        if (!$applied && abs($gap) >= 1) {
+                            $out['issues'][] = 'unit';
+                        }
                     }
                 }
             }
@@ -325,7 +348,8 @@ class Calc
         $std = self::delivery($row);
         $src = trim(($row['order_type'] ?? '') . ' | ' . ($row['status'] ?? ''), ' |');
         $it = self::deliveryItem($std, $contract['items']['delivery'] ?? [], $target('delivery', 'delivery', $src));
-        $out['rate_name'] = $it ? self::label('delivery', $it['data']) : implode(' · ', $std);
+        $out['std'] = $std;
+        $out['rate_name'] = $it ? self::label('delivery', $it['data']) : null;
         if (!$it) {
             if ($std === ['설치', '배송완료']) {
                 return array_fill_keys($path, 1.0);

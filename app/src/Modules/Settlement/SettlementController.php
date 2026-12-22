@@ -421,7 +421,7 @@ class SettlementController
     /** 같은 주문이 이 정산본 안이나 이 협력사의 다른 정산본에 또 있는지 @return array<int,string> 줄 번호 => 어디에 있는지 */
     private static function duplicates(array $s, array $rows): array
     {
-        $key = fn($r) => implode('|', [$r['customer_name'], $r['section'], $r['order_no'], Calc::squash(Calc::source($r['section'], $d = self::json($r['data']))), implode('|', Calc::delivery($d))]);
+        $key = fn($r) => implode('|', [$r['customer_name'], $r['section'], $r['order_no'], Calc::squash(Calc::source($r['section'], $d = self::json($r['data']))), implode('|', array_map(fn($std, $raw) => $std ?? Calc::squash($raw), Calc::delivery($d), [$d['order_type'] ?? '', $d['status'] ?? '']))]);
         $seen = $out = [];
         foreach (Db::all('SELECT r.section, r.customer_name, r.order_no, r.data, s.ym FROM partner_settlement_rows r JOIN partner_settlements s ON s.id = r.settlement_id
             WHERE s.partner_name = ? AND s.id <> ? AND COALESCE(r.resolve_as, \'\') <> \'exclude\' AND r.order_no IN (SELECT m.order_no FROM partner_settlement_rows m WHERE m.settlement_id = ? AND m.order_no IS NOT NULL)', [$s['partner_name'], $s['id'], $s['id']]) as $r) {
