@@ -38,7 +38,7 @@ class QuoteController
         ];
     }
 
-    /** 고를 제목: 기준값에 넣어 둔 것 먼저, 그다음 이미 쓴 제목 (최근 순) @return string[] */
+    /** 고를 제목: 기준에 넣어 둔 것 먼저, 그다음 이미 쓴 제목 (최근 순) @return string[] */
     private static function titles(): array
     {
         $preset = array_column(PresetController::all(false)['title'] ?? [], 'text');

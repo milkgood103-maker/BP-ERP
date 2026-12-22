@@ -6,7 +6,7 @@ namespace App\Modules\Quote;
 use App\Core\HttpException;
 
 /**
- * 견적 항목 8종과 기준값의 칸 정의. 화면(quotes.js)도 GET /quotes/meta 로 받아 그대로 그림.
+ * 견적 항목 8종과 기준의 칸 정의. 화면(quotes.js)도 GET /quotes/meta 로 받아 그대로 그림.
  *  type: text 글자 / num 금액·숫자 / pct 청구율(%) / any 금액 또는 글자(예: 실비청구)
  *  print: 견적서에 나감   cost: 원가 칸 (quote.cost 권한만 보고, 견적서에는 안 나감)
  */

@@ -111,7 +111,7 @@ const WIDTH = { address: 220, apply: 220, item: 90, note: 70, haul1: 108, haul2:
 const width = c => WIDTH[c.key] || (c.type === 'text' ? 74 : 76);
 /** 머리글: 이 견적에서 바꾼 이름이 있으면 그 이름 */
 const head = (q, k, c) => q.labels?.[k]?.[c.key] || c.label;
-/** 기준값에서 견적 줄로 */
+/** 기준에서 견적 줄로 */
 const FROM_PRESET = {
   handling: p => ({ load: p.load, basis: p.basis, price: p.price }),
   delivery: p => ({ kind: p.kind, apply: p.apply, base: p.base, pct: p.pct }),
@@ -260,7 +260,7 @@ async function editor(page, actions, idText) {
     box.innerHTML = `<section class="card"><div class="card-h"><h2>${i + 1}. ${esc(s.label)}</h2>
         ${hasCost ? `<label style="display:flex;gap:6px;align-items:center;font-size:13px"><input type="checkbox" data-showcost ${showCost ? 'checked' : ''}>원가·손익 보기</label>` : ''}
         ${editable ? `${cur === 'transport' && can('transport.amount.sale') ? '<button type="button" class="btn sm" data-rates>수송단가에서 불러오기</button>' : ''}
-        ${presets.length ? '<button type="button" class="btn sm" data-presets>기준값 불러오기</button>' : ''}
+        ${presets.length ? '<button type="button" class="btn sm" data-presets>기준 불러오기</button>' : ''}
         <button type="button" class="btn sm" data-prev>이전 견적 불러오기</button>
         ${hasCost && AUTO_COST.includes(cur) ? '<button type="button" class="btn sm" data-fill>빈 원가 채우기</button>' : ''}
         <button type="button" class="btn sm" data-mv="-1" ${i ? '' : 'disabled'} aria-label="견적서에서 앞으로">↑</button><button type="button" class="btn sm" data-mv="1" ${i < q.sections.length - 1 ? '' : 'disabled'} aria-label="견적서에서 뒤로">↓</button>
@@ -271,7 +271,7 @@ async function editor(page, actions, idText) {
       <section class="card"><div class="card-h"><h2>운영 비고</h2><span class="sub">견적서의 ${esc(s.label)} 표 아래에 나갑니다. 한 줄에 하나씩</span></div>
         <div class="card-b"><textarea class="inp" data-remark rows="${Math.max(3, (q.remarks[cur] || []).length + 1)}" ${dis} aria-label="운영 비고">${esc((q.remarks[cur] || []).join('\n'))}</textarea>
         ${editable ? `<div class="q-remarks">${remarkPresets.map((t, x) => `<label><input type="checkbox" data-rp="${x}" ${(q.remarks[cur] || []).includes(t) ? 'checked' : ''}>${esc(t)}</label>`).join('')}</div>
-        <div><button type="button" class="btn sm" data-remark-save>새 비고를 기준값으로 저장</button></div>` : ''}</div></section>
+        <div><button type="button" class="btn sm" data-remark-save>새 비고를 기준으로 저장</button></div>` : ''}</div></section>
       ${dl('q-ton', meta.tons)}${dl('q-center', meta.centers.map(c => c.name))}${dl('q-haul', meta.partners.filter(p => p.is_carrier == 1).map(p => p.name))}`;
 
     const tbody = box.querySelector('.q-grid tbody');
@@ -349,7 +349,7 @@ async function editor(page, actions, idText) {
       list.forEach(r => (rules[cur] || []).forEach(([k, fn]) => { if (empty(r[k]) && s.cols.find(c => c.key === k)?.cost) r[k] = fn(r) ?? ''; }));
       touch(); drawSection();
     });
-    box.querySelector('[data-presets]')?.addEventListener('click', () => pick('기준값 불러오기', meta.preset_kinds.find(k => k.key === cur).cols, presets, chosen => addRows(chosen.map(FROM_PRESET[cur]))));
+    box.querySelector('[data-presets]')?.addEventListener('click', () => pick('기준 불러오기', meta.preset_kinds.find(k => k.key === cur).cols, presets, chosen => addRows(chosen.map(FROM_PRESET[cur]))));
     box.querySelector('[data-prev]').onclick = () => previous();
     box.querySelector('[data-rates]')?.addEventListener('click', rateSets);
 
@@ -363,10 +363,10 @@ async function editor(page, actions, idText) {
     });
     box.querySelector('[data-remark-save]').onclick = async () => {
       const fresh = (q.remarks[cur] || []).filter(t => !remarkPresets.includes(t));
-      if (!fresh.length) { toast('기준값에 없는 새 비고가 없습니다.', true); return; }
+      if (!fresh.length) { toast('기준에 없는 새 비고가 없습니다.', true); return; }
       try {
         for (const text of fresh) await api('/quotes/presets', { method: 'POST', body: { kind: 'remark', section: cur, text } });
-        meta.presets = (await api('/quotes/meta')).presets; toast(`${fresh.length}줄을 기준값에 저장했습니다.`); drawSection();
+        meta.presets = (await api('/quotes/meta')).presets; toast(`${fresh.length}줄을 기준에 저장했습니다.`); drawSection();
       } catch (e) { fail(e); }
     };
   }

@@ -5,7 +5,7 @@ use App\Modules\Quote\QuoteController;
 /** @var App\Core\Router $router */
 $q = '/quotes';
 
-// 기준값 (주소가 {id} 와 겹치지 않게 먼저)
+// 기준 (주소가 {id} 와 겹치지 않게 먼저)
 $router->add('GET', "$q/meta", [QuoteController::class, 'meta'], 'quote.view');
 $router->add('POST', "$q/presets", [PresetController::class, 'store'], 'quote.edit');
 $router->add('PUT', "$q/presets/{id}", [PresetController::class, 'update'], 'quote.edit');

@@ -9,7 +9,7 @@ use App\Core\Db;
 use App\Core\HttpException;
 use App\Core\Request;
 
-/** 견적 기준값 (엑셀 "마스터" 시트). 운영 비고·제목은 견적 수정 권한, 금액이 있는 기준값은 원가 권한도 필요 */
+/** 견적 기준 (엑셀 "마스터" 시트). 운영 비고·제목은 견적 수정 권한, 금액이 있는 기준은 원가 권한도 필요 */
 class PresetController
 {
     private const FREE = ['title', 'remark'];
@@ -72,7 +72,7 @@ class PresetController
         $data = $this->validate($kind, self::row($req));
         $id = $this->add($kind, $data);
         if (!$id) {
-            throw HttpException::validation(['data' => '이미 같은 기준값이 있습니다.']);
+            throw HttpException::validation(['data' => '이미 같은 기준이 있습니다.']);
         }
         Audit::log('quote', 'quote_preset', $id, 'create', ['kind' => $kind] + $data);
         return ['id' => $id];
@@ -98,7 +98,7 @@ class PresetController
         return ['ok' => true];
     }
 
-    /** 엑셀에서 정리한 파일(JSON) 한 번에 넣기: {presets: {kind: [...]}, quotes: [...]}. 이미 있는 견적번호·기준값은 건너뜀 */
+    /** 엑셀에서 정리한 파일(JSON) 한 번에 넣기: {presets: {kind: [...]}, quotes: [...]}. 이미 있는 견적번호·기준은 건너뜀 */
     public function import(Request $req): array
     {
         QuoteController::internal();
@@ -156,14 +156,14 @@ class PresetController
     private function allow(string $kind): void
     {
         if (!isset(Sections::PRESETS[$kind])) {
-            throw HttpException::validation(['kind' => '기준값 종류가 올바르지 않습니다.']);
+            throw HttpException::validation(['kind' => '기준 종류가 올바르지 않습니다.']);
         }
         if (!in_array($kind, self::FREE, true)) {
             Auth::require('quote.cost');
         }
     }
 
-    /** 기준값 한 줄. 화면은 {preset, data:{...}} 로 보냄: 칸 이름 kind(구분)가 기준값 종류와 겹치지 않게 */
+    /** 기준 한 줄. 화면은 {preset, data:{...}} 로 보냄: 칸 이름 kind(구분)가 기준 종류와 겹치지 않게 */
     private static function row(Request $req): array
     {
         $in = $req->input();
@@ -186,7 +186,7 @@ class PresetController
     {
         $p = Db::one('SELECT * FROM quote_presets WHERE id = ?', [$id]);
         if (!$p) {
-            throw new HttpException(404, '기준값을 찾을 수 없습니다.');
+            throw new HttpException(404, '기준을 찾을 수 없습니다.');
         }
         return $p;
     }
