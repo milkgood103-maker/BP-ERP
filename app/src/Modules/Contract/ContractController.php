@@ -505,11 +505,11 @@ class ContractController
         return Sections::clean(['cols' => $cols], $in, Sections::SECTIONS[$section]['label']) + array_diff_key($data, array_flip(array_column($cols, 0)));
     }
 
-    /** 하불 단가 계산 규칙 {항목: [{target, base, rate, round}]}. 계산은 화면이 하고 서버는 저장된 단가만 믿음 */
+    /** 하불 단가 계산 규칙 {항목: {단가 칸: [{target, base, rate, round}]}}. 계산은 화면이 하고 서버는 저장된 단가만 믿음 */
     private static function rules(): array
     {
         try {
-            $rows = Db::all('SELECT section, target, base, rate, round FROM contract_rules ORDER BY section, sort, id');
+            $rows = Db::all('SELECT * FROM contract_rules ORDER BY section, sort, id');
         } catch (\PDOException $e) {
             if ($e->getCode() === '42S02') { // 업로드 뒤 setup.php(037) 전에도 계약 화면이 열리게
                 return [];
@@ -518,27 +518,53 @@ class ContractController
         }
         $out = [];
         foreach ($rows as $r) {
-            $out[$r['section']][] = ['target' => $r['target'], 'base' => $r['base'], 'rate' => (float)$r['rate'], 'round' => (int)$r['round']];
+            $rule = ['target' => $r['target'], 'base' => $r['base'], 'rate' => (float)$r['rate'], 'round' => (int)$r['round']];
+            foreach (isset($r['col']) ? [$r['col']] : self::PRICE_KEYS[$r['section']] ?? [] as $col) { // 038 전에는 모든 지역에 같은 규칙
+                $out[$r['section']][$col][] = $rule;
+            }
         }
         return $out;
     }
 
-    /** 한 항목의 규칙을 통째로 바꿈. 이미 저장한 계약의 단가는 바뀌지 않음 */
+    /** 한 항목의 규칙을 통째로 바꿈 {section, rules: {단가 칸: [...]}}. 이미 저장한 계약의 단가는 바뀌지 않음 */
     public function saveRules(Request $req): array
     {
         self::requireEdit();
         $in = $req->input();
         $section = (string)($in['section'] ?? '');
-        if (!isset(self::PRICE_KEYS[$section]) || !is_array($in['rules'] ?? null) || count($in['rules']) > 100) {
-            throw HttpException::validation(['rules' => '규칙을 다시 확인해 주세요.']);
+        $keys = self::PRICE_KEYS[$section] ?? [];
+        if (!$keys || !is_array($in['rules'] ?? null) || array_diff($keys, array_keys($in['rules'])) || array_diff(array_keys($in['rules']), $keys)) {
+            throw HttpException::validation(['rules' => '규칙을 다시 확인해 주세요. 화면을 새로 고친 뒤 다시 저장하세요.']);
+        }
+        $labels = array_column(Sections::SECTIONS[$section]['cols'], 1, 0);
+        $rows = [];
+        foreach ($keys as $col) {
+            array_push($rows, ...self::cleanRules($section, $col, $labels[$col], $in['rules'][$col]));
+        }
+        Db::transaction(function () use ($section, $rows) {
+            $before = self::rules()[$section] ?? [];
+            Db::query('DELETE FROM contract_rules WHERE section = ?', [$section]);
+            foreach ($rows as $r) {
+                Db::insert('contract_rules', $r);
+            }
+            Audit::log('contract', 'contract_rules', 0, 'update', ['section' => $section, 'before' => $before, 'after' => self::rules()[$section] ?? []]);
+        });
+        return ['rules' => (object)self::rules()];
+    }
+
+    /** 한 지역(단가 칸)의 규칙 검사 @return array<int, array<string, mixed>> 저장할 줄 */
+    private static function cleanRules(string $section, string $col, string $label, $list): array
+    {
+        if (!is_array($list) || count($list) > 100) {
+            throw HttpException::validation(['rules' => "$label: 규칙은 100개까지 적을 수 있습니다."]);
         }
         $rows = $seen = [];
-        foreach (array_values($in['rules']) as $i => $r) {
+        foreach (array_values($list) as $i => $r) {
             $r = is_array($r) ? $r : [];
             $target = (string)Input::str($r, 'target', 100);
             $base = (string)Input::str($r, 'base', 100);
             $rate = is_scalar($r['rate'] ?? null) ? trim((string)$r['rate']) : '';
-            $where = ($i + 1) . '번째 규칙: ';
+            $where = "$label " . ($i + 1) . '번째 규칙: ';
             if ($target === '' || $base === '') {
                 throw HttpException::validation(['rules' => $where . '받는 협력사와 기준 업체를 모두 적어 주세요.']);
             }
@@ -556,17 +582,9 @@ class ContractController
                 throw HttpException::validation(['rules' => $where . '같은 규칙이 두 번 있습니다.']);
             }
             $seen[$key] = true;
-            $rows[] = ['section' => $section, 'sort' => $i, 'target' => $target, 'base' => $base, 'rate' => $rate, 'round' => (int)($r['round'] ?? 1)];
+            $rows[] = ['section' => $section, 'col' => $col, 'sort' => $i, 'target' => $target, 'base' => $base, 'rate' => $rate, 'round' => (int)($r['round'] ?? 1)];
         }
-        Db::transaction(function () use ($section, $rows) {
-            $before = self::rules()[$section] ?? [];
-            Db::query('DELETE FROM contract_rules WHERE section = ?', [$section]);
-            foreach ($rows as $r) {
-                Db::insert('contract_rules', $r);
-            }
-            Audit::log('contract', 'contract_rules', 0, 'update', ['section' => $section, 'before' => $before, 'after' => self::rules()[$section] ?? []]);
-        });
-        return ['rules' => (object)self::rules()];
+        return $rows;
     }
 
     /** 이미 적은 세트구분·배송구분·등급구분·정산등급 (입력 칸 추천 목록) @return array<string, string[]> */
