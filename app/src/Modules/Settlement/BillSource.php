@@ -106,7 +106,7 @@ class BillSource
             $mine = fn(array $rows) => array_filter($rows, fn($r) => $section === 'transport' || (bool)$r['is_return'] === ($section === 'return'));
             [$base, $extra] = [$mine($base), $mine($extra)];
             $used = self::used($customer, $section, $base + $extra);
-            $used += self::moved($ym, $customer, $section, array_diff_key($base, $used), $base + $extra);
+            $used += self::moved($ym, $customer, $section, [$base, array_diff_key($extra, $used)], $base + $extra);
             $out[$section] = ['side' => $side, 'rows' => array_diff_key($base, $used), 'used' => count(array_intersect_key($base, $used)), 'extra' => array_diff_key($extra, $used)];
         }
         return $out;
@@ -152,10 +152,13 @@ class BillSource
 
     /**
      * 번호가 없는 운송 건까지 같은 운행인지 확인: 정산서를 지우고 다시 올렸거나, 매출로 정산을 만든 뒤 매입 정산서가 올라온 경우.
-     * 지금 후보에 없는 옛 줄로 만든 정산 줄과 하나씩 짝지어 이미 넣은 것으로 봄
+     * 지금 후보에 없는 옛 줄로 만든 정산 줄과 하나씩 짝지어 이미 넣은 것으로 봄. 기준 줄과 먼저 짝짓고, 남은 옛 줄은 매출에만 있는 줄과 짝지음
+     * (매출 정산서를 지우고 다시 올리면 이미 넣은 매출 줄이 다시 고를 목록에 나오지 않게). 기준 줄은 번호로 이미 찾은 것도 함께 짝지어, 그 옛 줄이 매출 줄과 잘못 짝지어지지 않게 함
+     * @param array{0:array,1:array} $groups [기준 줄, 매출에만 있는 줄]
      */
-    private static function moved(string $ym, string $customer, string $section, array $open, array $known): array
+    private static function moved(string $ym, string $customer, string $section, array $groups, array $known): array
     {
+        $open = $groups[0] + $groups[1];
         $old = [];
         foreach ($open ? Db::all('SELECT r.id, r.bill_row_id, r.data FROM partner_settlement_rows r JOIN partner_settlements s ON s.id = r.settlement_id WHERE s.ym = ? AND r.customer_name = ? AND r.section = ? AND r.bill_row_id IS NOT NULL', [$ym, $customer, $section]) : [] as $r) {
             if (!isset($known[(int)$r['bill_row_id']])) {
@@ -165,7 +168,15 @@ class BillSource
                     'from_place' => $d['from'] ?? null, 'to_place' => $d['to'] ?? null, 'size' => $d['ton'] ?? $d['size'] ?? null];
             }
         }
-        return $old ? array_diff_key($open, CarrierBillController::match($old, $open)[2]) : [];
+        $out = [];
+        foreach ($groups as $rows) {
+            if (!$old || !$rows) {
+                continue;
+            }
+            [, $old, $left] = CarrierBillController::match($old, $rows);
+            $out += array_diff_key($rows, $left);
+        }
+        return $out;
     }
 
     private static function number(string $section, array $r): ?string

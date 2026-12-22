@@ -260,6 +260,7 @@ class SettlementController
             $x['source'] = $changes[$x['id']] ?? null;
         }
         unset($x);
+        $r = self::hideSides($r);
         $short = [];
         foreach (self::contracts(array_values(array_unique(array_column($r['rows'], 'customer')))) as $list) {
             foreach (array_merge(...array_map(fn($c) => $c['items']['install'] ?? [], $list)) as $it) {
@@ -268,6 +269,55 @@ class SettlementController
         }
         $storage = in_array('storage', array_column($r['rows'], 'section'), true);
         return self::head($s) + $r + ['short' => (object)$short, 'centers' => $storage ? CenterController::options() : [], 'sections' => self::SECTIONS, 'regions' => Calc::REGIONS];
+    }
+
+    /**
+     * 택배·수송 정산서에서 가져온 줄의 원자료 금액은 그 정산서의 매출·매입 금액이므로, 그쪽 금액 권한이 없는 직원에게는 지움 (CarrierBillController 와 같은 기준).
+     * 계약으로 계산한 단계별 금액은 그대로 보임. 원자료 금액 합계는 보이는 줄만으로 다시 셈
+     */
+    private static function hideSides(array $r): array
+    {
+        $sides = CarrierBillController::sides();
+        $hidden = 0;
+        foreach ($r['rows'] as &$x) {
+            $side = $x['data']->side ?? null;
+            if ($side === null || in_array($side, $sides, true)) {
+                continue;
+            }
+            $hidden++;
+            $x['data'] = (object)array_diff_key((array)$x['data'], array_flip(['amount', 'other', 'unit']));
+            foreach (['claim', 'diff', 'claim_unit', 'claim_rate'] as $k) {
+                if (array_key_exists($k, $x['calc'])) {
+                    $x['calc'][$k] = null;
+                }
+            }
+            $x['calc']['extras'] = array_map(fn($e) => ['claim' => null] + $e, $x['calc']['extras'] ?? []);
+            $x['calc']['notes'] = array_values(array_diff($x['calc']['notes'] ?? [], ['diff']));
+        }
+        unset($x);
+        if ($hidden) {
+            $claim = $diff = $cod = 0.0;
+            $diffOrders = $noClaim = [];
+            foreach ($r['rows'] as $x) {
+                $claim += (float)($x['calc']['claim'] ?? 0);
+                $cod += (float)($x['data']->cod ?? 0);
+                if (in_array('diff', $x['calc']['notes'], true)) {
+                    $diff += (float)($x['calc']['diff'] ?? 0);
+                    $diffOrders[self::order($x)] = true;
+                }
+                if (($x['calc']['claim'] ?? null) === null) {
+                    $noClaim[self::order($x)] = true;
+                }
+            }
+            $notes = (array)($r['summary']['notes'] ?? []);
+            unset($notes['diff']);
+            if ($diffOrders) {
+                $notes['diff'] = count($diffOrders);
+            }
+            $r['summary'] = ['claim' => $claim, 'diff' => $diff, 'diff_orders' => count($diffOrders), 'no_claim_orders' => count($noClaim), 'notes' => (object)$notes,
+                'claim_total' => Calc::totals($claim, $cod), 'claim_hidden' => $hidden] + $r['summary'];
+        }
+        return $r;
     }
 
     /** 주문 처리·권역·메모·보관 청구 수량·보관 센터·일한 협력사 {ids, resolve?, manual?, note?, region?, qty?, center?, worker?}. 보낸 칸만 바꿈 */
