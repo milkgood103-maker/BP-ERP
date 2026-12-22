@@ -23,7 +23,22 @@ class UserController
              ORDER BY u.active DESC, FIELD(u.role,"ceo","lead","senior","manager","temp","carrier","customer"), u.name'
         );
         $perm = Auth::perm();
-        return ['items' => $rows, 'roles' => $perm['labels'], 'matrix' => $perm['roles']];
+        $ov = Auth::overrides();
+        $matrix = [];
+        foreach (array_keys($perm['labels']) as $role) {
+            $matrix[$role] = Auth::expand(Auth::roleDefault($role));
+        }
+        foreach ($rows as &$u) {
+            $u['permissions'] = Auth::expand(Auth::permissionsFor($u['role'], (int)$u['id']));
+            $u['custom'] = $u['role'] !== 'ceo' && isset($ov['user'][(string)$u['id']]);
+        }
+        unset($u);
+        return [
+            'items' => $rows, 'roles' => $perm['labels'], 'matrix' => $matrix,
+            'role_custom' => array_keys($ov['role'] ?? []),
+            'keys' => Auth::KEYS, 'external_keys' => Auth::EXTERNAL_KEYS,
+            'can_edit_permissions' => Auth::user()['role'] === 'ceo',
+        ];
     }
 
     public function store(Request $req): array
@@ -40,6 +55,10 @@ class UserController
         $before = Db::one('SELECT * FROM users WHERE id = ?', [$id]);
         if (!$before) {
             throw new HttpException(404, '사용자가 없습니다.');
+        }
+        // 대표 계정(비밀번호·역할 포함)은 대표만 고침
+        if ($before['role'] === 'ceo' && Auth::user()['role'] !== 'ceo') {
+            throw new HttpException(403, '대표 계정은 대표만 수정할 수 있습니다.');
         }
         $data = $this->validate($req->input(), false, $id);
         $data['updated_at'] = date('Y-m-d H:i:s');

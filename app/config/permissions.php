@@ -1,6 +1,6 @@
 <?php
 /**
- * 역할별 권한 (초안 — 사용자 확인 후 조정)
+ * 역할별 기본 권한. 권한 관리 화면에서 대표가 바꾸면 permission_overrides(032)가 먼저 적용됨 (12-22)
  *
  * 권한 키 규칙: <모듈>.<대상>.<동작>, '*' 와일드카드 지원
  *  transport.dispatch.view / edit / delete

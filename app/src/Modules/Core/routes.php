@@ -27,3 +27,6 @@ $router->add('GET', '/config', function () {
         'sms_enabled' => \App\Core\Sms\SmsSender::enabled(),
     ];
 }, 'public');
+
+// 권한 관리: 대표만 수정 (컨트롤러에서 확인)
+$router->add('PUT', '/permissions', [\App\Modules\Core\PermissionController::class, 'save'], 'users.manage');
