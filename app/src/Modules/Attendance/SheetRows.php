@@ -49,7 +49,7 @@ class SheetRows
                 continue;
             }
             $key = mb_strtolower(preg_replace('/\s+/u', '', $worker));
-            $early = $kind === 'out' && (int)substr($at, 11, 2) < 5;
+            $early = self::previousDay($at, $kind, self::shift($get('shift')));
             $row = [
                 'scan_key' => sha1("$at|$key|$kind"),
                 'scanned_at' => $at,
@@ -67,6 +67,22 @@ class SheetRows
             $rows[$row['scan_key']] = $row;
         }
         return ['rows' => $rows, 'skipped' => $skipped];
+    }
+
+    /**
+     * 전날 근무로 칠 기록: 새벽 5시 전 퇴근. 밤을 넘기는 근무조(예: 22:00~06:00)면 끝나는 시각 + 6시간(정오까지) 전의 퇴근과,
+     * 끝나는 시각 전의 늦은 출근도 전날 근무 (06:10 퇴근이 다음 날 조기퇴근·출근 없음으로 나뉘지 않게)
+     */
+    private static function previousDay(string $at, string $kind, ?string $shift): bool
+    {
+        $m = (int)substr($at, 11, 2) * 60 + (int)substr($at, 14, 2);
+        if ($shift !== null) {
+            [$start, $end] = array_map(fn($t) => (int)substr($t, 0, 2) * 60 + (int)substr($t, 3, 2), explode('~', $shift));
+            if ($end < $start) {
+                return $kind === 'out' ? $m < min($end + 360, 720) : $m < $end;
+            }
+        }
+        return $kind === 'out' && $m < 300;
     }
 
     /** @return array<string, int[]> */

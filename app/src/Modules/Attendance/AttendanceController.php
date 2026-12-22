@@ -149,7 +149,7 @@ class AttendanceController
                 foreach ($chunk as $r) {
                     array_push($args, ...array_values($r), ...[$source]);
                 }
-                $set = implode(', ', array_map(fn($c) => "`$c` = VALUES(`$c`)", ['worker', 'center', 'job', 'company', 'shift', 'note', 'extra']));
+                $set = implode(', ', array_map(fn($c) => "`$c` = VALUES(`$c`)", ['work_date', 'worker', 'center', 'job', 'company', 'shift', 'note', 'extra']));
                 Db::query('INSERT INTO attendance_scans (`' . implode('`,`', $cols) . '`) VALUES '
                     . implode(',', array_fill(0, count($chunk), '(' . implode(',', array_fill(0, count($cols), '?')) . ')'))
                     . " ON DUPLICATE KEY UPDATE $set, source = IF(VALUES(source) = 'file', source, VALUES(source))", $args);
