@@ -310,3 +310,5 @@ pre.msg { white-space: pre-wrap; font-family: inherit; margin: 0; padding: 12px;
   body.print-quote .shell, body.print-quote .main, body.print-quote .page, body.print-quote .quote-paper { display: block; padding: 0; overflow: visible; min-height: 0; }
   body.print-quote .quote-doc { width: auto; min-height: 0; padding: 0; border: 0; }
 }
+/* 견적 목록 상태 고르기: 상태 색 글자 */
+select.q-st { font-weight: 600; } select.q-st.orange { color: #C2410C; } select.q-st.navy { color: var(--navy); } select.q-st.green { color: #15803D; }
