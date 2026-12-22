@@ -39,6 +39,8 @@ class ContractController
     /** 견적으로 만든 계약에 직접 추가한 줄의 표시 (contract_items.data 안). 견적 줄과 달리 품목·고객사 단가도 고치고 지울 수 있음 (12-22 사용자) */
     private const ADDED = '_added';
     private const TIERS = 4;
+    /** 새 계약으로 바뀐 계약인지 (contracts c) */
+    private const REPLACED = '(EXISTS (SELECT 1 FROM contracts n WHERE n.prev_contract_id = c.id))';
     /** 규칙의 끝수: 양수 올림, 음수 내림, 1 = 원 단위 반올림 */
     private const ROUNDS = [1, 100, 500, 1000, -100, -500, -1000];
 
@@ -49,7 +51,7 @@ class ContractController
         $p = [];
         if ($q = trim((string)$req->query('q', ''))) {
             $like = '%' . addcslashes($q, '%_\\') . '%';
-            $where .= " AND (CONCAT_WS(' ', c.customer_name, c.contract_name, c.title, c.contract_no) LIKE ?
+            $where .= " AND (CONCAT_WS(' ', c.customer_name, c.contract_name, c.title) LIKE ?
                         OR EXISTS (SELECT 1 FROM contract_sections s WHERE s.contract_id = c.id AND CONCAT_WS(' ', s.tier1_name, s.tier2_name, s.tier3_name, s.tier4_name) LIKE ?))";
             $p = [$like, $like];
         }
@@ -58,12 +60,15 @@ class ContractController
             $p[] = $section;
         }
         $today = date('Y-m-d');
+        $ended = "(c.status = 'ended' OR (COALESCE(c.end_date < '$today', 0) AND " . self::REPLACED . '))';
         $state = [
-            'active' => " AND c.status <> 'ended' AND c.start_date <= '$today' AND (c.end_date IS NULL OR c.end_date >= '$today')",
-            'planned' => " AND c.status <> 'ended' AND c.start_date > '$today'",
-            'ended' => " AND (c.status = 'ended' OR c.end_date < '$today')",
+            // 기간이 지난 계약도 [계약 종료]를 누르기 전에는 진행중에 함께 보임 (12-22 사용자: 갱신 협의 중인 계약이 있음)
+            'active' => " AND NOT $ended AND c.start_date <= '$today'",
+            'expired' => " AND NOT $ended AND c.end_date < '$today'",
+            'planned' => " AND NOT $ended AND c.start_date > '$today'",
+            'ended' => " AND $ended",
         ][(string)$req->query('state', '')] ?? '';
-        $rows = Db::all("SELECT c.id, c.contract_no, c.customer_name, c.contract_name, c.title, c.start_date, c.end_date, c.status, c.section_order
+        $rows = Db::all("SELECT c.id, c.customer_name, c.contract_name, c.title, c.contract_date, c.start_date, c.end_date, c.status, c.section_order, " . self::REPLACED . " AS replaced
                          FROM contracts c WHERE $where$state ORDER BY c.customer_name, c.start_date DESC, c.id DESC LIMIT 500", $p);
         $chains = [];
         if ($rows) {
@@ -80,9 +85,10 @@ class ContractController
                 $sections[] = ['key' => $s] + ($chains[$id][$s] ?? self::chain([]));
             }
             $items[] = ['id' => $id, 'state' => self::state($r), 'sections' => $sections]
-                + array_intersect_key($r, array_flip(['contract_no', 'customer_name', 'contract_name', 'title', 'start_date', 'end_date']));
+                + array_intersect_key($r, array_flip(['customer_name', 'contract_name', 'title', 'contract_date', 'start_date', 'end_date']));
         }
         return [
+            'today' => $today,
             'items' => $items,
             'section_labels' => array_map(fn($d) => $d['label'], Sections::SECTIONS),
             // 확정했지만 아직 계약이 없는 견적
@@ -96,16 +102,17 @@ class ContractController
         QuoteController::internal();
         $c = self::find($req->id());
         $id = (int)$c['id'];
-        $out = array_intersect_key($c, array_flip(['contract_no', 'customer_name', 'contract_name', 'title', 'contract_date', 'start_date', 'end_date', 'memo']));
+        $out = array_intersect_key($c, array_flip(['customer_name', 'contract_name', 'title', 'contract_date', 'start_date', 'end_date', 'memo']));
         return $out + self::common() + self::content($c, Auth::can('contract.cost')) + [
             'id' => $id,
             'version' => (int)$c['version'],
+            'today' => date('Y-m-d'),
             'state' => self::state($c),
             'ended' => $c['status'] === 'ended',
             'free' => $c['quote_id'] === null,
             'quote' => $c['quote_id'] ? Db::one('SELECT id, quote_no, quote_date, revision FROM quotes WHERE id = ?', [$c['quote_id']]) : null,
-            'prev' => $c['prev_contract_id'] ? Db::one('SELECT id, contract_no FROM contracts WHERE id = ?', [$c['prev_contract_id']]) : null,
-            'next' => Db::one('SELECT id, contract_no FROM contracts WHERE prev_contract_id = ? ORDER BY id DESC LIMIT 1', [$id]),
+            'prev' => $c['prev_contract_id'] ? Db::one('SELECT id, title, start_date, end_date FROM contracts WHERE id = ?', [$c['prev_contract_id']]) : null,
+            'next' => Db::one('SELECT id, title, start_date, end_date FROM contracts WHERE prev_contract_id = ? ORDER BY id DESC LIMIT 1', [$id]),
         ];
     }
 
@@ -147,7 +154,7 @@ class ContractController
     {
         self::requireEdit();
         $q = self::wonQuote($req->id());
-        $olds = Db::all('SELECT id, contract_no, title, start_date, end_date, status FROM contracts WHERE customer_name = ? AND contract_name = ? ORDER BY title = ? DESC, start_date DESC, id DESC', [$q['customer_name'], $q['contract_name'], $q['title']]);
+        $olds = Db::all('SELECT c.id, c.title, c.start_date, c.end_date, c.status, ' . self::REPLACED . ' AS replaced FROM contracts c WHERE c.customer_name = ? AND c.contract_name = ? ORDER BY c.title = ? DESC, c.start_date DESC, c.id DESC', [$q['customer_name'], $q['contract_name'], $q['title']]);
         $chains = $prices = $grades = [];
         foreach ($olds as $o) { // 같은 제목, 최근 계약 먼저
             foreach (Db::all('SELECT * FROM contract_sections WHERE contract_id = ?', [$o['id']]) as $s) {
@@ -200,7 +207,7 @@ class ContractController
             'labels' => (object)Sections::labels(self::json($q['labels']), false),
             'chains' => (object)array_intersect_key($chains, array_flip($sections)),
             'items' => (object)$items,
-            'replaceable' => array_map(fn($o) => ['id' => (int)$o['id'], 'contract_no' => $o['contract_no'], 'title' => $o['title'], 'start_date' => $o['start_date'], 'end_date' => $o['end_date']], $live),
+            'replaceable' => array_map(fn($o) => ['id' => (int)$o['id'], 'title' => $o['title'], 'start_date' => $o['start_date'], 'end_date' => $o['end_date']], $live),
             'replace_id' => $same ? (int)$same[0]['id'] : null,
         ];
     }
@@ -215,7 +222,7 @@ class ContractController
             $o = self::find($from);
             $old = self::content($o, true);
             $base = array_intersect_key($o, array_flip(['customer_name', 'contract_name', 'title'])) + $old + [
-                'replaceable' => self::state($o) === 'ended' ? [] : [array_intersect_key($o, array_flip(['id', 'contract_no', 'title', 'start_date', 'end_date']))],
+                'replaceable' => self::state($o) === 'ended' ? [] : [array_intersect_key($o, array_flip(['id', 'title', 'start_date', 'end_date']))],
                 'replace_id' => self::state($o) === 'ended' ? null : $from,
             ];
         }
@@ -724,12 +731,17 @@ class ContractController
         return ['structure' => $s['structure'] ?? 'seq', 'tiers' => array_values(array_filter([$s['tier1_name'] ?? null, $s['tier2_name'] ?? null, $s['tier3_name'] ?? null, $s['tier4_name'] ?? null], fn($x) => $x !== null))];
     }
 
-    /** active 진행중 / planned 시작 전 / ended 종료 */
+    /** active 진행중 / planned 시작 전 / expired 종료일이 지났지만 아직 종료하지 않음 / ended 종료.
+     *  종료는 사람이 누르거나 새 계약으로 바뀌었을 때만 (12-22 사용자). $c 에 replaced 가 있어야 함 */
     private static function state(array $c): string
     {
         $today = date('Y-m-d');
-        if ($c['status'] === 'ended' || ($c['end_date'] && $c['end_date'] < $today)) {
+        $past = $c['end_date'] && $c['end_date'] < $today;
+        if ($c['status'] === 'ended' || ($past && $c['replaced'])) {
             return 'ended';
+        }
+        if ($past) {
+            return 'expired';
         }
         return $c['start_date'] > $today ? 'planned' : 'active';
     }
@@ -758,7 +770,7 @@ class ContractController
 
     private static function find(int $id, bool $lock = false): array
     {
-        $c = Db::one('SELECT * FROM contracts WHERE id = ?' . ($lock ? ' FOR UPDATE' : ''), [$id]);
+        $c = Db::one('SELECT c.*, ' . self::REPLACED . ' AS replaced FROM contracts c WHERE c.id = ?' . ($lock ? ' FOR UPDATE' : ''), [$id]);
         if (!$c) {
             throw new HttpException(404, '계약을 찾을 수 없습니다.');
         }

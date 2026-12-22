@@ -3,10 +3,25 @@
 import { api, can, esc, fail, icon, modal, toast } from '../core.js';
 import { comma, liveComma } from './quotes.js';
 
-const STATE = { active: ['진행중', 'green'], planned: ['시작 전', 'navy'], ended: ['종료', ''] };
+// expired = 종료일이 지났지만 아직 [계약 종료]를 누르지 않은 계약. 저절로 종료되지 않고 [진행중]에도 함께 보임 (12-22 사용자: 갱신 협의 중인 계약이 있음)
+const STATE = { active: ['진행중', 'green'], expired: ['기간 지남', 'orange'], planned: ['시작 전', 'navy'], ended: ['종료', ''] };
 const TIERS = 4;
 const canEdit = () => can('contract.edit') && can('contract.cost');
 const period = c => `${c.start_date} ~ ${c.end_date || '계속'}`;
+const EXPIRED_TEXT = '이 계약을 종료할까요? 갱신 협의 중이면 그대로 두세요. 종료한 계약은 목록의 [종료]에서 계속 볼 수 있습니다.';
+/** 계약일부터 오늘까지 지난 기간 (12-22 사용자). 예) 2026-01-31 → 2026-03-05 = 1개월 5일. 종료한 계약은 종료일까지 */
+export function elapsed(from, to) {
+  const day = s => s.split('-').map(Number);
+  if (!from || !to || from > to) return '';
+  const [y, m, d] = day(from), [y2, m2, d2] = day(to);
+  const at = k => Date.UTC(y, m - 1 + k, Math.min(d, new Date(Date.UTC(y, m + k, 0)).getUTCDate())); // k개월 뒤 같은 날 (없으면 그달 말일)
+  const end = Date.UTC(y2, m2 - 1, d2);
+  let k = (y2 - y) * 12 + m2 - m;
+  if (at(k) > end) k--;
+  const days = Math.round((end - at(k)) / 864e5);
+  return [k && `${k}개월`, (days || !k) && `${days}일`].filter(Boolean).join(' ');
+}
+const since = (c, today) => c.state !== 'ended' ? elapsed(c.contract_date, today) : c.end_date && c.end_date < today ? elapsed(c.contract_date, c.end_date) : '';
 const pill = s => `<span class="pill ${STATE[s][1]}">${STATE[s][0]}</span>`;
 let filter = { q: '', state: 'active', section: '' };
 
@@ -16,7 +31,7 @@ export async function render(page, actions, rest) {
   page.innerHTML = `<div data-wait></div><section class="card">
     <div style="padding:14px 16px;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:10px;align-items:center">
       <div class="seg" aria-label="상태">${[['', '전체'], ...Object.entries(STATE).map(([k, [l]]) => [k, l])].map(([k, l]) => `<button type="button" data-s="${k}" aria-pressed="${filter.state === k}">${l}</button>`).join('')}</div>
-      <input class="inp" data-q placeholder="고객사, 계약사, 협력사, 제목, 계약번호 검색" aria-label="계약 검색" value="${esc(filter.q)}" style="flex:1 1 260px;max-width:420px">
+      <input class="inp" data-q placeholder="고객사, 계약사, 협력사, 제목 검색" aria-label="계약 검색" value="${esc(filter.q)}" style="flex:1 1 260px;max-width:420px">
       <select class="inp" data-sec aria-label="계약 항목" style="width:auto"><option value="">모든 항목</option></select>
       <span class="sub" data-count style="margin-left:auto"></span>
     </div><div class="scroll-x" data-list></div></section>`;
@@ -30,14 +45,22 @@ export async function render(page, actions, rest) {
     page.querySelector('[data-count]').textContent = `${r.items.length}건`;
     page.querySelector('[data-wait]').innerHTML = r.waiting.length ? `<section class="card"><div class="card-h"><h2>계약 등록을 기다리는 확정 견적 ${r.waiting.length}건</h2></div><div class="scroll-x"><table class="t"><tbody>
       ${r.waiting.map(x => `<tr><td><b>${esc(x.customer_name)}</b></td><td>${esc(x.contract_name)}</td><td class="wrap">${esc(x.title)}</td><td>${esc(x.quote_date)} · ${x.revision}차</td><td class="r"><a class="btn sm primary" href="#/contract-new/${x.id}" style="text-decoration:none;color:#fff">계약 등록</a></td></tr>`).join('')}</tbody></table></div></section>` : '';
-    box.innerHTML = r.items.length ? `<table class="t"><thead><tr><th>고객사</th><th>계약사</th><th>제목</th><th>항목별 협력사</th><th>적용 기간</th><th>상태</th><th>계약번호</th></tr></thead><tbody>
+    box.innerHTML = r.items.length ? `<table class="t"><thead><tr><th>고객사</th><th>계약사</th><th>제목</th><th>항목별 협력사</th><th>계약일부터</th><th>적용 기간</th><th>상태</th></tr></thead><tbody>
       ${r.items.map(c => `<tr class="click" data-id="${c.id}" tabindex="0"><td><b>${esc(c.customer_name)}</b></td><td>${esc(c.contract_name)}</td><td class="wrap" style="min-width:160px">${esc(c.title)}</td>
-        <td class="wrap" style="min-width:280px"><div class="stack">${groupChains(c.sections).map(([names, tiers, structure]) => `<span><span class="tag">${names.map(k => esc(r.section_labels[k])).join(' · ')}</span> ${tiers.length ? esc(chainText(structure, tiers)) : '<span class="sub">협력사 없음</span>'}</span>`).join('')}</div></td>
-        <td>${esc(period(c))}</td><td>${pill(c.state)}</td><td class="sub">${esc(c.contract_no)}</td></tr>`).join('')}</tbody></table>`
+        <td class="wrap" style="min-width:210px"><div class="stack">${groupChains(c.sections).map(([names, tiers, structure]) => `<span><span class="tag">${names.map(k => esc(r.section_labels[k])).join(' · ')}</span> ${tiers.length ? esc(chainText(structure, tiers)) : '<span class="sub">협력사 없음</span>'}</span>`).join('')}</div></td>
+        <td><div class="stack"><b>${since(c, r.today) || '—'}</b><span class="sub">${esc(c.contract_date || '계약일 없음')}</span></div></td>
+        <td><div class="stack"><span>${esc(c.start_date)}</span><span>~ ${esc(c.end_date || '계속')}</span></div></td>
+        <td>${pill(c.state)}${c.state === 'expired' && can('contract.edit') ? ` <button type="button" class="btn sm" data-end="${c.id}">종료</button>` : ''}</td></tr>`).join('')}</tbody></table>`
       : `<div class="empty">${filter.q || filter.state || filter.section ? '조건에 맞는 계약이 없습니다.' : '등록된 계약이 없습니다. 위 [계약 등록]을 눌러 시작하세요.'}</div>`;
     box.querySelectorAll('[data-id]').forEach(tr => {
       tr.onclick = () => { location.hash = `#/contracts/${tr.dataset.id}`; };
-      tr.onkeydown = e => { if (e.key === 'Enter') tr.onclick(); };
+      tr.onkeydown = e => { if (e.key === 'Enter' && e.target === tr) tr.onclick(); };
+    });
+    box.querySelectorAll('[data-end]').forEach(b => b.onclick = async e => {
+      e.stopPropagation();
+      if (!confirm(EXPIRED_TEXT)) return;
+      b.disabled = true;
+      try { await api(`/contracts/${b.dataset.end}/end`, { method: 'POST', body: { ended: true } }); toast('종료했습니다.'); await load(); } catch (err) { b.disabled = false; fail(err); }
     });
   }
   page.querySelectorAll('[data-s]').forEach(b => b.onclick = () => {
@@ -245,11 +268,11 @@ function detail(page, actions, c) {
     on('edit', () => { edit = true; syncFollow(); draw(); });
     on('cancel', () => { if (leaveOk()) reload().catch(fail); });
     on('end', async () => {
-      if (!confirm(c.ended ? '이 계약을 다시 진행중으로 되돌릴까요?' : '이 계약을 지금 종료할까요? 목록의 [종료]에서 계속 볼 수 있습니다.')) return;
+      if (!confirm(c.ended ? '이 계약을 다시 진행중으로 되돌릴까요?' : c.state === 'expired' ? EXPIRED_TEXT : '이 계약을 지금 종료할까요? 목록의 [종료]에서 계속 볼 수 있습니다.')) return;
       try { await api(`/contracts/${c.id}/end`, { method: 'POST', body: { ended: !c.ended } }); await reload(); } catch (e) { fail(e); }
     });
     on('del', async () => {
-      if (!confirm(`${c.customer_name} 계약(${c.contract_no})을 지울까요? 적어 둔 하불 단가도 함께 지워집니다.${c.prev ? `\n이전 계약(${c.prev.contract_no})의 종료일은 그대로 남습니다.` : ''}`)) return;
+      if (!confirm(`${c.customer_name} 계약(${c.title})을 지울까요? 적어 둔 하불 단가도 함께 지워집니다.${c.prev ? `\n이전 계약(${period(c.prev)})의 종료일은 그대로 남습니다.` : ''}`)) return;
       try { await api(`/contracts/${c.id}`, { method: 'DELETE' }); toast('지웠습니다.'); location.hash = '#/contracts'; } catch (e) { fail(e); }
     });
   }
@@ -261,8 +284,9 @@ function detail(page, actions, c) {
     const quote = c.quote ? `${esc(c.quote.quote_no)} (${c.quote.revision}차, ${esc(c.quote.quote_date)})` : '';
     page.innerHTML = `
     ${isNew ? free ? '<div class="notice navy"><span>① 고객사와 계약사를 적고 ② 계약 항목을 고른 뒤 ③ 협력사와 단가를 적고 [계약 등록]을 누르세요.</span></div>' : '<div class="notice navy"><span>확정 견적의 고객사 단가를 그대로 가져왔습니다. ① 항목별 협력사를 정하고 ② 하불 단가를 적은 뒤 [계약 등록]을 누르세요. 견적에 없는 줄은 단가 표 아래 [+ 줄 추가]로 넣습니다.</span></div>' : ''}
-    ${c.next ? `<div class="notice"><span>새 계약 <a href="#/contracts/${c.next.id}">${esc(c.next.contract_no)}</a>으로 바뀐 이전 계약입니다.</span></div>` : ''}
-    <section class="card"><div class="card-h"><h2>계약 정보</h2>${isNew ? '' : `<span class="sub">${esc(c.contract_no)}</span>${pill(c.state)}`}</div>
+    ${c.next ? `<div class="notice"><span><a href="#/contracts/${c.next.id}">새 계약(${esc(period(c.next))})</a>으로 바뀐 이전 계약입니다.</span></div>` : ''}
+    ${!isNew && c.state === 'expired' ? `<div class="notice"><span>종료일(${esc(c.end_date)})이 지났습니다. 갱신 협의 중이면 그대로 두고, 끝난 계약이면 위 [계약 종료]를 누르세요.</span></div>` : ''}
+    <section class="card"><div class="card-h"><h2>계약 정보</h2>${isNew ? '' : pill(c.state)}</div>
       <form class="card-b" data-head onsubmit="return false"><div class="grid g3">
         ${edit && free ? `<label class="field">고객사<input class="inp" name="customer_name" list="ct-cust" value="${esc(c.customer_name)}" maxlength="100" autocomplete="off" placeholder="거래처에서 고르거나 직접 입력"></label>
         <label class="field">계약사<input class="inp" name="contract_name" list="ct-all" value="${esc(c.contract_name)}" maxlength="100" autocomplete="off" placeholder="고객사와 계약한 회사"></label>
@@ -270,10 +294,10 @@ function detail(page, actions, c) {
         ${edit ? `<label class="field">계약일<input class="inp" type="date" name="contract_date" value="${esc(c.contract_date || '')}"></label>
         <label class="field">적용 시작일<input class="inp" type="date" name="start_date" value="${esc(c.start_date)}" required></label>
         <div class="field">계약 년수 · 종료일<div class="ct-term"><select class="inp" name="term" aria-label="계약 년수">${[['', '계속 (종료일 없음)'], ...YEARS.map(y => [String(y), `${y}년`]), ['date', '직접 입력']].map(([v, l]) => `<option value="${v}"${termOf(c) === v ? ' selected' : ''}>${l}</option>`).join('')}</select><input class="inp" type="date" name="end_date" value="${esc(c.end_date || '')}" aria-label="종료일"></div></div>`
-        : `${text('계약일', esc(c.contract_date || ''))}${text('적용 기간', esc(period(c)))}`}
+        : `${text('계약일', c.contract_date ? `${esc(c.contract_date)}${since(c, c.today) ? ` <span class="sub">(${since(c, c.today)} 지남)</span>` : ''}` : '')}${text('적용 기간', esc(period(c)))}`}
         ${free ? isNew ? '' : text('바탕 견적', '없음 (직접 등록)') : text('바탕 견적', c.quote && can('quote.view') ? `<a href="#/quotes/${c.quote.id}">${quote}</a>` : quote)}
-        ${c.prev ? text('이전 계약', `<a href="#/contracts/${c.prev.id}">${esc(c.prev.contract_no)}</a>`) : ''}
-        ${isNew && c.replaceable.length ? `<label class="field" style="grid-column:span 2">대체할 이전 계약<select class="inp" name="replace_id"><option value="">대체하지 않음 (이전 계약도 계속 진행)</option>${c.replaceable.map(o => `<option value="${o.id}"${o.id === c.replace_id ? ' selected' : ''}>${esc(o.contract_no)} · ${esc(o.title)} · ${esc(period(o))}</option>`).join('')}</select><span class="sub" style="font-weight:400">고르면 이전 계약은 새 계약 시작 전날에 끝납니다.</span></label>` : ''}
+        ${c.prev ? text('이전 계약', `<a href="#/contracts/${c.prev.id}">${esc(period(c.prev))}</a>`) : ''}
+        ${isNew && c.replaceable.length ? `<label class="field" style="grid-column:span 2">대체할 이전 계약<select class="inp" name="replace_id"><option value="">대체하지 않음 (이전 계약도 계속 진행)</option>${c.replaceable.map(o => `<option value="${o.id}"${o.id === c.replace_id ? ' selected' : ''}>${esc(o.title)} · ${esc(period(o))}</option>`).join('')}</select><span class="sub" style="font-weight:400">고르면 이전 계약은 새 계약 시작 전날에 끝납니다.</span></label>` : ''}
         </div>
         ${edit ? `<label class="field">메모 (계약을 보는 직원 모두에게 보입니다. 하불 단가는 적지 마세요)<textarea class="inp" name="memo" maxlength="1000" style="min-height:56px">${esc(c.memo || '')}</textarea></label>` : c.memo ? `<div class="field">메모<span class="ct-v" style="white-space:pre-line">${esc(c.memo)}</span></div>` : ''}
       </form></section>
