@@ -107,8 +107,8 @@ class SheetRows
     public static function time(string $v): ?string
     {
         if (is_numeric($v) && (float)$v > 40000 && (float)$v < 80000) {
-            // 구글이 보내는 시각처럼 초 아래는 버림. 반올림하면 같은 기록이 1초 차이로 두 번 들어감 (0.001초는 엑셀 숫자의 오차)
-            return gmdate('Y-m-d H:i:s', (int)floor(((float)$v - 25569) * 86400 + 0.001));
+            // 구글이 보내는 시각처럼 초 아래는 버림. 반올림하면 같은 기록이 1초 차이로 두 번 들어감 (0.0001초는 엑셀 숫자의 오차. 엑셀은 15자리까지라 하루의 소수 열째 자리 = 0.00001초 정도)
+            return gmdate('Y-m-d H:i:s', (int)floor(((float)$v - 25569) * 86400 + 0.0001));
         }
         if (!preg_match('/^(\d{4})\D{1,3}(\d{1,2})\D{1,3}(\d{1,2})\D*?(오전|오후|AM|PM)?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?/iu', $v, $m)) {
             return null;
