@@ -7,6 +7,7 @@ use App\Core\Auth;
 use App\Core\Db;
 use App\Core\HttpException;
 use App\Core\Input;
+use App\Core\Password;
 use App\Core\Request;
 
 class AuthController
@@ -15,7 +16,7 @@ class AuthController
     {
         $in = $req->input();
         Input::required($in, ['login_id' => '아이디', 'password' => '비밀번호']);
-        return Auth::login((string)$in['login_id'], (string)$in['password'], (string)($in['device'] ?? 'web'));
+        return Auth::login((string)$in['login_id'], (string)$in['password'], (string)($in['device'] ?? 'web'), $in['device_id'] ?? null);
     }
 
     public function logout(Request $req): array
@@ -37,10 +38,11 @@ class AuthController
             throw HttpException::validation(['current' => '현재 비밀번호가 맞지 않습니다.']);
         }
         $new = (string)($in['new'] ?? '');
-        if (mb_strlen($new) < 8) {
-            throw HttpException::validation(['new' => '새 비밀번호는 8자 이상이어야 합니다.']);
+        $error = Password::error($new, $u['role']);
+        if ($error) {
+            throw HttpException::validation(['new' => $error]);
         }
-        Db::query('UPDATE users SET password_hash = ?, updated_at = NOW() WHERE id = ?', [password_hash($new, PASSWORD_DEFAULT), $u['id']]);
+        Db::query('UPDATE users SET password_hash = ?, updated_at = NOW()' . (array_key_exists('weak_password', $u) ? ', weak_password = ' . (Password::strong($new) ? 0 : 1) : '') . ' WHERE id = ?', [password_hash($new, PASSWORD_DEFAULT), $u['id']]);
         return ['ok' => true];
     }
 

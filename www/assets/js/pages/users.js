@@ -1,5 +1,7 @@
 // 권한 관리: 사용자 계정 + 직급별·직원별 권한 (수정은 대표만, 12-22 사용자)
-import { api, bindPhone, esc, fail, formData, icon, lookups, mdhm, modal, options, showErrors, state, toast } from '../core.js';
+import { RULE } from '../account.js';
+import { isMobile } from '../mobile.js';
+import { api, bindPhone, esc, fail, formData, icon, lookups, mdhm, modal, nameOptions, options, phoneNo, showErrors, state, toast } from '../core.js';
 
 const PERM_ROWS = [
   ['transport.dispatch.view', '배차 조회'], ['transport.dispatch.edit', '배차 등록·수정'], ['transport.dispatch.delete', '배차 삭제'],
@@ -8,23 +10,32 @@ const PERM_ROWS = [
   ['quote.view', '견적 조회'], ['quote.edit', '견적 등록·수정'], ['quote.cost', '견적 원가·손익 보기'], ['quote.delete', '견적 삭제'], ['quote.unconfirm', '견적 확정 풀기'],
   ['contract.view', '계약 조회 (고객사 단가·계약 구조)'], ['contract.cost', '계약 하불 단가·손익 보기'], ['contract.edit', '계약 등록·수정 (하불 단가 보기도 켜야 함)'], ['contract.delete', '계약 삭제'],
   ['settle.view', '정산검증 조회 (하불 단가 보기도 켜야 함)'], ['settle.edit', '정산 원자료 올리기·주문 처리'], ['settle.confirm', '정산 확정'], ['settle.unconfirm', '정산 확정 해제'],
-  ['attendance.view', '근태현황 보기 (전 직원 출퇴근)'], ['attendance.edit', '근태 시트 연결·판정 기준'],
+  ['attendance.view', '근태현황 보기 (전 직원 출퇴근)'], ['attendance.edit', '근태 시트 연결·판정 기준·근무지 위치·출퇴근 승인'],
   ['master.view', '기준정보 조회'], ['master.edit', '기준정보 등록·수정'], ['users.manage', '사용자 계정 관리'],
 ];
 const has = (list, p) => list.some(x => x === '*' || x === p || (x.endsWith('.*') && p.startsWith(x.slice(0, -1))));
 
 export async function render(page, actions) {
   const L = await lookups();
-  const [r, customers, carriers] = await Promise.all([api('/users'), api('/transport/customers'), api('/transport/carriers')]);
-  actions.innerHTML = `<button type="button" class="btn primary" data-new>${icon.plus}사용자 추가</button>`;
+  const [r, wait, customers, carriers] = await Promise.all([api('/users'), api('/signups'), api('/transport/customers'), api('/transport/carriers')]);
+  actions.innerHTML = `<button type="button" class="btn" data-companies>소속 목록</button><button type="button" class="btn primary" data-new>${icon.plus}사용자 추가</button>`;
   actions.querySelector('[data-new]').onclick = () => edit(null);
+  actions.querySelector('[data-companies]').onclick = companies;
   const roles = Object.entries(r.roles);
   const canEdit = !!r.can_edit_permissions;
+  const lock = u => Number(u.locked) ? ' <span class="pill orange">잠김</span>' : Number(u.waiting) ? ' <span class="pill orange">잠시 잠김</span>' : '';
+  const status = u => (u.active == 1 ? '<span class="pill green">사용</span>' : '<span class="pill">중지</span>') + lock(u);
+  const where = u => u.partner_name || u.company || u.center_name || '—';
   page.innerHTML = `
-  <section class="card"><div class="card-h"><h2>사용자</h2><span class="sub">직원 · 외부 협력사 · 고객사 계정</span></div><div class="scroll-x">
+  ${wait.items.length ? `<section class="card"><div class="card-h"><h2>앱 가입 승인 대기</h2><span class="pill orange">${wait.items.length}</span></div><div class="card-b m-list">${wait.items.map(s => `<div class="m-card" data-wait="${s.id}"><span class="m-row"><b class="m-cust">${esc(s.name)} · ${esc(s.company || '')}</b><span class="sub">${esc(mdhm(s.created_at))}</span></span>
+    <span>${esc(phoneNo(s.phone))}</span>
+    ${[s.account && `이미 계정이 있는 번호입니다(${s.account}). 본인이면 거절하고 비밀번호를 다시 정해 주세요.`, s.same_phone && `ERP 아이디 ${s.same_phone}의 연락처와 같은 번호입니다. 이미 아이디가 있으면 거절하세요.`, s.same_name && `같은 이름의 사용자가 있습니다(${s.same_name}).`, Number(s.repeats) && `같은 번호로 ${s.repeats}번 더 신청했습니다. 본인에게 확인해 주세요.`].filter(Boolean).map(t => `<span class="sub o">${esc(t)}</span>`).join('')}
+    ${s.in_sheet ? '<span class="sub">출퇴근 설문에 같은 이름의 기록이 있어 승인하면 이어집니다.</span>' : ''}
+    <span class="m-row"><button type="button" class="btn" data-no="${s.id}">거절</button><button type="button" class="btn primary" data-yes="${s.id}"${s.account ? ' disabled' : ''}>승인</button></span></div>`).join('')}</div></section>` : ''}
+  <section class="card"><div class="card-h"><h2>사용자</h2><span class="sub">직원 · 외부 협력사 · 고객사 계정</span></div>${isMobile() ? `<div class="card-b m-list">${r.items.map(u => `<button type="button" class="m-card" data-u="${u.id}"><span class="m-row"><b class="m-cust">${esc(u.name)}</b><span>${status(u)}</span></span><span class="sub">${esc([r.roles[u.role] || u.role, where(u), u.login_id].join(' · '))}</span></button>`).join('')}</div>` : `<div class="scroll-x">
   <table class="t"><thead><tr><th>이름</th><th>아이디</th><th>역할</th><th>소속</th><th>연락처</th><th>최근 로그인</th><th>상태</th></tr></thead><tbody>
-  ${r.items.map(u => `<tr class="click" data-u="${u.id}"><td><b>${esc(u.name)}</b></td><td>${esc(u.login_id)}</td><td>${esc(r.roles[u.role] || u.role)}${u.custom ? ' <span class="tag">개별 권한</span>' : ''}</td><td>${esc(u.partner_name || u.center_name || '—')}</td><td>${esc(u.phone || '—')}</td><td>${esc(mdhm(u.last_login_at) || '—')}</td><td>${u.active == 1 ? '<span class="pill green">사용</span>' : '<span class="pill">중지</span>'}</td></tr>`).join('')}
-  </tbody></table></div></section>
+  ${r.items.map(u => `<tr class="click" data-u="${u.id}"><td><b>${esc(u.name)}</b></td><td>${esc(u.login_id)}</td><td>${esc(r.roles[u.role] || u.role)}${u.custom ? ' <span class="tag">개별 권한</span>' : ''}</td><td>${esc(where(u))}</td><td>${esc(u.phone || '—')}</td><td>${esc(mdhm(u.last_login_at) || '—')}</td><td>${status(u)}</td></tr>`).join('')}
+  </tbody></table></div>`}</section>
   <section class="card" data-matrix><div class="card-h"><h2>직급별 권한</h2>${canEdit ? '<span class="sub">대표만 바꿀 수 있습니다 · 칸을 누르고 [직급 권한 저장]</span>' : '<span class="sub">권한 변경은 대표만 할 수 있습니다</span>'}</div><div class="scroll-x">
   <table class="t"><thead><tr><th>권한</th>${roles.map(([k, l]) => `<th style="text-align:center">${esc(l)}${r.role_custom.includes(k) ? `<br><span class="tag">변경됨</span>${canEdit ? ` <button type="button" class="btn link sm" data-reset-role="${k}">기본값</button>` : ''}` : ''}</th>`).join('')}</tr></thead><tbody>
   ${PERM_ROWS.map(([p, label]) => `<tr><td>${label}</td>${roles.map(([k]) => {
@@ -51,18 +62,53 @@ export async function render(page, actions) {
   });
   page.querySelectorAll('[data-u]').forEach(tr => tr.onclick = () => edit(r.items.find(u => String(u.id) === tr.dataset.u)));
 
+  page.querySelectorAll('[data-no]').forEach(b => { b.onclick = async () => {
+    const s = wait.items.find(x => String(x.id) === b.dataset.no);
+    if (!confirm(`${s.name} 님의 가입 신청을 거절할까요?`)) return;
+    try { await api(`/signups/${s.id}/reject`, { method: 'POST', body: {} }); toast('거절했습니다.'); render(page, actions); } catch (e) { fail(e); }
+  }; });
+  page.querySelectorAll('[data-yes]').forEach(b => { b.onclick = () => approve(wait.items.find(x => String(x.id) === b.dataset.yes)); });
+
+  /** 직원 소속 사업자 목록. 가입 화면에서 고르는 이름 */
+  function companies() {
+    const more = wait.used.filter(x => x !== '없음' && !wait.companies.includes(x));
+    const m = modal('소속 목록', `<p class="sub" style="margin:0">직원이 앱에서 가입할 때 고르는 소속 사업자입니다. 한 줄에 하나씩 적으세요. 가입 화면은 누구나 볼 수 있으니 직원 소속만 넣어 주세요.</p>
+      <textarea class="inp" rows="10" data-names aria-label="소속 목록">${esc(wait.companies.join('\n'))}</textarea>
+      ${more.length ? `<div class="sub">출퇴근 설문에 있는 소속: ${more.map(x => `<button type="button" class="btn sm" data-put="${esc(x)}">+ ${esc(x)}</button>`).join(' ')}</div>` : ''}`, { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>저장</button>' });
+    const ta = m.el.querySelector('[data-names]');
+    m.el.querySelectorAll('[data-put]').forEach(b => { b.onclick = () => { ta.value = `${ta.value.trim()}\n${b.dataset.put}`.trim(); b.remove(); }; });
+    m.el.querySelector('[data-ok]').onclick = async () => {
+      try { await api('/signup/companies', { method: 'PUT', body: { items: ta.value.split('\n') } }); m.close(); toast('저장했습니다.'); render(page, actions); } catch (e) { fail(e); }
+    };
+  }
+
+  const staffRoles = roles.filter(([k]) => !['carrier', 'customer'].includes(k) && (k !== 'ceo' || state.user.role === 'ceo'));
+  function approve(s) {
+    const m = modal(`${s.name} 가입 승인`, `<form class="grid" data-f>
+      <label class="field">직급<select class="inp" name="role">${options([...staffRoles].reverse().map(([id, name]) => ({ id, name })), 'worker')}</select></label>
+      <span class="sub">직급은 나중에 사용자 수정에서 바꿀 수 있습니다. 매니저 이상은 처음 로그인할 때 8자 이상 비밀번호로 바꿔야 메뉴가 열립니다.</span>
+      <label class="field">소속<select class="inp" name="company">${nameOptions(wait.companies, s.company, '선택')}</select></label>
+      <label class="field">근태현황 이름<input class="inp" name="attendance_name" value="${esc(s.name)}"></label>
+      <span class="sub">출퇴근 설문에 적는 이름과 같으면 기록이 한 사람으로 이어집니다. 같은 이름이 둘이면 "홍길동B"처럼 구분하세요.</span></form>`, { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>승인</button>' });
+    const f = m.el.querySelector('[data-f]');
+    m.el.querySelector('[data-ok]').onclick = async () => {
+      try { await api(`/signups/${s.id}/approve`, { method: 'POST', body: formData(f) }); m.close(); toast(`${s.name} 님을 승인했습니다.`); render(page, actions); } catch (e) { showErrors(f, e); }
+    };
+  }
+
   function edit(u) {
     u = u || { active: 1, role: 'manager' };
     const m = modal(u.id ? '사용자 수정' : '사용자 추가', `<form class="grid g2" data-f>
       <label class="field">이름<input class="inp" name="name" value="${esc(u.name || '')}"></label>
       <label class="field">아이디<input class="inp" name="login_id" value="${esc(u.login_id || '')}" autocomplete="off"></label>
-      <label class="field">역할<select class="inp" name="role">${options(roles.filter(([k]) => k !== 'ceo' || state.user.role === 'ceo').map(([id, name]) => ({ id, name })), u.role)}</select></label>
-      <label class="field">${u.id ? '새 비밀번호 (바꿀 때만)' : '비밀번호 (8자 이상)'}<input class="inp" name="password" type="password" autocomplete="new-password"></label>
+      <label class="field">역할<select class="inp" name="role">${options(roles.filter(([k]) => u.id === state.user.id ? k === u.role : k !== 'ceo' || state.user.role === 'ceo').map(([id, name]) => ({ id, name })), u.role)}</select></label>
+      <label class="field">${u.id ? '새 비밀번호 (바꿀 때만)' : '비밀번호'}<input class="inp" name="password" type="password" autocomplete="new-password"><span class="sub" data-rule></span></label>
       <label class="field" data-partner>소속 회사<select class="inp" name="partner_id"></select></label>
       <label class="field" data-center>센터<select class="inp" name="center_id">${options(L.centers, u.center_id, { empty: '—' })}</select></label>
       <label class="field">연락처<input class="inp" name="phone" value="${esc(u.phone || '')}"></label>
       <label class="field">상태<select class="inp" name="active"><option value="1"${u.active == 1 ? ' selected' : ''}>사용</option><option value="0"${u.active == 1 ? '' : ' selected'}>중지 (로그인 차단)</option></select></label>
-    </form>${canEdit && u.id && u.role !== 'ceo' ? `<div data-up style="margin-top:14px;border-top:1px solid var(--line,#E5E7EB);padding-top:12px">
+      ${u.id && 'attendance_name' in u ? `<label class="field" data-staff>소속 (근태·급여)<select class="inp" name="company">${nameOptions(wait.companies, u.company, '선택 안 함')}</select></label><label class="field" data-staff>근태현황 이름<input class="inp" name="attendance_name" value="${esc(u.attendance_name || '')}" placeholder="비우면 ${esc(u.name)}"></label>` : ''}
+    </form>${lock(u) ? '<div class="notice"><div>비밀번호를 여러 번 틀려 잠긴 계정입니다. <button type="button" class="btn sm" data-unlock>잠금 풀기</button></div></div>' : ''}${canEdit && u.id && u.role !== 'ceo' ? `<div data-up style="margin-top:14px;border-top:1px solid var(--line,#E5E7EB);padding-top:12px">
       <div style="display:flex;gap:16px;align-items:center;margin-bottom:8px"><b>권한</b>
         <label style="display:flex;gap:6px;align-items:center"><input type="radio" name="pmode" value="role"${u.custom ? '' : ' checked'}> 직급 기본 따름</label>
         <label style="display:flex;gap:6px;align-items:center"><input type="radio" name="pmode" value="user"${u.custom ? ' checked' : ''}> 이 직원만 따로</label></div>
@@ -73,6 +119,8 @@ export async function render(page, actions) {
       const ext = f.role.value === 'carrier' || f.role.value === 'customer';
       m.el.querySelector('[data-partner]').hidden = !ext;
       m.el.querySelector('[data-center]').hidden = ext;
+      m.el.querySelectorAll('[data-staff]').forEach(x => { x.hidden = ext; });
+      m.el.querySelector('[data-rule]').textContent = RULE(f.role.value);
       f.partner_id.innerHTML = options((f.role.value === 'carrier' ? carriers : customers).items, u.partner_id, { empty: '선택' });
     };
     const up = m.el.querySelector('[data-up]');
@@ -81,6 +129,7 @@ export async function render(page, actions) {
       up.querySelectorAll('[name=pmode]').forEach(x => x.onchange = pm); pm();
     }
     bindPhone(f.phone);
+    m.el.querySelector('[data-unlock]')?.addEventListener('click', async () => { try { await api(`/users/${u.id}/unlock`, { method: 'POST', body: {} }); m.close(); toast('잠금을 풀었습니다.'); render(page, actions); } catch (e) { fail(e); } });
     f.role.onchange = sync; sync();
     m.el.querySelector('[data-ok]').onclick = async () => {
       try {

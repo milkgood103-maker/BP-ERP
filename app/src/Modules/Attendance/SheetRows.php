@@ -73,7 +73,7 @@ class SheetRows
      * 전날 근무로 칠 기록: 새벽 5시 전 퇴근. 밤을 넘기는 근무조(예: 22:00~06:00)면 끝나는 시각 + 6시간(정오까지) 전의 퇴근과,
      * 끝나는 시각 전의 늦은 출근도 전날 근무 (06:10 퇴근이 다음 날 조기퇴근·출근 없음으로 나뉘지 않게)
      */
-    private static function previousDay(string $at, string $kind, ?string $shift): bool
+    public static function previousDay(string $at, string $kind, ?string $shift): bool
     {
         $m = (int)substr($at, 11, 2) * 60 + (int)substr($at, 14, 2);
         if ($shift !== null) {

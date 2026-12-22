@@ -138,6 +138,20 @@ class RouteController
         return self::$cache[$address] = $out;
     }
 
+    /** 주소 → [위도, 경도]. 키가 없거나 못 찾으면 null */
+    public static function pointOf(string $address): ?array
+    {
+        if (!self::enabled()) {
+            return null;
+        }
+        try {
+            [$x, $y] = explode(',', (new self())->locate($address, $address));
+            return [(float)$y, (float)$x];
+        } catch (\Throwable $e) {
+            return null;
+        }
+    }
+
     /** 센터명이면 등록된 주소로, 아니면 적은 글자 그대로 찾아 "경도,위도" 로 */
     private function locate(string $name, string $typed = ''): string
     {

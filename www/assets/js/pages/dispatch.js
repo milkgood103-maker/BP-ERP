@@ -4,6 +4,7 @@ import { openCarrierLinkModal, openSendModal, shareKakao } from '../share.js';
 import { addrField, addressRow, bindAddr, bindPlace, boxAddress, boxContact, centerContacts, findPlace, placeInfo, placeList, regionLabel, splitAddress } from '../address.js';
 import { editPartner } from './partners.js';
 import { editCenter } from './places.js';
+import { arrangeDetail, bindSteps, clearDraft, dayTitle, detailSummary, dispatchCards, filterBar, isMobile, readDraft, saveDraft } from '../mobile.js';
 
 const TABS = [['', '전체'], ['waiting', '배차 대기'], ['assigned', '상차 대기'], ['delivered', '완료'], ['delayed', '지연 우려'], ['cancelled', '취소']];
 const BASIS_FIELD = { pallet: 'pallets', weight: 'weight_kg', cbm: 'cbm' };
@@ -29,19 +30,25 @@ const commaInput = (name, value, attrs = '') => `<input class="inp num" name="${
 
 export async function render(page, actions, [id]) {
   L = await lookups(true);
-  selectedId = id ? Number(id) : null;
+  selectedId = Number(id) || null;
   const editable = state.user.internal && can('transport.dispatch.edit');
   if (editable) {
     actions.innerHTML = `<button type="button" class="btn primary" data-new>${icon.plus}배차 등록</button>`;
     actions.querySelector('[data-new]').onclick = () => openPanel(page, null);
   }
-  page.innerHTML = `
+  const rangeBtns = RANGES.map(([l], i) => `<button type="button" data-rg="${i}">${l}</button>`).join('');
+  const pick = (name, label, list, empty) => `<label class="field inline">${label}<select class="inp" name="${name}">${options(list, filters[name], { empty })}</select></label>`;
+  page.innerHTML = isMobile() ? filterBar(filters, {
+    ranges: rangeBtns, centers: pick('center_id', '센터명', L.centers, '전체 센터'),
+    customers: L.customers.length > 1 ? pick('customer_id', '고객사명', L.customers, '전체 고객사') : '',
+    carriers: L.carriers.length > 1 ? pick('carrier_id', '수송사', L.carriers, '전체 수송사') : '',
+  }) : `
   <div class="filters">
     <div class="field inline"><span>상차일</span><div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
       <input type="date" class="inp" name="from" value="${esc(filters.from)}" aria-label="상차일 시작" style="width:auto">
       <span>~</span>
       <input type="date" class="inp" name="to" value="${esc(filters.to)}" aria-label="상차일 끝" style="width:auto">
-      <div class="seg" role="group" aria-label="상차일 빠른 선택" data-ranges>${RANGES.map(([l], i) => `<button type="button" data-rg="${i}">${l}</button>`).join('')}</div></div></div>
+      <div class="seg" role="group" aria-label="상차일 빠른 선택" data-ranges>${rangeBtns}</div></div></div>
     <label class="field inline">센터명<select class="inp" name="center_id">${options(L.centers, filters.center_id, { empty: '전체 센터' })}</select></label>
     ${L.customers.length > 1 ? `<label class="field inline">고객사명<select class="inp" name="customer_id">${options(L.customers, filters.customer_id, { empty: '전체 고객사' })}</select></label>` : ''}
     ${L.carriers.length > 1 ? `<label class="field inline">수송사<select class="inp" name="carrier_id">${options(L.carriers, filters.carrier_id, { empty: '전체 수송사' })}</select></label>` : ''}
@@ -61,7 +68,20 @@ export async function render(page, actions, [id]) {
   const syncRange = () => {
     for (const k of ['from', 'to']) { const i = page.querySelector(`[name=${k}]`); if (i.value !== filters[k]) i.value = filters[k]; }
     page.querySelectorAll('[data-rg]').forEach(b => { const [f, t] = rangeOf(b.dataset.rg); b.setAttribute('aria-pressed', String(f === filters.from && t === filters.to)); });
+    const title = page.querySelector('[data-day-title]');
+    if (title) title.textContent = dayTitle(filters.from, filters.to);
   };
+  // 휴대폰: 하루씩 넘기기, [조건] 펼치기
+  page.querySelectorAll('[data-day]').forEach(b => b.addEventListener('click', () => {
+    const x = new Date(`${(Number(b.dataset.day) < 0 ? filters.from : filters.to) || today()}T00:00`);
+    x.setDate(x.getDate() + Number(b.dataset.day));
+    filters.from = filters.to = ymd(x);
+    syncRange(); loadList(page);
+  }));
+  page.querySelector('[data-more]')?.addEventListener('click', e => {
+    const box = page.querySelector('[data-more-box]');
+    box.hidden = !box.hidden; e.currentTarget.setAttribute('aria-expanded', String(!box.hidden));
+  });
   page.querySelector('[data-ranges]').addEventListener('click', e => {
     const b = e.target.closest('[data-rg]'); if (!b) return;
     [filters.from, filters.to] = rangeOf(b.dataset.rg);
@@ -78,6 +98,7 @@ export async function render(page, actions, [id]) {
   if (state.user.internal && can('transport.dispatch.edit')) pendingSubs = (await api('/transport/submissions').catch(() => ({ items: [] }))).items;
   await loadList(page);
   if (selectedId) openPanel(page, selectedId);
+  else if (id === 'new' && editable) openPanel(page, null);
 }
 
 function highlight() {
@@ -100,6 +121,11 @@ async function loadList(page) {
   const showSale = can('transport.amount.sale'), showBuy = can('transport.amount.purchase');
   const canExtra = state.user.internal && can('transport.dispatch.edit'); // 목록 [추가비] 버튼
   if (!r.items.length) { list.innerHTML = '<div class="empty">조건에 맞는 배차가 없습니다.</div>'; return; }
+  if (isMobile()) {
+    list.innerHTML = dispatchCards(r.items, { base: oneDay(), pending: pendingSubs }) + (r.items.length >= LIST_MAX ? `<div class="empty">${LIST_MAX}건까지만 보입니다. 상차일 구간을 줄여 주세요.</div>` : '');
+    list.querySelectorAll('[data-row]').forEach(b => b.onclick = () => openPanel(page, Number(b.dataset.row)));
+    return;
+  }
   const hasVia = r.items.some(d => d.waypoints?.length);
   const showBill = showSale && state.user.internal;
   list.innerHTML = `<table class="t"><thead><tr>
@@ -238,7 +264,7 @@ function showPopup() {
   if (popup) return popup.el;
   const leave = () => popup?.close();
   popup = modal('배차', '', {
-    canClose: okToLeave,
+    canClose: () => { const was = dirty, ok = okToLeave(); if (ok && was && isMobile() && !selectedId) clearDraft(); return ok; },
     onClose: () => {
       popup = null; dirty = false; selectedId = null; highlight();
       window.removeEventListener('hashchange', leave);
@@ -294,7 +320,7 @@ async function openPanel(page, id, editing = false, prefill = null) {
     load_at: `${oneDay() || today()} 09:00`, charges: [], attachments: [],
     handling: (L.handling_types || []).find(h => /파레트|파렛트/.test(h)) || '', // 새 배차 수작업 여부 기본 = 파레트 (12-21 사용자)
     // 자주쓰는 배차·복사: 구간·고객사·톤수 등만 채우고 운임은 단가표에서 다시 (12-22 사용자)
-    ...(prefill ? { ...prefill, charges: prefill.billing_account_id ? [{ billing_account_id: prefill.billing_account_id }] : [] } : {}),
+    ...(prefill ? { ...prefill, charges: prefill.charges || (prefill.billing_account_id ? [{ billing_account_id: prefill.billing_account_id }] : []) } : {}),
   };
   const isNew = !d;
   if (isNew && state.user.internal && !prefill) { await loadTemplates(); if (seq !== openSeq) return; }
@@ -305,6 +331,9 @@ async function openPanel(page, id, editing = false, prefill = null) {
   const places = placeList(L);
   const auto = editable && L.route_enabled ? ' · 자동' : '';
 
+  const mobile = isMobile();
+  const draft = mobile && isNew && !prefill ? readDraft() : null;
+  delete panel.dataset.at; panel.classList.remove('m-view');
   panel.innerHTML = `
   <div class="ph"><div style="flex:1;display:flex;flex-direction:column;gap:4px">
     <span class="sub">${isNew ? '새 배차' : esc(v.dispatch_no) + ' · ' + esc(v.customer_name)}</span>
@@ -324,14 +353,16 @@ async function openPanel(page, id, editing = false, prefill = null) {
       ${viewing ? `<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn kakao sm" data-share-customer>${icon.chat}고객사 단톡방에 공유</button><button type="button" class="btn sm" data-check>확인 완료</button></div>` : ''}
     </div>` : ''}
 
+    ${draft ? `<div class="notice navy" data-step="1" data-draft style="align-items:center;flex-wrap:wrap"><span style="flex:1 1 180px"><b>작성하던 배차가 있습니다</b><br>${esc([draft.data.origin, draft.data.destination].filter(Boolean).join(' → ') || '구간 미입력')}</span><button type="button" class="btn sm primary" data-draft-open>이어서 작성</button><button type="button" class="btn sm" data-draft-drop>지우기</button></div>` : ''}
+    ${mobile && !editable ? detailSummary(v, places) : ''}
     <div class="dcols"><div class="dcol">
-    <div class="grid g3">
+    <div class="grid g3" data-step="1">
       <label class="field">고객사명<select class="inp" name="customer_id" ${dis}>${options(L.customers, v.customer_id, { empty: '선택' })}</select></label>
       <label class="field">상태<select class="inp" name="status" ${dis}>${options(Object.entries(L.statuses).map(([id, name]) => ({ id, name })), v.status)}</select></label>
       ${state.user.internal ? `<label class="field">배차 목적<select class="inp" name="purpose" ${dis}>${nameOptions(L.purposes || [], v.purpose, '선택')}</select></label>` : ''}
     </div>
 
-    ${showSale ? `<div style="display:flex;flex-direction:column;gap:10px">
+    ${showSale ? `<div data-step="3" style="display:flex;flex-direction:column;gap:10px">
       <span class="sec-t">청구</span>
       <label class="field" data-single-billing>청구처명<select class="inp" name="billing_account_id" ${dis}></select></label>
       <label class="field" data-billing-off hidden>청구처명<input class="inp" disabled></label>
@@ -355,21 +386,21 @@ async function openPanel(page, id, editing = false, prefill = null) {
       </div>
     </div>` : ''}
 
-    ${state.user.internal ? `<label class="field">메모<textarea class="inp" name="memo" rows="2" ${dis}>${esc(v.memo)}</textarea></label>` : ''}
-    ${!isNew ? `<div style="display:flex;flex-direction:column;gap:10px" data-files-sec>
-      <div class="sec-t">사진 · 인수증 <span class="sub">카톡·문자로 받은 사진을 끌어다 놓거나 붙여넣기(Ctrl+V)</span></div>
+    ${state.user.internal ? `<label class="field" data-step="3">메모<textarea class="inp" name="memo" rows="2" ${dis}>${esc(v.memo)}</textarea></label>` : ''}
+    ${!isNew ? `<div style="display:flex;flex-direction:column;gap:10px" data-files-sec data-step="3" data-keep>
+      <div class="sec-t">사진 · 인수증 <span class="sub">${mobile ? '여러 장을 한 번에 고를 수 있습니다' : '카톡·문자로 받은 사진을 끌어다 놓거나 붙여넣기(Ctrl+V)'}</span></div>
       ${can('transport.attachment.upload') ? `<div class="drop" data-drop>
         <div style="display:flex;gap:8px;justify-content:center;align-items:center;flex-wrap:wrap">
           <select class="inp sm" data-kind style="width:auto" aria-label="첨부 종류"><option value="pod">인수증</option><option value="photo">사진</option><option value="other">기타</option></select>
-          <label class="btn sm">파일 선택<input type="file" multiple accept="image/*,application/pdf" data-file hidden></label>
+          <label class="btn sm">${mobile ? '사진 찍기 · 선택' : '파일 선택'}<input type="file" multiple accept="image/*,application/pdf" data-file hidden></label>
         </div>
-        <div>여기로 끌어다 놓거나, 카톡 PC에서 이미지 복사 후 이 화면에서 Ctrl+V</div>
+        ${mobile ? '' : '<div>여기로 끌어다 놓거나, 카톡 PC에서 이미지 복사 후 이 화면에서 Ctrl+V</div>'}
       </div>` : ''}
       <div class="files" data-files></div>
     </div>` : ''}
 
-    ${d?.history?.length ? `<details><summary class="sec-t" style="cursor:pointer">변경 이력 ${d.history.length}</summary><div class="hist" style="margin-top:8px">${d.history.map(h => `<div><b>${esc(h.user_name || '협력사 링크')}</b> · ${esc(mdhm(h.created_at))} · ${esc(actionLabel(h.action))}<br><span>${esc(historyText(h.detail))}</span></div>`).join('')}</div></details>` : ''}
-    </div><div class="dcol">
+    ${d?.history?.length ? `<details data-step="3" data-keep><summary class="sec-t" style="cursor:pointer">변경 이력 ${d.history.length}</summary><div class="hist" style="margin-top:8px">${d.history.map(h => `<div><b>${esc(h.user_name || '협력사 링크')}</b> · ${esc(mdhm(h.created_at))} · ${esc(actionLabel(h.action))}<br><span>${esc(historyText(h.detail))}</span></div>`).join('')}</div></details>` : ''}
+    </div><div class="dcol" data-step="1">
     <div class="route">
       <div class="dots"><i></i><s></s><i class="f"></i></div>
       <div style="flex:1;display:flex;flex-direction:column;gap:10px">
@@ -390,7 +421,7 @@ async function openPanel(page, id, editing = false, prefill = null) {
         ${editable ? `<div class="sub" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span data-route>${L.route_enabled ? '상차지와 하차지를 넣으면 거리, 도착 시간, 하차 일시가 계산됩니다.' : '지도 키를 등록하기 전이라 거리와 도착 시간은 직접 적어 주세요.'}</span>${L.route_enabled ? '<button type="button" class="btn link" data-calc style="height:28px;font-size:12px">다시 계산</button>' : ''}</div>` : ''}
         ${v.status === 'delivered' || v.arrived_at ? `<label class="field">실제 도착<input class="inp" type="datetime-local" name="arrived_at" value="${esc(toLocalInput(v.arrived_at))}" ${dis}></label>` : ''}
 
-    </div><div class="dcol">
+    </div><div class="dcol" data-step="2">
     <div class="grid g3">
       <label class="field">톤수<select class="inp" name="vehicle_type" ${dis}>${nameOptions(L.vehicle_types, v.vehicle_type, '선택')}</select></label>
       <label class="field">구분<select class="inp" name="body_type" ${dis}>${(isNew ? '' : `<option value="" ${v.body_type ? '' : 'selected'}>선택</option>`) + BODY_TYPES.map(x => `<option ${x === (v.body_type || (isNew ? BODY_TYPES[0] : '')) ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
@@ -450,6 +481,10 @@ async function openPanel(page, id, editing = false, prefill = null) {
 
   const form = panel.querySelector('[data-form]');
   panel.scrollTop = 0;
+  const steps = mobile && editable ? bindSteps(panel, form, isNew) : null;
+  if (mobile && !editable) arrangeDetail(panel);
+  panel.querySelector('[data-draft-open]')?.addEventListener('click', () => { dirty = false; openPanel(page, null, false, draft.data).then(() => setDirty()); });
+  panel.querySelector('[data-draft-drop]')?.addEventListener('click', e => { clearDraft(); e.target.closest('[data-draft]').remove(); });
   // 첨부는 바로 저장되므로 빼고, 나머지 입력이 바뀌면 닫기 전에 물어봄
   if (editable) for (const t of ['input', 'change']) form.addEventListener(t, e => { if (e.isTrusted && !e.target.closest('[data-files-sec]')) setDirty(); });
   panel.querySelector('[data-edit]')?.addEventListener('click', () => openPanel(page, d.id, true));
@@ -874,18 +909,32 @@ async function openPanel(page, id, editing = false, prefill = null) {
   if (editable) findRate(isNew);
 
   // 자주쓰는 배차 (12-22 사용자): 지금 창의 구간·고객사·톤수 등을 담음. 운임·날짜·기사·차량은 빼고, 불러올 때 단가표에서 다시 채움
-  const tplData = () => {
+  const tplData = (all = false) => {
     const o = {};
     for (const el of form.elements) {
       if (!el.name || el.closest('[data-files-sec]')) continue;
       if (el.type === 'checkbox') o[el.name] = el.checked ? 1 : 0; else if (el.type === 'radio') { if (el.checked) o[el.name] = el.value; } else o[el.name] = el.value;
     }
-    for (const k of ['load_at', 'unload_at', 'eta_at', 'arrived_at', 'status', 'plate_no', 'driver_name', 'driver_phone', 'vehicle_id', 'sale_amount', 'purchase_amount', 'target_amount', 'haul_amount', 'sale_rate_id', 'purchase_rate_id', 'fault_reason', 'fault_note', 'split_basis', 'vehicle_note']) delete o[k];
+    if (!all) for (const k of ['load_at', 'unload_at', 'eta_at', 'arrived_at', 'status', 'plate_no', 'driver_name', 'driver_phone', 'vehicle_id', 'sale_amount', 'purchase_amount', 'target_amount', 'haul_amount', 'sale_rate_id', 'purchase_rate_id', 'fault_reason', 'fault_note', 'split_basis', 'vehicle_note']) delete o[k];
     Object.assign(o, viaBody());
     o.origin_address = sideAddress('origin')[1]; o.destination_address = sideAddress('dest')[1];
     o.center_id = findPlace(places, form.origin.value)?.id ?? '';
     return o;
   };
+  // 휴대폰: 작성 중인 새 배차를 이 휴대폰에 잠시 남김 (카톡을 확인하러 간 사이 앱이 닫혀도 이어 쓰게)
+  if (mobile && isNew) {
+    let keepTimer;
+    const keep = () => {
+      if (!dirty || !form.isConnected) return;
+      const o = tplData(true);
+      for (const k of ['sale_amount', 'purchase_amount', 'target_amount', 'haul_amount']) if (o[k]) o[k] = toInt(o[k]);
+      if (showSale && panel.querySelector('[data-split]').checked && o.billing_type === 'customer') o.charges = lines.map(toCharge); else delete o.split_basis;
+      saveDraft(o);
+    };
+    for (const t of ['input', 'change']) form.addEventListener(t, () => { clearTimeout(keepTimer); keepTimer = setTimeout(keep, 500); });
+    const onHide = () => { if (!form.isConnected) document.removeEventListener('visibilitychange', onHide); else if (document.hidden) keep(); };
+    document.addEventListener('visibilitychange', onHide);
+  }
   panel.querySelector('[data-tpl-save]')?.addEventListener('click', async () => {
     const data = tplData();
     if (!data.customer_id && !form.origin.value.trim() && !form.destination.value.trim()) { toast('고객사나 상차지·하차지를 먼저 적어 주세요.', true); return; }
@@ -938,6 +987,7 @@ async function openPanel(page, id, editing = false, prefill = null) {
       toast((isNew ? `${r.dispatch_no} 등록했습니다.` : '저장했습니다.') + (r.center_contacts_saved ? ' 바꾼 담당자는 센터 등록 정보에도 저장했습니다.' : ''));
       if (r.center_contacts_saved) L = await lookups(true);
       dirty = false;
+      if (mobile && isNew) clearDraft();
       await loadList(page);
       await openPanel(page, isNew ? r.id : d.id);
       for (const x of r.suggest_centers || []) await suggestCenter(x);
@@ -946,7 +996,7 @@ async function openPanel(page, id, editing = false, prefill = null) {
       const sendTo = x => String(x?.haul_carrier_id || x?.carrier_id || '');
       const newCarrier = body.carrier_id && sendTo(body) !== sendTo(d);
       if (state.user.internal && (isNew || newCarrier)) openSendModal({ id: isNew ? r.id : d.id }, 'carrier', () => { loadList(page); openPanel(page, isNew ? r.id : d.id); });
-    } catch (e) { showErrors(form, e); saveBtn.disabled = false; }
+    } catch (e) { showErrors(form, e); steps?.showError(); saveBtn.disabled = false; }
   });
   panel.querySelector('[data-del]')?.addEventListener('click', async () => {
     if (!confirm(`${d.dispatch_no} 배차를 삭제할까요? 첨부 사진도 함께 지워집니다. 운행이 취소된 경우에는 [배차 취소]를 쓰면 기록이 남습니다.`)) return;

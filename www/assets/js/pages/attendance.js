@@ -2,6 +2,8 @@
 import { api, can, d, esc, fail, formData, icon, md, mdhm, modal, options, pad, showErrors, toast } from '../core.js';
 import { download, makeFormBook, readBook } from '../xlsx.js';
 import { sheetScript } from '../attendance-script.js';
+import { isMobile } from '../mobile.js';
+import { far, position } from '../geo.js';
 
 const FLAG = {
   late: ['지각', 'orange'], early: ['조기퇴근', 'orange'], half: ['반차', 'navy'], check: ['확인 필요', 'orange'],
@@ -26,6 +28,14 @@ export function pills(x) {
     return `<span class="pill ${color}"${k === 'check' ? ` title="${esc(x.why)}"` : ''}>${text}</span>`;
   });
   if (!list.length) list.push('<span class="pill green">정상</span>');
+  // 앱에서 찍은 기록의 위치 (12-22). 정상 위치는 표시하지 않음
+  for (const a of x.app || []) {
+    const k = a.kind === 'in' ? '출근' : '퇴근';
+    if (a.place === 'out') list.push(`<span class="pill orange">${k} 센터 밖${a.distance != null ? ` ${far(a.distance)}` : ''}</span>`);
+    if (a.place === 'none') list.push(`<span class="pill">${k} 위치 모름</span>`);
+    if (a.mock) list.push(`<span class="pill orange">${k} 가짜 위치 의심</span>`);
+  }
+  if ((x.app || []).some(a => a.shared)) list.push('<span class="pill orange" title="같은 날 이 휴대폰으로 다른 직원도 찍었습니다">같은 휴대폰</span>');
   if (x.holiday) list.push('<span class="pill violet">휴일특근</span>');
   return `<div style="display:flex;gap:4px;flex-wrap:wrap">${list.join('')}</div>`;
 }
@@ -48,16 +58,20 @@ export function byWorker(items) {
 export async function render(page, actions) {
   const editable = can('attendance.edit');
   const f = { view: 'day', date: '', center: '', company: '', q: '', only: '' };
-  let data = null, today = '', loaded = '';
+  let data = null, today = '', loaded = '', waiting = [];
 
-  actions.innerHTML = `<button type="button" class="btn" data-xlsx>${icon.down}월간 근태 엑셀</button>${editable ? `<button type="button" class="btn" data-link>${icon.link}시트 연결</button>` : ''}`;
-  actions.querySelector('[data-xlsx]').onclick = excel;
+  // 휴대폰은 보기만: 엑셀 저장과 시트 연결은 PC 에서
+  const sitesBtn = editable ? `<button type="button" class="btn" data-sites>${icon.pin}근무지 위치</button>` : '';
+  actions.innerHTML = isMobile() ? sitesBtn : `${sitesBtn}<button type="button" class="btn" data-xlsx>${icon.down}월간 근태 엑셀</button>${editable ? `<button type="button" class="btn" data-link>${icon.link}시트 연결</button>` : ''}`;
+  actions.querySelector('[data-xlsx]')?.addEventListener('click', excel);
   actions.querySelector('[data-link]')?.addEventListener('click', () => connect().catch(fail));
+  actions.querySelector('[data-sites]')?.addEventListener('click', () => sites().catch(fail));
 
   // 그 달 전체 + 앞 7일(최근에 나온 사람 확인용)을 한 번에 받아 화면에서 나눔
   async function load(force) {
     const ym = (f.date || iso(new Date())).slice(0, 7);
     if (force || loaded !== ym) {
+      if (editable) waiting = (await api('/attendance/requests')).items;
       data = await api('/attendance', { query: { from: shiftDay(`${ym}-01`, -7), to: monthEnd(ym) } });
       loaded = ym; today = data.today;
       if (!f.date) f.date = today;
@@ -71,8 +85,8 @@ export async function render(page, actions) {
   function draw() {
     const s = data.sync, m = month();
     page.innerHTML = `
-      ${notice(s)}${gone().length ? `<div class="notice">${icon.doc}<div>이 달 기록 중 ${gone().length}건이 구글 시트에서 사라져 계산에서 빠졌습니다. 이름이나 시각을 고친 경우에도 이전 기록이 여기에 남습니다. <button type="button" class="btn link sm" data-gone style="height:auto;padding:0">목록 보기</button></div></div>` : ''}
-      <section class="card"><div class="card-b" style="padding:14px 20px"><div class="filters">
+      ${waitBox()}${notice(s)}${gone().length ? `<div class="notice">${icon.doc}<div>이 달 기록 중 ${gone().length}건이 구글 시트에서 사라져 계산에서 빠졌습니다. 이름이나 시각을 고친 경우에도 이전 기록이 여기에 남습니다. <button type="button" class="btn link sm" data-gone style="height:auto;padding:0">목록 보기</button></div></div>` : ''}
+      <section class="card"><div class="card-b" style="padding:14px 20px"><div class="filters m-at">
         <div class="seg" role="group" aria-label="보기">${[['day', '일별'], ['month', '월별']].map(([k, l]) => `<button type="button" data-view="${k}" aria-pressed="${f.view === k}">${l}</button>`).join('')}</div>
         <div style="display:flex;gap:6px;align-items:center"><button type="button" class="btn sm" data-move="-1" aria-label="이전">‹</button>
           ${f.view === 'day' ? `<input class="inp sm" type="date" name="date" value="${f.date}" aria-label="날짜" style="width:150px">` : `<input class="inp sm" type="month" name="month" value="${f.date.slice(0, 7)}" aria-label="월" style="width:150px">`}
@@ -100,11 +114,24 @@ export async function render(page, actions) {
     page.querySelector('[name=q]').oninput = e => { f.q = e.target.value.trim(); body(m); };
     page.querySelector('[data-gone]')?.addEventListener('click', removed);
     page.querySelector('[data-open-link]')?.addEventListener('click', () => connect().catch(fail));
+    page.querySelectorAll('[data-decide]').forEach(b => { b.onclick = async () => {
+      const [id, v] = b.dataset.decide.split('|');
+      if (v === '0' && !confirm('인정하지 않을까요? 이 기록은 근태에 들어가지 않습니다.')) return;
+      try { await api(`/attendance/requests/${id}`, { method: 'POST', body: { approve: Number(v) } }); toast(v === '1' ? '인정했습니다.' : '인정하지 않았습니다.'); load(true); } catch (e) { fail(e); }
+    }; });
     body(m);
   }
 
+  /** 근무지 밖에서 누른 출퇴근. 인정하면 누른 시각으로 들어감 */
+  function waitBox() {
+    if (!waiting.length) return '';
+    return `<section class="card"><div class="card-h"><h2>승인할 출퇴근</h2><span class="pill orange">${waiting.length}</span></div><div class="card-b m-list">${waiting.map(x => `<div class="m-card"><span class="m-row"><b class="m-cust">${esc(x.name)}${x.company ? ` · ${esc(x.company)}` : ''}</b><b>${esc(mdhm(x.punched_at))} ${x.kind === 'in' ? '출근' : '퇴근'}</b></span>
+      <span class="sub">${x.place === 'out' ? `${esc(x.center)}에서 ${far(x.distance_m)}` : '위치 모름'}${x.accuracy_m != null ? ` · 휴대폰 오차 ${far(x.accuracy_m)}` : ''}</span><span>${esc(x.reason)}</span>
+      <span class="m-row"><button type="button" class="btn" data-decide="${x.id}|0">인정 안 함</button><button type="button" class="btn primary" data-decide="${x.id}|1">인정</button></span></div>`).join('')}</div></section>`;
+  }
+
   function notice(s) {
-    const btn = editable ? ' <button type="button" class="btn link sm" data-open-link style="height:auto;padding:0">시트 연결 열기</button>' : '';
+    const btn = editable && !isMobile() ? ' <button type="button" class="btn link sm" data-open-link style="height:auto;padding:0">시트 연결 열기</button>' : '';
     if (!s.connected && !s.at) return `<div class="notice navy">${icon.link}<div>아직 구글 시트와 연결되지 않았습니다. 연결하면 출퇴근 기록이 자동으로 들어옵니다.${btn}</div></div>`;
     if (s.stale) return `<div class="notice">${icon.clock}<div>구글 시트에서 1시간 넘게 새 소식이 없습니다. 마지막으로 받은 시각은 ${esc(mdhm(s.at))}입니다.${btn}</div></div>`;
     if (s.skipped) return `<div class="notice">${icon.clock}<div>시트에서 이름·시각·출퇴근을 읽지 못한 줄이 ${s.skipped}개 있습니다. 시트의 그 줄을 확인해 주세요.</div></div>`;
@@ -133,7 +160,8 @@ export async function render(page, actions) {
       ${kpi('ot', '추가근무', all.filter(x => x.ot).length, sum(all, 'ot') ? `이 날 ${dur(sum(all, 'ot'))}` : '신청 없음')}
       <div class="kpi dark"><span class="l">${ym}월 추가근무 누적</span><span class="v">${hours(sum(mm, 'ot')).toLocaleString('ko-KR')}<small>시간</small></span><span class="sub">신청한 시간만</span></div></div>
     <div class="split"><section class="card list"><div class="card-h"><h2>${md(f.date)} (${weekday(f.date)}) 직원별 출퇴근</h2><span class="sub">${list.length}명 · 줄을 누르면 한 달 기록</span></div>
-      ${list.length ? `<div class="scroll-x"><table class="t"><thead><tr><th>직원</th><th>근무지</th><th>근무조</th><th>출근</th><th>퇴근</th><th>상태</th><th>추가근무</th><th>요청사항</th></tr></thead><tbody>
+      ${list.length && isMobile() ? `<div class="m-list" style="padding:12px">${list.map(x => card(x, `<b class="m-cust">${esc(x.worker)}</b>`, [x.center, x.company === '없음' ? '' : x.company, shiftText(x)])).join('')}</div>`
+      : list.length ? `<div class="scroll-x"><table class="t"><thead><tr><th>직원</th><th>근무지</th><th>근무조</th><th>출근</th><th>퇴근</th><th>상태</th><th>추가근무</th><th>요청사항</th></tr></thead><tbody>
       ${list.map(x => `<tr class="click" data-w="${esc(x.key)}"><td><div class="stack"><b>${esc(x.worker)}</b><span class="sub">${esc([x.company === '없음' ? '소속 없음' : x.company, x.job].filter(Boolean).join(' · '))}</span></div></td><td>${esc(x.center || '—')}</td><td>${esc(shiftText(x))}</td><td>${x.in || '—'}</td><td>${x.out || '—'}</td><td>${pills(x)}${x.why ? `<span class="sub o">${esc(x.why)}</span>` : ''}</td><td>${extraText(x)}</td><td class="wrap">${esc(x.note || '')}</td></tr>`).join('')}
       </tbody></table></div>` : `<div class="empty">${all.length ? '이 조건에 맞는 직원이 없습니다.' : '이 날 출퇴근 기록이 없습니다.'}</div>`}</section>
     <aside style="flex:1 1 280px;min-width:0;display:flex;flex-direction:column;gap:16px">
@@ -143,6 +171,13 @@ export async function render(page, actions) {
     </aside></div>`;
     box.querySelectorAll('[data-only]').forEach(b => { b.onclick = () => { f.only = f.only === b.dataset.only ? '' : b.dataset.only; day(m); }; });
     bindRows(box, m);
+  }
+
+  /** 휴대폰: 하루 기록 한 장 */
+  function card(x, title, info, tag = 'button') {
+    return `<${tag} class="m-card"${tag === 'button' ? ` type="button" data-w="${esc(x.key)}"` : ''}><span class="m-row">${title}<b class="m-time">${x.in || '—'} ~ ${x.out || '—'}</b></span>
+      <span class="sub">${esc(info.filter(Boolean).join(' · '))}</span><span class="m-row" style="flex-wrap:wrap">${pills(x)}${x.ot || x.over ? `<span class="sub">추가근무</span>${extraText(x)}` : ''}</span>
+      ${x.why || x.note ? `<span class="sub">${esc([x.why, x.note].filter(Boolean).join(' · '))}</span>` : ''}</${tag}>`;
   }
 
   /** 소속별 × 근무지별 인원 (협력사 인건비 확인용) */
@@ -167,7 +202,9 @@ export async function render(page, actions) {
     const T = (k) => list.reduce((a, w) => a + w[k], 0);
     const stick = 'position:sticky;left:0;z-index:1;background:';
     box.innerHTML = `<section class="card"><div class="card-h"><h2>${Number(ym.slice(5))}월 직원별 근태</h2><span class="sub">○ 정상 · 추 추가근무 · 휴 휴일특근 · 지 지각 · 조 조기퇴근 · 반 반차 · ! 확인 필요</span></div>
-      ${list.length ? `<div class="scroll-x"><table class="t"><thead><tr><th style="${stick}var(--th)">직원</th><th class="r">출근일</th><th class="r">지각</th><th class="r">조기퇴근</th><th class="r">확인 필요</th><th class="r">추가근무</th><th class="r">휴일특근</th><th class="r">인정 시간</th>${days.map(x => `<th style="padding:10px 4px;text-align:center;${['토', '일'].includes(weekday(x)) ? 'color:var(--orange)' : ''}">${Number(x.slice(8))}<br>${weekday(x)}</th>`).join('')}</tr></thead><tbody>
+      ${list.length && isMobile() ? `<div class="m-list" style="padding:12px">${list.map(w => `<button type="button" class="m-card" data-w="${esc(w.key)}"><span class="m-row"><b class="m-cust">${esc(w.worker)}</b><b>${w.count}일</b></span><span class="sub">${esc([w.center, w.company === '없음' ? '' : w.company].filter(Boolean).join(' · '))} · 인정 ${hours(w.work)}시간</span>
+        ${w.late || w.early || w.needs || w.ot || w.holiday ? `<span class="m-row" style="flex-wrap:wrap">${w.late ? `<span class="pill orange">지각 ${w.late}회</span>` : ''}${w.early ? `<span class="pill orange">조기퇴근 ${w.early}회</span>` : ''}${w.needs ? `<span class="pill orange">확인 필요 ${w.needs}일</span>` : ''}${w.ot ? `<span class="pill teal">추가근무 ${dur(w.ot)}</span>` : ''}${w.holiday ? `<span class="pill violet">휴일특근 ${w.holiday}일</span>` : ''}</span>` : ''}</button>`).join('')}</div>`
+      : list.length ? `<div class="scroll-x"><table class="t"><thead><tr><th style="${stick}var(--th)">직원</th><th class="r">출근일</th><th class="r">지각</th><th class="r">조기퇴근</th><th class="r">확인 필요</th><th class="r">추가근무</th><th class="r">휴일특근</th><th class="r">인정 시간</th>${days.map(x => `<th style="padding:10px 4px;text-align:center;${['토', '일'].includes(weekday(x)) ? 'color:var(--orange)' : ''}">${Number(x.slice(8))}<br>${weekday(x)}</th>`).join('')}</tr></thead><tbody>
       ${list.map(w => { const at = Object.fromEntries(w.days.map(x => [x.date, x])); return `<tr class="click" data-w="${esc(w.key)}"><td style="${stick}#fff"><div class="stack"><b>${esc(w.worker)}</b><span class="sub">${esc([w.center, w.company === '없음' ? '소속 없음' : w.company].filter(Boolean).join(' · '))}</span></div></td><td class="r">${w.count}일</td><td class="r">${w.late ? `<b style="color:var(--orange)">${w.late}회</b> <span class="sub">${w.lateMin}분</span>` : '—'}</td><td class="r">${w.early ? `${w.early}회` : '—'}</td><td class="r">${w.needs ? `<span class="sub o">${w.needs}일</span>` : '—'}</td><td class="r">${dur(w.ot)}</td><td class="r">${w.holiday ? `${w.holiday}일` : '—'}</td><td class="r">${hours(w.work)}시간</td>${days.map(x => `<td style="padding:8px 2px;text-align:center">${mark(at[x])}</td>`).join('')}</tr>`; }).join('')}
       </tbody><tfoot><tr><td style="${stick}var(--th)">합계 ${list.length}명</td><td class="r">${T('count')}일</td><td class="r">${T('late')}회</td><td class="r">${T('early')}회</td><td class="r">${T('needs')}일</td><td class="r">${dur(T('ot'))}</td><td class="r">${T('holiday')}일</td><td class="r">${hours(T('work'))}시간</td>${days.map(x => `<td style="padding:8px 2px;text-align:center">${list.filter(w => w.days.some(y => y.date === x)).length || ''}</td>`).join('')}</tr></tfoot></table></div>` : '<div class="empty">이 달 출퇴근 기록이 없습니다.</div>'}</section>
       <span class="sub">인정 시간 = 근무조 시작부터 퇴근까지에서 휴게시간(8시간 넘으면 1시간, 4시간 넘으면 30분)과 신청하지 않은 연장을 뺀 시간입니다. 출근이나 퇴근 기록이 없는 날은 0으로 셉니다.</span>`;
@@ -185,8 +222,8 @@ export async function render(page, actions) {
 
   function person(w) {
     if (!w) return;
-    modal(`${w.worker} · ${Number(f.date.slice(5, 7))}월 근태`, `<div class="kpis" style="grid-template-columns:repeat(4,1fr);gap:8px">${[['출근', `${w.count}일`], ['지각', `${w.late}회 ${w.lateMin ? `(${w.lateMin}분)` : ''}`], ['추가근무', dur(w.ot)], ['인정 시간', `${hours(w.work)}시간`]].map(([l, v]) => `<div class="kpi" style="padding:12px"><span class="l">${l}</span><b>${v}</b></div>`).join('')}</div>
-      <div class="scroll-x"><table class="t"><thead><tr><th>날짜</th><th>근무지</th><th>근무조</th><th>출근</th><th>퇴근</th><th>상태</th><th>추가근무</th><th>요청사항</th></tr></thead><tbody>${w.days.map(x => `<tr><td>${md(x.date)} (${weekday(x.date)})</td><td>${esc(x.center || '—')}</td><td>${esc(shiftText(x))}</td><td>${x.in || '—'}</td><td>${x.out || '—'}</td><td>${pills(x)}</td><td>${extraText(x)}</td><td class="wrap">${esc(x.note)}</td></tr>`).join('')}</tbody></table></div>
+    modal(`${w.worker} · ${Number(f.date.slice(5, 7))}월 근태`, `<div class="kpis" style="grid-template-columns:repeat(${isMobile() ? 2 : 4},1fr);gap:8px">${[['출근', `${w.count}일`], ['지각', `${w.late}회 ${w.lateMin ? `(${w.lateMin}분)` : ''}`], ['추가근무', dur(w.ot)], ['인정 시간', `${hours(w.work)}시간`]].map(([l, v]) => `<div class="kpi" style="padding:12px"><span class="l">${l}</span><b>${v}</b></div>`).join('')}</div>
+      ${isMobile() ? `<div class="m-list">${[...w.days].reverse().map(x => card(x, `<b class="m-cust">${md(x.date)} (${weekday(x.date)})</b>`, [x.center, shiftText(x)], 'div')).join('')}</div>` : `<div class="scroll-x"><table class="t"><thead><tr><th>날짜</th><th>근무지</th><th>근무조</th><th>출근</th><th>퇴근</th><th>상태</th><th>추가근무</th><th>요청사항</th></tr></thead><tbody>${w.days.map(x => `<tr><td>${md(x.date)} (${weekday(x.date)})</td><td>${esc(x.center || '—')}</td><td>${esc(shiftText(x))}</td><td>${x.in || '—'}</td><td>${x.out || '—'}</td><td>${pills(x)}</td><td>${extraText(x)}</td><td class="wrap">${esc(x.note)}</td></tr>`).join('')}</tbody></table></div>`}
       <span class="sub">잘못된 기록은 구글 시트에서 고치면 10분 안에 여기에도 바뀝니다(최근 100일 기록).</span>`, { wide: true }).el.style.maxWidth = '980px';
   }
 
@@ -210,6 +247,56 @@ export async function render(page, actions) {
           ...m.map(x => row([x.date, weekday(x.date), x.worker, x.center, x.company, x.job, shiftText(x), x.in, x.out, state(x), x.late, h(x.ot), h(x.over), h(x.work), x.note]))]),
     ]);
     download(book, `근태현황_${ym}.xlsx`);
+  }
+
+  /** 앱 출퇴근의 '센터 안·밖'을 가르는 근무지 위치 */
+  async function sites() {
+    const r = await api('/attendance/sites');
+    const rest = r.names.filter(n => !r.items.some(x => x.name === n));
+    const m = modal('근무지 위치', `<p class="sub" style="margin:0">앱에서 누른 위치가 근무지 반경 안이면 바로 인정됩니다.</p>
+      <div class="field">반경 밖이거나 위치를 모를 때<div class="seg" role="group" aria-label="반경 밖일 때">${[[1, '승인받아야 인정'], [0, "인정하고 '센터 밖' 표시"]].map(([v, l]) => `<button type="button" data-rule="${v}" aria-pressed="${!!v === r.approval}">${l}</button>`).join('')}</div></div>
+      <div class="m-list">${r.items.map(x => `<button type="button" class="m-card" data-s="${x.id}"><span class="m-row"><b class="m-cust">${esc(x.name)}</b><span class="sub">${Number(x.active) ? `반경 ${x.radius_m}m` : '사용 안 함'}</span></span>${x.address ? `<span class="sub">${esc(x.address)}</span>` : ''}
+        ${x.source === 'address' ? '<span class="sub o">주소로 찾은 위치라 건물과 다를 수 있습니다. 눌러서 확인해 주세요.</span>' : ''}${Number(x.in_count) || Number(x.out_count) ? `<span class="sub">최근 30일: 반경 안 ${x.in_count}회${x.in_distance != null ? ` (평균 거리 ${x.in_distance}m, 휴대폰 오차 ${x.in_accuracy ?? '-'}m)` : ''}, 승인 요청 ${x.out_count}회</span>` : ''}</button>`).join('') || '<div class="empty">아직 등록한 근무지가 없습니다. 지금은 앱에서 찍으면 모두 위치 모름으로 남습니다.</div>'}</div>
+      ${rest.length ? `<span class="sub">설문에 있는 근무지 중 등록 안 된 곳: ${esc(rest.join(', '))}</span>` : ''}`, { footer: `<button type="button" class="btn" data-close>닫기</button><button type="button" class="btn primary" data-add>${icon.plus}근무지 추가</button>` });
+    m.el.querySelectorAll('[data-rule]').forEach(b => { b.onclick = async () => { try { await api('/attendance/sites/rule', { method: 'PUT', body: { approval: Number(b.dataset.rule) } }); m.close(); toast('저장했습니다.'); sites().catch(fail); } catch (e) { fail(e); } }; });
+    const form = x => { m.close(); siteForm(x, rest); };
+    m.el.querySelectorAll('[data-s]').forEach(b => { b.onclick = () => form(r.items.find(x => String(x.id) === b.dataset.s)); });
+    m.el.querySelector('[data-add]').onclick = () => form(null);
+  }
+  function siteForm(x, rest) {
+    let here = false;
+    const m = modal(x ? '근무지 수정' : '근무지 추가', `<form class="grid" data-f>
+      <label class="field">근무지 이름 (설문의 이름과 같게)<input class="inp" name="name" list="site-names" value="${esc(x?.name || '')}"><datalist id="site-names">${rest.map(n => `<option value="${esc(n)}">`).join('')}</datalist></label>
+      <label class="field">주소<input class="inp" name="address" value="${esc(x?.address || '')}" placeholder="도로명 주소"></label>
+      <label class="field">좌표 (위도, 경도)<input class="inp" name="point" value="${x ? `${Number(x.lat)}, ${Number(x.lng)}` : ''}" placeholder="비우면 주소로 찾습니다"></label>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn" data-here>${icon.pin}지금 위치로</button><button type="button" class="btn" data-map>지도에서 확인</button></div>
+      <span class="sub" data-at>직원이 출퇴근을 찍는 자리에서 휴대폰으로 [지금 위치로]를 누르면 가장 정확합니다.</span>
+      <label class="field">인정할 반경 (m)<input class="inp num" name="radius_m" inputmode="numeric" value="${x?.radius_m || 50}"></label>
+      ${x ? `<label class="ck"><input type="checkbox" name="active"${Number(x.active) ? ' checked' : ''}> 사용</label>` : ''}</form>`, { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>저장</button>' });
+    const form = m.el.querySelector('[data-f]'), note = m.el.querySelector('[data-at]');
+    m.el.querySelector('[data-here]').onclick = async () => {
+      note.textContent = '위치를 확인하는 중입니다…';
+      try {
+        const at = await position();
+        form.point.value = `${at.lat.toFixed(6)}, ${at.lng.toFixed(6)}`; here = true;
+        note.textContent = `지금 위치를 넣었습니다 (오차 약 ${at.accuracy}m).${at.accuracy > 30 ? ' 오차가 크니 바깥이나 창가에서 다시 눌러 주세요.' : ''}`;
+      } catch (e) { note.textContent = e.message; }
+    };
+    const point = () => { const p = form.point.value.match(/^\s*(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)\s*$/); return p ? { lat: Number(p[1]), lng: Number(p[2]) } : null; };
+    const first = form.point.value;
+    form.point.oninput = () => { here = false; };
+    // 주소를 바꾸면 예전 좌표를 비워 새 주소로 찾게 함
+    form.address.oninput = () => { if (form.point.value === first && first) { form.point.value = ''; note.textContent = '주소를 바꿔 좌표를 비웠습니다. 저장하면 새 주소로 찾습니다.'; } };
+    m.el.querySelector('[data-map]').onclick = () => {
+      const p = point();
+      if (!p) return toast('좌표가 비어 있습니다. 먼저 저장하면 주소로 찾습니다.', true);
+      window.open(`https://map.kakao.com/link/map/${encodeURIComponent(form.name.value.replace(/[,/]/g, ' ') || '근무지')},${p.lat},${p.lng}`, '_blank', 'noopener');
+    };
+    m.el.querySelector('[data-ok]').onclick = async () => {
+      const p = point();
+      if (form.point.value.trim() && !p) return showErrors(form, { fields: { point: '37.123456, 127.123456 처럼 적어 주세요.' } });
+      try { await api(x ? `/attendance/sites/${x.id}` : '/attendance/sites', { method: x ? 'PUT' : 'POST', body: { ...formData(form), ...(p && form.point.value !== first ? { ...p, source: here ? 'here' : 'manual' } : {}) } }); m.close(); toast('저장했습니다.'); sites().catch(fail); } catch (e) { showErrors(form, e); }
+    };
   }
 
   async function connect() {

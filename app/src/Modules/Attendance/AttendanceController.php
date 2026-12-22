@@ -7,6 +7,7 @@ use App\Core\Audit;
 use App\Core\Db;
 use App\Core\HttpException;
 use App\Core\Input;
+use App\Core\LoginGuard;
 use App\Core\Request;
 
 /** 근태현황: 구글 시트에서 받은 출퇴근 기록 조회. 기록을 고치는 곳은 구글 시트 한 곳 */
@@ -25,14 +26,18 @@ class AttendanceController
             throw new HttpException(422, '기간은 두 달 안으로 골라 주세요.');
         }
         $set = $this->all();
-        $group = [];
-        foreach (Db::all('SELECT scanned_at, work_date, worker, worker_key, kind, center, job, company, shift, note, extra
-            FROM attendance_scans WHERE work_date BETWEEN ? AND ? AND removed_at IS NULL ORDER BY work_date, scanned_at', [$from, $to]) as $s) {
+        $group = $phones = [];
+        $app = LoginGuard::ready() ? ', user_id, place, distance_m, mock, device_hash' : ''; // 앱에서 찍은 기록 (080)
+        foreach (Db::all("SELECT scanned_at, work_date, worker, worker_key, kind, center, job, company, shift, note, extra$app
+            FROM attendance_scans WHERE work_date BETWEEN ? AND ? AND removed_at IS NULL ORDER BY work_date, scanned_at", [$from, $to]) as $s) {
+            if (!empty($s['device_hash'])) {
+                $phones[$s['work_date'] . $s['device_hash']][$s['user_id']] = true;
+            }
             $group[$s['work_date'] . '|' . $s['worker_key']][] = $s;
         }
         $now = time();
         return [
-            'items' => array_map(fn($scans) => Judge::day($scans, $this->grace($set), $now), array_values($group)),
+            'items' => array_map(fn($scans) => Judge::day($scans, $this->grace($set), $now) + ['app' => self::appInfo($scans, $phones)], array_values($group)),
             // 시트에서 사라져 계산에서 빠진 기록
             'removed' => Db::all('SELECT scanned_at, work_date, worker, kind, center, removed_at FROM attendance_scans
                 WHERE work_date BETWEEN ? AND ? AND removed_at IS NOT NULL ORDER BY removed_at DESC, scanned_at', [$from, $to]),
@@ -179,6 +184,26 @@ class AttendanceController
             return count($gone);
         });
         return ['rows' => count($rows), 'removed' => $removed, 'skipped' => $p['skipped']];
+    }
+
+    /** 앱에서 찍은 기록의 위치. 구글 설문 기록은 빠짐 */
+    private static function appInfo(array $scans, array $phones): array
+    {
+        $out = [];
+        foreach ($scans as $s) {
+            if (!empty($s['user_id'])) {
+                $out[] = ['kind' => $s['kind'], 'at' => substr($s['scanned_at'], 11, 5), 'place' => $s['place'], 'distance' => $s['distance_m'], 'mock' => (int)$s['mock'] === 1,
+                    'shared' => $s['device_hash'] !== null && count($phones[$s['work_date'] . $s['device_hash']]) > 1];
+            }
+        }
+        return $out;
+    }
+
+    /** 지각·조기퇴근 기준 (앱의 내 출퇴근도 같은 기준) */
+    public static function graceSet(): array
+    {
+        $c = new self();
+        return $c->grace($c->all());
     }
 
     private function ready(): void

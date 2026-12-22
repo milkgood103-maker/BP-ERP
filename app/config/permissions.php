@@ -27,6 +27,7 @@ return [
         'senior' => '선임매니저',
         'manager' => '매니저',
         'temp' => '임시직',
+        'worker' => '직원 (출퇴근만)', // 앱에서 가입한 직원의 처음 직급. internal 이 아니므로 회사 자료는 못 봄
         'carrier' => '협력사(수송사)',
         'customer' => '고객사',
     ],
@@ -50,6 +51,7 @@ return [
         'temp' => [
             'transport.dispatch.view', 'transport.attachment.upload', 'master.view',
         ],
+        'worker' => [],
         // 외부: 범위는 개발하면서 사용자와 확정 예정. 현재는 최소 권한.
         'carrier' => [
             'transport.dispatch.view', 'transport.amount.purchase', 'transport.attachment.upload',

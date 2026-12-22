@@ -1,5 +1,5 @@
 // 앱 진입점: 로그인, 레이아웃(사이드바), 화면 이동
-import { api, can, esc, fail, icon, setToken, state, token } from './core.js';
+import { api, can, esc, fail, icon, setToken, state, toast, token } from './core.js';
 import * as dashboard from './pages/dashboard.js';
 import * as dispatch from './pages/dispatch.js';
 import * as settlement from './pages/settlement.js';
@@ -16,7 +16,11 @@ import * as partnerSettlements from './pages/partner-settlements.js';
 import * as carrierBills from './pages/carrier-bills.js';
 import * as settlementDocs from './pages/settlement-docs.js';
 import * as attendance from './pages/attendance.js';
+import * as punch from './pages/punch.js';
 import * as quotePresets from './pages/quote-presets.js';
+import { mustChangeView, passwordModal, signupForm } from './account.js';
+import { deviceId } from './geo.js';
+import { bottomBar, clearDraft, inAndroidApp, isMobile, onModeChange, syncMobile } from './mobile.js';
 
 const ROUTES = {
   dashboard: { page: dashboard, title: '대시보드', crumb: '홈' },
@@ -33,6 +37,7 @@ const ROUTES = {
   'carrier-bills': { page: carrierBills, title: '청구데이터', crumb: '정산관리', perm: 'settle.view' },
   'settlement-docs': { page: settlementDocs, title: '정산서 출력', crumb: '정산관리', perm: 'settle.view' },
   attendance: { page: attendance, title: '근태현황', crumb: '근태관리', perm: 'attendance.view' },
+  punch: { page: punch, title: '출퇴근', crumb: '내 근태', when: u => u.can_punch && !u.partner_id },
   places: { page: places, title: '센터 등록', crumb: '기준정보', perm: 'master.view' },
   options: { page: optionsPage, title: '배차 기준정보', crumb: '기준정보', perm: 'master.view' },
   partners: { page: partners, title: '거래처 관리', crumb: '기준정보', perm: 'master.view' },
@@ -42,8 +47,10 @@ const ROUTES = {
 };
 const app = document.getElementById('app');
 let pollTimer = null;
+state.hasPayslips = 'my-payslips' in ROUTES;
 
 function canSee(r) {
+  if (ROUTES[r]?.when) return !!ROUTES[r].when(state.user);
   const p = ROUTES[r]?.perm;
   if (!p) return state.user?.internal;
   const list = state.user?.permissions || [];
@@ -61,7 +68,7 @@ function layout(current) {
   app.innerHTML = `<div class="shell">
   <nav class="side" aria-label="주 메뉴">
     <div class="brand"><img src="assets/img/symbol-reverse.svg" alt="BP프렌즈 로고"><div><b>BP프렌즈</b><small>ERP</small></div></div>
-    <div class="nav nav-group">${navLink('dashboard', '대시보드', icon.dash, current)}</div>
+    <div class="nav nav-group">${navLink('dashboard', '대시보드', icon.dash, current)}${isMobile() || !u.internal ? navLink('punch', '출퇴근', icon.clock, current) : ''}</div>
     <div class="nav nav-group"><div class="nav-title">수송관리</div>
       ${navLink('dispatch', '배차 관리', icon.truck, current, '<span class="badge" data-sub-badge hidden></span>')}
       ${navLink('settlement', '수송 정산', icon.chart, current)}
@@ -82,7 +89,7 @@ function layout(current) {
     </div>
     ${u.internal ? `<div class="nav nav-group"><div class="nav-title">준비중</div>${soon('비품관리', icon.box)}${soon('지출관리', icon.wallet)}${soon('손익관리', icon.chart)}</div>` : ''}
     ${canSee('users') ? `<div class="nav nav-group"><div class="nav-title">설정</div>${navLink('users', '권한 관리', icon.shield, current)}</div>` : ''}
-    <div class="me"><div class="av">${esc(u.name.slice(0, 1))}</div><div><b>${esc(u.name)}</b><small>${esc(u.role_label)}</small></div><button type="button" data-logout>로그아웃</button></div>
+    <div class="me"><div class="av">${esc(u.name.slice(0, 1))}</div><div><b>${esc(u.name)}</b><small>${esc(u.role_label)}</small></div><button type="button" data-password>비밀번호</button><button type="button" data-logout>로그아웃</button></div>
   </nav>
   <div class="main">
     <header class="top">
@@ -91,14 +98,20 @@ function layout(current) {
       <div data-actions style="display:flex;gap:8px;flex-wrap:wrap"></div>
     </header>
     <div class="page" data-page></div>
-  </div></div>`;
-  app.querySelector('[data-logout]').onclick = async () => {
-    try { await api('/auth/logout', { method: 'POST' }); } catch {}
-    setToken(null); state.user = null; location.hash = '#/login';
-  };
+  </div></div>${isMobile() ? bottomBar(current, canSee) : ''}`;
+  document.body.classList.toggle('r-dispatch', current === 'dispatch');
+  app.querySelector('[data-logout]').onclick = logout;
+  app.querySelector('[data-password]').onclick = passwordModal;
   app.querySelector('[data-menu]').onclick = () => app.querySelector('.side').classList.toggle('open');
+  // 휴대폰 아래 메뉴의 [전체]. 메뉴 바깥을 누르면 닫힘
+  app.querySelector('[data-m-menu]')?.addEventListener('click', e => { e.stopPropagation(); app.querySelector('.side').classList.toggle('open'); });
   app.querySelector('.side').addEventListener('click', e => { if (e.target.closest('a')) e.currentTarget.classList.remove('open'); });
   return { page: app.querySelector('[data-page]'), actions: app.querySelector('[data-actions]') };
+}
+
+async function logout() {
+  try { await api('/auth/logout', { method: 'POST' }); } catch {}
+  setToken(null); state.user = null; clearDraft(); location.hash = '#/login';
 }
 
 /** 협력사 입력 도착 알림 (1분마다 확인) */
@@ -110,6 +123,9 @@ async function pollSubmissions() {
     const n = r.items.length;
     const badge = document.querySelector('[data-sub-badge]');
     if (badge) { badge.hidden = !n; badge.textContent = n; badge.title = `협력사 입력 도착 ${n}건`; }
+    const mb = document.querySelector('[data-m-badge]');
+    if (mb) { mb.hidden = !n; mb.textContent = n; }
+    if (isMobile() && lastSubCount !== null && n > lastSubCount) toast(`협력사 입력 도착: ${r.items[0].dispatch_no} ${r.items[0].plate_no || ''}`);
     if (lastSubCount !== null && n > lastSubCount && 'Notification' in window && Notification.permission === 'granted') {
       const it = r.items[0];
       new Notification('협력사 입력 도착', { body: `${it.dispatch_no} ${it.carrier_name} · ${it.plate_no} ${it.driver_name}`, icon: 'assets/img/favicon.png' });
@@ -119,29 +135,32 @@ async function pollSubmissions() {
   } catch {}
 }
 
-function loginView() {
+function loginView(id = '') {
   app.innerHTML = `<div class="login"><div class="login-in">
   <div class="slogan"><b>Best Partner Friends</b><span>최고의 파트너이자, 영원한 친구가 되겠습니다.</span></div>
   <form>
     <div class="logo"><img src="assets/img/symbol-navy.svg" alt=""><div><h1>BP프렌즈</h1><span class="sub">ERP</span></div></div>
-    <label class="field">아이디<input class="inp" name="login_id" autocomplete="username" required></label>
+    <label class="field">아이디<input class="inp" name="login_id" autocomplete="username" value="${esc(id)}" required></label>
     <label class="field">비밀번호<input class="inp" name="password" type="password" autocomplete="current-password" required></label>
     <button class="btn primary lg">로그인</button>
+    <button type="button" class="btn lg" data-signup>직원 회원가입</button>
   </form></div></div>`;
   const f = app.querySelector('form');
-  f.login_id.focus();
+  (id ? f.password : f.login_id).focus();
+  f.querySelector('[data-signup]').onclick = () => signupForm(f, loginView);
   f.onsubmit = async e => {
     e.preventDefault();
     try {
-      const r = await api('/auth/login', { method: 'POST', body: { login_id: f.login_id.value, password: f.password.value, device: 'web' } });
+      const r = await api('/auth/login', { method: 'POST', body: { login_id: f.login_id.value, password: f.password.value, device_id: deviceId(), device: inAndroidApp ? 'android-app' : isMobile() ? 'mobile-web' : 'web' } });
       setToken(r.token); state.user = r.user;
-      location.hash = r.user.internal ? '#/dashboard' : '#/dispatch';
+      location.hash = r.user.role === 'worker' ? '#/punch' : r.user.internal && !isMobile() ? '#/dashboard' : '#/dispatch';
     } catch (err) { fail(err); }
   };
 }
 
 async function route() {
-  const [, name = 'dashboard', ...rest] = (location.hash || '#/dashboard').slice(1).split('/');
+  syncMobile();
+  const [, name = 'dashboard', ...rest] = (location.hash || (isMobile() ? '#/dispatch' : '#/dashboard')).slice(1).split('/');
   if (name === 'login' || !token()) { loginView(); return; }
   if (!state.user) {
     try {
@@ -154,9 +173,10 @@ async function route() {
       document.addEventListener('click', () => Notification.requestPermission(), { once: true });
     }
   }
+  if (state.user.must_change_password && name !== 'punch') { mustChangeView(app, () => { state.user = null; route(); }, logout); return; }
   let key = ROUTES[name] ? name : 'dashboard';
   if (ROUTES[key].redirect) { location.replace('#/' + ROUTES[key].redirect); return; }
-  if (!canSee(key)) key = canSee('dispatch') ? 'dispatch' : key;
+  if (!canSee(key)) key = canSee('dispatch') ? 'dispatch' : canSee('punch') ? 'punch' : key;
   const { page, actions } = layout(key);
   try { await ROUTES[key].page.render(page, actions, rest); }
   catch (e) { page.innerHTML = `<div class="card empty">${esc(e.message)}</div>`; }
@@ -164,4 +184,13 @@ async function route() {
 }
 
 window.addEventListener('hashchange', route);
+window.addEventListener('bp:toast', e => toast(e.detail, true));
+document.addEventListener('click', e => { if (isMobile() && !e.target.closest('.side')) document.querySelector('.side.open')?.classList.remove('open'); });
+// 출퇴근 화면을 켜 둔 채 한참 뒤에 다시 열면 새로 읽음 (승인된 직급·오늘 기록)
+let away = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { away = Date.now(); return; }
+  if (away && Date.now() - away > 60e3 && token() && location.hash.startsWith('#/punch') && !document.querySelector('.modal-bg')) { state.user = null; route(); }
+});
+onModeChange(route);
 route();

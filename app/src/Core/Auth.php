@@ -13,11 +13,30 @@ class Auth
         return self::$perm ??= require APP_ROOT . '/config/permissions.php';
     }
 
-    public static function login(string $loginId, string $password, string $device = 'web'): array
+    /** 앱에서 가입한 직원의 처음 직급: 본인 출퇴근만 */
+    public const WORKER = 'worker';
+    /** 없는 아이디도 비밀번호를 맞춰 보는 시간이 같게 */
+    private const NO_USER_HASH = '$2y$10$qxHHQwnH3vhc4D842QWOPOj533H9wbx2EJwXxeHnXcB106n7sIhza';
+
+    public static function login(string $loginId, string $password, string $device = 'web', $deviceId = null): array
     {
-        $user = Db::one('SELECT * FROM users WHERE login_id = ? AND active = 1', [$loginId]);
-        if (!$user || !password_verify($password, $user['password_hash'])) {
-            throw new HttpException(401, '아이디 또는 비밀번호가 맞지 않습니다.');
+        $loginId = trim($loginId);
+        $phone = Password::mobile($loginId); // 휴대폰번호 아이디는 하이픈을 넣어도 됨
+        $user = Db::one('SELECT * FROM users WHERE login_id = ? AND active = 1', [$loginId])
+            ?? ($phone ? Db::one('SELECT * FROM users WHERE login_id = ? AND active = 1', [$phone]) : null);
+        $key = mb_strtolower($user['login_id'] ?? $phone ?? $loginId);
+        $deviceHash = LoginGuard::deviceHash($deviceId);
+        $bucket = LoginGuard::begin($key, $user, $deviceHash);
+        $ok = password_verify($password, $user['password_hash'] ?? self::NO_USER_HASH);
+        if (!$user || !$ok) {
+            LoginGuard::failed();
+            throw new HttpException(401, '아이디 또는 비밀번호가 맞지 않습니다.' . ($phone ? ' 새로 가입했다면 승인된 뒤에 로그인할 수 있습니다.' : ''));
+        }
+        LoginGuard::passed($key, $bucket, (int)$user['id'], $deviceHash);
+        // 저장된 비밀번호는 암호화돼 있어 로그인할 때 입력한 값으로만 규칙에 맞는지 알 수 있음
+        if (array_key_exists('weak_password', $user) && (int)$user['weak_password'] !== ($weak = Password::strong($password) ? 0 : 1)) {
+            Db::query('UPDATE users SET weak_password = ? WHERE id = ?', [$weak, $user['id']]);
+            $user['weak_password'] = $weak;
         }
         $token = bin2hex(random_bytes(32));
         $days = (int)config('token_days', 30);
@@ -90,6 +109,7 @@ class Auth
     public const EXTERNAL_KEYS = [
         'carrier' => ['transport.dispatch.view', 'transport.amount.purchase', 'transport.attachment.upload'],
         'customer' => ['transport.dispatch.view', 'transport.amount.sale', 'transport.attachment.upload'],
+        self::WORKER => [], // 본인 출퇴근만. 더 보게 하려면 매니저 등으로 직급을 바꿈
     ];
 
     private static ?array $overrides = null;
@@ -160,10 +180,16 @@ class Auth
     public static function can(string $permission, ?array $user = null): bool
     {
         $user ??= self::$user;
-        if (!$user) {
+        if (!$user || self::mustChangePassword($user)) {
             return false;
         }
         return self::matches(self::permissionsFor($user['role'], isset($user['id']) ? (int)$user['id'] : null), $permission);
+    }
+
+    /** 매니저 이상은 비밀번호를 규칙에 맞게 바꿀 때까지 회사 자료를 못 봄 (로그인·비밀번호 변경·본인 출퇴근은 됨) */
+    public static function mustChangePassword(array $user): bool
+    {
+        return !empty($user['weak_password']) && in_array($user['role'], Password::STAFF, true);
     }
 
     /** 외부 역할이면 허용된 키만 남김 */
@@ -211,7 +237,9 @@ class Auth
             'center_id' => $u['center_id'] !== null ? (int)$u['center_id'] : null,
             'phone' => $u['phone'],
             'internal' => self::isInternal($u),
-            'permissions' => self::permissionsFor($u['role'], (int)$u['id']),
+            'permissions' => self::mustChangePassword($u) ? [] : self::permissionsFor($u['role'], (int)$u['id']),
+            'can_punch' => LoginGuard::ready() && (self::isInternal($u) || $u['role'] === self::WORKER),
+            'must_change_password' => self::mustChangePassword($u),
         ];
     }
 }

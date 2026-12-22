@@ -1,5 +1,6 @@
 // 카톡 공유하기(채팅방 선택) · 문자 보내기 · 복사
 import { api, esc, fail, icon, lookups, modal, options, state, toast } from './core.js';
+import { inAndroidApp } from './mobile.js';
 
 const KAKAO_SDK = 'https://t1.kakaocdn.net/kakao_js_sdk/2.7.4/kakao.min.js';
 const KAKAO_TEXT_MAX = 200; // 카카오 텍스트 템플릿 글자 수 제한
@@ -36,6 +37,8 @@ export async function copyText(text) {
  */
 export async function shareKakao(text, url) {
   const webUrl = url || location.origin + location.pathname;
+  // 안드로이드 앱: 앱이 이 주소를 받아 카카오톡 채팅방 고르는 창을 엶
+  if (inAndroidApp) { location.href = `bperp://share?text=${encodeURIComponent(url ? `${text}\n${url}` : text)}`; return 'native'; }
   if (await loadKakao() && text.length <= KAKAO_TEXT_MAX) {
     window.Kakao.Share.sendDefault({
       objectType: 'text',
@@ -74,7 +77,7 @@ export async function openSendModal(dispatch, audience = 'customer', onStatus = 
     <div class="seg" role="group" aria-label="받는 사람">${Object.entries(AUD).map(([k, v]) => `<button type="button" data-aud="${k}" aria-pressed="${k === audience}">${v}</button>`).join('')}</div>
     <label class="field" data-pick-carrier hidden>보낼 협력사 <span class="sub">배차에 협력사가 아직 없어 여기서 고르면 그 협력사용 입력 링크가 붙습니다</span><select class="inp" name="link_carrier"></select></label>
     <label class="field">보낼 내용 <textarea class="inp" name="text" rows="14"></textarea></label>
-    <div class="grid g2">
+    <div class="grid g2 send-btns">
       <button type="button" class="btn kakao lg" data-kakao>${icon.chat}카톡으로 보내기 (채팅방 선택)</button>
       <button type="button" class="btn lg" data-copy>복사</button>
     </div>
