@@ -44,7 +44,8 @@ class CarrierBillController
      *  운임 칸은 기본값이 0이라, 0원은 아직 안 적은 것(배차에 금액 없음)으로 봄 */
     private const DUE = "(CASE WHEN b.side = 'sell' THEN IF(d.billing_type = 'customer', NULLIF(d.sale_amount + d.extra_sale, 0), 0) WHEN c2.name = b.carrier_name THEN NULLIF(d.haul_amount + (SELECT COALESCE(SUM(e.haul_amount), 0) FROM dispatch_extras e WHERE e.dispatch_id = d.id), 0) WHEN c1.name = b.carrier_name THEN NULLIF(d.purchase_amount + d.extra_purchase, 0) END)";
     /** 이 업체가 같은 배차번호로 청구한 금액. 여러 줄·여러 정산서를 합해야 이중 청구가 드러남 */
-    private const BILLED = "(SELECT SUM(x.amount / IF(y.vat_included = 1, 1.1, 1)) FROM carrier_bill_rows x JOIN carrier_bills y ON y.id = x.bill_id WHERE x.dispatch_no = r.dispatch_no AND x.excluded IS NULL AND y.side = b.side AND y.carrier_name = b.carrier_name AND y.status = 'ready')";
+    /** 배차번호가 없는 줄(택배)은 건너뜀: 그대로 두면 줄마다 정산서 전체를 훑어 2만 줄 택배 정산서 조회가 몇 분씩 걸림. 배차번호 색인을 쓰게 함 */
+    private const BILLED = "(CASE WHEN r.dispatch_no IS NULL THEN NULL ELSE (SELECT SUM(x.amount / IF(y.vat_included = 1, 1.1, 1)) FROM carrier_bill_rows x FORCE INDEX (idx_cbr_dispatch) JOIN carrier_bills y ON y.id = x.bill_id WHERE x.dispatch_no = r.dispatch_no AND x.excluded IS NULL AND y.side = b.side AND y.carrier_name = b.carrier_name AND y.status = 'ready') END)";
     /** 배차 맞춤 결과. 화면의 DISPATCH 와 같은 이름 */
     private const CHECK = "(CASE WHEN r.dispatch_no IS NULL THEN NULL WHEN d.id IS NULL THEN 'missing' WHEN d.status = 'cancelled' THEN 'cancelled' WHEN b.side = 'sell' AND NOT (cu.name <=> b.carrier_name) THEN 'customer' WHEN b.side = 'buy' AND NOT (c1.name <=> b.carrier_name OR c2.name <=> b.carrier_name) THEN 'carrier'
         WHEN " . self::DUE . " IS NULL THEN 'blank' WHEN ABS(COALESCE(" . self::BILLED . ', 0) - ' . self::DUE . ") > 1 THEN 'diff' ELSE 'ok' END)";
