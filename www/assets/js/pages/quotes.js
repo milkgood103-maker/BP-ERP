@@ -485,25 +485,25 @@ async function editor(page, actions, idText) {
     try { await fn(); } catch (e) { fail(e); } finally { b.disabled = false; }
   }
   /** 견적서 미리보기 그대로 PDF 파일로 내려받기 (A4) */
-  async function savePdf() {
+  async function savePdf() { download(await pdfBlob(), `${fileBase()}.pdf`); }
+  /** 견적서 미리보기 그대로 A4 PDF 만들기 */
+  async function pdfBlob() {
     const doc = page.querySelector('.quote-doc');
     if (!doc) throw new Error('견적서 미리보기에서 눌러 주세요.');
     const html2pdf = await loadHtml2pdf();
     doc.classList.add('pdf-out');
     try {
-      await html2pdf().set({
-        margin: [10, 10, 12, 10], filename: `${fileBase()}.pdf`, image: { type: 'jpeg', quality: 0.96 },
+      return await html2pdf().set({
+        margin: [10, 10, 12, 10], image: { type: 'jpeg', quality: 0.96 },
         html2canvas: { scale: 2, backgroundColor: '#ffffff', useCORS: true },
         jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
         pagebreak: { mode: ['css', 'legacy'], avoid: ['tr', '.qd-block h3', '.quote-doc dl'] },
-      }).from(doc).save();
+      }).from(doc).outputPdf('blob');
     } finally { doc.classList.remove('pdf-out'); }
   }
   /** 견적서 양식 그대로 엑셀(.xlsx) 내려받기. 원가 칸은 넣지 않음 */
-  function saveXlsx() {
-    const { rows, merges, widths, heights } = sheetRows(q, meta);
-    download(makeStyledXlsx(rows, { sheet: '견적서', widths, merges, heights }), `${fileBase()}.xlsx`);
-  }
+  const xlsxBlob = () => { const { rows, merges, widths, heights } = sheetRows(q, meta); return makeStyledXlsx(rows, { sheet: '견적서', widths, merges, heights }); };
+  function saveXlsx() { download(xlsxBlob(), `${fileBase()}.xlsx`); }
   function print() {
     const old = document.title;
     document.title = fileBase(); // PDF 파일 이름
@@ -511,15 +511,28 @@ async function editor(page, actions, idText) {
     window.addEventListener('afterprint', () => { document.title = old; document.body.classList.remove('print-quote'); }, { once: true });
     window.print();
   }
-  async function mail() {
-    const subject = `${q.customer_name} ${q.title} 송부 件`;
-    const text = `안녕하세요 ${state.user.name}입니다.\n\n요청하신 내용을 기반으로 견적서를 첨부와 같이 송부드립니다.\n검토 부탁드리며 문의 사항이 있으시면 편하게 회신 부탁드립니다.\n\n감사합니다.`;
-    const b = actions.querySelector('[data-mail]');
-    if (b?.disabled) return;
-    if (b) b.disabled = true;
-    try { saveXlsx(); await savePdf(); } catch (e) { fail(e); return; } finally { if (b) b.disabled = false; }
-    toast('견적서 PDF·엑셀을 내려받았습니다. 메일 창에 두 파일을 끌어다 붙여 보내세요.');
-    location.href = `mailto:${(q.emails || []).map(encodeURIComponent).join(',')}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(text.replace(/\n/g, '\r\n'))}`;
+  /** 메일 쓰기 (사용자 12-22): 첨부를 PDF·엑셀 중 고르면, 받는 사람·제목·본문·첨부가 들어간 메일 파일(.eml)을 내려받음.
+   *  아웃룩(PC)에서 열면 보내기 전 새 메일로 열림(X-Unsent). */
+  function mail() {
+    const m = modal('메일 쓰기', `<p style="margin:0 0 12px">견적서를 어떤 파일로 첨부할까요?</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn primary" data-k="pdf">PDF</button><button type="button" class="btn primary" data-k="xlsx">엑셀</button><button type="button" class="btn" data-k="both">PDF + 엑셀</button></div>
+      <p class="sub" style="margin:14px 0 0;font-size:12.5px">고르면 메일 파일이 내려받아집니다. 내려받은 파일을 열면 아웃룩에 받는 사람·제목·본문·첨부가 들어간 새 메일이 열리고, [보내기]만 누르면 됩니다.</p>`,
+    { footer: '<button type="button" class="btn" data-close>취소</button>' });
+    m.el.querySelectorAll('[data-k]').forEach(b => b.onclick = async () => {
+      if (b.disabled) return;
+      m.el.querySelectorAll('[data-k]').forEach(x => { x.disabled = true; });
+      b.textContent = '만드는 중…';
+      try {
+        const k = b.dataset.k, files = [];
+        if (k !== 'xlsx') files.push({ name: `${fileBase()}.pdf`, type: 'application/pdf', blob: await pdfBlob() });
+        if (k !== 'pdf') files.push({ name: `${fileBase()}.xlsx`, type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', blob: xlsxBlob() });
+        const subject = `${q.customer_name} ${q.title} 송부 件`;
+        const text = `안녕하세요 ${state.user.name}입니다.\n\n요청하신 내용을 기반으로 견적서를 첨부와 같이 송부드립니다.\n검토 부탁드리며 문의 사항이 있으시면 편하게 회신 부탁드립니다.\n\n감사합니다.`;
+        download(await eml({ to: q.emails || [], subject, text, files }), `${fileBase()}_메일.eml`);
+        m.close();
+        toast('메일 파일을 내려받았습니다. 열면 아웃룩에 첨부된 새 메일이 열립니다.');
+      } catch (e) { fail(e); m.el.querySelectorAll('[data-k]').forEach(x => { x.disabled = false; }); b.textContent = { pdf: 'PDF', xlsx: '엑셀', both: 'PDF + 엑셀' }[b.dataset.k]; }
+    });
   }
   draw();
 }
@@ -627,4 +640,24 @@ export function sheetRows(q, meta) {
   });
   if (!blocks.length) push(['적힌 단가가 없습니다.']);
   return { rows: rows.map(r => [null, ...r]), merges, widths: [5, ...widths], heights };
+}
+
+/** 보내기 전 메일(.eml, MIME). X-Unsent: 1 이면 아웃룩이 새 메일 작성 창으로 엶 */
+async function eml({ to, subject, text, files }) {
+  const b64 = async blob => { const u8 = new Uint8Array(await blob.arrayBuffer()); let bin = ''; for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode(...u8.subarray(i, i + 0x8000)); return btoa(bin).replace(/.{76}/g, '$&\r\n'); };
+  const utf8b64 = t => btoa(String.fromCharCode(...new TextEncoder().encode(t)));
+  const word = t => `=?UTF-8?B?${utf8b64(t)}?=`; // 한글 머리글(RFC 2047)
+  const bd = `----=_BP_${Date.now().toString(36)}`;
+  const head = [
+    'MIME-Version: 1.0', 'X-Unsent: 1', `To: ${to.filter(Boolean).join(', ')}`, `Subject: ${word(subject)}`,
+    `Content-Type: multipart/mixed; boundary="${bd}"`, '',
+    `--${bd}`, 'Content-Type: text/plain; charset="UTF-8"', 'Content-Transfer-Encoding: base64', '', (await b64(new Blob([text.replace(/\n/g, '\r\n')]))), '',
+  ];
+  for (const f of files) {
+    const enc = encodeURIComponent(f.name).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+    head.push(`--${bd}`, `Content-Type: ${f.type}; name="${word(f.name)}"`, 'Content-Transfer-Encoding: base64',
+      `Content-Disposition: attachment; filename="${word(f.name)}"; filename*=UTF-8''${enc}`, '', await b64(f.blob), '');
+  }
+  head.push(`--${bd}--`, '');
+  return new Blob([head.join('\r\n')], { type: 'message/rfc822' });
 }
