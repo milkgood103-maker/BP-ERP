@@ -379,7 +379,7 @@ class ContractController
     {
         foreach ($rows as $sort => [$rowId, $section, $data]) {
             $subs = self::subs($section, $in['subs'][$rowId] ?? null, $chains[$section]);
-            $data = self::grades($section, $data, $in['grades'][$rowId] ?? null);
+            $data = self::center($section, self::grades($section, $data, $in['grades'][$rowId] ?? null));
             Db::insert('contract_items', ['contract_id' => $id, 'section' => $section, 'sort' => $from + $sort, 'data' => json_encode((object)self::printable($section, $data), JSON_UNESCAPED_UNICODE),
                 'subs' => $subs ? json_encode($subs, JSON_UNESCAPED_UNICODE) : null]);
         }
@@ -451,7 +451,7 @@ class ContractController
                 }
                 foreach ($rows as $r) {
                     $was = self::json($r['data']);
-                    $data = self::grades($r['section'], $was, $in['grades'][$r['id']] ?? null);
+                    $data = self::center($r['section'], self::grades($r['section'], $was, $in['grades'][$r['id']] ?? null));
                     if ($data != $was) {
                         Db::update('contract_items', ['data' => json_encode((object)$data, JSON_UNESCAPED_UNICODE)], (int)$r['id']);
                         $log['grades'][$r['id']] = [array_diff_assoc($was, $data), array_diff_assoc($data, $was)];
@@ -631,6 +631,21 @@ class ContractController
         return Sections::clean(['cols' => $cols], $in, Sections::SECTIONS[$section]['label']) + array_diff_key($data, array_flip(array_column($cols, 0)));
     }
 
+    /** 보관비 줄의 센터는 등록된 이름으로만 저장. 다르게 적히면 정산에서 그 단가를 찾지 못함 */
+    private static function center(string $section, array $data): array
+    {
+        $key = fn($v) => preg_replace('/\s+/u', '', mb_strtolower((string)$v));
+        if ($section !== 'storage' || $key($data['center'] ?? '') === '') {
+            return $data;
+        }
+        foreach (CenterController::labels(true) as $name) {
+            if ($key($name) === $key($data['center'])) {
+                return ['center' => $name] + $data;
+            }
+        }
+        throw HttpException::validation(['items' => "보관비의 센터 \"{$data['center']}\" 은(는) 센터 등록에 없는 이름입니다. 목록에서 다시 골라 주세요."]);
+    }
+
     /** 하불 단가 계산 규칙 {항목: {단가 칸: [{target, base, base_col, rate, round}]}}. 계산은 화면이 하고 서버는 저장된 단가만 믿음 */
     private static function rules(): array
     {
@@ -794,6 +809,7 @@ class ContractController
             'grade_keys' => array_map(fn($cols) => array_column($cols, 0), self::GRADE_COLS),
             'rules' => self::canEdit() ? (object)self::rules() : (object)[],
             'grade_words' => self::canEdit() ? self::gradeWords() : (object)[],
+            'center_names' => CenterController::labels(true),
             'price_keys' => self::PRICE_KEYS,
             'structures' => self::STRUCTURES,
             'customers' => self::canEdit() ? array_column(Db::all("SELECT DISTINCT COALESCE(NULLIF(short_name, ''), name) AS name FROM partners WHERE status = 'active' AND is_customer = 1 ORDER BY 1"), 'name') : [],

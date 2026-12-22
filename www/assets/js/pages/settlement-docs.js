@@ -64,7 +64,7 @@ async function list(page, actions) {
 async function detail(page, actions, key) {
   let d, date = today(), show = { bill: key.role === 'customer', sheet: true };
   const load = async () => { d = await api('/settlement-docs/view', { query: key }); draw(); };
-  const base = () => `${d.party}_${d.ym.replace('-', '')}월 ${d.customer} ${d.role === 'customer' ? '물류비 정산 내역' : '정산서'}`.replace(/[\\/:*?"<>|]/g, ' ');
+  const base = () => `${d.party}_${ymText(d.ym)} ${d.customer} ${d.role === 'customer' ? '물류비 정산 내역' : '정산서'}`.replace(/[\\/:*?"<>|]/g, ' ');
   const guardDocs = () => { if (!show.bill && !show.sheet) throw new Error('거래명세서나 정산서를 하나 이상 고르세요.'); };
 
   function draw() {
@@ -87,7 +87,11 @@ async function detail(page, actions, key) {
   const centers = () => [...new Set((d.details.storage || []).map(x => x.center).filter(Boolean))].join(', ');
   const billRows = () => {
     const g = k => d.groups.find(x => x.key === k);
-    return ['install', 'parcel', 'return', 'transport', 'storage', 'handling', 'etc'].map(k => [g(k).label, g(k).total + (k === 'etc' ? g('labor').total : 0), k === 'storage' ? centers() : '']);
+    const list = ['install', 'parcel', 'return', 'transport', 'storage', 'handling', 'etc'].map(k => { const v = g(k).total + (k === 'etc' ? g('labor').total : 0); return [g(k).label, v, vat(v), k === 'storage' ? centers() : '']; });
+    // 줄마다 반올림한 합계의 합이 맨 아래 합계와 같도록, 1원 차이는 금액이 가장 큰 줄에서 맞춤
+    const big = list.reduce((a, x) => Math.abs(x[1]) > Math.abs(a[1]) ? x : a);
+    big[2] += d.total - list.reduce((a, x) => a + x[2], 0);
+    return list;
   };
   const amt = v => v ? won(v) : '-';
   function bill() {
@@ -97,7 +101,7 @@ async function detail(page, actions, key) {
       <div class="sd-two"><table class="sd-t"><tbody><tr><th>공급가액</th><td class="r">${won(d.supply)}</td></tr><tr><th>부가세액</th><td class="r">${won(d.vat)}</td></tr><tr><th>합계금액</th><td class="r"><b>${won(d.total)}</b></td></tr></tbody></table>
         <table class="sd-t"><tbody><tr><th>수신</th><td>${esc(toName())}</td></tr><tr><th>정산월</th><td>${ymText(d.ym)}</td></tr><tr><th>작성일</th><td>${esc(date)}</td></tr></tbody></table></div>
       <p>아래와 같이 청구합니다.</p>
-      <table class="sd-t"><thead><tr><th>구분</th><th>단가</th><th>수량</th><th>공급가액</th><th>합계</th><th>비고</th></tr></thead><tbody>${rows.map(([l, v, note]) => `<tr><td>${l}</td><td></td><td>1</td><td class="r">${amt(v)}</td><td class="r">${amt(vat(v))}</td><td>${esc(note)}</td></tr>`).join('')}
+      <table class="sd-t"><thead><tr><th>구분</th><th>단가</th><th>수량</th><th>공급가액</th><th>합계</th><th>비고</th></tr></thead><tbody>${rows.map(([l, v, sum, note]) => `<tr><td>${l}</td><td></td><td>1</td><td class="r">${amt(v)}</td><td class="r">${amt(sum)}</td><td>${esc(note)}</td></tr>`).join('')}
         <tr class="sd-sum"><td>합계</td><td></td><td></td><td class="r">${won(d.supply)}</td><td class="r">${won(d.total)}</td><td></td></tr></tbody></table></article>`;
   }
   const notes = () => d.lines.filter(l => l.note).map(l => `${l.item}: ${l.note}`);
@@ -177,7 +181,7 @@ async function detail(page, actions, key) {
     for (const [a, b, c, e] of [['공급가액', d.supply, '수신', toName()], ['부가세액', d.vat, '정산월', ymText(d.ym)], ['합계금액', d.total, '작성일', date]]) { rows.push([null, h(a), n(b), t(), h(c), t(e), t()]); const r = rows.length; merges.push(`C${r}:D${r}`, `F${r}:G${r}`); }
     rows.push([], [null, '아래와 같이 청구합니다.'], [], [null, ...['구분', '단가', '수량', '공급가액', '합계', '비고'].map(h)]);
     merges.push(`B${rows.length - 2}:G${rows.length - 2}`);
-    for (const [l, v, note] of billRows()) rows.push([null, t(l), t(), n(1), n(v), n(vat(v)), t(note)]);
+    for (const [l, v, sum, note] of billRows()) rows.push([null, t(l), t(), n(1), n(v), n(sum), t(note)]);
     rows.push([null, h('합계'), t(), t(), n(d.supply), n(d.total), t()]);
     return { sheet: '거래명세서', rows, merges, widths: [3, 14, 18, 12, 16, 18, 18], heights: { 1: 36 } };
   }
@@ -220,7 +224,7 @@ async function detail(page, actions, key) {
   /** 견적서와 같은 방식(12-22 사용자): 받는 사람·제목·본문·첨부가 든 메일 파일(.eml)을 내려받아 아웃룩에서 보냄 */
   function mail() {
     const what = [show.bill && '거래명세서', show.sheet && '정산서'].filter(Boolean).join('·');
-    const subject = d.role === 'customer' ? `${d.ym.replace('-', '')}월 ${d.customer} 물류비 정산 내역 송부의 건` : `${d.ym.replace('-', '')}월 ${d.customer} 정산서 송부의 건`;
+    const subject = d.role === 'customer' ? `${ymText(d.ym)} ${d.customer} 물류비 정산 내역 송부의 건` : `${ymText(d.ym)} ${d.customer} 정산서 송부의 건`;
     const m = modal('메일 쓰기', `<div style="display:grid;gap:12px"><div><b>받는 사람</b> <span class="sub">${esc(d.mail_name)} 담당자</span>
         ${d.contacts.length ? d.contacts.map(c => `<label class="ck" style="display:flex;gap:8px;margin-top:6px"><input type="checkbox" data-to value="${esc(c.email)}"${Number(c.recv_email) ? ' checked' : ''}> ${esc([c.name, c.duty].filter(Boolean).join(' · ') || '담당자')} <span class="sub">${esc(c.email)}</span></label>`).join('') : `<div class="notice" style="margin-top:6px">거래처 관리에 ${esc(d.mail_name)} 담당자 이메일이 없습니다. 아래에 직접 적어도 됩니다.</div>`}</div>
       <label class="field">다른 이메일 (여러 개는 쉼표로)<input class="inp" data-more></label>

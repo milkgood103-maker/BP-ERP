@@ -458,9 +458,13 @@ class SettlementController
                 $pallets[$p['customer_name']][$p['item_hash']] = array_map('floatval', array_filter(['per_plt' => $p['per_plt'], 'area' => $p['area']], fn($x) => $x !== null));
             }
         }
+        $centers = array_flip(CenterController::labels(true));
         $out = $choices = [];
         foreach ($rows as $r) {
             $data = self::json($r['data']);
+            if ($r['section'] === 'storage' && !isset($centers[$data['center'] ?? ''])) { // 센터 등록에서 이름이 바뀌었으면 다시 고르게
+                unset($data['center']);
+            }
             $section = $r['section'];
             $customer = $r['customer_name'];
             if ($section === 'storage' && Calc::noClaim($data)) { // 이 센터의 적재 기준 → 센터 없이 적어 둔 공통 기준 → 파일의 적재량
@@ -485,6 +489,15 @@ class SettlementController
             }
             $calc['settled'] = Calc::settled($calc, $r['resolve_as']);
             $calc['contract_id'] = $contract['id'] ?? null;
+            if ($section === 'storage' && $contract && isset($data['center'])) {
+                $named = array_filter(array_map(fn($it) => trim((string)($it['data']['center'] ?? '')), $contract['items']['storage'] ?? []), 'strlen');
+                $lost = array_diff($named, array_keys($centers));
+                if ($lost && !in_array($data['center'], $named, true)) { // 조용히 공통 단가로 계산하지 않게
+                    $calc['issues'][] = 'ctcenter';
+                    $calc['why'] = '계약 보관비의 센터 "' . implode(', ', $lost) . '" 은(는) 센터 등록에 없는 이름입니다. 계약에서 다시 골라 주세요';
+                    $calc['settled'] = Calc::settled($calc, $r['resolve_as']);
+                }
+            }
             if ($why = self::why($calc, $contract, $contracts[$customer] ?? [], $section, $partner, $data['date'] ?? $monthEnd)) {
                 $calc['contract_id'] = $why[1];
                 $calc['why'] = $why[0];

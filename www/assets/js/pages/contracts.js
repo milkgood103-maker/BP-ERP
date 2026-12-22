@@ -466,6 +466,12 @@ function detail(page, actions, c) {
     const th2 = ({ p, t, m }) => m ? `<th class="mg${t === 1 ? ' first' : ''}">손익${t}<br><span>${tierName(payer(st, t))}→${t}차</span></th>`
       : `<th class="${t ? 'cost' : 'g'}">${wide ? `${esc(head(cur, p))}${t + 1}` : tierName(t)}<br><span>${wide ? `${tierName(t)}<br>` : ''}${names[t] ? esc(names[t]) : t ? '미입력' : ''}${ruleText(p, t)}</span></th>`;
     const ruleText = (p, t) => { const r = edit && t && keys.includes(p.key) ? ruleAt(cur, p.key, t) : null; if (!r) return ''; const from = r.from === p.key ? '' : `${esc(head(cur, def(cur).cols.find(x => x.key === r.from)))} `; return `<br><em title="${from}${esc(r.base)} 단가 × ${r.rate}%${p.key === 'pct' ? '' : `, ${ROUND[r.round][0]}`}">${from}${tierName(r.b)}×${r.rate}%</em>`; };
+    /** 보관비의 센터: 등록된 센터에서만 고름. 등록에 없는 이름이면 알려 줌 */
+    const centerCell = (r, x, y, type) => {
+      const v = r.data.center || '', lost = v && !c.center_names.includes(v), names = [...new Set([...(c.grade_words.center || []), ...(v ? [v] : [])])];
+      const warn = lost ? '<div class="sub o">센터 등록에 없는 이름</div>' : '';
+      return type ? `<select class="inp sm" data-x="${x}" aria-label="${y + 1}번째 줄 센터"><option value="">모든 센터</option>${names.map(k => `<option${k === v ? ' selected' : ''}>${esc(k)}</option>`).join('')}</select>${warn}` : (esc(v) || '모든 센터') + warn;
+    };
     const stick = p => p.key === 'settle' ? ' stick' : '';
     const recalcText = () => picked.size ? `선택 ${picked.size}줄 규칙대로 계산` : '규칙대로 다시 계산';
     const tabs = byRegion ? [...every.map(p => [p.key, head(cur, p), `${list.filter(r => !empty(r.data[p.key])).length}/${list.length}줄`]), ['all', '전체', '']].map(([k, l, cnt]) => `<button type="button" class="btn sm${k === region ? ' primary' : ''}" data-region="${k}" aria-pressed="${k === region}">${esc(l)}${cnt ? ` <small>${cnt}</small>` : ''}</button>`).join('') : '';
@@ -481,7 +487,7 @@ function detail(page, actions, c) {
           const { p, t, m } = col, v = fmt(p, val(r, p, t));
           if (m) return `<td class="mg${t === 1 ? ' first' : ''}" data-c="${x}">${profitHtml(r, p, t)}</td>`;
           if (t > tiers.length) return `<td class="off" data-c="${x}"></td>`;
-          return `<td class="${t > 0 ? 'cost' : t === 0 ? 'g' : p.type === 'text' ? `tx${stick(p)}` : ''}" data-c="${x}">${canType(col, r) ? `<input class="inp sm${p.type === 'text' ? '' : ' num'}" data-x="${x}"${grades.includes(p.key) ? ` list="ct-g-${p.key}" maxlength="300"` : ''} value="${esc(v)}" aria-label="${y + 1}번째 줄 ${esc(head(cur, p))}${t >= 0 ? ` ${esc(names[t])}` : ''}" autocomplete="off">` : t < 0 ? esc(v) : `<b>${esc(v) || '—'}</b>`}${t > 0 && !wide ? `<span data-m>${marginHtml(r, p, t)}</span>` : ''}</td>`;
+          return `<td class="${t > 0 ? 'cost' : t === 0 ? 'g' : p.type === 'text' ? `tx${stick(p)}` : ''}" data-c="${x}">${p.key === 'center' ? centerCell(r, x, y, canType(col, r)) : canType(col, r) ? `<input class="inp sm${p.type === 'text' ? '' : ' num'}" data-x="${x}"${grades.includes(p.key) ? ` list="ct-g-${p.key}" maxlength="300"` : ''} value="${esc(v)}" aria-label="${y + 1}번째 줄 ${esc(head(cur, p))}${t >= 0 ? ` ${esc(names[t])}` : ''}" autocomplete="off">` : t < 0 ? esc(v) : `<b>${esc(v) || '—'}</b>`}${t > 0 && !wide ? `<span data-m>${marginHtml(r, p, t)}</span>` : ''}</td>`;
         }).join('')}${open1 ? `<td>${own(r) ? `<button type="button" class="btn sm" data-rm="${y}" aria-label="${y + 1}번째 줄 삭제" title="줄 삭제">×</button>` : ''}</td>` : ''}</tr>`).join('')}</tbody></table></div>` : '<div class="empty">이 항목에는 단가 줄이 없습니다.</div>'}
       <div class="card-b">${edit && USUAL[cur] && tiers.length ? `<div><button type="button" class="btn sm" data-usual>빈 칸을 기본값으로 채우기</button></div><span class="sub">${cur === 'delivery' ? '기본값: 1차는 고객사 청구율과 같고, 2차부터 출발 후 취소와 교환회수는 50%, 설치 후 회수는 150%까지입니다. 이동 설치는 직접 적어 주세요.' : '기본값: 양중비, 사다리차, 내림서비스는 모든 단계가 고객사 단가와 같습니다. 통행료 등 나머지는 직접 적어 주세요.'}</span>` : ''}${edit ? `<div><button type="button" class="btn sm" data-row${list.length >= 300 ? ' disabled' : ''}>+ 줄 추가</button></div>` : ''}${wide && edit && tiers.length < TIERS ? '<span class="sub">회색 칸은 협력사가 없는 단계입니다. 위 계약 구조에 협력사를 적으면 열립니다.</span>' : ''}${group ? `<span class="sub">${wide ? '손익의 금액은 한 건에 남는 돈,' : '금액 아래'} %는 손익률입니다. (주는 업체가 받는 단가 − 주는 단가) ÷ 받는 단가${edit ? ' · 엑셀에서 복사한 금액을 칸에 붙여 넣으면 여러 줄이 한 번에 들어갑니다' : ''}</span>` : edit ? `<span class="sub">위 계약 구조에 협력사를 적으면 하불 단가 칸이 생깁니다.${free ? ' 엑셀에서 복사한 표를 붙여 넣으면 여러 줄이 한 번에 들어갑니다.' : ''}</span>` : ''}</div>`;
     box.querySelectorAll('[data-region]').forEach(b => b.onclick = () => { region = b.dataset.region; drawPrices(); });
@@ -553,7 +559,7 @@ function detail(page, actions, c) {
     };
     if (tbody) {
       const at = e => { const inp = e.target.closest('[data-x]'); return inp && { inp, y: Number(inp.closest('tr').dataset.y), x: Number(inp.dataset.x) }; };
-      tbody.addEventListener('focusin', e => at(e)?.inp.select());
+      tbody.addEventListener('focusin', e => at(e)?.inp.select?.());
       tbody.addEventListener('input', e => { const a = at(e); if (!a) return; if (!['pct', 'text'].includes(cols[a.x].p.type)) liveComma(a.inp); withRules(cur, () => put(a.y, cols[a.x], a.inp.value), [list[a.y]]); refresh(a.y); });
       tbody.addEventListener('focusout', e => {
         const a = at(e); if (!a) return;

@@ -19,6 +19,7 @@ const ISSUES = {
   chain: ['계약 구조 확인', '계약 구조에 이 협력사가 없습니다'],
   qty: ['적재 기준 필요', '품목의 1파렛트 적재량과 파렛트당 평수를 적으면 재고로 청구 평수를 계산합니다'],
   center: ['센터 선택 필요', '어느 센터의 재고인지 고르면 그 센터의 적재 기준과 계약 단가로 계산합니다'],
+  ctcenter: ['계약 센터 확인', '계약 보관비에 적힌 센터가 센터 등록에 없어 그 센터의 단가인지 알 수 없습니다'],
   etc: ['기타 항목', '비교할 계약 단가가 없는 항목입니다'],
 };
 const RESOLVE = { claim: '청구대로', contract: '계약 단가로', exclude: '제외' };
@@ -351,7 +352,7 @@ async function detail(page, actions, id, from) {
       <div class="scroll-x"><table class="t ps"><thead><tr>${many ? '<th>고객사</th>' : ''}<th>센터</th><th>품목</th><th class="r">재고</th><th class="r">1파렛트에 싣는 개수</th><th class="r">파렛트 수</th><th class="r">1파렛트의 평수</th><th class="r">청구 수량</th><th class="r">계약 단가</th><th class="r">보관료</th></tr></thead><tbody>
       ${rows.map(r => { const c = r.calc, p = c.pallet || {}, d = r.data; return `<tr>${many ? `<td>${esc(r.customer)}</td>` : ''}<td>${centerPick(r, edit)}</td><td class="wrap" style="min-width:180px"><span class="stack"><span>${esc(d.item || d.item_code || '—')}</span>${d.item && d.item_code ? `<span class="sub">${esc(d.item_code)}</span>` : ''}</span></td><td class="r">${d.stock == null ? '—' : `${dec(d.stock)}개`}</td>
         <td class="r">${inp(r, 'per_plt', p.per_plt, '1파렛트 적재량')}</td><td class="r">${p.plt == null ? '—' : dec(p.plt)}</td><td class="r">${inp(r, 'area', p.area, '파렛트당 평수')}</td>
-        <td class="r">${c.qty == null ? '<span class="tag o">미입력</span>' : `${dec(c.qty)}${esc(c.qty_unit)}${typedQty(r) ? `<div class="sub o">적재 기준으로 계산한 값이 아님${edit ? ` <button type="button" class="ct-link" data-qty-clear="${r.id}">지우기</button>` : ''}</div>` : `<div class="sub">${palletText(r)}</div>`}`}</td><td class="r wrap">${c.unit == null ? whyText(c) || '—' : won(c.unit)}</td><td class="r">${c.expected == null ? '—' : `<b>${won(Math.round(c.expected))}</b>`}</td></tr>`; }).join('')}
+        <td class="r">${c.qty == null ? '<span class="tag o">미입력</span>' : `${dec(c.qty)}${esc(c.qty_unit)}${typedQty(r) ? `<div class="sub o">적재 기준으로 계산한 값이 아님${edit ? ` <button type="button" class="ct-link" data-qty-clear="${r.id}">지우기</button>` : ''}</div>` : `<div class="sub">${palletText(r)}</div>`}`}</td><td class="r wrap">${c.unit == null ? whyText(c) || '—' : won(c.unit) + whyText(c)}</td><td class="r">${c.expected == null ? '—' : `<b>${won(Math.round(c.expected))}</b>`}</td></tr>`; }).join('')}
       <tr><td colspan="${many ? 3 : 2}"><b>합계</b></td><td class="r">${dec(sum(r => r.data.stock))}개</td><td></td><td class="r">${dec(sum(r => r.calc.pallet?.plt))}</td><td></td><td></td><td></td><td class="r"><b>${won(Math.round(sum(r => r.calc.expected)))}</b></td></tr></tbody></table></div></section>`;
   }
   /** 청구 수량이 나온 식: 재고 16개 ÷ 4개 = 4파렛트 × 0.5평 */

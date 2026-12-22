@@ -129,10 +129,10 @@ class CenterController
         return ['ok' => true];
     }
 
-    /** 고르는 목록에 쓰는 센터 이름. 같은 센터명이 여럿이면 "센터명 (운영사)" @return string[] */
-    public static function labels(): array
+    /** 고르는 목록에 쓰는 센터 이름. 같은 센터명이 여럿이면 "센터명 (운영사)". $all = 사용하지 않는 센터까지 (저장된 이름 확인용) @return string[] */
+    public static function labels(bool $all = false): array
     {
-        $rows = Db::all('SELECT ce.name, COALESCE(op.short_name, op.name) AS operator_name FROM centers ce LEFT JOIN partners op ON op.id = ce.operator_id WHERE ce.active = 1 ORDER BY ce.name, ce.id');
+        $rows = Db::all('SELECT ce.name, COALESCE(op.short_name, op.name) AS operator_name FROM centers ce LEFT JOIN partners op ON op.id = ce.operator_id ' . ($all ? '' : 'WHERE ce.active = 1 ') . 'ORDER BY ce.name, ce.id');
         $same = array_count_values(array_column($rows, 'name'));
         return array_values(array_unique(array_map(fn($r) => $same[$r['name']] > 1 && $r['operator_name'] ? "{$r['name']} ({$r['operator_name']})" : (string)$r['name'], $rows)));
     }
