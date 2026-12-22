@@ -465,7 +465,7 @@ function detail(page, actions, c) {
       });
       const typed = next.filter(x => x[4]).length;
       if (typed && !confirm(`${picked.size ? `선택한 ${picked.size}줄의 ` : ''}${byRegion ? '모든 지역에서 ' : ''}규칙과 다른 단가 ${typed}칸이 규칙대로 바뀝니다. 바꿀까요?`)) return;
-      next.forEach(([r, key, t, v]) => setCell(r, key, t, v));
+      withRules(cur, () => next.forEach(([r, key, t, v]) => setCell(r, key, t, v))); // 기준 단가가 없어진 자동 칸은 비움
       if (next.length) { touch(); drawPrices(); }
       toast(next.length ? `${next.length}칸을 규칙대로 맞췄습니다.` : '이미 모두 규칙대로입니다.');
     });
