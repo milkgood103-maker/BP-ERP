@@ -485,6 +485,10 @@ class SettlementController
             }
             $calc['settled'] = Calc::settled($calc, $r['resolve_as']);
             $calc['contract_id'] = $contract['id'] ?? null;
+            if ($why = self::why($calc, $contract, $contracts[$customer] ?? [], $section, $partner, $data['date'] ?? $monthEnd)) {
+                $calc['contract_id'] = $why[1];
+                $calc['why'] = $why[0];
+            }
             $calc['structure'] = $contract['chains'][$section]['structure'] ?? null;
             foreach ($usable as $c) {
                 foreach ([$section, 'delivery'] as $sec) {
@@ -496,6 +500,31 @@ class SettlementController
             $out[] = self::rowOut($r, $calc);
         }
         return ['rows' => $out, 'summary' => self::summary($out), 'choices' => array_map(fn($by) => array_values(array_unique(array_filter(array_merge(...array_values($by)), 'strlen'))), $choices)];
+    }
+
+    /** 계약 단가가 나오지 않는 까닭과 고칠 계약 (12-22 사용자 "계약단가도 안나오고"). 단가가 나왔으면 null @return array{0:string,1:?int}|null */
+    private static function why(array $calc, ?array $contract, array $contracts, string $section, string $partner, string $date): ?array
+    {
+        $label = self::SECTIONS[$section];
+        if ($contract) {
+            return match (true) {
+                in_array('item', $calc['issues'], true) && empty($contract['items'][$section]) => ["계약의 {$label} 항목에 단가 줄이 없습니다", $contract['id']],
+                in_array('price', $calc['issues'], true) => ["계약의 {$label} 항목에 {$partner} 단가가 비어 있습니다", $contract['id']],
+                default => null,
+            };
+        }
+        if (!in_array('contract', $calc['issues'], true)) {
+            return null;
+        }
+        if (!$contracts) {
+            return ['이 고객사 이름으로 등록한 계약이 없습니다', null];
+        }
+        $mine = array_values(array_filter($contracts, fn($c) => Calc::level($c, $section, $partner) !== null));
+        if (!$mine) {
+            return ["계약은 있지만 {$label} 항목의 1~4차 협력사에 {$partner} 업체가 없습니다", $contracts[0]['id']];
+        }
+        $late = array_values(array_filter($mine, fn($c) => $c['start_date'] > $date));
+        return count($late) === count($mine) ? ['계약의 적용 시작일(' . min(array_column($late, 'start_date')) . ")이 정산 기준일({$date})보다 늦습니다", $late[count($late) - 1]['id']] : ['이 정산월에 쓸 수 있는 계약이 없습니다. 이미 종료된 계약입니다', $mine[0]['id']];
     }
 
     /** 그 날짜에 쓸 수 있는 계약. 기간 안 → 기간은 지났지만 종료하지 않은 계약(갱신 협의 중) 순서, 가장 앞선 묶음만 */

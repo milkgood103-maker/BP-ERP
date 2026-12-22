@@ -67,7 +67,7 @@ check('창고비: 평수 × 일수/30, 천원 올림', !$r['issues'] && $r['expe
 $stock = ['no_amount' => 1, 'stock' => 12, 'item' => '가상 품목', 'center' => '가상센터'];
 $r = $run($stock, 'storage');
 check('금액 없는 재고 파일: 평 단가는 청구 수량을 적어야 함, 0원 청구로 보지 않음', $r['issues'] === ['qty'] && $r['claim'] === null && $r['expected'] === null && Calc::settled($r, null) === null);
-$r = $run($stock + ['qty' => 2.5], 'storage');
+$r = $run(array_diff_key($stock, ['stock' => 1]) + ['qty' => 2.5], 'storage');
 check('청구 수량을 적으면 계약 단가로 계산, 오차 없음', !$r['issues'] && $r['diff'] === null && $r['expected'] === 75000.0 && Calc::settled($r, null) === 75000.0 && $r['levels'][0]['amount'] === 100000.0);
 $r = $run(array_diff_key($stock, ['center' => 1]) + ['per_plt' => 5, 'area' => 0.3], 'storage');
 check('센터를 고르기 전에는 미리 계산만 하고 확인 필요', $r['issues'] === ['center'] && $r['expected'] === 27000.0 && Calc::settled($r, null) === null);
@@ -78,6 +78,8 @@ check('센터별 단가: 그 센터 줄 먼저, 없으면 센터를 안 적은 �
 $only = ['items' => ['storage' => [$c2['items']['storage'][1]]]] + $c;
 check('다른 센터 단가만 있으면 쓰지 않음', $at($stock + ['qty' => 1], $only)['issues'] === ['item'] && $at(['no_amount' => 1, 'item' => '가상', 'qty' => 1], $only)['issues'] === ['center']);
 check('이름표에서 품목명 빼기', [Calc::short('install', ['settle' => '일체형', 'item' => '전자악기', 'ship' => '설치']), Calc::short('install', ['item' => '의자', 'ship' => '설치'])] === ['일체형 · 설치', '의자 · 설치']);
+check('적힌 수량보다 적재 기준이 먼저', $run($stock + ['per_plt' => 5, 'area' => 0.3, 'qty' => 4], 'storage')['qty'] === 0.9);
+check('재고가 있는데 적재 기준이 없으면 적힌 수량이 있어도 확인 필요', $run($stock + ['qty' => 4], 'storage')['issues'] === ['qty']);
 check('재고 0개는 0원', $run(['stock' => 0] + $stock, 'storage')['expected'] === 0.0);
 $r = $run($stock + ['per_plt' => 5, 'area' => 0.3], 'storage');
 check('재고 12개 ÷ 적재량 5 = 3파렛트, × 0.3평 = 0.9평, × 평당 30,000', !$r['issues'] && $r['qty'] === 0.9 && $r['pallet']['plt'] === 3.0 && $r['expected'] === 27000.0);
