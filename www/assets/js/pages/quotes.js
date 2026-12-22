@@ -526,7 +526,7 @@ async function editor(page, actions, idText) {
         const k = b.dataset.k, files = [];
         if (k !== 'xlsx') files.push({ name: `${fileBase()}.pdf`, type: 'application/pdf', blob: await pdfBlob() });
         if (k !== 'pdf') files.push({ name: `${fileBase()}.xlsx`, type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', blob: xlsxBlob() });
-        const subject = `${q.customer_name} ${q.title} 송부 件`;
+        const subject = `${q.customer_name} ${q.title} 송부 件`.replace(/\s+/g, " ");
         const text = `안녕하세요 ${state.user.name}입니다.\n\n요청하신 내용을 기반으로 견적서를 첨부와 같이 송부드립니다.\n검토 부탁드리며 문의 사항이 있으시면 편하게 회신 부탁드립니다.\n\n감사합니다.`;
         download(await eml({ to: q.emails || [], subject, text, files }), `${fileBase()}_메일.eml`);
         m.close();
@@ -649,7 +649,7 @@ async function eml({ to, subject, text, files }) {
   const word = t => `=?UTF-8?B?${utf8b64(t)}?=`; // 한글 머리글(RFC 2047)
   const bd = `----=_BP_${Date.now().toString(36)}`;
   const head = [
-    'MIME-Version: 1.0', 'X-Unsent: 1', `To: ${to.filter(Boolean).join(', ')}`, `Subject: ${word(subject)}`,
+    'MIME-Version: 1.0', 'X-Unsent: 1', `To: ${to.filter(e => /^[^\s@<>,;:"()\[\]\\]+@[^\s@<>,;:"()\[\]\\]+$/.test(e)).join(', ')}`, `Subject: ${word(subject)}`,
     `Content-Type: multipart/mixed; boundary="${bd}"`, '',
     `--${bd}`, 'Content-Type: text/plain; charset="UTF-8"', 'Content-Transfer-Encoding: base64', '', (await b64(new Blob([text.replace(/\n/g, '\r\n')]))), '',
   ];
