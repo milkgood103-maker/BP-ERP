@@ -58,6 +58,9 @@ export function cellDate(v) {
   return d.getUTCMonth() === m[2] - 1 && d.getUTCDate() === +m[3] ? d.toISOString().slice(0, 10) : '';
 }
 
+/** 반품 줄인지: 한 칸에 반품·회송·회수라고만 적힌 줄 (12-22 사용자: 택배비와 반품비를 나눔). 머리글 없는 칸에 적는 업체도 있어 모든 칸을 봄 */
+export const isReturnRow = cells => cells.some(c => typeof c === 'string' && /^(반품|회송|회수)(비|건|택배|출고)?$/.test(c.replace(/\s+/g, '')));
+
 /** 시트 이름으로 항목 짐작 */
 export function guessSection(name) {
   const n = squash(name);
@@ -98,7 +101,7 @@ export function guessHeader(section, rows) {
 }
 
 export function setSection(sheet, section) {
-  sheet.section = section;
+  sheet.section = section; delete sheet.returns;
   if (section && section !== 'statement') {
     sheet.header = guessHeader(section, sheet.rows);
     sheet.cols = guessCols(section, sheet.rows[sheet.header]);
@@ -151,7 +154,7 @@ export function extract(sheet, customer = '') {
   if (!sheet.section || sheet.section === 'statement') return { rows, bad };
   const fields = FIELDS[sheet.section], none = noAmount(sheet);
   sheet.rows.slice(sheet.header + 1).forEach((cells, i) => {
-    const line = sheet.header + 2 + i, r = { section: sheet.section };
+    const line = sheet.header + 2 + i, r = { section: sheet.section === 'parcel' && (sheet.returns || isReturnRow(cells)) ? 'return' : sheet.section };
     if (cells.some(c => TOTAL.test(squash(c)))) return;
     const wrong = [];
     for (const [key, label] of fields) {

@@ -1,6 +1,6 @@
 // 택배사·수송사 정산서 읽기: 시트·열을 짐작해 줄로 바꿈 (화면 요소를 쓰지 않는 계산만)
 // 롯데·한진·경동택배, 유안로지스틱스·포워드엠·유진소닉 정산서의 머리글을 보고 만듦. 짐작이 틀리면 화면에서 고치고, 고친 지정은 업체마다 저장
-import { cellDate, cellNum, cellText, plain, squash } from './settle-import.js';
+import { cellDate, cellNum, cellText, isReturnRow, plain, squash } from './settle-import.js';
 
 export const KINDS = { parcel: '택배', transport: '수송' };
 export const SIDES = { buy: ['매입', '협력사 정산서 (매입)'], sell: ['매출', '고객사 정산서 (매출)'] };
@@ -127,7 +127,7 @@ export function extract(sheets, kind) {
           get = k => c[k] == null ? '' : cellText(cells[c[k] >= c.ref_no ? c[k] + shift : c[k]]);
         }
       } else if (!get('date') && !get('from_place') && !get('to_place') && !get('customer')) return;
-      const r = { is_return: RETURN.test(s.name) || (kind === 'parcel' && s.heads.some((h, j) => squash(h) === '작업구분' && RETURN.test(cells[j + (j >= c.ref_no ? shift : 0)] ?? ''))) ? 1 : 0 };
+      const r = { is_return: RETURN.test(s.name) || (kind === 'parcel' && s.heads.some((h, j) => squash(h) === '작업구분' && RETURN.test(cells[j + (j >= c.ref_no ? shift : 0)] ?? '')) || (kind === 'parcel' && isReturnRow(cells))) ? 1 : 0 };
       for (const [k, label] of FIELDS[kind]) {
         const v = get(k);
         if (v === '' || k === 'reason') continue;

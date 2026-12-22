@@ -27,7 +27,7 @@ const NOTES = {
   ratio: ['원자료 청구율 다름', '원자료에 적힌 청구율이 그 협력사의 계약 청구율과 다릅니다'],
   diff: ['원자료 금액 다름', '원자료에 적힌 금액이 그 협력사의 계약 금액과 다릅니다'],
   srcgone: ['원자료 삭제됨', '가져온 뒤 청구데이터가 삭제됐습니다. 정산 금액은 그대로입니다'],
-  srcchanged: ['원자료 바뀜', '가져온 뒤 청구데이터에서 고객사나 제외 여부가 바뀌었습니다. 정산에 넣을 주문인지 확인해 주세요'],
+  srcchanged: ['원자료 바뀜', '가져온 뒤 청구데이터에서 고객사, 반품 여부, 제외 여부가 바뀌었습니다. 정산에 넣을 주문인지 확인해 주세요'],
   math: ['원자료 계산 오류', '원자료 안에서 단가 × 수량 × 청구율이 금액과 다릅니다'],
 };
 const infoOf = k => ISSUES[k] || NOTES[k];
@@ -167,16 +167,18 @@ async function upload(page, actions, [customer0, section0]) {
     const box = $('[data-bills]'), sections = FROM_BILL.filter(k => st.cats.has(k)), turn = ++asked;
     box.innerHTML = ''; $('[data-or]').textContent = '';
     if (!sections.length || !st.customer || !st.ym || !can('transport.amount.sale') || !can('transport.amount.purchase')) return;
-    let items;
-    try { ({ items } = await api('/partner-settlements/bills', { query: { ym: st.ym, customer: st.customer, sections: sections.join(',') } })); } catch (e) { if (turn === asked) toast(errText(e), true); return; }
-    if (turn !== asked || !items.some(x => x.cnt || x.used || x.extra_cnt)) return; // 그사이 다른 것을 골랐으면 버림
+    // 택배비와 반품비는 따로 정산하므로, 하나만 골랐을 때 다른 쪽에 남은 건을 알려 줌
+    const twin = sections.includes('parcel') === sections.includes('return') ? '' : sections.includes('parcel') ? 'return' : 'parcel';
+    let items, left;
+    try { ({ items } = await api('/partner-settlements/bills', { query: { ym: st.ym, customer: st.customer, sections: [...sections, twin].filter(Boolean).join(',') } })); left = items.find(x => x.section === twin); items = items.filter(x => x.section !== twin); } catch (e) { if (turn === asked) toast(errText(e), true); return; }
+    if (turn !== asked || ![...items, left].some(x => x && (x.cnt || x.used || x.extra_cnt))) return; // 그사이 다른 것을 골랐으면 버림
     $('[data-or]').textContent = '청구데이터에서 가져오지 않고 엑셀로 올릴 때';
     const made = items.filter(x => x.made && (x.cnt || x.extra_cnt)), count = () => items.reduce((a, x) => a + x.cnt, 0) + box.querySelectorAll('[data-extra]:checked').length;
     box.innerHTML = `<section class="card"><div class="card-h"><h2>2. 청구데이터에서 가져오기</h2><span class="sub">${esc(st.customer)} · ${ymText(st.ym)}</span></div>
       <div class="scroll-x"><table class="t"><thead><tr><th>카테고리</th><th>가져올 자료</th><th class="r">건수</th><th class="r">원자료 금액 (공급가)</th><th class="r">이미 정산에 넣은 건</th></tr></thead><tbody>${items.map(x => `<tr><td><b>${esc(S.sections[x.section])}</b></td><td class="wrap">${x.cnt || x.used ? (x.side === 'buy' ? `협력사 정산서(매입)${x.carriers.length ? ` · ${esc(x.carriers.join(', '))}` : ''}` : '고객사 정산서(매출) · 협력사 정산서가 없어 대신 씁니다') : '<span class="sub">올려 둔 정산서가 없습니다</span>'}</td><td class="r">${won(x.cnt)}건</td><td class="r">${won(x.supply)}</td><td class="r">${x.used ? `${won(x.used)}건` : '—'}</td></tr>`).join('')}</tbody></table></div>
       ${items.filter(x => x.extra_cnt).map(x => `<details class="ps-extra"><summary>고객사 정산서에만 있는 ${esc(S.sections[x.section])} ${won(x.extra_cnt)}건 확인</summary><span class="sub">협력사 정산서에서 짝을 찾지 못했습니다. 장소 표기만 다른 같은 운행이면 두 번 청구되니, 정말 빠진 것만 골라 주세요.${x.extra_cnt > x.extra.length ? ` ${won(x.extra.length)}건까지만 보입니다.` : ''}</span>
         <div class="scroll-x"><table class="t ps"><thead><tr><th></th><th>일자</th><th>번호</th><th>구간·품목</th><th>타입·톤수</th><th class="r">공급가</th></tr></thead><tbody>${x.extra.map(e => `<tr><td><input type="checkbox" data-extra="${e.id}" aria-label="${esc(e.date || '')} 함께 가져오기"></td><td>${esc(e.date?.slice(5) || '—')}</td><td>${esc(e.no || '—')}</td><td class="wrap">${esc([e.from, e.via, e.to].filter(Boolean).join(' → ') || e.item || '—')}</td><td>${esc(e.size || '—')}</td><td class="r">${won(e.supply)}</td></tr>`).join('')}</tbody></table></div></details>`).join('')}
-      <div class="card-b">${made.length ? `<div class="notice">${esc(made.map(x => S.sections[x.section]).join(', '))} 정산이 이미 있습니다. 더 만들면 아직 넣지 않은 건으로 한 건이 추가됩니다.</div>` : ''}<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><button type="button" class="btn primary" data-pull></button><span class="sub">금액은 참고로만 쓰고, 정산은 계약 단가로 계산합니다</span></div></div></section>`;
+      <div class="card-b">${left?.cnt ? `<div class="notice">${esc(S.sections[twin])}로 나눠 둔 ${won(left.cnt)}건(${won(left.supply)}원)이 있습니다. 함께 만들려면 위에서 [${esc(S.sections[twin])}]도 선택하세요.</div>` : ''}${made.length ? `<div class="notice">${esc(made.map(x => S.sections[x.section]).join(', '))} 정산이 이미 있습니다. 더 만들면 아직 넣지 않은 건으로 한 건이 추가됩니다.</div>` : ''}<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><button type="button" class="btn primary" data-pull></button><span class="sub">금액은 참고로만 쓰고, 정산은 계약 단가로 계산합니다</span></div></div></section>`;
     const btn = box.querySelector('[data-pull]'), label = () => { const n = count(); btn.disabled = !n; btn.textContent = n ? `${won(n)}건 가져와 정산 만들기` : '새로 가져올 건이 없습니다'; };
     box.querySelectorAll('[data-extra]').forEach(c => { c.onchange = label; });
     label();
@@ -241,7 +243,8 @@ async function upload(page, actions, [customer0, section0]) {
     const same = (a, b) => I.FIELDS[a] === I.FIELDS[b];
     for (const s of sheets) if (I.FIELDS[s.section] && !st.cats.has(s.section)) {
       const twin = [...st.cats].find(k => same(k, s.section)); // 반품비는 택배 시트, 도급비는 기타 시트와 칸이 같음
-      twin ? s.section = twin : I.setSection(s, '');
+      if (twin) { s.returns = twin === 'parcel' && s.section === 'return'; s.section = twin; } // 택배비만 골랐어도 반품 시트의 줄은 반품비로
+      else I.setSection(s, '');
     }
     const open = sheets.filter(s => !s.hidden && s.section !== 'statement');
     if (only && !sheets.some(s => s.section === only) && open.length === 1) I.setSection(open[0], only); // 시트가 하나뿐이면 고른 카테고리로 읽음
@@ -270,6 +273,7 @@ async function upload(page, actions, [customer0, section0]) {
         ${lack.length ? `<div class="notice">${esc(lack.map(k => S.sections[k]).join(', '))} 시트를 찾지 못했습니다. 위 표에서 시트의 정산 카테고리를 골라 주세요.</div>` : ''}
         ${stated != null && rows.length ? (Math.abs(stated - supply) <= 1 ? `<div class="notice navy">거래명세표 공급가 ${won(stated)}원과 읽은 주문의 합계가 같습니다.</div>` : `<div class="notice">거래명세표 공급가는 ${won(stated)}원, 읽은 주문의 합계는 ${won(supply)}원으로 ${won(stated - supply)}원 다릅니다. 다른 카테고리의 금액이 명세표에 들어 있으면 괜찮습니다. 아니면 빠진 시트나 열이 없는지 확인해 주세요.</div>`) : ''}
         ${missing.length ? `<div class="notice">열을 지정해 주세요: ${esc(missing.join(', '))}</div>` : ''}
+        ${!st.cats.has('return') && rows.some(r => r.section === 'return') ? `<div class="notice navy">반품으로 적힌 주문 ${won(countOrders(rows.filter(r => r.section === 'return')))}건은 택배비가 아니라 반품비 정산으로 따로 만듭니다.</div>` : ''}
         ${free.length ? `<div class="notice navy">${esc(free.join(', '))} 시트에는 금액 열이 없습니다. 정산 금액은 계약 단가로 계산하므로 그대로 진행해도 됩니다.</div>` : ''}
         ${bad.length ? `<div class="notice">읽지 못한 칸 ${bad.length}개는 비워 둡니다. ${esc(bad.slice(0, 5).join(' / '))}${bad.length > 5 ? ' …' : ''}</div>` : ''}
         ${lost.length ? `<div><b>파일의 고객사 이름을 ERP 고객사와 이어 주세요</b><div class="grid" style="margin-top:8px">${lost.map(c => `<label class="field">${esc(c || '(고객사 이름 없음)')}<select class="inp" data-map="${esc(c)}">${nameOptions(S.customers, '', '선택')}</select></label>`).join('')}</div></div>` : ''}

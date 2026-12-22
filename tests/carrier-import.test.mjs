@@ -15,6 +15,10 @@ check('택배로 짐작', [g.kind, C.guessCarrier(parcel, g.sheets, '마감.xlsx
 check('줄 수·합계·밀린 줄', [e.rows.length, C.sumOf(e.rows), e.moved, e.bad.length], [4, 8800, 1, 0]);
 check('밀린 줄 바로잡기', [e.rows[2].ref_no, e.rows[2].customer, e.rows[2].amount, e.rows[2].size], ['111122223335', '한빛식품', 2200, 'B']);
 check('반품 표시', e.rows.map(r => r.is_return), [0, 0, 0, 1]);
+const KH = ['거래처', '고객사', '발송일', '수탁번호', '도착지영업소', '받는분', '품명', '수량', '운임', '백변금', ''];
+const ret = book({ 가상악기: [KH, ['가', '가상악기', '2026-11-03', '1234567890123', '가상', '홍길동', '의자', '1', '5000', '', ''], ['가', '가상악기', '2026-11-04', '1234567890124', '가상', '홍길동', '반품 상자', '1', '7000', '', '회송']] });
+const rg = C.guessBook(ret);
+check('머리글 없는 칸의 회송도 반품, 품명에 든 글자는 아님', C.extract(rg.sheets, rg.kind).rows.map(r => r.is_return), [0, 1]);
 check('상세 주소·배송 메시지 안 보냄', [e.rows[0].address, JSON.stringify(e.rows).includes('1234*')], ['서울 강북구 번동', false]);
 const again = C.applyConfig(parcel, JSON.parse(JSON.stringify(C.toConfig(g.kind, g.sheets, true))));
 check('저장한 지정 다시 쓰기', [again.vat, C.extract(again.sheets, again.kind).rows.length], [true, 4]);
