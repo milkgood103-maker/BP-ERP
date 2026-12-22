@@ -581,7 +581,7 @@ export function sheetRows(q, meta) {
   }).filter(b => b.list.length || b.remarks.length);
   const W = Math.max(6, ...blocks.map(b => b.cols.length));
   const L = i => { let t = ''; i++; while (i) { const m = (i - 1) % 26; t = String.fromCharCode(65 + m) + t; i = Math.floor((i - 1) / 26); } return t; };
-  const rows = [], merges = [], heights = {};
+  const rows = [], merges = [], heights = {}, notes = [];
   const span = (r, a, b) => { if (b > a) merges.push(`${L(a)}${r}:${L(b)}${r}`); };
   const pad = (arr, style = 'text') => { while (arr.length < W) arr.push({ v: '', s: style }); return arr; };
   rows.push(pad([{ v: '견 적 서', s: 'title' }], 'title')); span(1, 0, W - 1); heights[1] = 36;
@@ -608,7 +608,7 @@ export function sheetRows(q, meta) {
     }
     if (b.remarks.length) { // 비고도 표처럼: 머리글 한 줄 + 비고마다 한 줄(가로 전체 합침, 왼쪽 정렬)
       rows.push(pad([{ v: '비고', s: 'head' }], 'head')); heights[rows.length] = 21; span(rows.length, 0, W - 1);
-      for (const t of b.remarks) { rows.push(pad([{ v: t, s: 'note' }], 'note')); heights[rows.length] = 21; span(rows.length, 0, W - 1); }
+      for (const t of b.remarks) { rows.push(pad([{ v: t, s: 'note' }], 'note')); notes.push([rows.length, t]); span(rows.length, 0, W - 1); }
     }
   });
   if (!blocks.length) rows.push(['적힌 단가가 없습니다.']);
@@ -619,5 +619,9 @@ export function sheetRows(q, meta) {
     const fmt = (c, v) => empty(v) ? '' : c.type !== 'text' && n(v) != null ? Number(v).toLocaleString('ko-KR') + (c.type === 'pct' ? '%' : '') : v;
     b.cols.forEach((c, j) => { widths[j] = Math.max(widths[j], wide(head(q, b.k, c)) + 3, ...b.list.map(r => wide(fmt(c, r[c.key])) + 3)); });
   });
-  return { rows, merges, widths: widths.map(w => Math.min(40, w)), heights };
+  const fin = widths.map(w => Math.min(40, w));
+  // 비고는 줄바꿈으로 다 보이게: 합친 칸 너비로 줄 수를 어림해 높이를 정함 (글자 축소로 안 보이게 되지 않도록)
+  const total = fin.reduce((a, w) => a + w, 0) - 2;
+  for (const [i, t] of notes) heights[i] = Math.max(21, String(t).split('\n').reduce((a, l) => a + Math.max(1, Math.ceil(wide(l) / total)), 0) * 15 + 6);
+  return { rows, merges, widths: fin, heights };
 }
