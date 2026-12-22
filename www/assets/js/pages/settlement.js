@@ -60,6 +60,7 @@ export async function render(page, actions) {
       try { await api('/transport/settlement/confirm', { method: 'POST', body: { ym, party_type: type, party_id: ids[0], party_ids: ids, confirmed: on === '1' } }); load(); } catch (e) { fail(e); }
     });
     page.querySelectorAll('[data-open]').forEach(tr => tr.onclick = () => { location.hash = `#/dispatch/${tr.dataset.open}`; });
+    fillSubRows(page, ym, tab);
     page.querySelectorAll('[data-detail]').forEach(tr => tr.onclick = e => {
       if (e.target.closest('button') && !e.target.closest('button').dataset.detail) return;
       const [type, key] = tr.dataset.detail.split(':');
@@ -90,15 +91,15 @@ const TYPE_LABEL = { customer: '고객사', operator: '운영사', carrier: '협
 /** 고객사 정산 = 청구처별 (12-22 사용자: 청구처가 따로 있으면 청구처를 고객사로 봄). 청구처에 고객사가 여러 곳이면 아래에 내역 */
 function salesTable(rows, canConfirm) {
   if (!rows.length) return '<div class="empty">이 달 매출이 없습니다.</div>';
-  const t = rows.reduce((a, r) => ({ trips: a.trips + r.trips, km: a.km + r.distance_km, sale: a.sale + r.sale, buy: a.buy + r.purchase }), { trips: 0, km: 0, sale: 0, buy: 0 });
-  return `<table class="t"><thead><tr><th>고객사 (청구처)</th><th class="r">건수</th><th class="r">운송거리</th><th class="r">매출</th><th class="r">대응 매입</th><th class="r">마진율</th><th>상태</th></tr></thead><tbody>
+  const t = rows.reduce((a, r) => ({ trips: a.trips + r.trips, km: a.km + r.distance_km, sale: a.sale + r.sale, ex: a.ex + r.extra_sale, buy: a.buy + r.purchase }), { trips: 0, km: 0, sale: 0, ex: 0, buy: 0 });
+  return `<table class="t"><thead><tr><th>고객사 (청구처)</th><th class="r">건수</th><th class="r">운송거리</th><th class="r">매출</th><th class="r">그중 추가비</th><th class="r">대응 매입</th><th class="r">마진율</th><th>상태</th></tr></thead><tbody>
   ${rows.map(r => {
     const other = r.shippers.length > 1 || (r.shippers[0] && r.shippers[0].name !== r.name);
-    return `<tr data-detail="sales:${r.partner_id ?? 'c' + r.party_ids.join(',')}" data-name="${esc(r.name)}" style="cursor:pointer"><td><span class="stack"><b>${esc(r.name)}</b>${r.types.filter(x => x !== 'customer').map(x => `<span class="tag">${TYPE_LABEL[x]}</span>`).join('')}${r.split_trips ? `<span class="tag">합적 분할 ${r.split_trips}건 포함</span>` : ''}${r.extra_sale ? `<span class="sub">그중 추가비 ${won(r.extra_sale)}원</span>` : ''}${other ? `<span class="sub">배차 고객사: ${r.shippers.map(sh => `${esc(sh.name)} ${sh.trips}건 ${won(sh.sale)}원`).join(' · ')}</span>` : ''}</span></td>
-    <td class="r">${r.trips}</td><td class="r">${num(r.distance_km)} km</td><td class="r"><b>${won(r.sale)}</b></td><td class="r">${won(r.purchase)}</td>
+    return `<tr data-detail="sales:${r.partner_id ?? 'c' + r.party_ids.join(',')}" data-name="${esc(r.name)}" style="cursor:pointer"><td><span class="stack"><b>${esc(r.name)}</b>${r.types.filter(x => x !== 'customer').map(x => `<span class="tag">${x === 'operator' ? '센터 운영사' : TYPE_LABEL[x]}</span>`).join('')}${r.split_trips ? `<span class="tag">합적 분할 ${r.split_trips}건 포함</span>` : ''}${other ? `<span class="sub">배차 고객사: ${r.shippers.map(sh => `${esc(sh.name)} ${sh.trips}건 ${won(sh.sale)}원`).join(' · ')}</span>` : ''}</span></td>
+    <td class="r">${r.trips}</td><td class="r">${num(r.distance_km)} km</td><td class="r"><b>${won(r.sale)}</b></td><td class="r">${r.extra_sale ? won(r.extra_sale) : '—'}</td><td class="r">${won(r.purchase)}</td>
     <td class="r" style="font-weight:600;color:${r.margin_rate != null && r.margin_rate < 15 ? 'var(--orange)' : 'var(--navy)'}">${r.margin_rate ?? '—'}%</td><td>${r.partner_id != null ? pillConf(r.confirmed_at, 'bill', r.partner_id, canConfirm) : pillConf(r.confirmed_at, 'customer', r.party_ids.join(','), canConfirm)}</td></tr>`;
   }).join('')}
-  </tbody><tfoot><tr><td>합계</td><td class="r">${t.trips}</td><td class="r">${num(t.km)} km</td><td class="r">${won(t.sale)}</td><td class="r">${won(t.buy)}</td><td class="r" style="color:var(--navy)">${t.sale ? ((t.sale - t.buy) / t.sale * 100).toFixed(1) : '—'}%</td><td></td></tr></tfoot></table>`;
+  </tbody><tfoot><tr><td>합계</td><td class="r">${t.trips}</td><td class="r">${num(t.km)} km</td><td class="r">${won(t.sale)}</td><td class="r">${won(t.ex)}</td><td class="r">${won(t.buy)}</td><td class="r" style="color:var(--navy)">${t.sale ? ((t.sale - t.buy) / t.sale * 100).toFixed(1) : '—'}%</td><td></td></tr></tfoot></table>`;
 }
 
 /** 수송사 정산: 수송협력사(실제 운송)별 수송 운임 + 실비(추가비). 운영사(1차)가 지급하므로 참고. 위에 수송사별 건수·청구 금액 (12-22 사용자) */
@@ -110,6 +111,28 @@ function haulTable(rows, canConfirm) {
     <td>${esc(r.via_names || '—')}</td><td class="r">${r.trips}</td><td class="r">${won(r.sale)}</td><td class="r">${won(r.haul - r.extra_haul)}</td><td class="r">${r.extra_haul ? won(r.extra_haul) : '—'}</td><td class="r"><b>${won(r.haul)}</b></td><td class="r">${won(r.purchase)}</td>
     <td>${pillConf(r.confirmed_at, 'haul', r.party_id, canConfirm)}</td></tr>`).join('')}
   </tbody><tfoot><tr><td>합계</td><td></td><td class="r">${t.trips}</td><td class="r">${won(t.sale)}</td><td class="r">${won(t.fare)}</td><td class="r">${won(t.ex)}</td><td class="r">${won(t.haul)}</td><td class="r">${won(t.buy)}</td><td></td></tr></tfoot></table>`;
+}
+
+/** 정산 표 안에 업체 줄 아래로 배차별 줄 (12-22 사용자): 상차지·경유지·하차지·톤수 + 매출·매입·추가비 */
+async function fillSubRows(page, ym, tab) {
+  if (!['sales', 'purchases', 'hauls'].includes(tab)) return;
+  const w = v => v == null ? '' : v ? won(v) : '—';
+  const route = x => `<span class="sub" style="color:var(--ink,#0E1A2E)">${esc(String(x.load_at).slice(5, 10))} ${esc(x.dispatch_no)}${x.billing_type === 'company_fault' ? ' <span class="tag o">당사 귀책</span>' : ''}<br>
+    ${esc(x.origin || '')}${x.waypoints.length ? ` <span style="color:var(--navy)">→ 경유 ${x.waypoints.map(esc).join(' → ')}</span>` : ''} → ${esc(x.destination || '')} · <b>${esc(x.vehicle_type || '톤수 없음')}</b>${tab !== 'sales' ? ` · ${esc(x.customer)}` : ''}${x.extra_kinds ? `<br>추가비: ${esc(x.extra_kinds)}` : ''}</span>`;
+  const cells = x => {
+    const sale = x.sale == null ? null : x.sale + x.extra_sale, buy = x.purchase == null ? null : x.purchase + x.extra_purchase;
+    if (tab === 'sales') return `<td></td><td class="r sub">${x.distance_km ? num(x.distance_km) + ' km' : ''}</td><td class="r">${w(sale)}</td><td class="r">${w(x.extra_sale)}</td><td class="r">${w(buy)}</td><td class="r sub">${sale ? ((sale - (buy || 0)) / sale * 100).toFixed(1) + '%' : ''}</td><td></td>`;
+    if (tab === 'purchases') return `<td></td><td></td><td class="r sub">${x.distance_km ? num(x.distance_km) + ' km' : ''}</td><td class="r">${w(buy)}</td><td class="r">${w(x.extra_purchase)}</td><td></td><td></td>`;
+    return `<td class="sub">${esc(x.carrier || '')}</td><td></td><td class="r">${w(sale)}</td><td class="r">${x.haul == null ? '<span class="sub">미입력</span>' : w(x.haul)}</td><td class="r">${w(x.extra_haul)}</td><td class="r">${w((x.haul || 0) + (x.extra_haul || 0))}</td><td class="r">${w(buy)}</td><td></td>`;
+  };
+  for (const tr of page.querySelectorAll('tr[data-detail]')) {
+    const [type, key] = tr.dataset.detail.split(':');
+    let r;
+    try { r = await api('/transport/settlement/details', { query: { ym, type, ...(key.startsWith('c') ? { ids: key.slice(1) } : { id: key }) } }); } catch { continue; }
+    if (!tr.isConnected) return;
+    tr.insertAdjacentHTML('afterend', r.rows.map(x => `<tr data-open="${x.id}" style="cursor:pointer;background:#FAFBFC"><td style="padding-left:28px">${route(x)}</td>${cells(x)}</tr>`).join(''));
+    tr.nextElementSibling && [...tr.parentNode.querySelectorAll('tr[data-open]')].forEach(s => s.onclick = () => { location.hash = `#/dispatch/${s.dataset.open}`; });
+  }
 }
 
 /** 정산 줄을 누르면 배차별 내역 (12-22 사용자): 상차지·경유지·하차지·톤수, 매출·매입·추가비 */
@@ -138,18 +161,18 @@ function faultTable(rows, sums) {
   return `<div style="display:flex;gap:8px;flex-wrap:wrap;padding:12px 16px">${sums.map(f => `<span class="pill">${esc(f.reason || '사유 없음')} ${f.trips}건 · ${won(f.cost)}원</span>`).join('')}</div>
   <table class="t"><thead><tr><th>상차일</th><th>배차번호</th><th>고객사</th><th>구간</th><th>톤수</th><th>운영사 (1차)</th><th>귀책 사유</th><th>귀책 내용</th><th class="r">운임</th><th class="r">추가비</th><th class="r">당사 비용</th></tr></thead><tbody>
   ${rows.map(r => `<tr data-open="${r.id}" style="cursor:pointer"><td>${esc(String(r.load_at).slice(5, 16))}</td><td>${esc(r.dispatch_no)}</td><td>${esc(r.customer)}</td>
-    <td>${esc(r.origin || '')} → ${esc(r.destination || '')}</td><td>${esc(r.vehicle_type || '')}</td><td>${esc(r.carrier || '미배정')}</td>
+    <td>${esc(r.origin || '')}${r.waypoints.length ? ` <span style="color:var(--navy)">→ 경유 ${r.waypoints.map(esc).join(' → ')}</span>` : ''} → ${esc(r.destination || '')}</td><td>${esc(r.vehicle_type || '')}</td><td>${esc(r.carrier || '미배정')}</td>
     <td>${esc(r.reason || '')}</td><td style="max-width:280px;white-space:pre-wrap">${esc(r.note || '')}</td>
-    <td class="r">${won(r.purchase_amount)}</td><td class="r">${r.extra_purchase ? won(r.extra_purchase) : '—'}</td><td class="r"><b style="color:var(--orange)">${won(r.cost)}</b></td></tr>`).join('')}
+    <td class="r">${won(r.purchase_amount)}</td><td class="r">${r.extra_purchase ? `${won(r.extra_purchase)}<br><span class="sub">${esc(r.extra_kinds || '')}</span>` : '—'}</td><td class="r"><b style="color:var(--orange)">${won(r.cost)}</b></td></tr>`).join('')}
   </tbody><tfoot><tr><td colspan="10">합계 ${rows.length}건</td><td class="r">${won(total)}</td></tr></tfoot></table>`;
 }
 
 function buyTable(rows, canConfirm) {
   if (!rows.length) return '<div class="empty">이 달 매입이 없습니다.</div>';
-  const t = rows.reduce((a, r) => ({ trips: a.trips + r.trips, km: a.km + r.distance_km, buy: a.buy + r.purchase, ok: a.ok + r.pod_ok, done: a.done + r.delivered }), { trips: 0, km: 0, buy: 0, ok: 0, done: 0 });
-  return `<table class="t"><thead><tr><th>운영사 (1차 협력사)</th><th>구분</th><th class="r">건수</th><th class="r">운송거리</th><th class="r">지급액</th><th>인수증 확인</th><th>상태</th></tr></thead><tbody>
+  const t = rows.reduce((a, r) => ({ trips: a.trips + r.trips, km: a.km + r.distance_km, buy: a.buy + r.purchase, ex: a.ex + r.extra_purchase, ok: a.ok + r.pod_ok, done: a.done + r.delivered }), { trips: 0, km: 0, buy: 0, ex: 0, ok: 0, done: 0 });
+  return `<table class="t"><thead><tr><th>운영사 (1차 협력사)</th><th>구분</th><th class="r">건수</th><th class="r">운송거리</th><th class="r">지급액</th><th class="r">그중 추가비</th><th>인수증 확인</th><th>상태</th></tr></thead><tbody>
   ${rows.map(r => `<tr data-detail="purchases:${r.party_id}" data-name="${esc(r.name)}" style="cursor:pointer"><td><span class="stack"><b>${esc(r.name)}</b>${r.fault_trips ? `<span class="tag o">당사 귀책 운행 ${r.fault_trips}건</span>` : ''}</span></td>
-    <td>${r.kind === 'own' ? '직영 (유류·톨비)' : '협력사'}</td><td class="r">${r.trips}</td><td class="r">${num(r.distance_km)} km</td><td class="r"><b>${won(r.purchase)}</b></td>
+    <td>${r.kind === 'own' ? '직영 (유류·톨비)' : '협력사'}</td><td class="r">${r.trips}</td><td class="r">${num(r.distance_km)} km</td><td class="r"><b>${won(r.purchase)}</b></td><td class="r">${r.extra_purchase ? won(r.extra_purchase) : '—'}</td>
     <td>${r.pod_ok} / ${r.delivered}</td><td>${pillConf(r.confirmed_at, 'carrier', r.party_id, canConfirm)}</td></tr>`).join('')}
-  </tbody><tfoot><tr><td>합계</td><td></td><td class="r">${t.trips}</td><td class="r">${num(t.km)} km</td><td class="r">${won(t.buy)}</td><td>${t.ok} / ${t.done}</td><td></td></tr></tfoot></table>`;
+  </tbody><tfoot><tr><td>합계</td><td></td><td class="r">${t.trips}</td><td class="r">${num(t.km)} km</td><td class="r">${won(t.buy)}</td><td class="r">${won(t.ex)}</td><td>${t.ok} / ${t.done}</td><td></td></tr></tfoot></table>`;
 }
