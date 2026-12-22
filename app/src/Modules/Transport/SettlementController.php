@@ -362,8 +362,8 @@ class SettlementController
                 }
                 Response::csv("고객사정산_$ym.csv", ['고객사(청구처)', '사업자번호', '구분', '건수', '운송거리(km)', '매출(추가비 포함)', '그중 추가비', '대응 매입', '마진', '마진율(%)', '상태', '배차 고객사', '배차 고객사 건수', '배차 고객사 청구액'], $rows);
             } elseif ($type === 'purchases') {
-                $rows = array_map(fn($r) => [$r['name'], $r['kind'] === 'own' ? '자사 차량' : '협력사', $r['trips'], $r['distance_km'], $r['purchase'], $r['extra_purchase'], $r['pod_ok'] . '/' . $r['delivered'], $r['fault_trips'], $r['confirmed_at'] ? '확정' : '미확정'], $data['purchases']);
-                Response::csv("운영사정산_$ym.csv", ['운영사(1차 협력사)', '구분', '건수', '운송거리(km)', '지급액(추가비 포함)', '그중 추가비', '인수증', '당사귀책 건', '상태'], $rows);
+                $rows = array_map(fn($r) => [$r['name'], $r['kind'] === 'own' ? '자사 차량' : '협력사', $r['trips'], $r['distance_km'], $r['purchase'], $r['extra_purchase'], $r['fault_trips'], $r['confirmed_at'] ? '확정' : '미확정'], $data['purchases']);
+                Response::csv("운영사정산_$ym.csv", ['운영사(1차 협력사)', '구분', '건수', '운송거리(km)', '지급액(추가비 포함)', '그중 추가비', '당사귀책 건', '상태'], $rows);
             } else {
                 $rows = array_map(fn($r) => [$r['name'], $r['via_names'], $r['trips'], $r['distance_km'], $r['sale'], $r['haul'] - $r['extra_haul'], $r['extra_haul'], $r['haul'], $r['no_amount'], $r['purchase'], $r['confirmed_at'] ? '확정' : '미확정'], $data['hauls']);
                 Response::csv("수송사정산_$ym.csv", ['수송사(수송협력사)', '운영사(1차)', '건수', '운송거리(km)', '고객사 청구(추가비 포함)', '수송 운임', '실비(추가비)', '수송 합계', '운임 미입력 건', '운영사 지급액', '상태'], $rows);
@@ -387,9 +387,9 @@ class SettlementController
             $r['dispatch_no'], $r['load_at'], $r['eta_at'], $r['arrived_at'], $r['center'], DispatchController::placeText($r['origin'], $r['origin_address']), implode(' → ', DispatchController::waypointList($r['waypoints'] ?? '')), DispatchController::placeText($r['destination'], $r['destination_address']), $r['vehicle_type'], $r['distance_km'],
             $r['customer'], $r['billing_type'] === 'company_fault' ? '당사 귀책' : ($r['split_basis'] ? '합적 분할(' . (ChargeCalculator::LABELS[$r['split_basis']] ?? '') . ')' : '고객사 청구'),
             $r['bill_customer'], $r['billing'], $r['charge'] ?? 0, (int)round($r['extra_sale'] * ($r['ratio'] ?? 1)), $r['sale_amount'], $r['carrier'], $r['plate_no'], $r['purchase_amount'], $r['extra_purchase'], $r['extras'], $r['haul_carrier'], $r['haul_amount'],
-            $r['fault_reason'], DispatchController::STATUSES[$r['status']] ?? $r['status'], $r['pod'] > 0 ? 'O' : 'X',
+            $r['fault_reason'], DispatchController::STATUSES[$r['status']] ?? $r['status'],
         ], $rows);
-        Response::csv("배차상세_$ym.csv", ['배차번호', '상차일시', '도착예정', '도착', '센터', '상차지', '경유지', '하차지', '톤수', '거리(km)', '고객사', '청구구분', '청구 고객사', '청구처', '청구액', '추가비 청구', '배차 총매출(운임)', '운영사(1차)', '차량번호', '매입(운임)', '추가비 지급', '추가비 내역(청구/지급)', '수송사', '수송 운임', '귀책사유', '상태', '인수증'], $out);
+        Response::csv("배차상세_$ym.csv", ['배차번호', '상차일시', '도착예정', '도착', '센터', '상차지', '경유지', '하차지', '톤수', '거리(km)', '고객사', '청구구분', '청구 고객사', '청구처', '청구액', '추가비 청구', '배차 총매출(운임)', '운영사(1차)', '차량번호', '매입(운임)', '추가비 지급', '추가비 내역(청구/지급)', '수송사', '수송 운임', '귀책사유', '상태'], $out);
     }
 
     private function ym(Request $req, bool $body = false): string

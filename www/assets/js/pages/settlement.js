@@ -122,7 +122,7 @@ async function fillSubRows(page, ym, tab) {
   const cells = x => {
     const sale = x.sale == null ? null : x.sale + x.extra_sale, buy = x.purchase == null ? null : x.purchase + x.extra_purchase;
     if (tab === 'sales') return `<td></td><td class="r sub">${x.distance_km ? num(x.distance_km) + ' km' : ''}</td><td class="r">${w(sale)}</td><td class="r">${w(x.extra_sale)}</td><td class="r">${w(buy)}</td><td class="r sub">${sale ? ((sale - (buy || 0)) / sale * 100).toFixed(1) + '%' : ''}</td><td></td>`;
-    if (tab === 'purchases') return `<td></td><td></td><td class="r sub">${x.distance_km ? num(x.distance_km) + ' km' : ''}</td><td class="r">${w(buy)}</td><td class="r">${w(x.extra_purchase)}</td><td></td><td></td>`;
+    if (tab === 'purchases') return `<td></td><td></td><td class="r sub">${x.distance_km ? num(x.distance_km) + ' km' : ''}</td><td class="r">${w(buy)}</td><td class="r">${w(x.extra_purchase)}</td><td></td>`;
     return `<td class="sub">${esc(x.carrier || '')}</td><td></td><td class="r">${w(sale)}</td><td class="r">${x.haul == null ? '<span class="sub">미입력</span>' : w(x.haul)}</td><td class="r">${w(x.extra_haul)}</td><td class="r">${w((x.haul || 0) + (x.extra_haul || 0))}</td><td class="r">${w(buy)}</td><td></td>`;
   };
   for (const tr of page.querySelectorAll('tr[data-detail]')) {
@@ -170,9 +170,9 @@ function faultTable(rows, sums) {
 function buyTable(rows, canConfirm) {
   if (!rows.length) return '<div class="empty">이 달 매입이 없습니다.</div>';
   const t = rows.reduce((a, r) => ({ trips: a.trips + r.trips, km: a.km + r.distance_km, buy: a.buy + r.purchase, ex: a.ex + r.extra_purchase, ok: a.ok + r.pod_ok, done: a.done + r.delivered }), { trips: 0, km: 0, buy: 0, ex: 0, ok: 0, done: 0 });
-  return `<table class="t"><thead><tr><th>운영사 (1차 협력사)</th><th>구분</th><th class="r">건수</th><th class="r">운송거리</th><th class="r">지급액</th><th class="r">그중 추가비</th><th>인수증 확인</th><th>상태</th></tr></thead><tbody>
+  return `<table class="t"><thead><tr><th>운영사 (1차 협력사)</th><th>구분</th><th class="r">건수</th><th class="r">운송거리</th><th class="r">지급액</th><th class="r">그중 추가비</th><th>상태</th></tr></thead><tbody>
   ${rows.map(r => `<tr data-detail="purchases:${r.party_id}" data-name="${esc(r.name)}" style="cursor:pointer"><td><span class="stack"><b>${esc(r.name)}</b>${r.fault_trips ? `<span class="tag o">당사 귀책 운행 ${r.fault_trips}건</span>` : ''}</span></td>
     <td>${r.kind === 'own' ? '직영 (유류·톨비)' : '협력사'}</td><td class="r">${r.trips}</td><td class="r">${num(r.distance_km)} km</td><td class="r"><b>${won(r.purchase)}</b></td><td class="r">${r.extra_purchase ? won(r.extra_purchase) : '—'}</td>
-    <td>${r.pod_ok} / ${r.delivered}</td><td>${pillConf(r.confirmed_at, 'carrier', r.party_id, canConfirm)}</td></tr>`).join('')}
-  </tbody><tfoot><tr><td>합계</td><td></td><td class="r">${t.trips}</td><td class="r">${num(t.km)} km</td><td class="r">${won(t.buy)}</td><td class="r">${won(t.ex)}</td><td>${t.ok} / ${t.done}</td><td></td></tr></tfoot></table>`;
+    <td>${pillConf(r.confirmed_at, 'carrier', r.party_id, canConfirm)}</td></tr>`).join('')}
+  </tbody><tfoot><tr><td>합계</td><td></td><td class="r">${t.trips}</td><td class="r">${num(t.km)} km</td><td class="r">${won(t.buy)}</td><td class="r">${won(t.ex)}</td><td></td></tr></tfoot></table>`;
 }
