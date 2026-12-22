@@ -34,8 +34,8 @@ export async function render(page, actions) {
   <section class="card scroll-x" data-list></section>
   </div>`;
   const sfBox = page.querySelector('[data-sf]');
-  sfBox.addEventListener('change', e => { sf[e.target.name] = e.target.value; loadSets(); });
-  let sqt; ['q', 'from', 'to'].forEach(n => sfBox.querySelector(`[name=${n}]`).addEventListener('input', e => { clearTimeout(sqt); sqt = setTimeout(() => { sf[n] = e.target.value.trim(); loadSets(); }, 300); }));
+  sfBox.addEventListener('change', e => { if (e.target.type === 'checkbox') return; sf[e.target.name] = e.target.name === 'customer_id' ? e.target.value : e.target.value.trim(); loadSets(); });
+  let sqt; ['q', 'from', 'to'].forEach(n => sfBox.querySelector(`[name=${n}]`).addEventListener('input', e => { sf[n] = e.target.value.trim(); clearTimeout(sqt); sqt = setTimeout(loadSets, 300); }));
   sfBox.querySelector('[name=both]').addEventListener('change', e => { sf.both = e.target.checked ? 1 : ''; loadSets(); });
   const rf = page.querySelectorAll('.filters')[1];
   rf.addEventListener('change', e => { f[e.target.name] = e.target.value; load(); });
@@ -146,10 +146,13 @@ export async function render(page, actions) {
   const canTarget = can('transport.amount.sale') && state.user.internal; // 목표단가: 내부 직원만
   const places = placeList(L);
   const tonList = () => L.vehicle_types || [];
+  let setsSeq = 0;
   async function loadSets() {
     const box = page.querySelector('[data-sets]');
+    const seq = ++setsSeq; // 빨리 입력할 때 늦게 온 이전 검색 결과가 덮어쓰지 않게
     let rows; try { rows = (await api('/transport/rate-sets', { query: sf })).items; } catch (e) { fail(e); return; }
-    if (!rows.length) { box.innerHTML = '<div class="empty">등록된 수송단가가 없습니다. 오른쪽 위 [단가 추가]로 넣어 주세요.</div>'; return; }
+    if (seq !== setsSeq) return;
+    if (!rows.length) { box.innerHTML = `<div class="empty">${sf.from || sf.to || sf.q || sf.customer_id ? '조건에 맞는 수송단가가 없습니다.' : '등록된 수송단가가 없습니다. 오른쪽 위 [단가 추가]로 넣어 주세요.'}</div>`; return; }
     // 손익 금액 범위 + 손익률 범위 (받는 단가 대비)
     const pnlRange = list => { const v = list.filter(x => x.p != null && x.b); if (!v.length) return '—'; const r = v.map(x => x.p / x.b * 100); const lo = Math.min(...r).toFixed(1), hi = Math.max(...r).toFixed(1); return `${range(v, 'p')}<br><span class="sub">${lo === hi ? lo : lo + ' ~ ' + hi}%</span>`; };
     const range = (t, k) => { const v = t.map(x => x[k]).filter(x => x != null); return v.length ? (Math.min(...v) === Math.max(...v) ? won(v[0]) : `${won(Math.min(...v))} ~ ${won(Math.max(...v))}`) : '—'; };

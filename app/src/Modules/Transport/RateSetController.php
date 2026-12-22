@@ -48,7 +48,8 @@ class RateSetController
             foreach (preg_split('/\s+/u', $text, -1, PREG_SPLIT_NO_EMPTY) as $w) {
                 $short = \App\Core\Region::sido($w) ?: $w; // 경기도 → 경기 등 시도 긴 이름
                 $parts[] = "($cols LIKE ? OR $cols LIKE ?)";
-                array_push($p, '%' . $w . '%', '%' . $short . '%');
+                $esc = fn(string $v) => '%' . addcslashes($v, '%_\\') . '%'; // % _ 는 글자 그대로
+                array_push($p, $esc($w), $esc($short));
             }
             return $parts ? '(' . implode(' AND ', $parts) . ')' : '1=1';
         };
