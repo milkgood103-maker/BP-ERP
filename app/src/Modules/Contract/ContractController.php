@@ -45,6 +45,8 @@ class ContractController
         'as' => [['내부 단가', ['check' => 'price']]],
     ];
     private const TIERS = 4;
+    /** 규칙의 끝수: 양수 올림, 음수 내림, 1 = 원 단위 반올림 */
+    private const ROUNDS = [1, 100, 500, 1000, -100, -500, -1000];
 
     public function index(Request $req): array
     {
@@ -503,6 +505,70 @@ class ContractController
         return Sections::clean(['cols' => $cols], $in, Sections::SECTIONS[$section]['label']) + array_diff_key($data, array_flip(array_column($cols, 0)));
     }
 
+    /** 하불 단가 계산 규칙 {항목: [{target, base, rate, round}]}. 계산은 화면이 하고 서버는 저장된 단가만 믿음 */
+    private static function rules(): array
+    {
+        try {
+            $rows = Db::all('SELECT section, target, base, rate, round FROM contract_rules ORDER BY section, sort, id');
+        } catch (\PDOException $e) {
+            if ($e->getCode() === '42S02') { // 업로드 뒤 setup.php(037) 전에도 계약 화면이 열리게
+                return [];
+            }
+            throw $e;
+        }
+        $out = [];
+        foreach ($rows as $r) {
+            $out[$r['section']][] = ['target' => $r['target'], 'base' => $r['base'], 'rate' => (float)$r['rate'], 'round' => (int)$r['round']];
+        }
+        return $out;
+    }
+
+    /** 한 항목의 규칙을 통째로 바꿈. 이미 저장한 계약의 단가는 바뀌지 않음 */
+    public function saveRules(Request $req): array
+    {
+        self::requireEdit();
+        $in = $req->input();
+        $section = (string)($in['section'] ?? '');
+        if (!isset(self::PRICE_KEYS[$section]) || !is_array($in['rules'] ?? null) || count($in['rules']) > 100) {
+            throw HttpException::validation(['rules' => '규칙을 다시 확인해 주세요.']);
+        }
+        $rows = $seen = [];
+        foreach (array_values($in['rules']) as $i => $r) {
+            $r = is_array($r) ? $r : [];
+            $target = (string)Input::str($r, 'target', 100);
+            $base = (string)Input::str($r, 'base', 100);
+            $rate = is_scalar($r['rate'] ?? null) ? trim((string)$r['rate']) : '';
+            $where = ($i + 1) . '번째 규칙: ';
+            if ($target === '' || $base === '') {
+                throw HttpException::validation(['rules' => $where . '받는 협력사와 기준 업체를 모두 적어 주세요.']);
+            }
+            if (mb_strtolower($target) === mb_strtolower($base)) {
+                throw HttpException::validation(['rules' => $where . '받는 협력사와 기준 업체가 같습니다.']);
+            }
+            if (!preg_match('/^\d{1,4}(\.\d{1,3})?$/', $rate) || (float)$rate <= 0 || (float)$rate > 1000) {
+                throw HttpException::validation(['rules' => $where . '비율은 0보다 크고 1000 이하인 숫자로 적어 주세요.']);
+            }
+            if (!in_array((int)($r['round'] ?? 1), self::ROUNDS, true)) {
+                throw HttpException::validation(['rules' => $where . '끝수 처리를 고르세요.']);
+            }
+            $key = mb_strtolower("$target|$base");
+            if (isset($seen[$key])) {
+                throw HttpException::validation(['rules' => $where . '같은 규칙이 두 번 있습니다.']);
+            }
+            $seen[$key] = true;
+            $rows[] = ['section' => $section, 'sort' => $i, 'target' => $target, 'base' => $base, 'rate' => $rate, 'round' => (int)($r['round'] ?? 1)];
+        }
+        Db::transaction(function () use ($section, $rows) {
+            $before = self::rules()[$section] ?? [];
+            Db::query('DELETE FROM contract_rules WHERE section = ?', [$section]);
+            foreach ($rows as $r) {
+                Db::insert('contract_rules', $r);
+            }
+            Audit::log('contract', 'contract_rules', 0, 'update', ['section' => $section, 'before' => $before, 'after' => self::rules()[$section] ?? []]);
+        });
+        return ['rules' => (object)self::rules()];
+    }
+
     /** 이미 적은 세트구분·배송구분·등급구분·정산등급 (입력 칸 추천 목록) @return array<string, string[]> */
     private static function gradeWords(): array
     {
@@ -552,6 +618,7 @@ class ContractController
         return [
             'defs' => Sections::describe(self::defs(), false),
             'grade_keys' => array_map(fn($cols) => array_column($cols, 0), self::GRADE_COLS),
+            'rules' => self::canEdit() ? (object)self::rules() : (object)[],
             'grade_words' => self::canEdit() ? self::gradeWords() : (object)[],
             'price_keys' => self::PRICE_KEYS,
             'structures' => self::STRUCTURES,

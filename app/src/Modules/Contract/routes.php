@@ -8,6 +8,7 @@ $c = '/contracts';
 $router->add('GET', "$c/quotes", [ContractController::class, 'quotes'], 'contract.edit');
 $router->add('GET', "$c/blank", [ContractController::class, 'blank'], 'contract.edit');
 $router->add('GET', "$c/draft/{id}", [ContractController::class, 'draft'], 'contract.edit');
+$router->add('PUT', "$c/rules", [ContractController::class, 'saveRules'], 'contract.edit');
 
 $router->add('GET', $c, [ContractController::class, 'index'], 'contract.view');
 $router->add('POST', $c, [ContractController::class, 'store'], 'contract.edit');

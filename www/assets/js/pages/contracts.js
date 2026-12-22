@@ -95,7 +95,12 @@ export function payer(structure, k) {
   return m && k >= Number(m[1]) && k <= Number(m[2]) ? Number(m[1]) - 1 : k - 1;
 }
 const pctText = v => (v * 100).toFixed(1) + '%';
-const ROUND = { 100: ['100원 올림', v => Math.ceil(v / 100) * 100], 500: ['500원 올림', v => Math.ceil(v / 500) * 500], 1000: ['1,000원 올림', v => Math.ceil(v / 1000) * 1000], '-1000': ['1,000원 내림', v => Math.floor(v / 1000) * 1000], 1: ['원 단위 반올림', v => Math.round(v)] };
+const ROUND = { 100: ['100원 올림', v => Math.ceil(v / 100) * 100], 500: ['500원 올림', v => Math.ceil(v / 500) * 500], 1000: ['1,000원 올림', v => Math.ceil(v / 1000) * 1000], '-100': ['100원 내림', v => Math.floor(v / 100) * 100], '-500': ['500원 내림', v => Math.floor(v / 500) * 500], '-1000': ['1,000원 내림', v => Math.floor(v / 1000) * 1000], 1: ['원 단위 반올림', v => Math.round(v)] };
+
+/** 금액 × 비율(%) → 끝수 처리. 곱셈의 소수 오차는 먼저 없앰 */
+const applyRate = (v, rate, round) => { const x = Math.round(v * rate * 1e4) / 1e6; return round === 'none' ? x : ROUND[round][1](x); };
+/** 업체 이름 비교: 대소문자·띄어쓰기·(주) 무시. 예) Dct로지스 = DCT로지스 */
+const plainName = s => (s || '').toLowerCase().replace(/\(주\)|㈜|주식회사|\s/g, '');
 
 /* ---------- 계약 한 건: 새로 등록 · 조회 · 수정 ---------- */
 function detail(page, actions, c) {
@@ -110,6 +115,46 @@ function detail(page, actions, c) {
   const def = k => c.defs.find(d => d.key === k);
   const head = (k, col) => c.labels[k]?.[col.key] || col.label;
   const tiersOf = k => { const t = c.chains[k].tiers.map(x => (x || '').trim()); while (t.length && !t[t.length - 1]) t.pop(); return t; };
+
+  /* 단가 규칙 (12-22 사용자): 기준 업체 단가 × 비율로 하불 단가를 자동 계산.
+     규칙대로 들어 있는 칸과 빈 칸만 따라 바뀌고, 직접 고친 칸은 그대로 둠 */
+  c.rules ||= {};
+  const cell = (r, key, t) => t ? r.subs?.[key]?.[t - 1] : r.data[key];
+  const setCell = (r, key, t, v) => {
+    const arr = ((r.subs ||= {})[key] ||= []);
+    while (arr.length < TIERS) arr.push(null);
+    arr[t - 1] = v;
+  };
+  /** t차 협력사에 맞는 규칙과 기준 단계. 기준 업체가 여럿이면 가까운 위 단계 */
+  const ruleAt = (k, t) => {
+    const names = [c.contract_name, ...tiersOf(k)].map(plainName);
+    if (!names[t]) return null;
+    for (let b = t - 1; b >= 0; b--) {
+      const r = names[b] && (c.rules[k] || []).find(x => plainName(x.target) === names[t] && plainName(x.base) === names[b]);
+      if (r) return { ...r, b };
+    }
+    return null;
+  };
+  const byRule = (r, key, rule) => { const v = rule ? n(cell(r, key, rule.b)) : null; return v == null ? null : applyRate(v, rule.rate, rule.round); };
+  /** fn 으로 단가·협력사·규칙을 바꾼 뒤 규칙 칸을 다시 계산. rows 를 주면 그 줄만 */
+  function withRules(k, fn, rows) {
+    const rulesOf = () => Array.from({ length: TIERS }, (_, i) => ruleAt(k, i + 1));
+    const was = new Map(), before = rulesOf(), keys = c.price_keys[k];
+    for (const r of rows || c.items[k]) was.set(r, keys.map(key => before.map((rule, i) => {
+      const v = cell(r, key, i + 1);
+      return { v, base: rule && n(cell(r, key, rule.b)), derived: !empty(v) && rule != null && n(v) === byRule(r, key, rule) };
+    })));
+    fn();
+    const now = rulesOf();
+    for (const r of rows || c.items[k]) keys.forEach((key, ki) => now.forEach((rule, i) => {
+      const old = was.get(r)?.[ki][i] || {}, v = cell(r, key, i + 1);
+      if ((empty(v) ? '' : String(v)) !== (empty(old.v) ? '' : String(old.v))) return; // 방금 직접 적은 칸
+      if (!rule) { if (old.derived) setCell(r, key, i + 1, null); return; }
+      if (!old.derived && (!empty(v) || (JSON.stringify(rule) === JSON.stringify(before[i]) && n(cell(r, key, rule.b)) === old.base))) return;
+      setCell(r, key, i + 1, byRule(r, key, rule));
+    }));
+  }
+  if (isNew && canEdit()) c.sections.forEach(k => { const list = c.items[k]; c.items[k] = []; withRules(k, () => { c.items[k] = list; }); }); // 견적에서 온 단가의 빈 칸 채우기
 
   const leaveOk = () => !dirty || confirm('저장하지 않은 내용이 있습니다. 나갈까요?');
   const onLink = e => {
@@ -181,13 +226,24 @@ function detail(page, actions, c) {
       if (e.target.name === 'start_date') startSync = isNew && c.start_date === c.contract_date;
       if (e.target.name === 'contract_date' && startSync && c.contract_date) f.elements.start_date.value = c.start_date = c.contract_date;
     };
-    if (edit && free) { f.elements.contract_name.onchange = () => { drawChains(); drawPrices(); }; drawPick(); }
+    if (edit && free) {
+      const el = f.elements.contract_name;
+      let old = c.contract_name;
+      el.onchange = () => {
+        const name = el.value;
+        // 이전 이름의 규칙으로 채운 칸을 알아보려고 잠깐 되돌렸다가 바꿈
+        c.sections.forEach(k => { c.contract_name = old; withRules(k, () => { c.contract_name = name; }); });
+        old = c.contract_name = name;
+        drawChains(); drawPrices();
+      };
+      drawPick();
+    }
     drawChains();
     drawPrices();
     page.querySelector('[data-copy]')?.addEventListener('click', () => {
       const from = c.chains[c.sections[0]];
       if (c.sections.slice(1).some(k => tiersOf(k).length) && !confirm('다른 항목에 적힌 협력사도 첫 줄과 똑같이 바뀝니다. 바꿀까요?')) return;
-      c.sections.slice(1).forEach(k => { c.chains[k] = structuredClone(from); });
+      c.sections.slice(1).forEach(k => withRules(k, () => { c.chains[k] = structuredClone(from); }));
       touch(); drawChains(); drawPrices();
     });
   }
@@ -221,7 +277,7 @@ function detail(page, actions, c) {
         <td>${esc(c.contract_name)}</td>
         ${Array.from({ length: most }, (_, i) => `<td>${edit ? `<input class="inp sm" list="ct-partners" data-t="${k}" data-i="${i}" value="${esc(c.chains[k].tiers[i] || '')}" maxlength="100" autocomplete="off" aria-label="${esc(def(k).label)} ${i + 1}차 협력사" style="min-width:112px">` : esc(c.chains[k].tiers[i] || '')}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
     box.querySelectorAll('[data-st]').forEach(s => s.onchange = () => { c.chains[s.dataset.st].structure = s.value; touch(); drawPrices(); });
-    box.querySelectorAll('[data-t]').forEach(i => i.onchange = () => { c.chains[i.dataset.t].tiers[i.dataset.i] = i.value.trim(); touch(); drawPrices(); });
+    box.querySelectorAll('[data-t]').forEach(i => i.onchange = () => { withRules(i.dataset.t, () => { c.chains[i.dataset.t].tiers[i.dataset.i] = i.value.trim(); }); touch(); drawPrices(); });
   }
 
   function drawPrices() {
@@ -263,9 +319,10 @@ function detail(page, actions, c) {
     const group = slots > 0;
     const tierName = t => t ? `${t}차` : '계약사';
     const th2 = ({ p, t, m }) => m ? `<th class="mg${t === 1 ? ' first' : ''}">손익${t}<br><span>${tierName(payer(st, t))}→${t}차</span></th>`
-      : `<th class="${t ? 'cost' : 'g'}">${wide ? `${esc(head(cur, p))}${t + 1}` : tierName(t)}<br><span>${wide ? `${tierName(t)}<br>` : ''}${names[t] ? esc(names[t]) : t ? '미입력' : ''}</span></th>`;
+      : `<th class="${t ? 'cost' : 'g'}">${wide ? `${esc(head(cur, p))}${t + 1}` : tierName(t)}<br><span>${wide ? `${tierName(t)}<br>` : ''}${names[t] ? esc(names[t]) : t ? '미입력' : ''}${ruleText(t)}</span></th>`;
+    const ruleText = t => { const r = wide && edit && t ? ruleAt(cur, t) : null; return r ? `<br><em title="${esc(r.base)} 단가 × ${r.rate}%, ${ROUND[r.round][0]}">${tierName(r.b)}×${r.rate}%</em>` : ''; };
     const stick = p => p.key === 'settle' ? ' stick' : '';
-    const regionTabs = byRegion ? `<div class="ct-region" role="group" aria-label="지역">${[...every.map(p => [p.key, head(cur, p), `${list.filter(r => !empty(r.data[p.key])).length}/${list.length}줄`]), ['all', '전체', '']].map(([k, l, cnt]) => `<button type="button" class="btn sm${k === region ? ' primary' : ''}" data-region="${k}" aria-pressed="${k === region}">${esc(l)}${cnt ? ` <small>${cnt}</small>` : ''}</button>`).join('')}</div>` : '';
+    const regionTabs = byRegion ? `<div class="ct-region" role="group" aria-label="지역">${[...every.map(p => [p.key, head(cur, p), `${list.filter(r => !empty(r.data[p.key])).length}/${list.length}줄`]), ['all', '전체', '']].map(([k, l, cnt]) => `<button type="button" class="btn sm${k === region ? ' primary' : ''}" data-region="${k}" aria-pressed="${k === region}">${esc(l)}${cnt ? ` <small>${cnt}</small>` : ''}</button>`).join('')}${edit ? `<span class="ct-rule"><button type="button" class="btn sm" data-rules>단가 규칙</button>${tiers.some((_, i) => ruleAt(cur, i + 1)) ? '<button type="button" class="btn sm" data-recalc>규칙대로 다시 계산</button>' : ''}</span>` : ''}</div>` : '';
     box.innerHTML = `${regionTabs}${edit ? fillBar(tiers) : ''}
       ${list.length ? `<div class="scroll-x"><table class="t ct-price${wide ? ' wide' : ''}"><thead>
         <tr>${info.map(x => `<th class="${stick(x)}"${group ? ' rowspan="2"' : ''}>${esc(head(cur, x))}</th>`).join('')}${prices.map(p => `<th class="g" colspan="${slots + 1}">${esc(head(cur, p))}${wide ? ' 단가' : ''}</th>${wide && slots ? `<th class="mg first" colspan="${slots}">${esc(head(cur, p))} 손익</th>` : ''}`).join('')}${note.map(x => `<th${group ? ' rowspan="2"' : ''}>${esc(head(cur, x))}</th>`).join('')}${open1 ? `<th${group ? ' rowspan="2"' : ''}></th>` : ''}</tr>
@@ -279,13 +336,32 @@ function detail(page, actions, c) {
       <div class="card-b">${open1 ? '<div><button type="button" class="btn sm" data-row>+ 줄 추가</button></div>' : ''}${wide && edit && tiers.length < TIERS ? '<span class="sub">회색 칸은 협력사가 없는 단계입니다. 위 계약 구조에 협력사를 적으면 열립니다.</span>' : ''}${group ? `<span class="sub">${wide ? '손익의 금액은 한 건에 남는 돈,' : '금액 아래'} %는 손익률입니다. (주는 업체가 받는 단가 − 주는 단가) ÷ 받는 단가${edit ? ' · 엑셀에서 복사한 금액을 칸에 붙여 넣으면 여러 줄이 한 번에 들어갑니다' : ''}</span>` : edit ? `<span class="sub">위 계약 구조에 협력사를 적으면 하불 단가 칸이 생깁니다.${open1 ? ' 엑셀에서 복사한 표를 붙여 넣으면 여러 줄이 한 번에 들어갑니다.' : ''}</span>` : ''}</div>`;
     box.querySelectorAll('[data-region]').forEach(b => b.onclick = () => { region = b.dataset.region; drawPrices(); });
     if (!edit) return;
+    box.querySelector('[data-rules]')?.addEventListener('click', () => editRules(cur));
+    box.querySelector('[data-recalc]')?.addEventListener('click', () => {
+      const next = [];
+      list.forEach(r => keys.forEach(key => {
+        const vals = [n(r.data[key])];
+        tiers.forEach((_, i) => {
+          const rule = ruleAt(cur, i + 1), v = cell(r, key, i + 1);
+          vals[i + 1] = rule && vals[rule.b] != null ? applyRate(vals[rule.b], rule.rate, rule.round) : n(v);
+          if (rule && vals[rule.b] != null && vals[i + 1] !== n(v)) next.push([r, key, i + 1, vals[i + 1], !empty(v)]);
+        });
+      }));
+      const typed = next.filter(x => x[4]).length;
+      if (typed && !confirm(`모든 지역에서 직접 고친 단가 ${typed}칸도 규칙대로 바뀝니다. 바꿀까요?`)) return;
+      next.forEach(([r, key, t, v]) => setCell(r, key, t, v));
+      if (next.length) { touch(); drawPrices(); }
+      toast(next.length ? `${next.length}칸을 규칙대로 맞췄습니다.` : '이미 모두 규칙대로입니다.');
+    });
 
     const tbody = box.querySelector('tbody');
     const refresh = y => tbody.querySelectorAll(`tr[data-y="${y}"] [data-c]`).forEach(td => {
       const { p, t, m } = cols[td.dataset.c];
       if (m) { td.innerHTML = profitHtml(list[y], p, t); return; }
       if (t > 0 && !wide) td.querySelector('[data-m]').innerHTML = marginHtml(list[y], p, t);
-      if (p.key === 'total') td.querySelector('b').textContent = fmt(p, val(list[y], p, t)) || '—';
+      if (p.key === 'total') { td.querySelector('b').textContent = fmt(p, val(list[y], p, t)) || '—'; return; }
+      const inp = t > 0 && td.querySelector('input'); // 규칙으로 바뀐 칸
+      if (inp && inp !== document.activeElement) inp.value = fmt(p, val(list[y], p, t));
     });
     const put = (y, { p, t }, text) => {
       const raw = String(text).trim(), plain = raw.replace(/[,\s원%]/g, '');
@@ -307,7 +383,7 @@ function detail(page, actions, c) {
     if (tbody) {
       const at = e => { const inp = e.target.closest('[data-x]'); return inp && { inp, y: Number(inp.closest('tr').dataset.y), x: Number(inp.dataset.x) }; };
       tbody.addEventListener('focusin', e => at(e)?.inp.select());
-      tbody.addEventListener('input', e => { const a = at(e); if (!a) return; if (!['pct', 'text'].includes(cols[a.x].p.type)) liveComma(a.inp); put(a.y, cols[a.x], a.inp.value); refresh(a.y); });
+      tbody.addEventListener('input', e => { const a = at(e); if (!a) return; if (!['pct', 'text'].includes(cols[a.x].p.type)) liveComma(a.inp); withRules(cur, () => put(a.y, cols[a.x], a.inp.value), [list[a.y]]); refresh(a.y); });
       tbody.addEventListener('focusout', e => {
         const a = at(e); if (!a) return;
         const { p, t } = cols[a.x], v = val(list[a.y], p, t), bad = !['any', 'text'].includes(p.type) && !empty(v) && n(v) == null;
@@ -333,7 +409,7 @@ function detail(page, actions, c) {
         }
         let over = 0, shut = 0;
         const others = new Set();
-        lines.forEach((line, dy) => {
+        withRules(cur, () => lines.forEach((line, dy) => {
           if (!list[a.y + dy] && open1 && list.length < 300) list.push(newRow());
           if (!list[a.y + dy]) { over++; return; }
           line.forEach((v, dx) => {
@@ -344,7 +420,7 @@ function detail(page, actions, c) {
               if (v.trim() && col.t >= 0 && !prices.includes(col.p)) others.add(head(cur, col.p));
             } else if (!col.m && col.t > tiers.length && v.trim()) shut++;
           });
-        });
+        }));
         drawPrices();
         if (shut) toast(`협력사가 없는 단계의 금액 ${shut}칸은 넣지 않았습니다. 계약 구조에 협력사를 적고 다시 붙여 넣으세요.`, true);
         else if (over) toast(open1 ? `한 항목은 300줄까지라 ${over}줄은 넣지 않았습니다.` : `견적에 없는 ${over}줄은 넣지 않았습니다.`, true);
@@ -354,6 +430,34 @@ function detail(page, actions, c) {
     box.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { list.splice(Number(b.dataset.rm), 1); if (!list.length) list.push(newRow()); touch(); drawPrices(); });
     box.querySelector('[data-row]')?.addEventListener('click', () => { list.push(newRow()); touch(); drawPrices(); page.querySelector('[data-prices] tbody tr:last-child [data-x]').focus(); });
     bindFill(tiers, st, byRegion ? prices.map(p => p.key) : keys, list, put);
+  }
+
+  /** [단가 규칙] 창. 모든 계약의 새 단가 계산에 같이 쓰고, 이미 저장한 계약의 단가는 바뀌지 않음 */
+  function editRules(k) {
+    const row = r => `<tr><td><input class="inp sm" name="target" list="ct-partners" value="${esc(r.target || '')}" maxlength="100" autocomplete="off" aria-label="단가를 받는 협력사"></td>
+      <td><input class="inp sm" name="base" list="ct-rule-base" value="${esc(r.base || '')}" maxlength="100" autocomplete="off" aria-label="기준 업체"></td>
+      <td><span class="unit-wrap" style="width:96px"><input class="inp sm num" name="rate" value="${r.rate ?? ''}" inputmode="decimal" aria-label="비율"><i>%</i></span></td>
+      <td><select class="inp sm" name="round" aria-label="끝수">${Object.entries(ROUND).map(([v, [l]]) => `<option value="${v}"${Number(v) === (r.round ?? 1) ? ' selected' : ''}>${l}</option>`).join('')}</select></td>
+      <td><button type="button" class="btn sm" data-x aria-label="규칙 삭제">×</button></td></tr>`;
+    const m = modal(`${def(k).label} 단가 규칙`, `<p style="margin:0">받는 협력사 단가 = 기준 업체 단가 × 비율. 기준 업체는 계약 구조에서 더 위 단계에 있을 때만 적용됩니다.</p>
+      <div class="scroll-x"><table class="t ct-rules"><thead><tr><th>받는 협력사</th><th>기준 업체</th><th>비율</th><th>끝수</th><th></th></tr></thead><tbody>${(c.rules[k] || []).map(row).join('')}</tbody></table></div>
+      <div><button type="button" class="btn sm" data-add>+ 규칙 추가</button></div>
+      <p class="sub" style="margin:0">모든 지역과 모든 계약에 같이 씁니다. 이미 저장한 계약의 단가는 바뀌지 않습니다.</p>
+      <datalist id="ct-rule-base">${opts([...new Set([c.contract_name, ...c.all_partners])].filter(Boolean))}</datalist>`,
+      { wide: true, footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>저장</button>' });
+    const body = m.el.querySelector('tbody');
+    m.el.querySelector('[data-add]').onclick = () => { body.insertAdjacentHTML('beforeend', row({})); body.lastElementChild.querySelector('input').focus(); };
+    body.onclick = e => { if (e.target.closest('[data-x]')) e.target.closest('tr').remove(); };
+    m.el.querySelector('[data-ok]').onclick = async e => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      const rules = [...body.rows].map(tr => Object.fromEntries([...tr.querySelectorAll('[name]')].map(i => [i.name, i.name === 'round' ? Number(i.value) : i.value.trim()]))).filter(r => r.target || r.base || r.rate);
+      try {
+        const res = await api('/contracts/rules', { method: 'PUT', body: { section: k, rules } });
+        withRules(k, () => { c.rules = res.rules; });
+        touch(); m.close(); drawPrices(); toast('단가 규칙을 저장했습니다.');
+      } catch (err) { toast(Object.values(err.fields || {}).join(' ') || err.message, true); btn.disabled = false; }
+    };
   }
 
   /** 하불 단가 한 번에 채우기: 위 단계 × 비율, 또는 견적의 원가 */
@@ -376,16 +480,16 @@ function detail(page, actions, c) {
       if (!(rate >= 0) || f.elements.rate.value.trim() === '') { toast('비율을 숫자로 적어 주세요.', true); return; }
       const up = src === 'up' ? payer(st, t) : 0;
       let done = 0;
-      list.forEach((r, y) => keys.forEach(k => {
+      withRules(cur, () => list.forEach((r, y) => keys.forEach(k => {
         const now = r.subs?.[k]?.[t - 1];
         if (b.dataset.go === 'blank' && !empty(now)) return;
         const base = src[0] === 'c' ? r.costs?.[Number(src.slice(1))]?.[k] : up === 0 ? r.data[k] : r.subs?.[k]?.[up - 1];
         if (n(base) == null) return;
-        const v = Math.round(n(base) * rate * 1e4) / 1e6; // 곱셈의 소수 오차 제거
+        const v = applyRate(n(base), rate, types[k].type === 'pct' || rate === 100 ? 'none' : f.elements.round.value);
         // 청구율(%)과 100%는 끝수 처리 없이 그대로
-        put(y, { p: types[k], t }, String(types[k].type === 'pct' || rate === 100 ? v : ROUND[f.elements.round.value][1](v)));
+        put(y, { p: types[k], t }, String(v));
         done++;
-      }));
+      })));
       const keep = Object.fromEntries(['tier', 'src', 'rate', 'round'].map(k => [k, f.elements[k].value]));
       drawPrices();
       const g = page.querySelector('[data-fill]');

@@ -349,3 +349,6 @@ select.q-st { font-weight: 600; } select.q-st.orange { color: #C2410C; } select.
 .t.qp th, .t.qp td { text-align: center; } .t.qp td.p { font-weight: 600; font-variant-numeric: tabular-nums; }
 .stack-cards { display: flex; flex-direction: column; gap: 16px; }
 .t.ct-price.wide input::-webkit-calendar-picker-indicator { display: none !important; }
+.ct-rule { margin-left: auto; display: flex; gap: 6px; }
+.t.ct-price th em { font-style: normal; font-weight: 600; color: var(--navy); }
+.t.ct-rules td { padding: 6px 8px; } .t.ct-rules select.inp { width: auto; }
