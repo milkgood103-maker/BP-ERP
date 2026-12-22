@@ -28,6 +28,7 @@ $r = array_values($p['rows']);
 check('칸 읽기', [$r[0]['scanned_at'], $r[0]['worker'], $r[0]['worker_key'], $r[0]['center'], $r[0]['job'], $r[0]['company'], $r[0]['shift'], $r[0]['kind'], $r[0]['note'], $r[0]['extra']], ['2026-12-01 07:15:14', 'Ali Kim', 'alikim', '원삼센터', '컨테이너 상하차', '없음', '08:00~17:00', 'in', null, '추가근무, 휴일특근']);
 check('오후 12시·못 읽은 줄', [$r[1]['scanned_at'], $p['skipped']], ['2026-12-01 12:05:00', 1]);
 check('시각 형식', [SheetRows::time('46357.5'), SheetRows::time('2026-12-01 00:10:00'), SheetRows::time('2026. 12. 1 오전 12:10:00'), SheetRows::time('어제')], ['2026-12-01 12:00:00', '2026-12-01 00:10:00', '2026-12-01 00:10:00', null]);
+check('엑셀 시각의 초 아래는 버림', [SheetRows::time((string)(46357 + 26114.7 / 86400)), SheetRows::time((string)(46357 + 26114 / 86400))], ['2026-12-01 07:15:14', '2026-12-01 07:15:14']);
 check('다른 시트', SheetRows::parse([['이름', '금액'], ['가', '1']]), null);
 
 $x = $day([$row('2026-12-01 07:50:00', 'in'), $row('2026-12-01 17:03:00', 'out')]);
