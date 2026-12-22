@@ -55,7 +55,7 @@ export async function render(page, actions) {
       if (ok.disabled) return;
       ok.disabled = true;
       try {
-        await api(r.id ? `/quotes/presets/${r.id}` : '/quotes/presets', { method: r.id ? 'PUT' : 'POST', body: { preset: kind, data: plain(formData(f)) } });
+        await api(r.id ? `/quotes/presets/${r.id}` : '/quotes/presets', { method: r.id ? 'PUT' : 'POST', body: { preset: kind, data: plain(formData(f), f) } });
         m.close(); toast('저장했습니다.'); again();
       } catch (e) { toast(Object.values(e.fields || {}).join(' ') || e.message, true); ok.disabled = false; }
     };
@@ -74,7 +74,13 @@ function bindAmount(inp) {
     liveComma(inp);
   });
 }
-const plain = d => Object.fromEntries(Object.entries(d).map(([k, v]) => [k, typeof v === 'string' && /^-?[\d,]+(\.\d+)?$/.test(v.trim()) ? v.replace(/,/g, '') : typeof v === 'string' ? v.replace(/%$/, '') : v]));
+// 숫자 칸(금액·청구율, 글자도 되는 칸은 숫자일 때만)에서만 쉼표·% 뗌. 글자 칸은 적은 그대로
+const plain = (d, f) => Object.fromEntries(Object.entries(d).map(([k, v]) => {
+  const t = f.querySelector(`[name="${k}"]`)?.dataset.t;
+  if (!t || typeof v !== 'string') return [k, v];
+  const bare = v.trim().replace(/,/g, '').replace(/%$/, '');
+  return [k, /^-?\d+(\.\d+)?$/.test(bare) ? bare : v];
+}));
 
 /** 회계 표시: 숫자면 천 단위 쉼표(1,250,000), 숫자가 아니면 그대로 */
 function comma(v) {
