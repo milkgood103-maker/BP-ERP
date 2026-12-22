@@ -1,0 +1,177 @@
+// 택배사·수송사 정산서 읽기: 시트·열을 짐작해 줄로 바꿈 (화면 요소를 쓰지 않는 계산만)
+// 롯데·한진·경동택배, 유안로지스틱스·포워드엠·유진소닉 정산서의 머리글을 보고 만듦. 짐작이 틀리면 화면에서 고치고, 고친 지정은 업체마다 저장
+import { cellDate, cellNum, cellText, plain, squash } from './settle-import.js';
+
+export const KINDS = { parcel: '택배', transport: '수송' };
+/** [열쇠, 이름, 머리글 후보(앞이 먼저, 똑같은 이름만), 꼭 필요한지] */
+export const FIELDS = {
+  parcel: [
+    ['ref_no', '운송장번호', ['운송장번호', '수탁번호', '송장번호', '운송장'], true], ['customer', '고객사', ['고객사명', '고객사', '거래처', '거래처명', '송하인명', '보낸분'], true],
+    ['date', '집하일·발송일', ['집하일자', '집하일', '발송일', '발송일자', '접수일', '일자']], ['order_no', '주문번호', ['고객주문번호', '주문번호', '출하번호', '반품전운송장']],
+    ['recipient', '받는 분', ['수하인명', '받는분', '수취인', '수령인']], ['address', '주소', ['수하인주소', '주소', '배송지']], ['item', '품목', ['상품명', '품명', '품목명', '화물명', '내품1']],
+    ['size', '운임 타입', ['운임타입', '타입', '세변합']], ['qty', '수량', ['수량합계', '수량', '박스수량']], ['amount', '금액 (추가 운임 포함)', ['운임합계', '택배비합계', '합계금액', '금액', '운임', '택배비'], true],
+    ['extra', '금액에 더할 추가비', ['백변금']], ['note', '비고', ['비고', '메모']], // 특기사항·배송메시지는 현관 비밀번호가 들어 있을 수 있어 읽지 않음
+  ],
+  transport: [
+    ['date', '상차일', ['상차일', '상차일자', '배차일', '배차일자', '운행일', '일자', '날짜'], true], ['customer', '고객사', ['고객사', '고객사명', '계약처', '거래처', '거래처명'], true],
+    ['dispatch_no', '배차번호 (없으면 비워 둠)', ['배차번호', '배차no', '배차no.', '배차관리번호']], ['from_place', '상차지', ['상차지', '상차지명', '출발지']], ['via_place', '경유지', ['경유지', '경유', '경유1', '경유지명']], ['to_place', '하차지', ['하차지', '하차지명', '도착지']],
+    ['size', '톤수', ['톤급', '톤수', '차량단위', '차량톤수', '차종']], ['amount', '금액 (추가비 포함, 부가세 제외)', ['매출합계', '공급가액', '공급가', '청구합계', '합계금액', '합계', '운송비', '운반비', '운임', '금액'], true],
+    ['extra', '그중 추가비', ['추가비합계', '추가비용', '추가비', '금액', '경유비']], ['reason', '추가비 사유', ['사유', '추가비항목', '추가비구분']], ['note', '비고', ['비고', '특이사항', '메모']],
+  ],
+};
+const RETURN = /반품|회송|회수/;
+const TOTAL = /^(총|누)?(합계|소계|총계|계)(금액)?$/;
+const refOf = v => cellText(v).replace(/[^0-9A-Za-z]/g, '');
+const isRef = v => /^\d{9,14}$/.test(refOf(v)) && !cellDate(v);
+
+/** 머리글이 두 줄로 나뉜 표(추가 비용 → 금액·사유)는 아랫줄 이름을 먼저 씀 */
+export function headsAt(rows, at) {
+  const main = rows[at] || [], sub = rows[at + 1] || [];
+  const filled = sub.filter(c => String(c).trim());
+  const two = filled.length > 0 && filled.every(c => cellNum(c) == null && !cellDate(c)) && filled.length < main.length && sub.some((c, i) => String(c).trim() && !String(main[i] ?? '').trim());
+  const heads = Array.from({ length: Math.max(main.length, two ? sub.length : 0) }, (_, i) => String((two && String(sub[i] ?? '').trim()) || main[i] || '').trim());
+  return { heads, next: at + (two ? 2 : 1) };
+}
+
+export function guessCols(kind, heads) {
+  const keys = heads.map(squash), cols = {}, used = new Set();
+  for (const [key, , words] of FIELDS[kind]) for (const w of words) {
+    const i = keys.findIndex((h, j) => h === squash(w) && !used.has(j));
+    if (i >= 0) { cols[key] = i; used.add(i); break; }
+  }
+  return cols;
+}
+
+/** 앞 30줄 가운데 아는 머리글이 가장 많은 줄 */
+export function setHeader(sheet, kind, at) {
+  let best = at ?? 0, most = -1;
+  if (at == null) sheet.rows.slice(0, 30).forEach((_, i) => {
+    const n = Object.keys(guessCols(kind, headsAt(sheet.rows, i).heads)).length;
+    if (n > most) { most = n; best = i; }
+  });
+  const { heads, next } = headsAt(sheet.rows, best);
+  return Object.assign(sheet, { header: best, heads, next, cols: guessCols(kind, heads) });
+}
+const ready = (s, kind) => FIELDS[kind].every(f => !f[3] || s.cols[f[0]] != null);
+
+/** 파일을 처음 열었을 때: 택배인지 수송인지와 읽을 시트를 짐작 */
+export function guessBook(book) {
+  const make = kind => {
+    const sheets = book.map(s => setHeader({ ...s }, kind));
+    for (const s of sheets) {
+      s.use = !s.hidden && ready(s, kind);
+      // 반품 시트에서 보낸 분은 돌려보낸 사람이라, 받는 쪽이 고객사 (한진)
+      if (kind === 'parcel' && s.use && RETURN.test(s.name) && /^(송하인명|보낸분)$/.test(squash(s.heads[s.cols.customer]))) {
+        const to = s.heads.findIndex(h => /^(수하인명|받는분)$/.test(squash(h)));
+        if (to >= 0) [s.cols.customer, s.cols.recipient] = [to, s.cols.customer];
+      }
+    }
+    return sheets;
+  };
+  const parcel = make('parcel'), transport = make('transport');
+  const hits = list => Math.max(0, ...list.map(s => Object.keys(s.cols).length));
+  const kind = parcel.some(s => s.use) ? 'parcel' : transport.some(s => s.use) || hits(transport) > hits(parcel) ? 'transport' : 'parcel';
+  const sheets = kind === 'parcel' ? parcel : transport;
+  // 고객사를 나누기 전 원본 시트가 고객사별로 나눈 시트와 겹치면 원본은 읽지 않음 (경동택배 "고객사 표기" 파일). 큰 시트부터 봄
+  if (kind === 'parcel') {
+    const refs = new Map(sheets.filter(s => s.use).map(s => [s, s.rows.slice(s.next).filter(r => isRef(r[s.cols.ref_no]))]));
+    for (const [s, body] of [...refs].sort((a, b) => b[1].length - a[1].length)) {
+      if (!body.length || new Set(body.map(r => String(r[s.cols.customer] ?? '').trim()).filter(Boolean)).size > 1) continue;
+      const others = new Set([...refs].filter(([x]) => x !== s && x.use).flatMap(([x, list]) => list.map(r => refOf(r[x.cols.ref_no]))));
+      if (body.filter(r => others.has(refOf(r[s.cols.ref_no]))).length >= body.length * 0.9) s.use = false;
+    }
+  }
+  return { kind, sheets };
+}
+
+/** 업체 짐작: 택배사는 머리글 모양, 수송사는 파일 이름과 표 바깥 글자(받는 쪽 "수신" 줄은 빼고) */
+export function guessCarrier(book, sheets, fileName, names) {
+  const heads = new Set(sheets.flatMap(s => s.heads.map(squash)));
+  const known = heads.has('집하점소') && heads.has('배달점소') ? '롯데택배' : heads.has('isd번호') ? '한진택배' : heads.has('수탁번호') && heads.has('백변금') ? '경동택배' : '';
+  if (known) return names.find(n => plain(n) === known) || known;
+  const texts = [fileName, ...book.filter((_, i) => !sheets[i].use).flatMap(s => s.rows.slice(0, 60).filter(r => !r.some(c => /수\s*신/.test(c))).flat())].map(plain);
+  return [...names].sort((a, b) => plain(b).length - plain(a).length).find(n => plain(n).length > 1 && texts.some(t => t.includes(plain(n)))) || '';
+}
+/** 택배사 정산서는 부가세가 든 금액 (롯데·한진). 경동은 부가세를 따로 적음 */
+export const guessVat = sheets => sheets.some(s => s.use && s.heads.some(h => ['집하일자', 'isd번호'].includes(squash(h))));
+
+/** 시트들 → { rows, bad, moved, stated }. bad 읽지 못한 것, moved 칸이 밀려 바로잡은 줄 수, stated 수송 표의 합계 줄 금액 */
+export function extract(sheets, kind) {
+  const rows = [], bad = [];
+  let moved = 0, stated = null;
+  for (const s of sheets.filter(x => x.use)) {
+    const c = s.cols, boxes = s.heads.map((h, i) => [/^수량_(.+)타입$/.exec(squash(h))?.[1]?.toUpperCase(), i]).filter(x => x[0]);
+    s.rows.slice(s.next).forEach((cells, i) => {
+      const line = s.next + 1 + i;
+      let get = k => c[k] == null ? '' : cellText(cells[c[k]]), shift = 0;
+      if (cells.slice(0, 12).some(x => TOTAL.test(squash(x)))) {
+        const n = cellNum(get('amount'));
+        if (kind === 'transport' && n != null) stated = (stated || 0) + n;
+        return;
+      }
+      if (kind === 'parcel') {
+        if (!isRef(get('ref_no'))) {
+          shift = [1, -1, 2, -2].find(d => isRef(cells[c.ref_no + d])) || 0;
+          if (!shift) {
+            if (cellNum(get('amount'))) bad.push(`${s.name} ${line}행 운송장번호가 없어 읽지 않음`);
+            return;
+          }
+          // 운송장번호부터 뒤쪽 칸이 밀린 줄 (롯데 파일에 실제로 있음)
+          moved++;
+          get = k => c[k] == null ? '' : cellText(cells[c[k] >= c.ref_no ? c[k] + shift : c[k]]);
+        }
+      } else if (!get('date') && !get('from_place') && !get('to_place') && !get('customer')) return;
+      const r = { is_return: RETURN.test(s.name) || (kind === 'parcel' && s.heads.some((h, j) => squash(h) === '작업구분' && RETURN.test(cells[j + (j >= c.ref_no ? shift : 0)] ?? ''))) ? 1 : 0 };
+      for (const [k, label] of FIELDS[kind]) {
+        const v = get(k);
+        if (v === '' || k === 'reason') continue;
+        if (k === 'date') { const d = cellDate(v); if (d) r.date = d; else bad.push(`${s.name} ${line}행 ${label}: ${v}`); }
+        else if (['amount', 'extra', 'qty'].includes(k)) { const n = cellNum(v); if (n == null) bad.push(`${s.name} ${line}행 ${label}: ${v}`); else r[k] = n; }
+        else if (k === 'address') r.address = v.split(/\s+/).slice(0, 3).join(' '); // 상세 주소는 서버로 보내지 않음
+        else if (v !== '0') r[k] = v; // 빈칸 대신 0 이 적힌 글자 칸
+      }
+      r.ref_no = r.ref_no && refOf(r.ref_no);
+      r.amount ||= 0;
+      if (kind === 'parcel') {
+        if (r.extra) r.amount += r.extra; // 택배의 추가비 열은 금액에 들어 있지 않은 것만 지정
+        if (!r.size && boxes.length) r.size = boxes.filter(([, j]) => cellNum(cells[j + (j >= c.ref_no ? shift : 0)])).map(x => x[0]).join('+');
+      } else {
+        if (!r.amount && !r.from_place && !r.to_place) return;
+        const why = get('reason');
+        if (r.extra && why && why !== '0') r.note = [why, r.note].filter(Boolean).join(' · ');
+      }
+      if (!r.extra) delete r.extra;
+      rows.push(r);
+    });
+  }
+  return { rows, bad, moved, stated };
+}
+export const sumOf = rows => Math.round(rows.reduce((a, r) => a + r.amount, 0));
+/** 가장 많은 달 */
+export function guessMonth(rows) {
+  const n = {};
+  for (const r of rows) if (r.date) n[r.date.slice(0, 7)] = (n[r.date.slice(0, 7)] || 0) + 1;
+  return Object.entries(n).sort((a, b) => b[1] - a[1])[0]?.[0] || '';
+}
+
+/** 업체마다 저장: 열 번호가 아니라 머리글 글자로 기억 */
+export const toConfig = (kind, sheets, vat) => ({ bill: 1, kind, vat: vat ? 1 : 0, sheets: sheets.map(s => ({ name: s.name, use: s.use ? 1 : 0, cols: s.use ? Object.fromEntries(Object.entries(s.cols).map(([k, i]) => [k, squash(s.heads[i])])) : {} })) });
+/** 저장한 지정이 이 파일에도 맞으면 입힘. 시트 이름이 달마다 달라도 머리글이 같으면 씀. 맞지 않으면 null */
+export function applyConfig(book, config) {
+  if (!config?.bill || !FIELDS[config.kind]) return null;
+  const used = config.sheets.filter(x => x.use), out = [];
+  for (const b of book) {
+    const s = setHeader({ ...b, use: false }, config.kind), keys = s.heads.map(squash), same = config.sheets.find(x => squash(x.name) === squash(b.name));
+    const fit = (same ? [same] : used).find(x => x.use && Object.values(x.cols).every(h => keys.includes(h)));
+    if (same?.use && !fit) return null;
+    if (fit && !b.hidden) {
+      s.use = true; 
+      // 지난번에는 없던 배차번호 열이 새로 생기면 바로 읽음
+      const no = s.cols.dispatch_no;
+      s.cols = Object.fromEntries(Object.entries(fit.cols).map(([k, h]) => [k, keys.indexOf(h)]));
+      if (no != null && s.cols.dispatch_no == null && !Object.values(s.cols).includes(no)) s.cols.dispatch_no = no;
+    }
+    out.push(s);
+  }
+  return out.some(s => s.use) ? { kind: config.kind, vat: !!config.vat, sheets: out } : null;
+}

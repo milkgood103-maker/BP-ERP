@@ -1,4 +1,5 @@
 <?php
+use App\Modules\Settlement\CarrierBillController;
 use App\Modules\Settlement\SettlementController;
 
 /** @var App\Core\Router $router */
@@ -14,3 +15,17 @@ $router->add('PUT', "$s/{id}/rows", [SettlementController::class, 'updateRows'],
 $router->add('POST', "$s/{id}/map", [SettlementController::class, 'map'], 'settle.edit');
 $router->add('POST', "$s/{id}/confirm", [SettlementController::class, 'confirm'], 'settle.confirm');
 $router->add('DELETE', "$s/{id}", [SettlementController::class, 'destroy'], 'settle.edit');
+
+// 택배사·수송사 정산서 (여러 고객사가 섞인 파일)
+$c = '/carrier-bills';
+$router->add('GET', "$c/setup", [CarrierBillController::class, 'setup'], 'settle.edit');
+$router->add('GET', "$c/rows", [CarrierBillController::class, 'rows'], 'settle.view');
+$router->add('GET', "$c/export", [CarrierBillController::class, 'export'], 'settle.view');
+$router->add('GET', $c, [CarrierBillController::class, 'index'], 'settle.view');
+$router->add('POST', $c, [CarrierBillController::class, 'store'], 'settle.edit');
+$router->add('GET', "$c/{id}", [CarrierBillController::class, 'show'], 'settle.view');
+$router->add('POST', "$c/{id}/rows", [CarrierBillController::class, 'addRows'], 'settle.edit');
+$router->add('POST', "$c/{id}/finish", [CarrierBillController::class, 'finish'], 'settle.edit');
+$router->add('POST', "$c/{id}/map", [CarrierBillController::class, 'map'], 'settle.edit');
+$router->add('PUT', "$c/{id}/rows", [CarrierBillController::class, 'updateRows'], 'settle.edit');
+$router->add('DELETE', "$c/{id}", [CarrierBillController::class, 'destroy'], 'settle.edit');

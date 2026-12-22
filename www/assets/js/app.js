@@ -13,6 +13,7 @@ import * as quotes from './pages/quotes.js';
 import * as quotePrices from './pages/quote-prices.js';
 import * as contracts from './pages/contracts.js';
 import * as partnerSettlements from './pages/partner-settlements.js';
+import * as carrierBills from './pages/carrier-bills.js';
 import * as quotePresets from './pages/quote-presets.js';
 
 const ROUTES = {
@@ -27,6 +28,7 @@ const ROUTES = {
   'contract-new': { page: contracts.create, title: '계약 등록', crumb: '계약관리', perm: 'contract.edit' },
   contracts: { page: contracts, title: '계약 조회', crumb: '계약관리', perm: 'contract.view' },
   'partner-settlements': { page: partnerSettlements, title: '정산검증', crumb: '정산관리', perm: 'settle.view' },
+  'carrier-bills': { page: carrierBills, title: '택배·수송사 정산서', crumb: '정산관리', perm: 'settle.view' },
   places: { page: places, title: '센터 등록', crumb: '기준정보', perm: 'master.view' },
   options: { page: optionsPage, title: '배차 기준정보', crumb: '기준정보', perm: 'master.view' },
   partners: { page: partners, title: '거래처 관리', crumb: '기준정보', perm: 'master.view' },
@@ -67,7 +69,7 @@ function layout(current) {
       ${navLink('quote-presets', '견적 기준', icon.wallet, current)}
       ${navLink('quote-prices', '고객사별 단가표', icon.doc, current)}</div>
     ${canSee('contracts') ? `<div class="nav nav-group"><div class="nav-title">계약관리</div>${navLink('contract-new', '계약 등록', icon.doc, current)}${navLink('contracts', '계약 조회', icon.shield, current)}</div>` : ''}
-    ${canSee('partner-settlements') ? `<div class="nav nav-group"><div class="nav-title">정산관리</div>${navLink('partner-settlements', '정산검증', icon.wallet, current)}</div>` : ''}
+    ${canSee('partner-settlements') ? `<div class="nav nav-group"><div class="nav-title">정산관리</div>${navLink('partner-settlements', '정산검증', icon.wallet, current)}${navLink('carrier-bills', '택배·수송사 정산서', icon.truck, current)}</div>` : ''}
     <div class="nav nav-group"><div class="nav-title">근태관리</div>${soon('출퇴근·근태 현황', icon.clock)}</div>` : ''}
     <div class="nav nav-group"><div class="nav-title">기준정보</div>
       ${navLink('partners', '거래처 관리', icon.bldg, current)}

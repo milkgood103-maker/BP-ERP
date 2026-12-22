@@ -1,0 +1,42 @@
+// 실행: node tests/carrier-import.test.mjs  (업체·금액·운송장번호는 모두 지어낸 값)
+import * as C from '../www/assets/js/carrier-import.js';
+
+let bad = 0;
+const check = (name, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : ` ${JSON.stringify(got)} ≠ ${JSON.stringify(want)}`}`); bad += ok ? 0 : 1; };
+const book = sheets => Object.entries(sheets).map(([name, rows]) => ({ name, hidden: false, rows }));
+
+// 택배: 여러 고객사, 부가세 포함, 가운데 칸이 하나 밀린 줄, 배송 메시지는 읽지 않음
+const H = ['집하일자', '집하점소', '운송장번호', '작업구분', '거래처', '수량_A타입', '수량_B타입', '수량합계', '기본운임', '기타운임계', '운임합계', '송하인명', '수하인명', '수하인주소', '상품명', '배달점소', '고객주문번호', '특기사항'];
+const R = (no, cust, amt, kind = '출고') => ['2026-11-02', '가나(대)', no, kind, cust, '0', '1', '1', String(amt - 170), '170', String(amt), cust, '홍길동', '서울 강북구 번동 12-3 101호', '의자', '번동(대)', '4510', '현관 1234*'];
+const shifted = R('1111-2222-3335', '한빛식품', 2200); shifted.splice(2, 0, '');
+const parcel = book({ 출고: [H, R('1111-2222-3333', '한빛식품', 2200), R('1111-2222-3334', '그린마트', 3300), shifted], 반품: [H, R('1111-2222-3336', '그린마트', 1100, '반품')] });
+let g = C.guessBook(parcel), e = C.extract(g.sheets, g.kind);
+check('택배로 짐작', [g.kind, C.guessCarrier(parcel, g.sheets, '마감.xlsx', []), C.guessVat(g.sheets)], ['parcel', '롯데택배', true]);
+check('줄 수·합계·밀린 줄', [e.rows.length, C.sumOf(e.rows), e.moved, e.bad.length], [4, 8800, 1, 0]);
+check('밀린 줄 바로잡기', [e.rows[2].ref_no, e.rows[2].customer, e.rows[2].amount, e.rows[2].size], ['111122223335', '한빛식품', 2200, 'B']);
+check('반품 표시', e.rows.map(r => r.is_return), [0, 0, 0, 1]);
+check('상세 주소·배송 메시지 안 보냄', [e.rows[0].address, JSON.stringify(e.rows).includes('1234*')], ['서울 강북구 번동', false]);
+const again = C.applyConfig(parcel, JSON.parse(JSON.stringify(C.toConfig(g.kind, g.sheets, true))));
+check('저장한 지정 다시 쓰기', [again.vat, C.extract(again.sheets, again.kind).rows.length], [true, 4]);
+check('다른 양식에는 안 씀', C.applyConfig(book({ 출고: [['가', '나'], ['1', '2']] }), C.toConfig(g.kind, g.sheets, true)), null);
+
+// 택배: 원본 시트와 고객사별 시트가 함께 있으면 고객사별 시트만, 따로 적힌 추가 운임은 더함
+const K = ['거래처', '고객사', '발송일', '수탁번호', '받는분', '품명', '수량', '운임', '백변금'], k = (c, no) => ['보내는곳', c, '2026-11-02', no, '홍길동', '의자', '1', '4000', '100'];
+const kd = book({ RAW: [K, k('', '8026110030001'), k('', '8026110030002'), k('한빛식품', '8026110030003')], 한빛: [K, k('한빛식품', '8026110030003')], 그린: [K, k('그린마트', '8026110030001'), k('그린마트', '8026110030002')] });
+g = C.guessBook(kd); e = C.extract(g.sheets, g.kind);
+check('겹치는 원본 시트 빼기', [g.sheets.map(s => s.use), e.rows.length, C.sumOf(e.rows), C.guessVat(g.sheets)], [[false, true, true], 3, 12300, false]);
+
+// 수송: 두 줄 머리글, 합계 줄 확인, 금액 없는 빈 줄은 뺌
+const T = [['NO.', '상차일', '고객사', '상차지', '경유', '하차지명', '톤급', '운송비', '추가 비용', '', '매출 합계', '비고'], ['', '', '', '', '', '', '', '', '금액', '사유'],
+  ['1', '46328', '한빛식품', '가나센터', '', '다라센터', '5톤', '100000', '20000', '경유비', '120000', ''], ['2', '46329', '9팀', '가나센터', '0', '마바', '1톤', '80000', '', '', '80000', ''],
+  ['3', '', '', '', '', '', '', '', '', '', '0', ''], ['합 계', '', '', '', '', '', '', '180000', '20000', '', '200000', '']];
+g = C.guessBook(book({ 상세: T })); e = C.extract(g.sheets, g.kind);
+check('수송으로 짐작', g.kind, 'transport');
+check('수송 줄·합계', [e.rows.length, C.sumOf(e.rows), e.stated, e.rows[0].date], [2, 200000, 200000, '2026-11-02']);
+check('추가비 사유는 비고로', [e.rows[0].extra, e.rows[0].note, e.rows[1].via_place], [20000, '경유비', undefined]);
+
+// 배차번호: 없던 열이 다음 달에 생겨도 저장한 지정과 함께 읽고, 빈칸이면 그냥 올라감
+const D = T.map((r, i) => [...r, i === 0 ? '배차번호' : i === 2 ? 'TR-261102-001' : '']);
+const next = C.applyConfig(book({ 상세: D }), C.toConfig(g.kind, g.sheets, false)); e = C.extract(next.sheets, next.kind);
+check('배차번호 새 열 읽기', [e.rows.length, e.rows[0].dispatch_no, e.rows[1].dispatch_no, C.sumOf(e.rows)], [2, 'TR-261102-001', undefined, 200000]);
+process.exit(bad ? 1 : 0);

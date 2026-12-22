@@ -598,13 +598,13 @@ class SettlementController
     }
 
     /** 거래처 고객사 + 계약에 있는 고객사 */
-    private static function customers(): array
+    public static function customers(): array
     {
         return self::names(array_column(Db::all("SELECT DISTINCT customer_name AS n FROM contracts UNION SELECT DISTINCT COALESCE(NULLIF(short_name, ''), name) FROM partners WHERE is_customer = 1"), 'n'));
     }
 
     /** 같은 업체(띄어쓰기·대소문자·(주) 차이)는 하나만, 가나다순 */
-    private static function names(array $list): array
+    public static function names(array $list): array
     {
         $out = [];
         foreach ($list as $n) {
