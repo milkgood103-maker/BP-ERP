@@ -603,14 +603,21 @@ class ContractController
                 }
             }
         }
-        Db::transaction(function () use ($section, $rows) {
-            $before = self::rules()[$section] ?? [];
-            Db::query('DELETE FROM contract_rules WHERE section = ?', [$section]);
-            foreach ($rows as $r) {
-                Db::insert('contract_rules', $r);
+        try {
+            Db::transaction(function () use ($section, $rows) {
+                $before = self::rules()[$section] ?? [];
+                Db::query('DELETE FROM contract_rules WHERE section = ?', [$section]);
+                foreach ($rows as $r) {
+                    Db::insert('contract_rules', $r);
+                }
+                Audit::log('contract', 'contract_rules', 0, 'update', ['section' => $section, 'before' => $before, 'after' => self::rules()[$section] ?? []]);
+            });
+        } catch (\PDOException $e) {
+            if ($e->getCode() === '42S22') { // 업로드 뒤 setup.php(039) 전: 다른 지역 기준 칸이 아직 없음. 기존 규칙은 그대로
+                throw HttpException::validation(['rules' => '다른 지역을 기준으로 하는 규칙은 프로그램 업데이트(setup.php)를 마친 뒤 저장할 수 있습니다.']);
             }
-            Audit::log('contract', 'contract_rules', 0, 'update', ['section' => $section, 'before' => $before, 'after' => self::rules()[$section] ?? []]);
-        });
+            throw $e;
+        }
         return ['rules' => (object)self::rules()];
     }
 
