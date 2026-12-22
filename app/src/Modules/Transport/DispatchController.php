@@ -161,7 +161,18 @@ class DispatchController
         [$data, $charges] = $this->validate($in, $before);
         $this->assertOpenMonth($data['load_at']);
         $oldExtras = self::extras((int)$before['id']);
-        $extras = self::syncWaypointExtras($oldExtras, $data);
+        $extras = $oldExtras;
+        if ($before['billing_type'] === 'company_fault' && $data['billing_type'] !== 'company_fault') {
+            // 당사 귀책 → 고객사 청구로 되돌리면 0원이 된 추가비 청구를 다시 기본값(협력사 지급 + 추가금액)으로
+            $markup = self::extraMarkup();
+            foreach ($extras as &$x) {
+                if ((int)$x['sale_amount'] === 0 && (int)$x['purchase_amount'] > 0) {
+                    $x['sale_amount'] = (int)$x['purchase_amount'] + $markup;
+                }
+            }
+            unset($x);
+        }
+        $extras = self::syncWaypointExtras($extras, $data);
         $data = self::withExtraSums($data, $extras);
         $saved = 0;
         $centerIn = $req->input();
@@ -592,6 +603,7 @@ class DispatchController
         $this->requireInternal();
         $d = $this->find($req->id());
         $this->assertOpenMonth($d['load_at']);
+        $this->assertNotConfirmed($d); // 추가비는 정산 금액이 바뀜: 확정된 고객사·협력사가 걸려 있으면 확정을 먼저 풀어야 함
         $in = $req->input();
         $old = self::extras((int)$d['id']);
         $extras = self::extrasFrom($in, $old, $d);
@@ -694,15 +706,15 @@ class DispatchController
         $other = [];
         foreach ($rows as $r) {
             if (!empty($r['waypoint'])) {
-                $byWp[$r['waypoint']] ??= $r;
+                $byWp[$r['waypoint']][] = $r; // 같은 이름 경유지가 여러 번이면 순서대로 하나씩
             } else {
                 $other[] = $r;
             }
         }
         $out = [];
         foreach ($wps as $i => $w) {
-            if (isset($byWp[$w])) {
-                $out[] = $byWp[$w];
+            if (!empty($byWp[$w])) {
+                $out[] = array_shift($byWp[$w]);
                 continue;
             }
             $fee = self::viaFee($data, $i);
