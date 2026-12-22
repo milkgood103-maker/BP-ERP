@@ -28,6 +28,7 @@ class QuoteController
             'sections' => Sections::describe(Sections::SECTIONS, $cost),
             'preset_kinds' => Sections::describe(Sections::PRESETS, $cost),
             'presets' => PresetController::all($cost),
+            'headers' => (object)PresetController::headers(),
             'titles' => self::titles(),
             'statuses' => self::STATUSES,
             'tons' => OptionController::names('ton'),
@@ -104,6 +105,7 @@ class QuoteController
             'contract_partner_id' => $q['contract_partner_id'] !== null ? (int)$q['contract_partner_id'] : null,
             'sections' => self::split($q['section_order']),
             'remarks' => (object)(json_decode((string)$q['remarks'], true) ?: []),
+            'labels' => (object)(json_decode((string)$q['labels'], true) ?: []),
             'items' => (object)$items,
             'emails' => $q['customer_partner_id'] ? array_column(Db::all("SELECT email FROM partner_contacts WHERE partner_id = ? AND recv_email = 1 AND COALESCE(email, '') <> '' ORDER BY is_primary DESC, sort", [$q['customer_partner_id']]), 'email') : [],
             'revisions' => Db::all('SELECT id, quote_no, revision, quote_date, status FROM quotes WHERE customer_name = ? AND contract_name = ? AND title = ? ORDER BY revision', [$q['customer_name'], $q['contract_name'], $q['title']]),
@@ -226,7 +228,7 @@ class QuoteController
         $id = $req->id();
         $new = Db::transaction(function () use ($id) {
             $q = self::find($id, true);
-            $head = array_intersect_key($q, array_flip(['customer_partner_id', 'customer_name', 'contract_partner_id', 'contract_name', 'sender_name', 'sender_address', 'title', 'section_order', 'remarks']));
+            $head = array_intersect_key($q, array_flip(['customer_partner_id', 'customer_name', 'contract_partner_id', 'contract_name', 'sender_name', 'sender_address', 'title', 'section_order', 'remarks', 'labels']));
             $rows = [];
             foreach (Db::all('SELECT section, data FROM quote_items WHERE quote_id = ? ORDER BY section, sort, id', [$id]) as $r) {
                 $rows[$r['section']][] = ['data' => json_decode((string)$r['data'], true) ?: []];
@@ -293,6 +295,8 @@ class QuoteController
             }
         }
         $head['remarks'] = $remarks ? json_encode($remarks, JSON_UNESCAPED_UNICODE) : null;
+        $labels = Sections::labels($in['labels'] ?? null);
+        $head['labels'] = $labels ? json_encode($labels, JSON_UNESCAPED_UNICODE) : null;
         return [$head, $rows];
     }
 

@@ -88,6 +88,11 @@ function applyAuto(rules, before, row, edited) {
     if (now !== was && (empty(row[k]) || String(row[k]) === String(was ?? ''))) row[k] = now ?? '';
   }
 }
+/** 단가 표 칸의 최소 너비 */
+const WIDTH = { address: 220, apply: 220, item: 90, note: 70, haul1: 108, haul2: 108, dest: 92, ton: 76, trip: 66, floor: 64, payer: 64, pct: 64 };
+const width = c => WIDTH[c.key] || (c.type === 'text' ? 74 : 76);
+/** 머리글: 이 견적에서 바꾼 이름이 있으면 그 이름 */
+const head = (q, k, c) => q.labels?.[k]?.[c.key] || c.label;
 /** 기준값에서 견적 줄로 */
 const FROM_PRESET = {
   handling: p => ({ load: p.load, basis: p.basis, price: p.price }),
@@ -100,7 +105,7 @@ const FROM_PRESET = {
 async function editor(page, actions, idText) {
   const isNew = idText === 'new';
   let [meta, q] = await Promise.all([api('/quotes/meta'), isNew ? null : api(`/quotes/${Number(idText)}`)]);
-  q ||= { quote_date: today(), customer_name: '', contract_name: '', title: '', sender_name: '', sender_address: '', status: 'draft', sections: [], items: {}, remarks: {}, revisions: [] };
+  q ||= { quote_date: today(), customer_name: '', contract_name: '', title: '', sender_name: '', sender_address: '', status: 'draft', sections: [], items: {}, remarks: {}, labels: structuredClone(meta.headers), revisions: [] };
   const editable = can('quote.edit') && q.status !== 'won';
   const cost = can('quote.cost'), dis = editable ? '' : 'disabled';
   const rules = autoRules(meta);
@@ -150,13 +155,11 @@ async function editor(page, actions, idText) {
         ${can('quote.delete') && q.status !== 'won' ? '<button type="button" class="btn sm" data-del>삭제</button>' : ''}`}
         ${editable && can('master.edit') ? '<button type="button" class="btn sm" data-partner>+ 거래처 등록</button>' : ''}</div>
       <form class="card-b" data-head onsubmit="return false">
-        <div class="grid">
+        <div class="grid g3">
           <label class="field">고객사 (수신)<input class="inp" name="customer_name" list="q-cust" value="${esc(q.customer_name)}" ${dis} autocomplete="off" placeholder="거래처에서 고르거나 직접 입력"></label>
           <label class="field">계약사 (발신)<input class="inp" name="contract_name" list="q-cont" value="${esc(q.contract_name)}" ${dis} autocomplete="off" placeholder="견적을 내는 회사"></label>
-          <label class="field" style="grid-column:span 2">제목<span data-title-box></span></label>
           <label class="field">견적일<input class="inp" type="date" name="quote_date" value="${esc(q.quote_date)}" ${dis}></label>
-        </div>
-        <div class="grid g2">
+          <label class="field">제목<span data-title-box></span></label>
           <label class="field">견적서 발신 상호<input class="inp" name="sender_name" value="${esc(q.sender_name)}" ${dis} placeholder="계약사를 고르면 거래처의 상호명이 들어옵니다"></label>
           <label class="field">견적서 발신 주소<input class="inp" name="sender_address" value="${esc(q.sender_address)}" ${dis}></label>
         </div>
@@ -242,8 +245,8 @@ async function editor(page, actions, idText) {
         ${hasCost && AUTO_COST.includes(cur) ? '<button type="button" class="btn sm" data-fill>빈 원가 채우기</button>' : ''}
         <button type="button" class="btn sm" data-mv="-1" ${i ? '' : 'disabled'} aria-label="견적서에서 앞으로">↑</button><button type="button" class="btn sm" data-mv="1" ${i < q.sections.length - 1 ? '' : 'disabled'} aria-label="견적서에서 뒤로">↓</button>
         <button type="button" class="btn sm" data-out>항목 빼기</button>` : ''}</div>
-      <div class="scroll-x"><table class="t q-grid"><thead><tr><th></th>${cols.map(c => `<th class="${c.type === 'text' ? '' : 'r'}${c.cost ? ' cost' : ''}">${esc(c.label)}</th>`).join('')}${margins.map(([l]) => `<th class="r cost">${l}</th>`).join('')}<th></th></tr></thead><tbody></tbody></table></div>
-      <div class="card-b" style="flex-direction:row;align-items:center;flex-wrap:wrap;gap:12px">${editable ? '<button type="button" class="btn sm" data-row>+ 줄 추가</button><span class="sub">엑셀에서 복사한 표를 칸에 붙여 넣으면 여러 줄이 한 번에 들어갑니다.</span>' : ''}${hasCost && showCost ? '<span class="sub">회색 칸(원가·손익)은 직원만 보며 견적서에 나가지 않습니다.</span>' : ''}</div></section>
+      <div class="scroll-x"><table class="t q-grid"><thead><tr><th></th>${cols.map(c => `<th class="${c.cost ? 'cost' : ''}" style="min-width:${width(c)}px">${editable ? `<button type="button" data-h="${c.key}" title="눌러서 이름 바꾸기">${esc(head(q, cur, c))}</button>` : esc(head(q, cur, c))}</th>`).join('')}${margins.map(([l]) => `<th class="cost">${l}</th>`).join('')}<th></th></tr></thead><tbody></tbody></table></div>
+      <div class="card-b" style="flex-direction:row;align-items:center;flex-wrap:wrap;gap:12px">${editable ? '<button type="button" class="btn sm" data-row>+ 줄 추가</button><span class="sub">엑셀에서 복사한 표를 칸에 붙여 넣으면 여러 줄이 한 번에 들어갑니다. 머리글을 누르면 이름을 바꿀 수 있습니다.</span>' : ''}${hasCost && showCost ? '<span class="sub">회색 칸(원가·손익)은 직원만 보며 견적서에 나가지 않습니다.</span>' : ''}</div></section>
       ${cur === 'storage' ? palletTable() : ''}
       <section class="card"><div class="card-h"><h2>운영 비고</h2><span class="sub">견적서의 ${esc(s.label)} 표 아래에 나갑니다. 한 줄에 하나씩</span></div>
         <div class="card-b"><textarea class="inp" data-remark rows="${Math.max(3, (q.remarks[cur] || []).length + 1)}" ${dis} aria-label="운영 비고">${esc((q.remarks[cur] || []).join('\n'))}</textarea>
@@ -255,8 +258,8 @@ async function editor(page, actions, idText) {
     const lists = { ton: 'q-ton', dest: 'q-center', haul1: 'q-haul', haul2: 'q-haul' };
     const shown = (c, v) => empty(v) ? '' : c.type !== 'text' && n(v) != null ? Number(v).toLocaleString('ko-KR', { maximumFractionDigits: 2 }) : v;
     const drawRows = () => {
-      tbody.innerHTML = list.map((r, y) => `<tr data-y="${y}"><td class="sub r">${y + 1}</td>${cols.map((c, x) => `<td class="${c.cost ? 'cost' : ''}"><input class="inp sm${c.type === 'text' ? '' : ' num'}" data-x="${x}" value="${esc(shown(c, r[c.key]))}" ${dis} aria-label="${esc(c.label)}" ${lists[c.key] ? `list="${lists[c.key]}"` : ''} ${c.type === 'num' || c.type === 'pct' ? 'inputmode="numeric"' : ''} style="min-width:${c.type === 'text' ? (c.key === 'address' || c.key === 'apply' ? 240 : 110) : 96}px"></td>`).join('')}${margins.map(([, fn], m) => `<td class="r cost" data-m="${m}">${pctText(fn(r))}</td>`).join('')}
-        <td>${editable ? `<button type="button" class="btn sm" data-dup="${y}" aria-label="${y + 1}번째 줄 복사">복사</button> <button type="button" class="btn sm" data-rm="${y}" aria-label="${y + 1}번째 줄 삭제">삭제</button>` : ''}</td></tr>`).join('');
+      tbody.innerHTML = list.map((r, y) => `<tr data-y="${y}"><td class="sub r">${y + 1}</td>${cols.map((c, x) => `<td class="${c.cost ? 'cost' : ''}"><input class="inp sm${c.type === 'text' ? '' : ' num'}" data-x="${x}" value="${esc(shown(c, r[c.key]))}" ${dis} aria-label="${esc(head(q, cur, c))}" ${lists[c.key] ? `list="${lists[c.key]}"` : ''} ${c.type === 'num' || c.type === 'pct' ? 'inputmode="numeric"' : ''} title="${esc(shown(c, r[c.key]))}"></td>`).join('')}${margins.map(([, fn], m) => `<td class="r cost m" data-m="${m}">${pctText(fn(r))}</td>`).join('')}
+        <td class="act">${editable ? `<button type="button" class="btn sm" data-dup="${y}" aria-label="${y + 1}번째 줄 복사" title="줄 복사">⧉</button> <button type="button" class="btn sm" data-rm="${y}" aria-label="${y + 1}번째 줄 삭제" title="줄 삭제">×</button>` : ''}</td></tr>`).join('');
       const chip = page.querySelector(`[data-open="${cur}"] small`);
       if (chip) chip.textContent = `${list.length}줄`;
     };
@@ -314,6 +317,7 @@ async function editor(page, actions, idText) {
       else return;
       touch(); drawRows(); list.forEach((r, y) => refresh(y));
     });
+    box.querySelectorAll('[data-h]').forEach(b => b.onclick = () => rename(s, s.cols.find(c => c.key === b.dataset.h)));
     box.querySelector('[data-row]').onclick = () => { list.push({}); touch(); drawRows(); list.forEach((r, y) => refresh(y)); tbody.querySelector('tr:last-child [data-x="0"]').focus(); };
     box.querySelectorAll('[data-mv]').forEach(b => b.onclick = () => { const j = i + Number(b.dataset.mv); [q.sections[i], q.sections[j]] = [q.sections[j], q.sections[i]]; touch(); drawChips(); drawSection(); });
     box.querySelector('[data-out]').onclick = () => {
@@ -345,6 +349,27 @@ async function editor(page, actions, idText) {
         meta.presets = (await api('/quotes/meta')).presets; toast(`${fresh.length}줄을 기준값에 저장했습니다.`); drawSection();
       } catch (e) { fail(e); }
     };
+  }
+  /** 머리글 이름 바꾸기 (12-22 사용자): 이 견적만, 또는 앞으로 만드는 견적에도 */
+  function rename(s, c) {
+    const m = modal('머리글 이름 바꾸기', `<form data-f style="display:flex;flex-direction:column;gap:14px">
+      <label class="field">${esc(s.label)} · 원래 이름 "${esc(c.label)}"<input class="inp" name="label" maxlength="30" value="${esc(head(q, s.key, c))}"></label>
+      <label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" name="keep">앞으로 만드는 견적에도 이 이름 쓰기</label>
+      <span class="sub">${c.cost ? '직원만 보는 칸이라 견적서에는 나가지 않습니다.' : '견적서에도 바뀐 이름으로 나갑니다.'} 이미 만든 다른 견적은 바뀌지 않습니다.</span></form>`,
+    { footer: '<button type="button" class="btn" data-reset style="margin-right:auto">원래 이름으로</button><button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>바꾸기</button>' });
+    const f = m.el.querySelector('[data-f]');
+    f.elements.label.select();
+    const apply = async text => {
+      const label = text.trim() || c.label;
+      try {
+        if (f.elements.keep.checked) meta.headers = (await api('/quotes/headers', { method: 'PUT', body: { section: s.key, key: c.key, label } })).headers;
+      } catch (e) { fail(e); return; }
+      (q.labels[s.key] ||= {})[c.key] = label;
+      touch(); m.close(); drawSection();
+    };
+    f.onsubmit = e => { e.preventDefault(); apply(f.elements.label.value); };
+    m.el.querySelector('[data-ok]').onclick = () => apply(f.elements.label.value);
+    m.el.querySelector('[data-reset]').onclick = () => apply('');
   }
   const filled = r => Object.entries(r).some(([k, v]) => k !== 'id' && !empty(v));
 
@@ -476,7 +501,7 @@ export function sheet(q, meta) {
     if (!list.length && !remarks.length) return '';
     const cols = s.cols.filter(c => c.print && list.some(r => !empty(r[c.key]))); // 모두 빈 칸은 견적서에서 뺌
     return `<section class="qd-block"><h3><span>${++no}. ${esc(s.label)}</span><small>VAT 별도 (단위 : 원)</small></h3>
-      ${list.length ? `<table><thead><tr>${cols.map(c => `<th>${esc(c.label)}</th>`).join('')}</tr></thead><tbody>${list.map(r => `<tr>${cols.map(c => `<td class="${c.type === 'text' ? '' : 'r'}">${cell(c, r[c.key])}</td>`).join('')}</tr>`).join('')}</tbody></table>` : ''}
+      ${list.length ? `<table><thead><tr>${cols.map(c => `<th>${esc(head(q, k, c))}</th>`).join('')}</tr></thead><tbody>${list.map(r => `<tr>${cols.map(c => `<td class="${c.type === 'text' ? '' : 'r'}">${cell(c, r[c.key])}</td>`).join('')}</tr>`).join('')}</tbody></table>` : ''}
       ${remarks.length ? `<ul>${remarks.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}</section>`;
   }).join('');
   return `<article class="quote-doc"><h1>견 적 서</h1>

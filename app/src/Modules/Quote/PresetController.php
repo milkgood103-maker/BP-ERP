@@ -31,6 +31,37 @@ class PresetController
         return $out;
     }
 
+    /** 앞으로 만드는 견적에 쓸 머리글 이름 {항목: {칸: 이름}} */
+    public static function headers(): array
+    {
+        $row = Db::one("SELECT data FROM quote_presets WHERE kind = 'header' ORDER BY id LIMIT 1");
+        return Sections::labels($row ? json_decode((string)$row['data'], true) : []);
+    }
+
+    /** 기본 머리글 하나 바꾸기. 이름을 비우거나 원래 이름을 적으면 원래대로. 이미 만든 견적은 그대로 */
+    public function header(Request $req): array
+    {
+        QuoteController::internal();
+        $section = (string)$req->get('section');
+        $key = (string)$req->get('key');
+        if (!in_array($key, array_column(Sections::SECTIONS[$section]['cols'] ?? [], 0), true)) {
+            throw HttpException::validation(['key' => '머리글을 찾을 수 없습니다.']);
+        }
+        $before = self::headers();
+        $all = $before;
+        $all[$section][$key] = (string)$req->get('label', '');
+        $all = Sections::labels($all);
+        $json = json_encode((object)$all, JSON_UNESCAPED_UNICODE);
+        $id = Db::value("SELECT id FROM quote_presets WHERE kind = 'header' ORDER BY id LIMIT 1");
+        if ($id) {
+            Db::update('quote_presets', ['data' => $json, 'updated_at' => date('Y-m-d H:i:s')], (int)$id);
+        } else {
+            Db::insert('quote_presets', ['kind' => 'header', 'data' => $json]);
+        }
+        Audit::log('quote', 'quote_header', null, 'update', ['section' => $section, 'key' => $key, 'label' => [$before[$section][$key] ?? null, $all[$section][$key] ?? null]]);
+        return ['headers' => (object)$all];
+    }
+
     public function store(Request $req): array
     {
         QuoteController::internal();

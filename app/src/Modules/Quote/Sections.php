@@ -86,6 +86,22 @@ class Sections
         return array_column(array_filter($def['cols'], fn($c) => $c[3] === 'cost'), 0);
     }
 
+    /** 바꾼 머리글 정리: 있는 항목·칸만, 원래 이름과 같거나 빈 값은 뺌. {항목: {칸: 이름}} */
+    public static function labels($in): array
+    {
+        $out = [];
+        foreach (self::SECTIONS as $s => $def) {
+            foreach ($def['cols'] as [$k, $label]) {
+                $v = is_array($in) && is_array($in[$s] ?? null) ? ($in[$s][$k] ?? null) : null;
+                $v = is_string($v) ? mb_substr(trim($v), 0, 30) : '';
+                if ($v !== '' && $v !== $label) {
+                    $out[$s][$k] = $v;
+                }
+            }
+        }
+        return $out;
+    }
+
     /** 한 줄 정리: 정의에 있는 칸만, 빈 값은 뺌. 모두 비었으면 [] */
     public static function clean(array $def, array $row, string $where): array
     {
