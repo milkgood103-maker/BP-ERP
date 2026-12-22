@@ -81,6 +81,32 @@ class QuoteController
         return ['items' => $rows];
     }
 
+    /** 고객사별 단가표 (12-22 사용자): 확정 견적의 고객사 단가. 같은 견적은 확정된 마지막 차수만, 원가는 내려주지 않음 */
+    public function won(Request $req): array
+    {
+        self::internal();
+        $rows = Db::all("SELECT q.id, q.quote_no, q.quote_date, q.revision, q.customer_name, q.contract_name, q.title, q.section_order, q.labels FROM quotes q WHERE q.status = 'won'
+            AND NOT EXISTS (SELECT 1 FROM quotes n WHERE n.status = 'won' AND n.customer_name = q.customer_name AND n.contract_name = q.contract_name AND n.title = q.title AND n.revision > q.revision)
+            ORDER BY q.customer_name, q.quote_date DESC, q.id DESC");
+        $items = [];
+        if ($rows) {
+            foreach (Db::all('SELECT quote_id, section, data FROM quote_items WHERE quote_id IN (' . implode(',', array_map(fn($r) => (int)$r['id'], $rows)) . ') ORDER BY section, sort, id') as $r) {
+                if ($def = Sections::SECTIONS[$r['section']] ?? null) {
+                    $data = json_decode((string)$r['data'], true) ?: [];
+                    $items[(int)$r['quote_id']][$r['section']][] = (object)array_diff_key($data, array_flip(Sections::costKeys($def)));
+                }
+            }
+        }
+        $contracts = self::contractIds(array_column($rows, 'id'));
+        return ['defs' => Sections::describe(Sections::SECTIONS, false), 'items' => array_map(fn($q) => [
+            'id' => (int)$q['id'],
+            'sections' => self::split($q['section_order']),
+            'labels' => (object)Sections::labels(json_decode((string)$q['labels'], true), false),
+            'rows' => (object)($items[(int)$q['id']] ?? []),
+            'contract_id' => $contracts[(int)$q['id']] ?? null,
+        ] + array_intersect_key($q, array_flip(['quote_no', 'quote_date', 'revision', 'customer_name', 'contract_name', 'title'])), $rows)];
+    }
+
     public function show(Request $req): array
     {
         self::internal();
@@ -296,7 +322,7 @@ class QuoteController
     }
 
     /** @return array{0: array, 1: array<string, array<int, array{id:int,data:array}>>} */
-    public function validate(array $in): array
+    public function validate(array $in, array $defs = Sections::SECTIONS): array
     {
         $head = [
             'quote_date' => substr((string)(Input::datetime($in, 'quote_date') ?? date('Y-m-d')), 0, 10),
@@ -320,7 +346,7 @@ class QuoteController
         $rows = [];
         $remarks = [];
         foreach ($order as $s) {
-            $def = Sections::SECTIONS[$s];
+            $def = $defs[$s];
             $list = is_array($in['items'][$s] ?? null) ? array_values($in['items'][$s]) : [];
             if (count($list) > Sections::MAX_ROWS) {
                 throw HttpException::validation(['items' => "{$def['label']}: 한 항목은 " . Sections::MAX_ROWS . '줄까지 적을 수 있습니다.']);

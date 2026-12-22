@@ -102,6 +102,8 @@ function detail(page, actions, c) {
   const isNew = !c.id, cost = can('contract.cost'), free = !!c.free; // free = 견적 없이 직접 적은 계약: 고객사 단가도 여기서 고침
   let newId = 0;
   const newRow = () => ({ id: --newId, data: {}, subs: {} });
+  let region = ''; // 설치비에서 보고 있는 지역 칸 (metro·local·jeju), 'all' = 전체
+  let startSync = isNew; // 적용 시작일은 계약일을 따라감. 시작일을 직접 고치면 멈춤
   let edit = isNew, cur = c.sections[0] || '', dirty = false, busy = false;
   const touch = () => { dirty = true; };
   for (const k of c.sections) { c.chains[k] ||= { structure: 'seq', tiers: [] }; c.items[k] ||= []; }
@@ -170,10 +172,15 @@ function detail(page, actions, c) {
       ${edit ? '<div class="card-b" data-copy-box><div><button type="button" class="btn sm" data-copy>첫 줄을 모든 항목에 똑같이</button></div></div>' : ''}</section>
     <section class="card"><div class="card-h"><h2>계약 단가</h2><span class="sub">VAT 별도 (단위 : 원)</span></div>
       <div class="card-b" style="padding-bottom:16px"><div class="q-chips" data-chips></div></div><div data-prices></div></section>
+    ${edit ? Object.entries(c.grade_words).map(([k, list]) => `<datalist id="ct-g-${k}">${opts(list)}</datalist>`).join('') : ''}
     <datalist id="ct-partners">${opts(c.partners)}</datalist>
     ${edit && free ? `<datalist id="ct-cust">${opts(c.customers)}</datalist><datalist id="ct-all">${opts(c.all_partners)}</datalist><datalist id="ct-titles">${opts(c.titles)}</datalist>` : ''}`;
     const f = page.querySelector('[data-head]');
-    f.oninput = e => { c[e.target.name] = e.target.value; touch(); };
+    f.oninput = e => {
+      c[e.target.name] = e.target.value; touch();
+      if (e.target.name === 'start_date') startSync = isNew && c.start_date === c.contract_date;
+      if (e.target.name === 'contract_date' && startSync && c.contract_date) f.elements.start_date.value = c.start_date = c.contract_date;
+    };
     if (edit && free) { f.elements.contract_name.onchange = () => { drawChains(); drawPrices(); }; drawPick(); }
     drawChains();
     drawPrices();
@@ -224,14 +231,23 @@ function detail(page, actions, c) {
     if (!cur) { box.innerHTML = `<div class="empty">${edit && free ? '계약 항목을 고르면 단가를 적는 표가 나옵니다.' : '단가가 없습니다.'}</div>`; return; }
     const list = c.items[cur], keys = c.price_keys[cur], tiers = cost ? tiersOf(cur) : [], st = c.chains[cur].structure;
     const open1 = edit && free; // 고객사 단가·품목 칸도 고침
-    const used = col => open1 || list.some(r => !empty(r.data[col.key]));
+    const grades = c.grade_keys[cur] || [];
+    // 설치비(엑셀 계약단가 모양, 12-22 사용자): 지역마다 1~5단계 단가 뒤에 손익 1~4. 수정 중에는 협력사가 없는 단계도 잠근 칸으로 보여 줌
+    const wide = grades.length > 0, slots = wide && edit && cost ? TIERS : tiers.length;
+    const used = col => (wide && edit ? grades.includes(col.key) || (open1 && !['item', 'spec'].includes(col.key)) : open1) || list.some(r => !empty(r.data[col.key]));
     const info = def(cur).cols.filter(x => !keys.includes(x.key) && x.key !== 'note' && x.key !== 'total' && used(x));
-    const prices = def(cur).cols.filter(x => (keys.includes(x.key) || x.key === 'total') && used(x));
+    const every = def(cur).cols.filter(x => (keys.includes(x.key) || x.key === 'total') && used(x));
+    // 한 지역씩 적기 (12-22 사용자): 수도권 → 지방권 → 제주권 탭
+    const byRegion = wide && slots > 0 && every.length > 1;
+    if (byRegion && region !== 'all' && !every.some(x => x.key === region)) region = every[0].key;
+    const prices = byRegion && region !== 'all' ? every.filter(x => x.key === region) : every;
     const note = def(cur).cols.filter(x => x.key === 'note' && used(x));
-    const pcols = prices.flatMap(p => Array.from({ length: tiers.length + 1 }, (_, t) => ({ p, t })));
-    // 표의 칸 전체. t: -1 품목 등 설명 칸 / 0 계약사(고객사) 단가 / 1~4 하불 단가
-    const cols = [...info.map(p => ({ p, t: -1 })), ...pcols, ...note.map(p => ({ p, t: -1 }))];
-    const canType = ({ p, t }) => edit && p.key !== 'total' && (t > 0 || open1);
+    const steps = (from, make) => Array.from({ length: slots + 1 - from }, (_, i) => make(i + from));
+    const split = list => list.flatMap(p => [...steps(0, t => ({ p, t })), ...(wide ? steps(1, t => ({ p, t, m: true })) : [])]);
+    // 표의 칸 전체. t: -1 품목 등 설명 칸 / 0 계약사(고객사) 단가 / 1~4 하불 단가. m: 그 단계의 손익 칸
+    const layout = list => [...info.map(p => ({ p, t: -1 })), ...split(list), ...note.map(p => ({ p, t: -1 }))];
+    const pcols = split(prices), cols = layout(prices);
+    const canType = ({ p, t, m }) => edit && !m && p.key !== 'total' && (t > 0 ? t <= tiers.length : open1 || grades.includes(p.key));
     const fmt = (p, v) => empty(v) ? '' : n(v) == null || p.type === 'text' ? String(v) : comma(n(v)) + (p.type === 'pct' ? '%' : '');
     /** 한 칸의 값. 청구합계의 하불은 택배비+작업비+합포장비 */
     const val = (r, p, t) => {
@@ -242,24 +258,33 @@ function detail(page, actions, c) {
     };
     const marginOf = (r, p, t) => { const get = n(val(r, p, payer(st, t))), pay = n(val(r, p, t)); return get && pay != null ? (get - pay) / get : null; };
     const marginHtml = (r, p, t) => { const m = marginOf(r, p, t); return m == null ? '' : `<small class="${m < 0 ? 'neg' : ''}">${pctText(m)}</small>`; };
+    const profitHtml = (r, p, t) => { const m = marginOf(r, p, t); return m == null ? '' : `<b class="${m < 0 ? 'neg' : ''}">${pctText(m)}</b><small class="${m < 0 ? 'neg' : ''}">${comma(Math.round((n(val(r, p, payer(st, t))) - n(val(r, p, t))) * 100) / 100)}</small>`; };
     const names = [c.contract_name, ...tiers];
-    const group = tiers.length > 0;
-    box.innerHTML = `${edit ? fillBar(tiers) : ''}
-      ${list.length ? `<div class="scroll-x"><table class="t ct-price"><thead>
-        <tr>${info.map(x => `<th${group ? ' rowspan="2"' : ''}>${esc(head(cur, x))}</th>`).join('')}${prices.map(p => `<th class="g" colspan="${tiers.length + 1}">${esc(head(cur, p))}</th>`).join('')}${note.map(x => `<th${group ? ' rowspan="2"' : ''}>${esc(head(cur, x))}</th>`).join('')}${open1 ? `<th${group ? ' rowspan="2"' : ''}></th>` : ''}</tr>
-        ${group ? `<tr>${pcols.map(({ t }) => `<th class="${t ? 'cost' : 'g'}">${t ? `${t}차` : '계약사'}<br><span>${esc(names[t])}</span></th>`).join('')}</tr>` : ''}</thead><tbody>
+    const group = slots > 0;
+    const tierName = t => t ? `${t}차` : '계약사';
+    const th2 = ({ p, t, m }) => m ? `<th class="mg${t === 1 ? ' first' : ''}">손익${t}<br><span>${tierName(payer(st, t))}→${t}차</span></th>`
+      : `<th class="${t ? 'cost' : 'g'}">${wide ? `${esc(head(cur, p))}${t + 1}` : tierName(t)}<br><span>${wide ? `${tierName(t)}<br>` : ''}${names[t] ? esc(names[t]) : t ? '미입력' : ''}</span></th>`;
+    const stick = p => p.key === 'settle' ? ' stick' : '';
+    const regionTabs = byRegion ? `<div class="ct-region" role="group" aria-label="지역">${[...every.map(p => [p.key, head(cur, p), `${list.filter(r => !empty(r.data[p.key])).length}/${list.length}줄`]), ['all', '전체', '']].map(([k, l, cnt]) => `<button type="button" class="btn sm${k === region ? ' primary' : ''}" data-region="${k}" aria-pressed="${k === region}">${esc(l)}${cnt ? ` <small>${cnt}</small>` : ''}</button>`).join('')}</div>` : '';
+    box.innerHTML = `${regionTabs}${edit ? fillBar(tiers) : ''}
+      ${list.length ? `<div class="scroll-x"><table class="t ct-price${wide ? ' wide' : ''}"><thead>
+        <tr>${info.map(x => `<th class="${stick(x)}"${group ? ' rowspan="2"' : ''}>${esc(head(cur, x))}</th>`).join('')}${prices.map(p => `<th class="g" colspan="${slots + 1}">${esc(head(cur, p))}${wide ? ' 단가' : ''}</th>${wide && slots ? `<th class="mg first" colspan="${slots}">${esc(head(cur, p))} 손익</th>` : ''}`).join('')}${note.map(x => `<th${group ? ' rowspan="2"' : ''}>${esc(head(cur, x))}</th>`).join('')}${open1 ? `<th${group ? ' rowspan="2"' : ''}></th>` : ''}</tr>
+        ${group ? `<tr>${pcols.map(th2).join('')}</tr>` : ''}</thead><tbody>
         ${list.map((r, y) => `<tr data-y="${y}">${cols.map((col, x) => {
-          const { p, t } = col, v = fmt(p, val(r, p, t));
-          return `<td class="${t > 0 ? 'cost' : t === 0 ? 'g' : p.type === 'text' ? 'tx' : ''}" data-c="${x}">${canType(col) ? `<input class="inp sm${p.type === 'text' ? '' : ' num'}" data-x="${x}" value="${esc(v)}" aria-label="${y + 1}번째 줄 ${esc(head(cur, p))}${t >= 0 ? ` ${esc(names[t])}` : ''}" autocomplete="off">` : t < 0 ? esc(v) : `<b>${esc(v) || '—'}</b>`}${t > 0 ? `<span data-m>${marginHtml(r, p, t)}</span>` : ''}</td>`;
+          const { p, t, m } = col, v = fmt(p, val(r, p, t));
+          if (m) return `<td class="mg${t === 1 ? ' first' : ''}" data-c="${x}">${profitHtml(r, p, t)}</td>`;
+          if (t > tiers.length) return `<td class="off" data-c="${x}"></td>`;
+          return `<td class="${t > 0 ? 'cost' : t === 0 ? 'g' : p.type === 'text' ? `tx${stick(p)}` : ''}" data-c="${x}">${canType(col) ? `<input class="inp sm${p.type === 'text' ? '' : ' num'}" data-x="${x}"${grades.includes(p.key) ? ` list="ct-g-${p.key}" maxlength="300"` : ''} value="${esc(v)}" aria-label="${y + 1}번째 줄 ${esc(head(cur, p))}${t >= 0 ? ` ${esc(names[t])}` : ''}" autocomplete="off">` : t < 0 ? esc(v) : `<b>${esc(v) || '—'}</b>`}${t > 0 && !wide ? `<span data-m>${marginHtml(r, p, t)}</span>` : ''}</td>`;
         }).join('')}${open1 ? `<td><button type="button" class="btn sm" data-rm="${y}" aria-label="${y + 1}번째 줄 삭제" title="줄 삭제">×</button></td>` : ''}</tr>`).join('')}</tbody></table></div>` : '<div class="empty">이 항목에는 단가 줄이 없습니다.</div>'}
-      <div class="card-b">${open1 ? '<div><button type="button" class="btn sm" data-row>+ 줄 추가</button></div>' : ''}${group ? `<span class="sub">금액 아래 %는 손익률입니다. (주는 업체가 받는 단가 − 주는 단가) ÷ 받는 단가${edit ? ' · 엑셀에서 복사한 금액을 칸에 붙여 넣으면 여러 줄이 한 번에 들어갑니다' : ''}</span>` : edit ? `<span class="sub">위 계약 구조에 협력사를 적으면 하불 단가 칸이 생깁니다.${open1 ? ' 엑셀에서 복사한 표를 붙여 넣으면 여러 줄이 한 번에 들어갑니다.' : ''}</span>` : ''}
-        ${open1 ? `<label class="field">운영 비고 (한 줄에 하나씩)<textarea class="inp" data-remark>${esc((c.remarks[cur] || []).join('\n'))}</textarea></label>` : (c.remarks[cur] || []).length ? `<div class="field">운영 비고<ul class="ct-remarks">${c.remarks[cur].map(t => `<li>${esc(t)}</li>`).join('')}</ul></div>` : ''}</div>`;
+      <div class="card-b">${open1 ? '<div><button type="button" class="btn sm" data-row>+ 줄 추가</button></div>' : ''}${wide && edit && tiers.length < TIERS ? '<span class="sub">회색 칸은 협력사가 없는 단계입니다. 위 계약 구조에 협력사를 적으면 열립니다.</span>' : ''}${group ? `<span class="sub">${wide ? '손익의 금액은 한 건에 남는 돈,' : '금액 아래'} %는 손익률입니다. (주는 업체가 받는 단가 − 주는 단가) ÷ 받는 단가${edit ? ' · 엑셀에서 복사한 금액을 칸에 붙여 넣으면 여러 줄이 한 번에 들어갑니다' : ''}</span>` : edit ? `<span class="sub">위 계약 구조에 협력사를 적으면 하불 단가 칸이 생깁니다.${open1 ? ' 엑셀에서 복사한 표를 붙여 넣으면 여러 줄이 한 번에 들어갑니다.' : ''}</span>` : ''}</div>`;
+    box.querySelectorAll('[data-region]').forEach(b => b.onclick = () => { region = b.dataset.region; drawPrices(); });
     if (!edit) return;
 
     const tbody = box.querySelector('tbody');
     const refresh = y => tbody.querySelectorAll(`tr[data-y="${y}"] [data-c]`).forEach(td => {
-      const { p, t } = cols[td.dataset.c];
-      if (t > 0) td.querySelector('[data-m]').innerHTML = marginHtml(list[y], p, t);
+      const { p, t, m } = cols[td.dataset.c];
+      if (m) { td.innerHTML = profitHtml(list[y], p, t); return; }
+      if (t > 0 && !wide) td.querySelector('[data-m]').innerHTML = marginHtml(list[y], p, t);
       if (p.key === 'total') td.querySelector('b').textContent = fmt(p, val(list[y], p, t)) || '—';
     });
     const put = (y, { p, t }, text) => {
@@ -299,21 +324,36 @@ function detail(page, actions, c) {
         const a = at(e), text = e.clipboardData.getData('text/plain').replace(/\r/g, '').replace(/\n+$/, '');
         if (!a || !/[\t\n]/.test(text)) return;
         e.preventDefault();
-        const open = cols.map((x, i) => i).filter(i => i >= a.x && canType(cols[i])); // 입력할 수 있는 칸에만 차례로
-        let over = 0;
-        text.split('\n').forEach((line, dy) => {
+        const lines = text.split('\n').map(l => l.split('\t'));
+        let to = cols.slice(a.x).filter(canType); // 입력할 수 있는 칸에만 차례로
+        if (wide) { // 화면과 엑셀의 칸 순서가 같으므로 자리 그대로(한 지역만 보고 있어도 다음 지역까지). 손익 자리에 금액이 오면 손익 없이 복사한 표로 봄
+          const full = layout(every), me = cols[a.x], all = full.slice(full.findIndex(x => x.p === me.p && x.t === me.t && !x.m));
+          const isRate = v => { const x = n((v || '').trim().replace(/,/g, '')); return x == null || Math.abs(x) <= 1; };
+          to = lines.every(l => l.every((v, dx) => !all[dx]?.m || isRate(v))) ? all : all.filter(x => !x.m);
+        }
+        let over = 0, shut = 0;
+        const others = new Set();
+        lines.forEach((line, dy) => {
           if (!list[a.y + dy] && open1 && list.length < 300) list.push(newRow());
           if (!list[a.y + dy]) { over++; return; }
-          line.split('\t').forEach((v, dx) => { if (open[dx] != null) put(a.y + dy, cols[open[dx]], v); });
+          line.forEach((v, dx) => {
+            const col = to[dx];
+            if (!col) return;
+            if (canType(col)) {
+              put(a.y + dy, col, v);
+              if (v.trim() && col.t >= 0 && !prices.includes(col.p)) others.add(head(cur, col.p));
+            } else if (!col.m && col.t > tiers.length && v.trim()) shut++;
+          });
         });
         drawPrices();
-        if (over) toast(open1 ? `한 항목은 300줄까지라 ${over}줄은 넣지 않았습니다.` : `견적에 없는 ${over}줄은 넣지 않았습니다.`, true);
+        if (shut) toast(`협력사가 없는 단계의 금액 ${shut}칸은 넣지 않았습니다. 계약 구조에 협력사를 적고 다시 붙여 넣으세요.`, true);
+        else if (over) toast(open1 ? `한 항목은 300줄까지라 ${over}줄은 넣지 않았습니다.` : `견적에 없는 ${over}줄은 넣지 않았습니다.`, true);
+        else if (others.size) toast(`${[...others].join('·')} 단가도 함께 넣었습니다.`);
       });
     }
     box.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { list.splice(Number(b.dataset.rm), 1); if (!list.length) list.push(newRow()); touch(); drawPrices(); });
     box.querySelector('[data-row]')?.addEventListener('click', () => { list.push(newRow()); touch(); drawPrices(); page.querySelector('[data-prices] tbody tr:last-child [data-x]').focus(); });
-    box.querySelector('[data-remark]')?.addEventListener('input', e => { c.remarks[cur] = e.target.value.split('\n').map(x => x.trim()).filter(Boolean); touch(); });
-    bindFill(tiers, st, keys, list, put);
+    bindFill(tiers, st, byRegion ? prices.map(p => p.key) : keys, list, put);
   }
 
   /** 하불 단가 한 번에 채우기: 위 단계 × 비율, 또는 견적의 원가 */
@@ -366,6 +406,7 @@ function detail(page, actions, c) {
       const f = page.querySelector('[data-head]').elements;
       const body = {
         contract_date: f.contract_date.value, start_date: f.start_date.value, end_date: f.end_date.value, memo: f.memo.value,
+        grades: free ? undefined : Object.fromEntries(Object.entries(c.grade_keys).flatMap(([k, keys]) => (c.items[k] || []).map(r => [r.id, Object.fromEntries(keys.map(x => [x, r.data[x] ?? '']))]))),
         chains: c.chains, subs: Object.fromEntries(Object.values(c.items).flat().filter(r => r.subs).map(r => [r.id, r.subs])),
         ...(free ? { customer_name: c.customer_name, contract_name: c.contract_name, title: c.title, sections: c.sections, remarks: c.remarks, labels: c.labels,
           items: Object.fromEntries(c.sections.map(k => [k, c.items[k].map(r => ({ ...r.data, id: r.id }))])) } : {}),
