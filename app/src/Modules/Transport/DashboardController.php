@@ -42,8 +42,8 @@ class DashboardController
             $ym = substr($date, 0, 7);
             $from = "$ym-01";
             $m = Db::one(
-                "SELECT COUNT(*) trips, COALESCE(SUM(sale_amount),0) sale, COALESCE(SUM(purchase_amount),0) purchase,
-                        COALESCE(SUM(CASE WHEN billing_type = 'company_fault' THEN purchase_amount END),0) fault_cost
+                "SELECT COUNT(*) trips, COALESCE(SUM(sale_amount + extra_sale),0) sale, COALESCE(SUM(purchase_amount + extra_purchase),0) purchase,
+                        COALESCE(SUM(CASE WHEN billing_type = 'company_fault' THEN purchase_amount + extra_purchase END),0) fault_cost
                  FROM dispatches WHERE load_at >= ? AND load_at < ? + INTERVAL 1 MONTH AND status <> 'cancelled'",
                 [$from, $from]
             );

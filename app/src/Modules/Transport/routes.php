@@ -94,3 +94,4 @@ $router->add('GET', "$t/rate-sets/{id}", [App\Modules\Transport\RateSetControlle
 $router->add('POST', "$t/rate-sets", [App\Modules\Transport\RateSetController::class, 'store'], 'transport.rate.edit');
 $router->add('PUT', "$t/rate-sets/{id}", [App\Modules\Transport\RateSetController::class, 'update'], 'transport.rate.edit');
 $router->add('DELETE', "$t/rate-sets/{id}", [App\Modules\Transport\RateSetController::class, 'destroy'], 'transport.rate.edit');
+$router->add('PUT', "$t/dispatches/{id}/extras", [App\Modules\Transport\DispatchController::class, 'saveExtrasOnly'], 'transport.dispatch.edit');

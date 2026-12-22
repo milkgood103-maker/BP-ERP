@@ -98,6 +98,7 @@ async function loadList(page) {
     return `<button type="button" data-st="${k}" aria-pressed="${filters.status === k}">${label}${n != null ? ' ' + n : ''}</button>`;
   }).join('');
   const showSale = can('transport.amount.sale'), showBuy = can('transport.amount.purchase');
+  const canExtra = state.user.internal && can('transport.dispatch.edit'); // 목록 [추가비] 버튼
   if (!r.items.length) { list.innerHTML = '<div class="empty">조건에 맞는 배차가 없습니다.</div>'; return; }
   const hasVia = r.items.some(d => d.waypoints?.length);
   const showBill = showSale && state.user.internal;
@@ -105,7 +106,11 @@ async function loadList(page) {
     <th class="r">순번</th><th>배차번호</th><th>상차 · 도착 예정</th><th>고객사명</th>${showBill ? '<th>청구처명</th>' : ''}<th>상차지</th>${hasVia ? '<th>경유지</th>' : ''}<th>하차지</th><th>수송사 · 차량</th><th>톤수</th><th class="r">거리</th>
     ${showSale || showBuy ? `<th class="r">${[showSale && '매출', showBuy && '매입'].filter(Boolean).join(' / ')}</th>` : ''}<th>배차 비고</th><th>상태</th></tr></thead><tbody>
     ${r.items.map((d, i) => row(d, i + 1)).join('')}</tbody></table>${r.items.length >= LIST_MAX ? `<div class="empty">${LIST_MAX}건까지만 보입니다. 상차일 구간을 줄여 주세요.</div>` : ''}`;
-  list.querySelectorAll('[data-row]').forEach(tr => tr.onclick = () => openPanel(page, Number(tr.dataset.row)));
+  list.querySelectorAll('[data-row]').forEach(tr => tr.onclick = e => {
+    const xb = e.target.closest('[data-extra]');
+    if (xb) { const it = r.items.find(x => String(x.id) === xb.dataset.extra); openExtras(it, () => loadList(page)); return; }
+    openPanel(page, Number(tr.dataset.row));
+  });
   highlight();
 
   // 센터명 · 주소 · 담당자명 / 연락처 (등록된 센터가 아니면 적은 그대로)
@@ -138,10 +143,71 @@ async function loadList(page) {
       <td class="wrap">${car}</td>
       <td>${load ? esc(load) : '<span class="sub">—</span>'}</td>
       <td class="r">${d.distance_km ? num(d.distance_km) + ' km' : '—'}</td>
-      ${showSale || showBuy ? `<td class="r"><span class="stack" style="align-items:flex-end">${showSale ? `<span>${won(d.sale_amount)}</span>` : ''}${showBuy ? `<span class="sub">${d.purchase_amount ? won(d.purchase_amount) : '—'}</span>` : ''}</span></td>` : ''}
+      ${showSale || showBuy ? `<td class="r"><span class="stack" style="align-items:flex-end">${showSale ? `<span>${won(d.sale_amount)}</span>` : ''}${showBuy ? `<span class="sub">${d.purchase_amount ? won(d.purchase_amount) : '—'}</span>` : ''}${Number(d.extra_sale) || Number(d.extra_purchase) ? `<span class="tag" title="추가비 (고객사 청구 / 협력사 지급)">+추가비 ${[showSale && won(d.extra_sale), showBuy && won(d.extra_purchase)].filter(x => x !== false).join(' / ')}</span>` : ''}</span></td>` : ''}
       <td>${d.dispatch_note ? `<span class="note-cell" title="${esc(d.dispatch_note)}">${esc(d.dispatch_note)}</span>` : '<span class="sub">—</span>'}</td>
-      <td>${pill}${d.attachment_count ? `<br><span class="sub">첨부 ${d.attachment_count}</span>` : ''}</td></tr>`;
+      <td>${pill}${d.attachment_count ? `<br><span class="sub">첨부 ${d.attachment_count}</span>` : ''}${canExtra && d.status !== 'cancelled' ? `<br><button type="button" class="btn sm" data-extra="${d.id}" style="margin-top:4px">추가비</button>` : ''}</td></tr>`;
   }
+}
+
+// ───────────── 추가비 (경유비·회차비·대기비 등, 12-22 사용자) ─────────────
+function extrasSummary(rows, showSale, showBuy) {
+  if (!rows.length) return '<span class="sub">없음. 경유지를 넣으면 경유비가 자동으로 생깁니다.</span>';
+  const amt = x => [showSale && `청구 ${won(x.sale_amount || 0)}`, showBuy && `지급 ${won(x.purchase_amount || 0)}`].filter(Boolean).join(' · ');
+  return `<div class="stack" style="gap:2px">${rows.map(x => `<span>${esc(x.kind)}${x.waypoint ? ` <span class="sub">(${esc(x.waypoint)})</span>` : ''} <span class="sub">${amt(x)}${x.note ? ' · ' + esc(x.note) : ''}</span></span>`).join('')}</div>`;
+}
+
+/** 추가비 창: 배차 저장 없이 바로 저장. 경유비 줄은 경유지마다 자동(경유지는 배차 수정에서 넣고 뺌) */
+async function openExtras(d, onSaved) {
+  if (!d) return;
+  const showSale = can('transport.amount.sale'), showBuy = can('transport.amount.purchase');
+  const showHaul = showBuy && state.user.internal && d.haul_carrier_id;
+  let rows = d.extras;
+  if (!rows) { try { rows = (await api(`/transport/dispatches/${d.id}`)).extras || []; } catch (e) { fail(e); return; } }
+  const fault = d.billing_type === 'company_fault';
+  const kinds = (L?.extra_kinds || ['회차비', '대기비', '기타']).filter(k => k !== '경유비');
+  const kindSel = k => `<select class="inp" name="kind" style="height:34px">${options([...kinds, ...(k && !kinds.includes(k) ? [k] : [])].map(n => ({ id: n, name: n })), k, { empty: '선택' })}</select>`;
+  const row = x => `<tr data-x="${x.id || ''}">
+    <td>${x.waypoint ? `<b>경유비</b><br><span class="sub">${esc(x.waypoint)}</span><input type="hidden" name="kind" value="${esc(x.kind || '경유비')}">` : kindSel(x.kind)}</td>
+    ${showSale ? `<td>${fault ? '<span class="sub">당사 귀책</span>' : commaInput('sale_amount', x.sale_amount || '')}</td>` : ''}
+    ${showBuy ? `<td>${commaInput('purchase_amount', x.purchase_amount || '')}</td>` : ''}
+    ${showHaul ? `<td>${commaInput('haul_amount', x.haul_amount || '')}</td>` : ''}
+    <td><input class="inp" name="note" maxlength="200" value="${esc(x.note || '')}" placeholder="예: 2시간 대기"></td>
+    <td>${x.waypoint ? '' : '<button type="button" class="btn sm" data-rm>삭제</button>'}</td></tr>`;
+  const m = modal(`추가비 · ${d.dispatch_no}`, `
+    <table class="t"><thead><tr><th>항목</th>${showSale ? '<th>고객사 청구</th>' : ''}${showBuy ? '<th>협력사 지급</th>' : ''}${showHaul ? '<th>수송협력사 지급 <span class="sub">참고</span></th>' : ''}<th>메모</th><th></th></tr></thead>
+    <tbody data-rows>${rows.map(row).join('')}</tbody></table>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;gap:8px;flex-wrap:wrap"><button type="button" class="btn sm" data-add>${icon.plus}추가비 (회차비·대기비 등)</button><span class="sub" data-total></span></div>
+    <p class="sub" style="margin:8px 0 0">협력사 지급을 적으면 고객사 청구(목표가)는 ${won(L?.extra_markup ?? 10000)}원을 더한 금액으로 채워지고 고칠 수 있습니다(1차 협력사는 그대로 넘김). 경유비는 경유지마다 자동으로 생기고, 배차 기준정보의 기본 경유비(수도권·지방, 동일권역·타권역)가 들어갑니다. 금액은 원, 부가세 별도. 정산의 매출·매입에 더해집니다.</p>`,
+    { footer: '<button type="button" class="btn" data-close>닫기</button><button type="button" class="btn primary" data-ok>저장</button>', wide: true });
+  const tb = m.el.querySelector('[data-rows]');
+  const total = () => {
+    const sum = k => [...tb.querySelectorAll(`[name=${k}]`)].reduce((a, i) => a + toInt(i.value), 0);
+    m.el.querySelector('[data-total]').textContent = [showSale && !fault && `청구 합계 ${won(sum('sale_amount'))}원`, showBuy && `지급 합계 ${won(sum('purchase_amount'))}원`].filter(Boolean).join(' · ');
+  };
+  // 협력사 지급을 적으면 고객사 청구 = 지급 + 1만 원, 수송협력사 = 지급 그대로 (12-22 사용자: 1차 협력사는 그대로 넘김). 직접 고친 칸은 그대로
+  tb.addEventListener('input', e => {
+    const t = e.target;
+    if (t.classList.contains('num')) { const n = toInt(t.value); t.value = n ? won(n) : ''; if (t.name !== 'purchase_amount') t.dataset.manual = '1'; }
+    if (t.name === 'purchase_amount') {
+      const tr = t.closest('tr'), n = toInt(t.value);
+      const sale = tr.querySelector('[name=sale_amount]'), haul = tr.querySelector('[name=haul_amount]');
+      if (sale && !sale.dataset.manual) sale.value = n ? won(n + (L?.extra_markup ?? 10000)) : '';
+      if (haul && !haul.dataset.manual) haul.value = n ? won(n) : '';
+    }
+    total();
+  });
+  tb.addEventListener('click', e => { if (e.target.closest('[data-rm]')) { e.target.closest('tr').remove(); total(); } });
+  m.el.querySelector('[data-add]').onclick = () => { tb.insertAdjacentHTML('beforeend', row({ kind: '' })); tb.lastElementChild.querySelector('select')?.focus(); };
+  if (!rows.some(x => !x.waypoint)) m.el.querySelector('[data-add]').click();
+  total();
+  m.el.querySelector('[data-ok]').onclick = async () => {
+    const extras = [...tb.querySelectorAll('tr')].map(tr => {
+      const g = n => tr.querySelector(`[name=${n}]`)?.value ?? '';
+      return { id: tr.dataset.x || null, kind: g('kind'), sale_amount: toInt(g('sale_amount')), purchase_amount: toInt(g('purchase_amount')), haul_amount: toInt(g('haul_amount')), note: g('note') };
+    });
+    try { const r = await api(`/transport/dispatches/${d.id}/extras`, { method: 'PUT', body: { extras } }); toast('추가비를 저장했습니다.'); m.close(); onSaved?.(r); }
+    catch (e) { fail(e); }
+  };
 }
 
 // ───────────── 배차 팝업 (등록 · 상세 · 수정) ─────────────
@@ -333,6 +399,8 @@ async function openPanel(page, id, editing = false) {
         ${v.carrier_note ? `<div class="field">협력사 비고 <span class="sub" style="font-weight:400;white-space:pre-wrap">${esc(v.carrier_note)}</span></div>` : ''}
       </div>
       ${v.carrier_submitted_at ? `<span class="sub">협력사 링크 입력: ${esc(mdhm(v.carrier_submitted_at))}</span>` : ''}
+      ${d && state.user.internal ? `<div class="sec-t" style="justify-content:space-between"><span>추가비 <span class="sub" style="font-weight:400">경유비·회차비·대기비</span></span>${canEdit && d.status !== 'cancelled' ? '<button type="button" class="btn sm" data-extras>추가비</button>' : ''}</div>
+      <div data-extra-list>${extrasSummary(d.extras || [], showSale, showBuy)}</div>` : ''}
     </div>
 
 
@@ -824,6 +892,9 @@ async function openPanel(page, id, editing = false) {
   });
   panel.querySelector('[data-send]')?.addEventListener('click', () => openSendModal(d, 'customer', () => { loadList(page); openPanel(page, d.id); }));
   panel.querySelector('[data-link]')?.addEventListener('click', () => openCarrierLinkModal(d, L.carriers, () => {}));
+  panel.querySelector('[data-extras]')?.addEventListener('click', () => openExtras(d, r => {
+    d.extras = r.extras; panel.querySelector('[data-extra-list]').innerHTML = extrasSummary(r.extras, showSale, showBuy); loadList(page);
+  }));
   panel.querySelector('[data-share-customer]')?.addEventListener('click', async () => {
     try {
       const r = await api(`/transport/dispatches/${d.id}/message`, { query: { audience: 'customer' } });

@@ -12,12 +12,12 @@ use App\Core\Request;
 /** 배차 기준정보: 톤수(차량 길이, 파렛트 유형별 적재 개수), 파렛트 유형, 수작업 여부 */
 class OptionController
 {
-    public const KINDS = ['ton' => '톤수', 'pallet' => '파렛트 유형', 'handling' => '수작업 여부', 'purpose' => '배차 목적'];
+    public const KINDS = ['ton' => '톤수', 'pallet' => '파렛트 유형', 'handling' => '수작업 여부', 'purpose' => '배차 목적', 'extra' => '추가비 항목', 'via' => '기본 경유비'];
 
     public function index(Request $req): array
     {
         return [
-            'items' => Db::all('SELECT id, kind, name, length_m, length_mm, width_mm, sort, active FROM transport_options ORDER BY kind DESC, active DESC, sort, name'),
+            'items' => Db::all('SELECT id, kind, name, length_m, via_fee, length_mm, width_mm, sort, active FROM transport_options ORDER BY kind DESC, active DESC, sort, name'),
             'loads' => Db::all('SELECT ton_id, pallet_id, qty FROM transport_loads'),
         ];
     }
@@ -125,6 +125,9 @@ class OptionController
             if ($data['length_m'] !== null && ($data['length_m'] <= 0 || $data['length_m'] > 30)) {
                 throw HttpException::validation(['length_m' => '길이는 미터로 적어 주세요. 예: 6.2']);
             }
+        }
+        if ($kind === 'via') {
+            $data['via_fee'] = max(0, (int)Input::int($in, 'via_fee')); // 기본 경유비 금액 (경유 1곳당)
         }
         if ($kind === 'pallet') {
             foreach (['length_mm' => '가로', 'width_mm' => '세로'] as $k => $label) {

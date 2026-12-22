@@ -29,7 +29,8 @@ class SettlementController
         $sales = Db::all(
             "SELECT x.customer_id AS party_id, c.name, ce.name AS center_name,
                     COUNT(DISTINCT d.id) AS trips, SUM(d.distance_km * x.ratio) AS distance_km,
-                    SUM(x.amount) AS sale, ROUND(SUM(d.purchase_amount * x.ratio)) AS purchase,
+                    SUM(x.amount) + ROUND(SUM(d.extra_sale * x.ratio)) AS sale, ROUND(SUM((d.purchase_amount + d.extra_purchase) * x.ratio)) AS purchase,
+                    ROUND(SUM(d.extra_sale * x.ratio)) AS extra_sale,
                     SUM(d.split_basis IS NOT NULL) AS split_trips,
                     COUNT(DISTINCT x.billing_account_id) AS billing_count
              FROM dispatch_charges x JOIN dispatches d ON d.id = x.dispatch_id
@@ -43,7 +44,7 @@ class SettlementController
         // 수송사별 매입
         $purchases = Db::all(
             "SELECT d.carrier_id AS party_id, ca.name, ca.kind, COUNT(*) AS trips, SUM(d.distance_km) AS distance_km,
-                    SUM(d.purchase_amount) AS purchase,
+                    SUM(d.purchase_amount + d.extra_purchase) AS purchase, SUM(d.extra_purchase) AS extra_purchase,
                     SUM(d.status = 'delivered') AS delivered,
                     SUM(d.status = 'delivered' AND EXISTS (SELECT 1 FROM dispatch_attachments a WHERE a.dispatch_id = d.id AND a.kind = 'pod')) AS pod_ok,
                     SUM(d.billing_type = 'company_fault') AS fault_trips
@@ -52,7 +53,7 @@ class SettlementController
             $p
         );
         $fault = Db::all(
-            "SELECT d.fault_reason AS reason, COUNT(*) AS trips, SUM(d.purchase_amount) AS cost
+            "SELECT d.fault_reason AS reason, COUNT(*) AS trips, SUM(d.purchase_amount + d.extra_purchase) AS cost
              FROM dispatches d WHERE $base AND d.billing_type = 'company_fault' GROUP BY d.fault_reason ORDER BY cost DESC",
             $p
         );
@@ -63,14 +64,14 @@ class SettlementController
             $conf[$r['party_type']][(int)$r['party_id']] = $r['confirmed_at'];
         }
         foreach ($sales as &$r) {
-            $r = $this->ints($r, ['party_id', 'trips', 'sale', 'purchase', 'split_trips', 'billing_count']);
+            $r = $this->ints($r, ['party_id', 'trips', 'sale', 'purchase', 'extra_sale', 'split_trips', 'billing_count']);
             $r['margin'] = $r['sale'] - $r['purchase'];
             $r['margin_rate'] = $r['sale'] > 0 ? round($r['margin'] / $r['sale'] * 100, 1) : null;
             $r['confirmed_at'] = $conf['customer'][$r['party_id']] ?? null;
         }
         unset($r);
         foreach ($purchases as &$r) {
-            $r = $this->ints($r, ['party_id', 'trips', 'purchase', 'delivered', 'pod_ok', 'fault_trips']);
+            $r = $this->ints($r, ['party_id', 'trips', 'purchase', 'extra_purchase', 'delivered', 'pod_ok', 'fault_trips']);
             $r['pod_missing'] = $r['delivered'] - $r['pod_ok'];
             $r['confirmed_at'] = $conf['carrier'][$r['party_id']] ?? null;
         }
@@ -81,7 +82,7 @@ class SettlementController
         unset($r);
 
         $saleTotal = array_sum(array_column($sales, 'sale'));
-        $buyTotal = (int)Db::value("SELECT COALESCE(SUM(d.purchase_amount),0) FROM dispatches d WHERE $base", $p);
+        $buyTotal = (int)Db::value("SELECT COALESCE(SUM(d.purchase_amount + d.extra_purchase),0) FROM dispatches d WHERE $base", $p);
         $faultCost = array_sum(array_column($fault, 'cost'));
         $closed = Db::one('SELECT c.closed_at, u.name AS closed_by_name FROM settlement_closings c LEFT JOIN users u ON u.id = c.closed_by WHERE c.ym = ?', [$ym]);
 
@@ -117,7 +118,7 @@ class SettlementController
                     IF(bp.id IS NULL, COALESCE(b.biz_no, c.biz_no), bp.biz_no) AS biz_no,
                     bp.is_customer, bp.is_operator, bp.is_carrier,
                     x.customer_id, c.name AS customer_name,
-                    COUNT(DISTINCT d.id) AS trips, SUM(x.amount) AS sale
+                    COUNT(DISTINCT d.id) AS trips, SUM(x.amount) + ROUND(SUM(d.extra_sale * x.ratio)) AS sale
              FROM dispatch_charges x JOIN dispatches d ON d.id = x.dispatch_id
              JOIN customers c ON c.id = x.customer_id
              LEFT JOIN billing_accounts b ON b.id = x.billing_account_id
@@ -203,17 +204,18 @@ class SettlementController
         if ($type === 'sales' || $type === 'purchases') {
             $data = $this->index($req);
             if ($type === 'sales') {
-                $rows = array_map(fn($r) => [$r['name'], $r['trips'], $r['distance_km'], $r['sale'], $r['purchase'], $r['margin'], $r['margin_rate'], $r['confirmed_at'] ? '확정' : '미확정'], $data['sales']);
-                Response::csv("고객사정산_$ym.csv", ['고객사', '건수', '운송거리(km)', '매출', '대응 매입', '마진', '마진율(%)', '상태'], $rows);
+                $rows = array_map(fn($r) => [$r['name'], $r['trips'], $r['distance_km'], $r['sale'], $r['extra_sale'], $r['purchase'], $r['margin'], $r['margin_rate'], $r['confirmed_at'] ? '확정' : '미확정'], $data['sales']);
+                Response::csv("고객사정산_$ym.csv", ['고객사', '건수', '운송거리(km)', '매출(추가비 포함)', '그중 추가비', '대응 매입', '마진', '마진율(%)', '상태'], $rows);
             } else {
-                $rows = array_map(fn($r) => [$r['name'], $r['kind'] === 'own' ? '자사 차량' : '협력 수송사', $r['trips'], $r['distance_km'], $r['purchase'], $r['pod_ok'] . '/' . $r['delivered'], $r['fault_trips'], $r['confirmed_at'] ? '확정' : '미확정'], $data['purchases']);
-                Response::csv("수송사정산_$ym.csv", ['수송사', '구분', '건수', '운송거리(km)', '지급액', '인수증', '당사귀책 건', '상태'], $rows);
+                $rows = array_map(fn($r) => [$r['name'], $r['kind'] === 'own' ? '자사 차량' : '협력 수송사', $r['trips'], $r['distance_km'], $r['purchase'], $r['extra_purchase'], $r['pod_ok'] . '/' . $r['delivered'], $r['fault_trips'], $r['confirmed_at'] ? '확정' : '미확정'], $data['purchases']);
+                Response::csv("수송사정산_$ym.csv", ['수송사', '구분', '건수', '운송거리(km)', '지급액(추가비 포함)', '그중 추가비', '인수증', '당사귀책 건', '상태'], $rows);
             }
             return;
         }
         $rows = Db::all(
             "SELECT d.dispatch_no, d.load_at, d.eta_at, d.arrived_at, ce.name AS center, d.origin, d.origin_address, d.destination, d.destination_address, d.distance_km,
-                    c.name AS customer, xc.name AS bill_customer, COALESCE(COALESCE(bp.short_name, bp.name), b.name) AS billing, x.amount AS charge, d.sale_amount,
+                    c.name AS customer, xc.name AS bill_customer, COALESCE(COALESCE(bp.short_name, bp.name), b.name) AS billing, x.amount AS charge, x.ratio, d.sale_amount, d.extra_sale, d.extra_purchase,
+                    (SELECT GROUP_CONCAT(CONCAT(e.kind, IF(e.waypoint IS NULL, '', CONCAT('(', e.waypoint, ')')), ' ', e.sale_amount, '/', e.purchase_amount) ORDER BY e.sort SEPARATOR ', ') FROM dispatch_extras e WHERE e.dispatch_id = d.id) AS extras,
                     ca.name AS carrier, d.plate_no, d.purchase_amount, d.billing_type, d.fault_reason, d.split_basis, d.status,
                     (SELECT COUNT(*) FROM dispatch_attachments a WHERE a.dispatch_id = d.id AND a.kind = 'pod') AS pod
              FROM dispatches d JOIN customers c ON c.id = d.customer_id
@@ -226,10 +228,10 @@ class SettlementController
         $out = array_map(fn($r) => [
             $r['dispatch_no'], $r['load_at'], $r['eta_at'], $r['arrived_at'], $r['center'], DispatchController::placeText($r['origin'], $r['origin_address']), DispatchController::placeText($r['destination'], $r['destination_address']), $r['distance_km'],
             $r['customer'], $r['billing_type'] === 'company_fault' ? '당사 귀책' : ($r['split_basis'] ? '합적 분할(' . (ChargeCalculator::LABELS[$r['split_basis']] ?? '') . ')' : '고객사 청구'),
-            $r['bill_customer'], $r['billing'], $r['charge'] ?? 0, $r['sale_amount'], $r['carrier'], $r['plate_no'], $r['purchase_amount'],
+            $r['bill_customer'], $r['billing'], $r['charge'] ?? 0, (int)round($r['extra_sale'] * ($r['ratio'] ?? 1)), $r['sale_amount'], $r['carrier'], $r['plate_no'], $r['purchase_amount'], $r['extra_purchase'], $r['extras'],
             $r['fault_reason'], DispatchController::STATUSES[$r['status']] ?? $r['status'], $r['pod'] > 0 ? 'O' : 'X',
         ], $rows);
-        Response::csv("배차상세_$ym.csv", ['배차번호', '상차일시', '도착예정', '도착', '센터', '상차지', '하차지', '거리(km)', '고객사', '청구구분', '청구 고객사', '청구처', '청구액', '배차 총매출', '수송사', '차량번호', '매입', '귀책사유', '상태', '인수증'], $out);
+        Response::csv("배차상세_$ym.csv", ['배차번호', '상차일시', '도착예정', '도착', '센터', '상차지', '하차지', '거리(km)', '고객사', '청구구분', '청구 고객사', '청구처', '청구액', '추가비 청구', '배차 총매출(운임)', '수송사', '차량번호', '매입(운임)', '추가비 지급', '추가비 내역(청구/지급)', '귀책사유', '상태', '인수증'], $out);
     }
 
     private function ym(Request $req, bool $body = false): string

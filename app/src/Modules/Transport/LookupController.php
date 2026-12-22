@@ -26,6 +26,8 @@ class LookupController
         if ($scope === null) {
             $out['load_guide'] = OptionController::guide();
             $out['purposes'] = OptionController::names('purpose');
+            $out['extra_kinds'] = OptionController::names('extra'); // 추가비 항목 (경유비·회차비·대기비 등)
+            $out['extra_markup'] = DispatchController::extraMarkup(); // 추가비 고객사 청구 = 협력사 지급 + 이 금액
             $out['route_enabled'] = RouteController::enabled();
             // operator = 운영사 약칭 (배차 센터명 조회 목록에 함께 표시)
             $out['centers'] = Db::all('SELECT c.id, c.name, c.customer_id, c.address, c.address_detail, c.address_alt, c.sido, c.sigungu, c.dong, c.contact_name, c.contact_phone, c.memo,

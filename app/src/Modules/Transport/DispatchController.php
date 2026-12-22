@@ -93,6 +93,7 @@ class DispatchController
         $d = $this->find($req->id());
         $out = $this->present($d);
         $out['charges'] = $this->charges((int)$d['id']);
+        $out['extras'] = self::presentExtras(self::extras((int)$d['id']));
         $out['attachments'] = AttachmentController::listFor((int)$d['id']);
         if (Auth::isInternal()) {
             $out['history'] = Db::all(
@@ -120,8 +121,10 @@ class DispatchController
         $in = $req->input();
         [$data, $charges] = $this->validate($in);
         $this->assertOpenMonth($data['load_at']);
+        $extras = self::syncWaypointExtras([], $data);
+        $data = self::withExtraSums($data, $extras);
         $saved = 0;
-        $id = Db::transaction(function () use ($data, $charges, $in, &$saved) {
+        $id = Db::transaction(function () use ($data, $charges, $extras, $in, &$saved) {
             $saved = $this->saveCenterContacts($in);
             $data['dispatch_no'] = $this->nextNumber($data['load_at']);
             if ($data['status'] === 'assigned') {
@@ -130,6 +133,7 @@ class DispatchController
             $data['created_by'] = Auth::id();
             $id = Db::insert('dispatches', $data);
             $this->saveCharges($id, $charges);
+            self::saveExtras($id, $extras);
             Audit::log('transport', 'dispatch', $id, 'create', ['dispatch_no' => $data['dispatch_no'], 'sale' => $data['sale_amount'], 'purchase' => $data['purchase_amount']]);
             return $id;
         });
@@ -156,9 +160,12 @@ class DispatchController
         }
         [$data, $charges] = $this->validate($in, $before);
         $this->assertOpenMonth($data['load_at']);
+        $oldExtras = self::extras((int)$before['id']);
+        $extras = self::syncWaypointExtras($oldExtras, $data);
+        $data = self::withExtraSums($data, $extras);
         $saved = 0;
         $centerIn = $req->input();
-        Db::transaction(function () use ($before, $data, $charges, $centerIn, &$saved) {
+        Db::transaction(function () use ($before, $data, $charges, $extras, $oldExtras, $centerIn, &$saved) {
             $saved = $this->saveCenterContacts($centerIn);
             $id = (int)$before['id'];
             $oldCharges = $this->charges($id);
@@ -169,7 +176,11 @@ class DispatchController
             }
             Db::update('dispatches', $data, $id);
             $this->saveCharges($id, $charges);
+            self::saveExtras($id, $extras);
             $diff = Audit::diff($before, $data);
+            if (self::extraSig($oldExtras) !== self::extraSig($extras)) {
+                $diff['extras'] = [self::extraSig($oldExtras), self::extraSig($extras)];
+            }
             unset($diff['updated_at'], $diff['updated_by']);
             $newCharges = $this->charges($id);
             if ($this->chargeSig($oldCharges) !== $this->chargeSig($newCharges)) {
@@ -498,7 +509,15 @@ class DispatchController
         $d['stuck'] = !empty($d['stuck']);
         $d['late_risk'] = in_array($d['status'], ['assigned', 'in_transit'], true)
             && $d['eta_at'] && $due && $d['eta_at'] > $due;
-        $d['margin'] = $canSale && $canBuy ? $d['sale_amount'] - $d['purchase_amount'] : null;
+        $d['extra_sale'] = (int)($d['extra_sale'] ?? 0);
+        $d['extra_purchase'] = (int)($d['extra_purchase'] ?? 0);
+        $d['margin'] = $canSale && $canBuy ? ($d['sale_amount'] + $d['extra_sale']) - ($d['purchase_amount'] + $d['extra_purchase']) : null;
+        if (!$canSale) {
+            $d['extra_sale'] = null;
+        }
+        if (!$canBuy) {
+            $d['extra_purchase'] = null;
+        }
         if (!$canSale) {
             $d['sale_amount'] = null;
         }
@@ -563,6 +582,192 @@ class DispatchController
     private function chargeSig(array $charges): string
     {
         return implode(' / ', array_map(fn($c) => ($c['customer_name'] ?? $c['customer_id']) . ' ' . number_format((int)$c['amount']), $charges));
+    }
+
+    // ---- 추가비 (경유비·회차비·대기비 등) ----
+
+    /** 배차 관리 목록·배차 창의 [추가비] 창에서 저장 (배차 저장 없이) */
+    public function saveExtrasOnly(Request $req): array
+    {
+        $this->requireInternal();
+        $d = $this->find($req->id());
+        $this->assertOpenMonth($d['load_at']);
+        $in = $req->input();
+        $old = self::extras((int)$d['id']);
+        $extras = self::extrasFrom($in, $old, $d);
+        $sums = self::withExtraSums([], $extras);
+        Db::transaction(function () use ($d, $extras, $old, $sums) {
+            self::saveExtras((int)$d['id'], $extras);
+            Db::update('dispatches', $sums + ['updated_by' => Auth::id(), 'updated_at' => date('Y-m-d H:i:s')], (int)$d['id']);
+            if (self::extraSig($old) !== self::extraSig($extras)) {
+                Audit::log('transport', 'dispatch', (int)$d['id'], 'update', ['extras' => [self::extraSig($old), self::extraSig($extras)]]);
+            }
+        });
+        return ['ok' => true, 'extras' => self::presentExtras(self::extras((int)$d['id']))];
+    }
+
+    public static function extras(int $dispatchId): array
+    {
+        return Db::all('SELECT id, kind, waypoint, sale_amount, purchase_amount, haul_amount, note FROM dispatch_extras WHERE dispatch_id = ? ORDER BY sort, id', [$dispatchId]);
+    }
+
+    /** 권한에 맞게 금액을 가림: 고객사 청구=매출 권한, 협력사 지급=매입 권한, 수송협력사=매입 권한 내부 직원 */
+    public static function presentExtras(array $rows): array
+    {
+        $sale = Auth::can('transport.amount.sale');
+        $buy = Auth::can('transport.amount.purchase');
+        $role = Auth::user()['role'] ?? '';
+        return array_map(function ($x) use ($sale, $buy, $role) {
+            $x = ['id' => (int)$x['id'], 'kind' => $x['kind'], 'waypoint' => $x['waypoint'] ?? null, 'sale_amount' => (int)$x['sale_amount'], 'purchase_amount' => (int)$x['purchase_amount'],
+                'haul_amount' => $x['haul_amount'] !== null ? (int)$x['haul_amount'] : null, 'note' => $x['note']];
+            if (!$sale || $role === 'carrier') {
+                $x['sale_amount'] = null;
+            }
+            if (!$buy || $role === 'customer') {
+                $x['purchase_amount'] = null;
+            }
+            if (!$buy || !Auth::isInternal()) {
+                $x['haul_amount'] = null;
+            }
+            if (!Auth::isInternal()) {
+                $x['note'] = null;
+            }
+            return $x;
+        }, $rows);
+    }
+
+    /**
+     * 화면에서 온 추가비 줄. 안 보내면(예전 화면) 저장된 그대로.
+     * 권한이 없어 가려진 금액은 같은 줄(id)의 저장된 값을 유지. 당사 귀책 배차는 고객사 청구 0
+     */
+    private static function extrasFrom(array $in, array $old, array $data): array
+    {
+        if (!array_key_exists('extras', $in) || !is_array($in['extras'])) {
+            $rows = $old;
+        } else {
+            $sale = Auth::can('transport.amount.sale');
+            $buy = Auth::can('transport.amount.purchase');
+            $byId = [];
+            foreach ($old as $o) {
+                $byId[(int)$o['id']] = $o;
+            }
+            $amt = fn($v) => max(0, (int)preg_replace('/[^\d]/', '', (string)($v ?? '')));
+            $rows = [];
+            $errors = [];
+            foreach (array_slice($in['extras'], 0, 20) as $i => $x) {
+                if (!is_array($x)) {
+                    continue;
+                }
+                $kind = trim((string)($x['kind'] ?? ''));
+                $prev = $byId[(int)($x['id'] ?? 0)] ?? null;
+                $row = [
+                    'kind' => mb_substr($kind, 0, 30),
+                    'waypoint' => $prev['waypoint'] ?? null,
+                    'sale_amount' => $sale ? $amt($x['sale_amount'] ?? 0) : (int)($prev['sale_amount'] ?? 0),
+                    'purchase_amount' => $buy ? $amt($x['purchase_amount'] ?? 0) : (int)($prev['purchase_amount'] ?? 0),
+                    'haul_amount' => $buy && Auth::isInternal() ? (($h = $amt($x['haul_amount'] ?? 0)) > 0 ? $h : null) : ($prev['haul_amount'] ?? null),
+                    'note' => ($n = trim((string)($x['note'] ?? ''))) !== '' ? mb_substr($n, 0, 200) : null,
+                ];
+                if ($row['kind'] === '' && !$row['sale_amount'] && !$row['purchase_amount'] && !$row['haul_amount'] && !$row['note']) {
+                    continue; // 빈 줄
+                }
+                if ($row['kind'] === '') {
+                    $errors['extras'] = '추가비 항목을 골라 주세요.';
+                }
+                $rows[] = $row;
+            }
+            if ($errors) {
+                throw HttpException::validation($errors);
+            }
+        }
+        return self::syncWaypointExtras($rows, $data);
+    }
+
+    /**
+     * 경유비: 경유지 1곳마다 경유비 한 줄 (12-22 사용자). 경유지를 빼면 그 줄도 없어지고, 남은 경유지의 금액은 그대로.
+     * 당사 귀책 배차는 고객사 청구 0
+     */
+    private static function syncWaypointExtras(array $rows, array $data): array
+    {
+        $wps = self::waypointList($data['waypoints'] ?? '');
+        $byWp = [];
+        $other = [];
+        foreach ($rows as $r) {
+            if (!empty($r['waypoint'])) {
+                $byWp[$r['waypoint']] ??= $r;
+            } else {
+                $other[] = $r;
+            }
+        }
+        $out = [];
+        foreach ($wps as $i => $w) {
+            if (isset($byWp[$w])) {
+                $out[] = $byWp[$w];
+                continue;
+            }
+            $fee = self::viaFee($data, $i);
+            $out[] = ['kind' => '경유비', 'waypoint' => $w, 'sale_amount' => $fee['sale'], 'purchase_amount' => $fee['purchase'], 'haul_amount' => $fee['haul'], 'note' => null];
+        }
+        $rows = array_merge($out, $other);
+        if (($data['billing_type'] ?? '') === 'company_fault') {
+            foreach ($rows as &$r) {
+                $r['sale_amount'] = 0; // 당사 귀책: 고객사에 청구하지 않음
+            }
+            unset($r);
+        }
+        return $rows;
+    }
+
+    /**
+     * 새 경유지의 경유비 기본값 (12-22 사용자): 경유지와 바로 앞 지점(상차지 또는 앞 경유지)의 시도로 구분
+     * 둘 다 수도권이면 같은 시도 = 수도권 동일권역, 다른 시도 = 수도권 타권역 / 그 밖은 지방 동일권역·지방 타권역.
+     * 금액은 배차 기준정보 "기본 경유비"에서 고침
+     */
+    /** 추가비 고객사 청구(목표가) = 협력사 지급 + 이 금액 (12-22 사용자, 기준정보 "고객사 청구 추가금액", 기본 1만 원) */
+    public static function extraMarkup(): int
+    {
+        $v = Db::value("SELECT via_fee FROM transport_options WHERE kind = 'via' AND name = '고객사 청구 추가금액' AND active = 1");
+        return $v === null || $v === false ? 10000 : (int)$v;
+    }
+
+    private static function viaFee(array $data, int $i): array
+    {
+        $addrs = self::waypointAddresses($data['waypoints'] ?? '', $data['waypoint_addresses'] ?? '');
+        $names = self::waypointList($data['waypoints'] ?? '');
+        $here = Region::parse($addrs[$i] ?? $names[$i] ?? '')[0];
+        $prev = $i === 0 ? ($data['origin_sido'] ?? null) ?: Region::parse($data['origin_address'] ?? $data['origin'] ?? '')[0]
+            : Region::parse($addrs[$i - 1] ?? $names[$i - 1] ?? '')[0];
+        if (!$here || !$prev) {
+            return ['sale' => 0, 'purchase' => 0, 'haul' => null]; // 주소를 몰라 구분할 수 없으면 빈칸 → 직접 입력
+        }
+        $metro = ['서울', '경기', '인천'];
+        $name = (in_array($here, $metro, true) && in_array($prev, $metro, true) ? '수도권 ' : '지방 ') . ($here === $prev ? '동일권역' : '타권역');
+        $fee = (int)Db::value("SELECT via_fee FROM transport_options WHERE kind = 'via' AND name = ? AND active = 1", [$name]);
+        // 기준 금액 = 협력사 지급. 1차 협력사는 그대로 넘기고(수송협력사도 같은 금액), 고객사 청구는 1만 원 더함 (12-22 사용자)
+        return ['sale' => $fee ? $fee + self::extraMarkup() : 0, 'purchase' => $fee, 'haul' => $fee && !empty($data['haul_carrier_id']) ? $fee : null];
+    }
+
+    private static function withExtraSums(array $data, array $extras): array
+    {
+        $data['extra_sale'] = array_sum(array_map(fn($x) => (int)$x['sale_amount'], $extras));
+        $data['extra_purchase'] = array_sum(array_map(fn($x) => (int)$x['purchase_amount'], $extras));
+        return $data;
+    }
+
+    private static function saveExtras(int $dispatchId, array $extras): void
+    {
+        Db::query('DELETE FROM dispatch_extras WHERE dispatch_id = ?', [$dispatchId]);
+        foreach (array_values($extras) as $i => $x) {
+            Db::insert('dispatch_extras', [
+                'dispatch_id' => $dispatchId, 'kind' => $x['kind'], 'waypoint' => $x['waypoint'] ?? null, 'sale_amount' => (int)$x['sale_amount'],
+                'purchase_amount' => (int)$x['purchase_amount'], 'haul_amount' => $x['haul_amount'], 'note' => $x['note'], 'sort' => $i,
+            ]);
+        }
+    }
+
+    private static function extraSig(array $rows): string
+    {
+        return implode(' / ', array_map(fn($x) => $x['kind'] . (!empty($x['waypoint']) ? "({$x['waypoint']})" : '') . ' ' . number_format((int)$x['sale_amount']) . '·' . number_format((int)$x['purchase_amount']), $rows)) ?: '없음';
     }
 
     private function saveCharges(int $dispatchId, array $charges): void
