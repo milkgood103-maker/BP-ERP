@@ -77,10 +77,12 @@ class SettlementController
         foreach ($sales as &$r) {
             $r['margin'] = $r['sale'] - $r['purchase'];
             $r['margin_rate'] = $r['sale'] > 0 ? round($r['margin'] / $r['sale'] * 100, 1) : null;
-            // 확정은 고객사 단위로 저장: 청구처에 걸린 고객사가 모두 확정이면 확정
+            // 확정은 청구처 단위(party_type bill, party_id = 청구처 거래처). 그 청구처 청구만 잠김 (같은 고객사의 다른 청구처 청구는 그대로)
+            // 예전(고객사 단위) 확정: 청구처에 걸린 고객사가 모두 확정이면 확정으로 봄
             $at = array_map(fn($sh) => $conf['customer'][$sh['customer_id']] ?? null, $r['shippers']);
             $r['party_ids'] = array_column($r['shippers'], 'customer_id');
-            $r['confirmed_at'] = $at && !in_array(null, $at, true) ? max($at) : null;
+            $r['confirmed_at'] = ($r['partner_id'] !== null ? ($conf['bill'][$r['partner_id']] ?? null) : null)
+                ?? ($at && !in_array(null, $at, true) ? max($at) : null);
         }
         unset($r);
         foreach ($hauls as &$r) {
@@ -183,14 +185,54 @@ class SettlementController
     {
         $ym = $this->ym($req, true);
         $this->assertOpen($ym);
-        $type = in_array($req->get('party_type'), ['carrier', 'haul'], true) ? $req->get('party_type') : 'customer';
+        $type = in_array($req->get('party_type'), ['carrier', 'haul', 'bill'], true) ? $req->get('party_type') : 'customer';
         // 고객사 정산은 청구처 한 줄에 고객사가 여러 곳일 수 있어 party_ids 로 함께 확정
         $ids = is_array($req->get('party_ids')) ? $req->get('party_ids') : [$req->get('party_id')];
         $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
         if (!$ids) {
             throw HttpException::validation(['party_id' => '거래처를 고르세요.']);
         }
-        Db::transaction(function () use ($req, $ym, $type, $ids) {
+        // 청구처 확정 해제: 예전 방식(고객사 단위)으로 확정된 것도 풀어야 화면에서 미확정이 됨.
+        // 그 고객사가 걸린 다른 청구처가 예전 방식으로 확정돼 있었으면 그 청구처는 청구처 확정으로 옮겨 그대로 유지
+        $legacy = [];
+        $keep = [];
+        if ($type === 'bill' && !$req->get('confirmed', true)) {
+            [$from, $to] = $this->range($ym);
+            $conf = [];
+            foreach (Db::all("SELECT party_id FROM settlement_confirmations WHERE ym = ? AND party_type = 'customer'", [$ym]) as $r) {
+                $conf[(int)$r['party_id']] = true;
+            }
+            $groups = $this->billingGroups("d.load_at >= ? AND d.load_at < ? AND d.status <> 'cancelled'", [$from, $to]);
+            foreach ($groups as $g) {
+                if (in_array($g['partner_id'], $ids, true)) {
+                    $legacy = array_merge($legacy, array_column($g['shippers'], 'customer_id'));
+                }
+            }
+            $legacy = array_values(array_unique(array_filter($legacy, fn($c) => isset($conf[$c]))));
+            foreach ($groups as $g) {
+                $cids = array_column($g['shippers'], 'customer_id');
+                if (in_array($g['partner_id'], $ids, true) || !array_intersect($cids, $legacy)) {
+                    continue;
+                }
+                $wasConfirmed = !array_filter($cids, fn($c) => !isset($conf[$c]));
+                if ($wasConfirmed && $g['partner_id'] !== null) {
+                    $keep[] = $g['partner_id'];
+                } elseif ($wasConfirmed) {
+                    // 청구처 거래처가 없는 줄은 고객사 확정으로만 표시되므로 그 고객사는 풀지 않음
+                    $legacy = array_diff($legacy, $cids);
+                }
+            }
+        }
+        Db::transaction(function () use ($req, $ym, $type, $ids, $legacy, $keep) {
+            foreach ($keep as $bid) {
+                Db::query(
+                    "INSERT IGNORE INTO settlement_confirmations (ym, party_type, party_id, confirmed_by, confirmed_at) VALUES (?, 'bill', ?, ?, NOW())",
+                    [$ym, $bid, Auth::id()]
+                );
+            }
+            foreach (array_unique($legacy) as $cid) {
+                Db::query("DELETE FROM settlement_confirmations WHERE ym = ? AND party_type = 'customer' AND party_id = ?", [$ym, $cid]);
+            }
             foreach ($ids as $pid) {
                 if ($req->get('confirmed', true)) {
                     Db::query(

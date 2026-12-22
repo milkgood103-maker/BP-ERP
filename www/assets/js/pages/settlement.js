@@ -90,7 +90,7 @@ function salesTable(rows, canConfirm) {
     const other = r.shippers.length > 1 || (r.shippers[0] && r.shippers[0].name !== r.name);
     return `<tr><td><span class="stack"><b>${esc(r.name)}</b>${r.types.filter(x => x !== 'customer').map(x => `<span class="tag">${TYPE_LABEL[x]}</span>`).join('')}${r.split_trips ? `<span class="tag">합적 분할 ${r.split_trips}건 포함</span>` : ''}${r.extra_sale ? `<span class="sub">그중 추가비 ${won(r.extra_sale)}원</span>` : ''}${other ? `<span class="sub">배차 고객사: ${r.shippers.map(sh => `${esc(sh.name)} ${sh.trips}건 ${won(sh.sale)}원`).join(' · ')}</span>` : ''}</span></td>
     <td class="r">${r.trips}</td><td class="r">${num(r.distance_km)} km</td><td class="r"><b>${won(r.sale)}</b></td><td class="r">${won(r.purchase)}</td>
-    <td class="r" style="font-weight:600;color:${r.margin_rate != null && r.margin_rate < 15 ? 'var(--orange)' : 'var(--navy)'}">${r.margin_rate ?? '—'}%</td><td>${pillConf(r.confirmed_at, 'customer', r.party_ids.join(','), canConfirm)}</td></tr>`;
+    <td class="r" style="font-weight:600;color:${r.margin_rate != null && r.margin_rate < 15 ? 'var(--orange)' : 'var(--navy)'}">${r.margin_rate ?? '—'}%</td><td>${r.partner_id != null ? pillConf(r.confirmed_at, 'bill', r.partner_id, canConfirm) : pillConf(r.confirmed_at, 'customer', r.party_ids.join(','), canConfirm)}</td></tr>`;
   }).join('')}
   </tbody><tfoot><tr><td>합계</td><td class="r">${t.trips}</td><td class="r">${num(t.km)} km</td><td class="r">${won(t.sale)}</td><td class="r">${won(t.buy)}</td><td class="r" style="color:var(--navy)">${t.sale ? ((t.sale - t.buy) / t.sale * 100).toFixed(1) : '—'}%</td><td></td></tr></tfoot></table>`;
 }

@@ -827,13 +827,19 @@ class DispatchController
     private function assertNotConfirmed(array $d): void
     {
         $names = Db::all(
-            "SELECT DISTINCT IF(sc.party_type = 'customer', c.name, r.name) AS name
+            "SELECT DISTINCT CASE sc.party_type WHEN 'customer' THEN c.name WHEN 'bill' THEN COALESCE(bp.short_name, bp.name) ELSE r.name END AS name
              FROM settlement_confirmations sc
              LEFT JOIN customers c ON sc.party_type = 'customer' AND c.id = sc.party_id
-             LEFT JOIN carriers r ON sc.party_type = 'carrier' AND r.id = sc.party_id
+             LEFT JOIN carriers r ON sc.party_type IN ('carrier', 'haul') AND r.id = sc.party_id
+             LEFT JOIN partners bp ON sc.party_type = 'bill' AND bp.id = sc.party_id
              WHERE sc.ym = ? AND ((sc.party_type = 'customer' AND (sc.party_id = ? OR sc.party_id IN (SELECT customer_id FROM dispatch_charges WHERE dispatch_id = ?)))
-                OR (sc.party_type = 'carrier' AND sc.party_id = ?))",
-            [substr($d['load_at'], 0, 7), (int)$d['customer_id'], (int)$d['id'], (int)($d['carrier_id'] ?? 0)]
+                OR (sc.party_type = 'bill' AND sc.party_id IN (
+                    SELECT COALESCE(b.bill_partner_id, pc.id) FROM dispatch_charges x
+                    LEFT JOIN billing_accounts b ON b.id = x.billing_account_id LEFT JOIN partners pc ON pc.customer_id = x.customer_id
+                    WHERE x.dispatch_id = ?))
+                OR (sc.party_type = 'carrier' AND sc.party_id = ?)
+                OR (sc.party_type = 'haul' AND sc.party_id = ?))",
+            [substr($d['load_at'], 0, 7), (int)$d['customer_id'], (int)$d['id'], (int)$d['id'], (int)($d['carrier_id'] ?? 0), (int)($d['haul_carrier_id'] ?? 0)]
         );
         if ($names) {
             throw new HttpException(409, substr($d['load_at'], 0, 7) . ' 정산이 확정된 거래처(' . implode(', ', array_column($names, 'name')) . ')의 배차입니다. 수송 정산에서 확정을 먼저 해제하세요.');
