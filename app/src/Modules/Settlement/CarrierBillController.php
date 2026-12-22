@@ -35,8 +35,9 @@ class CarrierBillController
 
     private const FROM = 'carrier_bill_rows r JOIN carrier_bills b ON b.id = r.bill_id LEFT JOIN dispatches d ON d.dispatch_no = r.dispatch_no
         LEFT JOIN carriers c1 ON c1.id = d.carrier_id LEFT JOIN carriers c2 ON c2.id = d.haul_carrier_id LEFT JOIN customers cu ON cu.id = d.customer_id';
-    /** 배차에 적힌 금액 (추가비 포함). 매출은 고객사 운임(당사 귀책은 0), 매입은 수송협력사면 수송 운임, 1차 협력사면 매입 운임 */
-    private const DUE = "(CASE WHEN b.side = 'sell' THEN IF(d.billing_type = 'customer', d.sale_amount + d.extra_sale, 0) WHEN c2.name = b.carrier_name THEN d.haul_amount + (SELECT COALESCE(SUM(e.haul_amount), 0) FROM dispatch_extras e WHERE e.dispatch_id = d.id) WHEN c1.name = b.carrier_name THEN d.purchase_amount + d.extra_purchase END)";
+    /** 배차에 적힌 금액 (추가비 포함). 매출은 고객사 운임(당사 귀책은 0), 매입은 수송협력사면 수송 운임, 1차 협력사면 매입 운임.
+     *  운임 칸은 기본값이 0이라, 0원은 아직 안 적은 것(배차에 금액 없음)으로 봄 */
+    private const DUE = "(CASE WHEN b.side = 'sell' THEN IF(d.billing_type = 'customer', NULLIF(d.sale_amount + d.extra_sale, 0), 0) WHEN c2.name = b.carrier_name THEN NULLIF(d.haul_amount + (SELECT COALESCE(SUM(e.haul_amount), 0) FROM dispatch_extras e WHERE e.dispatch_id = d.id), 0) WHEN c1.name = b.carrier_name THEN NULLIF(d.purchase_amount + d.extra_purchase, 0) END)";
     /** 이 업체가 같은 배차번호로 청구한 금액. 여러 줄·여러 정산서를 합해야 이중 청구가 드러남 */
     private const BILLED = "(SELECT SUM(x.amount / IF(y.vat_included = 1, 1.1, 1)) FROM carrier_bill_rows x JOIN carrier_bills y ON y.id = x.bill_id WHERE x.dispatch_no = r.dispatch_no AND x.excluded IS NULL AND y.side = b.side AND y.carrier_name = b.carrier_name AND y.status = 'ready')";
     /** 배차 맞춤 결과. 화면의 DISPATCH 와 같은 이름 */
