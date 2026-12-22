@@ -363,3 +363,6 @@ select.q-st { font-weight: 600; } select.q-st.orange { color: #C2410C; } select.
 .ps-guide > div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
 .ps-vs { white-space: nowrap; font-size: 12px; color: var(--muted); } .ps-vs b { color: var(--text); font-variant-numeric: tabular-nums; } .ps-vs b.off, .ps-off b, td.ps-off { color: var(--orange); font-weight: 700; }
 .ps-region { border: 1px solid var(--line); border-radius: 6px; background: #fff; font: inherit; font-size: 12px; padding: 1px 4px; color: var(--text-2); }
+/* 정산 금액: 공급가액·부가세·합계 */
+.kpi-money { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 4px 0 0; font-size: 14px; font-variant-numeric: tabular-nums; }
+.kpi-money dt { opacity: .8; } .kpi-money dd { margin: 0; text-align: right; } .kpi-money b { font-size: 17px; }
