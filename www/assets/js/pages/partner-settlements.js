@@ -26,6 +26,8 @@ const NOTES = {
   unit: ['원자료 단가 다름', '원자료에 적힌 단가가 그 협력사의 계약 단가와 다릅니다'],
   ratio: ['원자료 청구율 다름', '원자료에 적힌 청구율이 그 협력사의 계약 청구율과 다릅니다'],
   diff: ['원자료 금액 다름', '원자료에 적힌 금액이 그 협력사의 계약 금액과 다릅니다'],
+  srcgone: ['원자료 삭제됨', '가져온 뒤 택배·수송 정산서가 삭제됐습니다. 정산 금액은 그대로입니다'],
+  srcchanged: ['원자료 바뀜', '가져온 뒤 택배·수송 정산서에서 고객사나 제외 여부가 바뀌었습니다. 정산에 넣을 주문인지 확인해 주세요'],
   math: ['원자료 계산 오류', '원자료 안에서 단가 × 수량 × 청구율이 금액과 다릅니다'],
 };
 const infoOf = k => ISSUES[k] || NOTES[k];
@@ -149,7 +151,8 @@ async function upload(page, actions, [customer0, section0]) {
       <div class="grid"><label class="field">정산월<input class="inp" type="month" data-ym value="${st.ym}"></label>
       <label class="field">고객사<select class="inp" data-customer>${nameOptions(S.customers, st.customer, '파일의 고객사 열을 따름')}</select></label></div>
       <span class="sub">고객사와 카테고리마다 정산이 한 건씩 만들어집니다. 고객사 청구 금액과 1~4차 협력사 지급 금액은 등록한 계약으로 계산합니다.</span></div></section>
-    <section class="card"><div class="card-h"><h2>2. 원자료 올리기</h2></div><div class="card-b"><div class="grid">
+    <div data-bills></div>
+    <section class="card"><div class="card-h"><h2>2. 원자료 올리기</h2><span class="sub" data-or></span></div><div class="card-b"><div class="grid">
       <label class="field">엑셀 파일<input class="inp" type="file" data-file accept=".xlsx,.csv" style="padding:7px"></label>
       <label class="field">원자료를 준 업체 (선택)<select class="inp" data-partner>${nameOptions(S.partners, '', '선택 안 함')}</select><span class="sub">계약에 없는 업체여도 됩니다. 파일에 적힌 금액은 참고로만 대조합니다</span></label>
     </div><span class="sub">원본 파일은 저장하지 않습니다. 전화번호와 상세 주소도 저장하지 않고, 권역을 정하는 데 필요한 주소 앞부분만 남깁니다.</span></div></section>
@@ -157,15 +160,49 @@ async function upload(page, actions, [customer0, section0]) {
   const $ = q => page.querySelector(q), body = $('[data-body]');
   /** 양식 이름: 카테고리마다 따로 저장되게 */
   const autoName = () => [st.customer, CATS.filter(([k]) => st.cats.has(k)).map(x => x[1]).join('·'), '양식'].filter(Boolean).join(' ');
-  $('[data-ym]').onchange = e => { st.ym = e.target.value; };
+  /** 올려 둔 택배·수송 정산서에서 가져오기. 고객사와 카테고리를 정하면 가져올 것이 있는지 바로 보여 줌 */
+  const FROM_BILL = ['parcel', 'return', 'transport'];
+  let asked = 0;
+  async function bills() {
+    const box = $('[data-bills]'), sections = FROM_BILL.filter(k => st.cats.has(k)), turn = ++asked;
+    box.innerHTML = ''; $('[data-or]').textContent = '';
+    if (!sections.length || !st.customer || !st.ym || !can('transport.amount.sale') || !can('transport.amount.purchase')) return;
+    let items;
+    try { ({ items } = await api('/partner-settlements/bills', { query: { ym: st.ym, customer: st.customer, sections: sections.join(',') } })); } catch (e) { if (turn === asked) toast(errText(e), true); return; }
+    if (turn !== asked || !items.some(x => x.cnt || x.used || x.extra_cnt)) return; // 그사이 다른 것을 골랐으면 버림
+    $('[data-or]').textContent = '택배·수송 정산서에서 가져오지 않고 엑셀로 올릴 때';
+    const made = items.filter(x => x.made && (x.cnt || x.extra_cnt)), count = () => items.reduce((a, x) => a + x.cnt, 0) + box.querySelectorAll('[data-extra]:checked').length;
+    box.innerHTML = `<section class="card"><div class="card-h"><h2>2. 올려 둔 택배·수송 정산서에서 가져오기</h2><span class="sub">${esc(st.customer)} · ${ymText(st.ym)}</span></div>
+      <div class="scroll-x"><table class="t"><thead><tr><th>카테고리</th><th>가져올 자료</th><th class="r">건수</th><th class="r">원자료 금액 (공급가)</th><th class="r">이미 정산에 넣은 건</th></tr></thead><tbody>${items.map(x => `<tr><td><b>${esc(S.sections[x.section])}</b></td><td class="wrap">${x.cnt || x.used ? (x.side === 'buy' ? `협력사 정산서(매입)${x.carriers.length ? ` · ${esc(x.carriers.join(', '))}` : ''}` : '고객사 정산서(매출) · 협력사 정산서가 없어 대신 씁니다') : '<span class="sub">올려 둔 정산서가 없습니다</span>'}</td><td class="r">${won(x.cnt)}건</td><td class="r">${won(x.supply)}</td><td class="r">${x.used ? `${won(x.used)}건` : '—'}</td></tr>`).join('')}</tbody></table></div>
+      ${items.filter(x => x.extra_cnt).map(x => `<details class="ps-extra"><summary>고객사 정산서에만 있는 ${esc(S.sections[x.section])} ${won(x.extra_cnt)}건 확인</summary><span class="sub">협력사 정산서에서 짝을 찾지 못했습니다. 장소 표기만 다른 같은 운행이면 두 번 청구되니, 정말 빠진 것만 골라 주세요.${x.extra_cnt > x.extra.length ? ` ${won(x.extra.length)}건까지만 보입니다.` : ''}</span>
+        <div class="scroll-x"><table class="t ps"><thead><tr><th></th><th>일자</th><th>번호</th><th>구간·품목</th><th>타입·톤수</th><th class="r">공급가</th></tr></thead><tbody>${x.extra.map(e => `<tr><td><input type="checkbox" data-extra="${e.id}" aria-label="${esc(e.date || '')} 함께 가져오기"></td><td>${esc(e.date?.slice(5) || '—')}</td><td>${esc(e.no || '—')}</td><td class="wrap">${esc([e.from, e.via, e.to].filter(Boolean).join(' → ') || e.item || '—')}</td><td>${esc(e.size || '—')}</td><td class="r">${won(e.supply)}</td></tr>`).join('')}</tbody></table></div></details>`).join('')}
+      <div class="card-b">${made.length ? `<div class="notice">${esc(made.map(x => S.sections[x.section]).join(', '))} 정산이 이미 있습니다. 더 만들면 아직 넣지 않은 건으로 한 건이 추가됩니다.</div>` : ''}<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><button type="button" class="btn primary" data-pull></button><span class="sub">금액은 참고로만 쓰고, 정산은 계약 단가로 계산합니다</span></div></div></section>`;
+    const btn = box.querySelector('[data-pull]'), label = () => { const n = count(); btn.disabled = !n; btn.textContent = n ? `${won(n)}건 가져와 정산 만들기` : '새로 가져올 건이 없습니다'; };
+    box.querySelectorAll('[data-extra]').forEach(c => { c.onchange = label; });
+    label();
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try { finish(await api('/partner-settlements/bills', { method: 'POST', body: { ym: st.ym, customer: st.customer, sections, extra: [...box.querySelectorAll('[data-extra]:checked')].map(c => Number(c.dataset.extra)) } })); }
+      catch (e) { toast(errText(e), true); if (e.status === 409) bills(); else label(); }
+    };
+  }
+  /** 만든 정산으로. 여러 건이면 목록 */
+  function finish(r) {
+    ym = st.ym;
+    if (r.ids.length > 1) toast(`정산 ${r.ids.length}건을 만들었습니다. 카테고리마다 확인해 주세요.`);
+    location.hash = r.ids.length > 1 ? '#/partner-settlements' : `#/partner-settlements/${r.id}`;
+  }
+  $('[data-ym]').onchange = e => { st.ym = e.target.value; bills(); };
   $('[data-partner]').onchange = e => { st.partner = e.target.value; if (st.book && !st.touched) useBest(); draw(); };
-  $('[data-customer]').onchange = e => { st.customer = e.target.value; if (st.book && !st.touched) useBest(); draw(); };
+  $('[data-customer]').onchange = e => { st.customer = e.target.value; if (st.book && !st.touched) useBest(); draw(); bills(); };
   page.querySelectorAll('[data-pick-cat]').forEach(b => { b.onclick = () => {
     const k = b.dataset.pickCat;
     st.cats.has(k) ? st.cats.delete(k) : st.cats.add(k);
     b.setAttribute('aria-pressed', st.cats.has(k));
     if (st.book) { useBest(); draw(); }
+    bills();
   }; });
+  bills();
   $('[data-file]').onchange = async e => {
     const f = e.target.files[0];
     if (!f) return;
@@ -187,6 +224,7 @@ async function upload(page, actions, [customer0, section0]) {
       }
       useBest();
       draw();
+      bills();
     } catch (err) { st.book = null; body.innerHTML = ''; e.target.value = ''; fail(err); }
   };
   /** 저장한 양식이 맞으면 그대로, 없으면 머리글로 짐작. 고른 카테고리가 아닌 시트는 읽지 않음 */
@@ -268,9 +306,7 @@ async function upload(page, actions, [customer0, section0]) {
           if (e.status !== 409 || !confirm(`${e.message} 그래도 하나 더 올릴까요?`)) throw e;
           r = await api('/partner-settlements', { method: 'POST', body: { ...send, force: 1 } });
         }
-        ym = st.ym;
-        if (r.ids.length > 1) toast(`정산 ${r.ids.length}건을 만들었습니다. 카테고리마다 확인해 주세요.`);
-        location.hash = r.ids.length > 1 ? '#/partner-settlements' : `#/partner-settlements/${r.id}`;
+        finish(r);
       } catch (e) { btn.disabled = false; toast(errText(e), true); }
     };
   }
@@ -286,7 +322,7 @@ async function detail(page, actions, id, from) {
   const act = async f => { try { await f(); await load(); return true; } catch (e) { toast(errText(e), true); if (e.status === 409) load().catch(fail); return false; } };
   const editable = () => s.status !== 'confirmed' && can('settle.edit');
 
-  const has = (r, k) => r.calc.issues.includes(k) || r.calc.notes.includes(k);
+  const has = (r, k) => r.calc.issues.includes(k) || r.calc.notes.includes(k) || r.source === k;
   const withIssue = k => countOrders(s.rows.filter(r => has(r, k)));
   const catName = () => s.category ? s.sections[s.category] : [...new Set(s.rows.map(r => s.sections[r.section]))].join(', ');
 
@@ -313,6 +349,7 @@ async function detail(page, actions, id, from) {
       <div class="kpi"><span class="l">원자료 금액 (참고)</span><span class="v">${m.no_claim_orders === m.orders ? '없음' : `${won(m.claim_total.supply)}<small> 원</small>`}</span><span class="sub">${m.diff_orders ? `계약과 다른 주문 ${won(m.diff_orders)}건, 차이 ${m.diff > 0 ? '+' : ''}${won(Math.round(m.diff))}원` : '정산 금액에는 영향이 없습니다'}</span></div>
     </section>
     ${stageCard()}
+    ${['srcgone', 'srcchanged'].filter(withIssue).map(k => `<div class="notice">${NOTES[k][0]} ${won(withIssue(k))}건: ${NOTES[k][1]}. <button type="button" class="ct-link" data-src="${k}">주문 보기</button></div>`).join('')}
     ${done ? '' : guide(edit)}
     ${tabs()}
     ${tab === 'rows' ? rowsCard(edit) : tab === 'pallet' ? palletCard(edit) : matchCard(tab, edit)}`;
@@ -458,7 +495,7 @@ async function detail(page, actions, id, from) {
   function rowsCard(edit) {
     const many = new Set(s.rows.map(r => r.customer)).size > 1, m = s.summary;
     if (s.status === 'confirmed' && view === 'open') view = 'all';
-    const kinds = [...Object.keys(m.issues), ...Object.keys(m.notes)];
+    const kinds = [...Object.keys(m.issues), ...Object.keys(m.notes), ...new Set(s.rows.map(r => r.source).filter(Boolean))];
     if (issue && !kinds.includes(issue)) issue = '';
     const levels = [...new Set(s.rows.flatMap(r => [...r.calc.levels, ...r.calc.peers].map(l => l.level)))].sort();
     const stageName = l => { const n = [...new Set(s.rows.flatMap(r => [...r.calc.levels, ...r.calc.peers].filter(x => x.level === l).map(x => x.name)))]; return `<div class="sub">${esc(n.length > 1 ? `${n[0]} 외 ${n.length - 1}` : n[0])}</div>`; };
@@ -468,15 +505,15 @@ async function detail(page, actions, id, from) {
         <select class="inp" data-issue aria-label="확인 내용" style="width:auto"><option value="">모든 확인 내용</option>${kinds.map(k => `<option value="${k}"${issue === k ? ' selected' : ''}>${infoOf(k)?.[0] || k} ${withIssue(k)}건</option>`).join('')}</select>
         ${only ? `<button type="button" class="btn sm" data-clear title="모든 주문 보기">${esc(only.k.split('\n').pop() || '(빈칸)')} ✕</button>` : ''}
         ${edit ? `<div style="margin-left:auto;display:flex;gap:6px;align-items:center;flex-wrap:wrap"><span class="sub" data-picked></span>${Object.entries(RESOLVE).map(([k, l]) => `<button type="button" class="btn sm" data-bulk="${k}" title="${RESOLVE_HINT[k]}">${l}</button>`).join('')}${s.rows.some(r => r.section === 'storage') ? '<button type="button" class="btn sm" data-center-bulk>센터 선택</button>' : ''}<button type="button" class="btn sm" data-bulk="">처리 취소</button></div>` : ''}
-      </div>${workerBar(edit)}${findBar(rows)}<div class="scroll-x">${rows.length ? `<table class="t ps ps-rows"><thead><tr>${edit ? '<th><input type="checkbox" data-all aria-label="보이는 주문 모두 고르기"></th>' : ''}<th>순번</th><th>일자</th>${many ? '<th>고객사</th>' : ''}<th>고객명</th><th>품목명</th><th class="r">수량</th><th>주문번호</th><th>계약 단가 항목</th>${levels.map(l => `<th class="r">${STAGES[l].replace(' 협력사', '')}${stageName(l)}</th>`).join('')}<th class="r">원자료</th><th>확인 내용</th><th>처리</th></tr></thead><tbody>${rows.slice(0, shown).map(r => rowHtml(r, edit, many, levels)).join('')}</tbody></table>
+      </div>${workerBar(edit)}${findBar(rows)}<div class="scroll-x">${rows.length ? `<table class="t ps ps-rows"><thead><tr>${edit ? '<th><input type="checkbox" data-all aria-label="조건에 맞는 주문 모두 고르기" title="조건에 맞는 주문을 모두 고릅니다"></th>' : ''}<th>순번</th><th>일자</th>${many ? '<th>고객사</th>' : ''}<th>고객명</th><th>품목명</th><th class="r">수량</th><th>주문번호</th><th>계약 단가 항목</th>${levels.map(l => `<th class="r">${STAGES[l].replace(' 협력사', '')}${stageName(l)}</th>`).join('')}<th class="r">원자료</th><th>확인 내용</th><th>처리</th></tr></thead><tbody>${rows.slice(0, shown).map(r => rowHtml(r, edit, many, levels)).join('')}</tbody></table>
         ${rows.length > shown ? `<div style="padding:14px;text-align:center"><button type="button" class="btn" data-more>${won(rows.length - shown)}개 더 보기</button></div>` : ''}`
         : `<div class="empty">${view === 'open' && !issue && !only && !finding() ? '확인할 주문이 없습니다. 모든 주문의 금액이 정해졌습니다. [전체]를 누르면 주문별 금액을 볼 수 있습니다.' : '조건에 맞는 주문이 없습니다.'}</div>`}</div></section>`;
   }
   function rowHtml(r, edit, many, levels) {
     const d = r.data, c = r.calc, trip = r.section === 'transport';
     // 품목명 칸: 설치·택배는 품목, 운송은 구간, 나머지는 품목·구분과 규격 (12-22 사용자: 고객명·품목명·수량·주문번호를 나눔)
-    const name = trip ? [d.from, d.to].filter(Boolean).join(' → ') : ['install', 'parcel', 'return'].includes(r.section) ? d.item || d.type : [d.item, d.kind].filter(Boolean).join(' · ') || s.sections[r.section];
-    const more = (trip ? [d.ton, d.note] : ['install', 'parcel', 'return'].includes(r.section) ? [] : [d.load, d.size, d.note]).filter(Boolean).join(' · ');
+    const name = trip ? [d.from, d.via, d.to].filter(Boolean).join(' → ') : ['install', 'parcel', 'return'].includes(r.section) ? d.item || d.type : [d.item, d.kind].filter(Boolean).join(' · ') || s.sections[r.section];
+    const more = (trip ? [d.ton, d.carrier, d.note] : ['install', 'parcel', 'return'].includes(r.section) ? [d.carrier, d.carrier && d.size] : [d.load, d.size, d.note]).filter(Boolean).join(' · ');
     const qty = d.stock != null ? `<span class="stack"><span>${won(d.stock)}</span><span class="sub">재고${c.pallet?.plt != null && c.qty_unit !== '개' ? ` · ${dec(c.pallet.plt)}파렛트` : ''}</span></span>` : d.qty != null ? won(d.qty) : ['install', 'parcel', 'return', 'handling'].includes(r.section) ? '1' : '—';
     const extras = c.extras?.map(e => `${esc(e.name)} ${won(e.claim)}${e.found ? '' : ' (계약에 없음)'}`).join(', ');
     const linkBtn = (kind, src, sec) => edit && src && (s.choices[`${r.customer}|${sec}`] || []).length ? ` <button type="button" class="ct-link" data-relink="${r.id}" data-kind="${kind}">연결</button>` : '';
@@ -492,7 +529,7 @@ async function detail(page, actions, id, from) {
       <td class="r">${qty}</td><td>${esc(d.order_no || '—')}</td>
       <td class="wrap" style="min-width:104px"><span class="stack"><span>${esc(shortName(c.grade) || '—')}${linkBtn('item', r.src, r.section)}</span>${r.section === 'install' ? `<span class="sub">${edit ? `<select class="ps-region" data-region="${r.id}" aria-label="권역"><option value="">${d.region ? '주소대로' : REGIONS[c.region] || '권역 없음'}</option>${Object.entries(REGIONS).filter(([k]) => d.region === k || k !== c.region).map(([k, l]) => `<option value="${k}"${d.region === k ? ' selected' : ''}>${l}</option>`).join('')}</select>` : REGIONS[c.region] || ''}</span>` : ''}${r.section === 'install' ? `<span class="sub">${esc(c.rate_name || (c.rate === 1 ? '청구율 기본' : '청구율 모름'))} ${pct(c.rate)}${linkBtn('delivery', r.delivery_src, 'delivery')}</span>` : ''}${r.section === 'storage' && (edit || d.center) ? `<span>${centerPick(r, edit)}</span>` : ''}${r.section === 'storage' && c.claim == null && c.grade ? (d.stock != null ? `<span class="sub">청구 수량 ${c.qty == null ? '미입력' : `${dec(c.qty)}${esc(c.qty_unit || '')}`}</span><span class="sub">${typedQty(r) ? '적재 기준으로 계산한 값이 아님' : palletText(r)}</span>${edit ? '<button type="button" class="ct-link" data-go="pallet" style="align-self:flex-start">적재 기준 적기</button>' : ''}` : edit ? `<label class="sub">청구 수량${c.qty_unit ? `(${esc(c.qty_unit)})` : ''} <input class="inp sm" data-qty="${r.id}" inputmode="decimal" value="${d.qty ?? ''}" placeholder="${c.qty ?? '자동'}" style="display:inline-block;width:76px"></label>` : `<span class="sub">청구 수량 ${won(c.qty)}${esc(c.qty_unit || '')}</span>`) : ''}</span></td>
       ${levels.map(amount).join('')}<td class="r">${c.claim == null ? '<span class="sub">금액 없음</span>' : `<span class="sub">${won(c.claim)}</span>`}</td>
-      <td class="wrap" style="min-width:84px">${[...c.issues, ...c.notes].map(i => tagOf(i)).join(' ') || '<span class="pill green">계약대로</span>'}${c.dup ? `<div class="sub">${esc(c.dup)}</div>` : ''}${c.issues.length ? whyText(c) : ''}</td>
+      <td class="wrap" style="min-width:84px">${[...c.issues, ...c.notes, ...(r.source ? [r.source] : [])].map(i => tagOf(i)).join(' ') || '<span class="pill green">계약대로</span>'}${c.dup ? `<div class="sub">${esc(c.dup)}</div>` : ''}${c.issues.length ? whyText(c) : ''}</td>
       <td>${r.resolve ? `<span class="stack"><span class="pill navy">${RESOLVE[r.resolve] || '청구대로'}</span></span>` : c.settled == null && s.status !== 'confirmed' ? '<span class="sub">처리 전</span>' : ''}${edit && (r.resolve || r.note || c.issues.length) ? `<input class="inp sm" data-note="${r.id}" maxlength="300" placeholder="메모" aria-label="순번 ${r.no} 메모" value="${esc(r.note || '')}" style="display:block;margin-top:6px;width:110px">` : r.note ? `<div class="sub">${esc(r.note)}</div>` : ''}</td></tr>`;
   }
 
@@ -502,6 +539,7 @@ async function detail(page, actions, id, from) {
     each('[data-tab]', b => { b.onclick = () => { tab = b.dataset.tab; draw(); }; });
     each('[data-go]', b => { b.onclick = () => { tab = b.dataset.go; view = 'open'; issue = ''; only = null; find = { ...NOFIND }; shown = PAGE; picked.clear(); draw(); page.querySelector('[data-tab]').scrollIntoView({ block: 'start', behavior: 'smooth' }); }; });
     each('[data-only]', b => { b.onclick = () => { only = { kind: tab, k: b.dataset.only }; tab = 'rows'; view = 'all'; issue = ''; find = { ...NOFIND }; shown = PAGE; picked.clear(); draw(); }; });
+    each('[data-src]', b => { b.onclick = () => { tab = 'rows'; view = 'all'; issue = b.dataset.src; only = null; find = { ...NOFIND }; shown = PAGE; picked.clear(); draw(); }; });
     each('[data-clear]', b => { b.onclick = () => { only = null; picked.clear(); draw(); }; });
     each('[data-view]', b => { b.onclick = () => { view = b.dataset.view; shown = PAGE; picked.clear(); draw(); }; });
     each('[data-issue]', el => { el.onchange = () => { issue = el.value; shown = PAGE; picked.clear(); draw(); }; });
@@ -511,7 +549,7 @@ async function detail(page, actions, id, from) {
     });
     each('[data-more]', b => { b.onclick = () => { shown += PAGE; draw(); }; });
     each('[data-pick]', c => { c.onchange = () => { c.checked ? picked.add(Number(c.dataset.pick)) : picked.delete(Number(c.dataset.pick)); c.closest('tr').classList.toggle('sel', c.checked); count(); }; });
-    each('[data-all]', a => { a.onchange = () => each('[data-pick]', c => { if (c.checked !== a.checked) { c.checked = a.checked; c.onchange(); } }); });
+    each('[data-all]', a => { a.onchange = () => { each('[data-pick]', c => { c.checked = a.checked; c.closest('tr').classList.toggle('sel', c.checked); }); picked.clear(); if (a.checked) filtered().forEach(r => picked.add(r.id)); count(); }; }); // 아직 펼치지 않은 줄까지
     const workerIds = () => peerRows().filter(r => !picked.size || picked.has(r.id)).map(r => r.id);
     each('[data-worker-go]', b => { b.onclick = async () => {
       const worker = page.querySelector('[data-worker]').value, ids = workerIds();

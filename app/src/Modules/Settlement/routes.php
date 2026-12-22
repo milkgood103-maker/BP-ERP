@@ -1,4 +1,5 @@
 <?php
+use App\Modules\Settlement\BillSource;
 use App\Modules\Settlement\CarrierBillController;
 use App\Modules\Settlement\DocumentController;
 use App\Modules\Settlement\SettlementController;
@@ -11,6 +12,8 @@ $router->add('DELETE', "$s/formats/{id}", [SettlementController::class, 'deleteF
 
 $router->add('GET', $s, [SettlementController::class, 'index'], 'settle.view');
 $router->add('GET', "$s/search", [SettlementController::class, 'search'], 'settle.view');
+$router->add('GET', "$s/bills", [BillSource::class, 'preview'], 'settle.edit');
+$router->add('POST', "$s/bills", [BillSource::class, 'store'], 'settle.edit');
 $router->add('POST', $s, [SettlementController::class, 'store'], 'settle.edit');
 $router->add('GET', "$s/{id}", [SettlementController::class, 'show'], 'settle.view');
 $router->add('PUT', "$s/{id}/rows", [SettlementController::class, 'updateRows'], 'settle.edit');

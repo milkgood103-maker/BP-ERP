@@ -132,9 +132,13 @@ class Calc
     /** 품목을 계약 줄과 이을 때의 열쇠 (settlement_maps.src) */
     public static function source(string $section, array $row): string
     {
+        $return = $section === 'return' ? '반품' : ''; // 반품비는 같은 품목이어도 택배비와 다른 계약 줄일 수 있음
         $section = self::base($section);
-        $keys = ['install' => ['item_code', 'item', 'type'], 'transport' => ['from', 'to', 'ton'], 'handling' => ['kind', 'load', 'size', 'item'], 'parcel' => ['item', 'size'], 'storage' => ['center', 'item'], 'etc' => ['item']][$section];
-        return implode(' | ', array_filter(array_map(fn($k) => trim((string)($row[$k] ?? '')), $keys), 'strlen'));
+        $keys = ['install' => ['item_code', 'item', 'type'], 'transport' => ['from', 'via', 'to', 'ton'], 'handling' => ['kind', 'load', 'size', 'item'], 'parcel' => ['item', 'size'], 'storage' => ['center', 'item'], 'etc' => ['item']][$section];
+        if ($section === 'parcel' && isset($row['carrier'])) { // 택배사 정산서: 품목은 상품명이라 제각각이고, 운임은 택배사의 크기 타입으로 정해짐. 타입이 없으면 품목
+            $keys = isset($row['size']) ? ['carrier', 'size'] : ['carrier', 'item'];
+        }
+        return implode(' | ', array_filter(array_merge([$return], array_map(fn($k) => trim((string)($row[$k] ?? '')), $keys)), 'strlen'));
     }
 
     /** 계약 단가 줄의 이름표. 계약이 새로 바뀌어도 같은 줄을 찾게 번호 대신 내용으로 기억 */
@@ -316,6 +320,7 @@ class Calc
      */
     public static function row(string $section, array $row, ?string $sender, ?array $contract, callable $target): array
     {
+        $raw = $section;
         $section = self::base($section);
         $noClaim = self::noClaim($row);
         $out = ['v' => 2, 'claim' => $noClaim ? null : self::claim($row), 'expected' => null, 'diff' => null, 'levels' => [], 'issues' => [], 'notes' => [], 'peers' => [], 'blank' => [], 'grade' => null, 'region' => null, 'unit' => null, 'rate' => null, 'rate_name' => null, 'std' => null,
@@ -360,7 +365,7 @@ class Calc
                 $out['issues'][] = 'center';
             }
             // 청구율과 품목 단가는 서로 기다리지 않고 따로 찾음. 한쪽을 못 찾아도 다른 쪽은 보여 줌
-            $it = self::match($section, $row, $items, $target('item', $section, self::source($section, $row)));
+            $it = self::match($section, $row, $items, $target('item', $section, self::source($raw, $row)));
             if ($it) {
                 $out['grade'] = self::label($section, $it['data']);
             } elseif (!$noCenter) {

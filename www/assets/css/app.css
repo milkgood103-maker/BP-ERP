@@ -366,6 +366,7 @@ select.q-st { font-weight: 600; } select.q-st.orange { color: #C2410C; } select.
 .ps-plans > summary { cursor: pointer; list-style: none; } .ps-plans > summary::-webkit-details-marker { display: none; }
 .ps-plan { display: inline-flex; gap: 6px; padding: 5px 11px; border: 1px solid var(--line); border-radius: 99px; font-size: 13px; color: var(--text-2); text-decoration: none; background: #fff; } .ps-plan b { color: var(--muted); font-weight: 600; } a.ps-plan:hover { border-color: var(--navy); }
 .ps-plan.now { background: var(--orange-l); border-color: transparent; } .ps-plan.now b { color: var(--orange); } .ps-plan.done { background: var(--green-l); border-color: transparent; } .ps-plan.done b { color: var(--green); }
+.ps-extra { border-top: 1px solid var(--line); padding: 12px 20px; } .ps-extra summary { cursor: pointer; font-weight: 600; margin-bottom: 6px; }
 .ps-region { border: 1px solid var(--line); border-radius: 6px; background: #fff; font: inherit; font-size: 12px; padding: 1px 4px; color: var(--text-2); }
 /* 정산 금액: 공급가액·부가세·합계 */
 .kpi-money { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 4px 0 0; font-size: 14px; font-variant-numeric: tabular-nums; }

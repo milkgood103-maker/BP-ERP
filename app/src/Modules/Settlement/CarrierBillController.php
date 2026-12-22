@@ -215,29 +215,7 @@ class CarrierBillController
         $sold = array_flip(array_column($list['sell'], 'kind'));
         $list['buy'] = array_filter($list['buy'], fn($r) => isset($sold[$r['kind']]));
         $sum = fn($rows) => ['cnt' => count($rows), 'supply' => round(array_sum(array_column($rows, 'supply')))];
-        // "용인(백암센터)"와 "용인 백암"처럼 적는 방식만 다른 곳은 같은 곳으로 봄
-        $place = fn($v) => preg_replace('/센터|[^\p{L}\p{N}]/u', '', Calc::squash((string)$v));
-        $keys = [
-            fn($r) => $r['dispatch_no'],
-            fn($r) => $r['ref_no'],
-            fn($r) => $r['work_date'] && $r['from_place'] && $r['to_place'] ? implode('|', [$r['work_date'], $place($r['from_place']), $place($r['to_place']), $place($r['size'])]) : null,
-        ];
-        $pairs = [];
-        foreach ($keys as $key) {
-            $open = [];
-            foreach ($list['buy'] as $id => $r) {
-                if (($k = $key($r)) !== null) {
-                    $open[$k][] = $id;
-                }
-            }
-            foreach ($list['sell'] as $id => $r) {
-                if (($k = $key($r)) !== null && !empty($open[$k])) {
-                    $to = array_shift($open[$k]);
-                    $pairs[] = [$r, $list['buy'][$to]];
-                    unset($list['sell'][$id], $list['buy'][$to]);
-                }
-            }
-        }
+        [$pairs, $list['sell'], $list['buy']] = self::match($list['sell'], $list['buy']);
         $all = array_merge($pairs, array_map(fn($r) => [$r, null], array_values($list['sell'])), array_map(fn($r) => [null, $r], array_values($list['buy'])));
         // 짝이 없는 것을 먼저 봐야 하므로 위로
         usort($all, fn($a, $b) => [$a[0] && $a[1], ($a[0] ?? $a[1])['work_date']] <=> [$b[0] && $b[1], ($b[0] ?? $b[1])['work_date']]);
@@ -250,6 +228,38 @@ class CarrierBillController
                 return ['date' => $r['work_date'], 'dispatch_no' => $r['dispatch_no'] ?? ($p[1]['dispatch_no'] ?? null), 'ref_no' => $r['ref_no'], 'from' => $r['from_place'], 'via' => $r['via_place'], 'to' => $r['to_place'], 'size' => $r['size'], 'sell' => $row($p[0]), 'buy' => $row($p[1])];
             }, array_slice($all, 0, 500)),
         ];
+    }
+
+    /**
+     * 매출 줄과 매입 줄을 같은 운행끼리 하나씩 짝지음: 배차번호 → 운송장번호 → 날짜·구간·톤수. BillSource 도 함께 씀
+     * @param array<int,array> $sell 줄 번호 => 줄 @return array{0:array<array{0:array,1:array}>,1:array<int,array>,2:array<int,array>} [짝, 매출에만, 매입에만]
+     */
+    public static function match(array $sell, array $buy): array
+    {
+        // "용인(백암센터)"와 "용인 백암"처럼 적는 방식만 다른 곳은 같은 곳으로 봄
+        $place = fn($v) => preg_replace('/센터|[^\p{L}\p{N}]/u', '', Calc::squash((string)$v));
+        $keys = [
+            fn($r) => $r['dispatch_no'],
+            fn($r) => $r['ref_no'],
+            fn($r) => $r['work_date'] && $r['from_place'] && $r['to_place'] ? implode('|', [$r['work_date'], $place($r['from_place']), $place($r['to_place']), $place($r['size'])]) : null,
+        ];
+        $pairs = [];
+        foreach ($keys as $key) {
+            $open = [];
+            foreach ($buy as $id => $r) {
+                if (($k = $key($r)) !== null) {
+                    $open[$k][] = $id;
+                }
+            }
+            foreach ($sell as $id => $r) {
+                if (($k = $key($r)) !== null && !empty($open[$k])) {
+                    $to = array_shift($open[$k]);
+                    $pairs[] = [$r, $buy[$to]];
+                    unset($sell[$id], $buy[$to]);
+                }
+            }
+        }
+        return [$pairs, $sell, $buy];
     }
 
     /** rows 와 같은 조건으로 전부 내려받기 */
@@ -595,14 +605,14 @@ class CarrierBillController
         return "$col IN ('" . implode("','", self::sides()) . "')";
     }
 
-    private static function requireSide(string $side): void
+    public static function requireSide(string $side): void
     {
         if (!in_array($side, self::sides(), true)) {
             throw new HttpException(403, self::SIDES[$side] . ' 금액을 볼 권한이 없습니다. 대표에게 요청하세요.');
         }
     }
 
-    private static function guard(): void
+    public static function guard(): void
     {
         QuoteController::internal();
         Auth::require('contract.cost');
