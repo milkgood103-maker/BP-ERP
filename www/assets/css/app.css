@@ -355,3 +355,5 @@ select.q-st { font-weight: 600; } select.q-st.orange { color: #C2410C; } select.
 .ct-top { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; } .ct-top .btn { flex: none; }
 .t.ct-price .ck { width: 34px; min-width: 34px; } .t.ct-price .ck input { width: 16px; height: 16px; accent-color: var(--navy); cursor: pointer; }
 .ct-term { display: flex; gap: 8px; } .ct-term .inp { flex: 1 1 0; min-width: 0; } .ct-term .inp[readonly] { background: var(--bg); color: var(--muted-2); }
+.ct-link { border: 0; background: none; padding: 2px 0 0; font: inherit; font-size: 12px; color: var(--navy); text-decoration: underline; cursor: pointer; white-space: nowrap; }
+.t.ct-chain tr.follow .inp { background: var(--bg); color: var(--muted-2); }
