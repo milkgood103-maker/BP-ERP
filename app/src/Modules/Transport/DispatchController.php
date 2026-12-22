@@ -174,6 +174,10 @@ class DispatchController
         }
         $extras = self::syncWaypointExtras($extras, $data);
         $data = self::withExtraSums($data, $extras);
+        // 경유지를 바꿔 경유비 줄이 생기거나 없어지는 등 추가비가 바뀌면 정산 금액이 바뀜: [추가비] 저장과 같이 확정 거래처면 막음
+        if (self::extraSig($oldExtras) !== self::extraSig($extras)) {
+            $this->assertNotConfirmed($before);
+        }
         $saved = 0;
         $centerIn = $req->input();
         Db::transaction(function () use ($before, $data, $charges, $extras, $oldExtras, $centerIn, &$saved) {
