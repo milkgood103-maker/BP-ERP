@@ -65,12 +65,13 @@ export async function render(page, actions) {
     draw();
   }
   const month = () => data.items.filter(x => x.date.startsWith(f.date.slice(0, 7)));
+  const gone = () => data.removed.filter(x => x.work_date.startsWith(f.date.slice(0, 7)));
   const match = x => (!f.center || x.center === f.center) && (!f.company || x.company === f.company) && (!f.q || x.worker.toLowerCase().includes(f.q.toLowerCase()));
 
   function draw() {
     const s = data.sync, m = month();
     page.innerHTML = `
-      ${notice(s)}
+      ${notice(s)}${gone().length ? `<div class="notice">${icon.doc}<div>이 달 기록 중 ${gone().length}건이 구글 시트에서 사라져 계산에서 빠졌습니다. 이름이나 시각을 고친 경우에도 이전 기록이 여기에 남습니다. <button type="button" class="btn link sm" data-gone style="height:auto;padding:0">목록 보기</button></div></div>` : ''}
       <section class="card"><div class="card-b" style="padding:14px 20px"><div class="filters">
         <div class="seg" role="group" aria-label="보기">${[['day', '일별'], ['month', '월별']].map(([k, l]) => `<button type="button" data-view="${k}" aria-pressed="${f.view === k}">${l}</button>`).join('')}</div>
         <div style="display:flex;gap:6px;align-items:center"><button type="button" class="btn sm" data-move="-1" aria-label="이전">‹</button>
@@ -97,6 +98,7 @@ export async function render(page, actions) {
     page.querySelector('[name=month]')?.addEventListener('change', e => e.target.value && go(`${e.target.value}-01`));
     for (const k of ['center', 'company']) page.querySelector(`[name=${k}]`).onchange = e => { f[k] = e.target.value; body(m); };
     page.querySelector('[name=q]').oninput = e => { f.q = e.target.value.trim(); body(m); };
+    page.querySelector('[data-gone]')?.addEventListener('click', removed);
     page.querySelector('[data-open-link]')?.addEventListener('click', () => connect().catch(fail));
     body(m);
   }
@@ -174,6 +176,11 @@ export async function render(page, actions) {
 
   function bindRows(box, m) {
     box.querySelectorAll('[data-w]').forEach(tr => { tr.onclick = () => person(byWorker(m).find(w => w.key === tr.dataset.w)); });
+  }
+
+  function removed() {
+    modal('시트에서 사라진 기록', `<div class="scroll-x"><table class="t"><thead><tr><th>출퇴근 시각</th><th>직원</th><th>구분</th><th>근무지</th><th>사라진 시각</th></tr></thead><tbody>${gone().map(x => `<tr><td>${esc(mdhm(x.scanned_at))}</td><td><b>${esc(x.worker)}</b></td><td>${x.kind === 'in' ? '출근' : '퇴근'}</td><td>${esc(x.center || '—')}</td><td>${esc(mdhm(x.removed_at))}</td></tr>`).join('')}</tbody></table></div>
+      <span class="sub">실수로 지웠다면 구글 시트에서 되살려 주세요. 10분 안에 다시 계산에 들어갑니다. 누가 지웠는지는 시트의 파일 › 버전 기록에서 볼 수 있습니다.</span>`, { wide: true });
   }
 
   function person(w) {

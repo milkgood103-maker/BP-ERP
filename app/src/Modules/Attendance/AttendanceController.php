@@ -27,12 +27,15 @@ class AttendanceController
         $set = $this->all();
         $group = [];
         foreach (Db::all('SELECT scanned_at, work_date, worker, worker_key, kind, center, job, company, shift, note, extra
-            FROM attendance_scans WHERE work_date BETWEEN ? AND ? ORDER BY work_date, scanned_at', [$from, $to]) as $s) {
+            FROM attendance_scans WHERE work_date BETWEEN ? AND ? AND removed_at IS NULL ORDER BY work_date, scanned_at', [$from, $to]) as $s) {
             $group[$s['work_date'] . '|' . $s['worker_key']][] = $s;
         }
         $now = time();
         return [
             'items' => array_map(fn($scans) => Judge::day($scans, $this->grace($set), $now), array_values($group)),
+            // 시트에서 사라져 계산에서 빠진 기록
+            'removed' => Db::all('SELECT scanned_at, work_date, worker, kind, center, removed_at FROM attendance_scans
+                WHERE work_date BETWEEN ? AND ? AND removed_at IS NOT NULL ORDER BY removed_at DESC, scanned_at', [$from, $to]),
             'today' => date('Y-m-d'),
             'sync' => $this->sync($set),
             'grace' => $this->grace($set),
@@ -85,7 +88,7 @@ class AttendanceController
         return ['ok' => true];
     }
 
-    /** 구글 시트에서 보낸 전체 줄. 시트에서 고치거나 지운 줄도 맞춰지고, 시트에서 비운 지난 기간은 그대로 남음 */
+    /** 구글 시트에서 보낸 전체 줄. 시트에서 고친 줄은 맞춰지고, 사라진 줄은 표시만 해서 남김. 시트에서 비운 지난 기간은 그대로 남음 */
     public function push(Request $req): array
     {
         $this->ready();
@@ -152,7 +155,7 @@ class AttendanceController
                 $set = implode(', ', array_map(fn($c) => "`$c` = VALUES(`$c`)", ['work_date', 'worker', 'center', 'job', 'company', 'shift', 'note', 'extra']));
                 Db::query('INSERT INTO attendance_scans (`' . implode('`,`', $cols) . '`) VALUES '
                     . implode(',', array_fill(0, count($chunk), '(' . implode(',', array_fill(0, count($cols), '?')) . ')'))
-                    . " ON DUPLICATE KEY UPDATE $set, source = IF(VALUES(source) = 'file', source, VALUES(source))", $args);
+                    . " ON DUPLICATE KEY UPDATE $set, removed_at = IF(VALUES(source) = 'file', removed_at, NULL), source = IF(VALUES(source) = 'file', source, VALUES(source))", $args);
             }
             if ($source === 'file') {
                 return 0;
@@ -160,11 +163,14 @@ class AttendanceController
             // 시트에 남아 있는 기간 안에서 사라진 줄 = 시트에서 지우거나 고친 기록
             $times = array_column($rows, 'scanned_at');
             $gone = array_filter(
-                Db::all('SELECT id, scan_key FROM attendance_scans WHERE source = ? AND scanned_at BETWEEN ? AND ?', [$source, min($times), max($times)]),
+                Db::all('SELECT id, scan_key FROM attendance_scans WHERE source = ? AND removed_at IS NULL AND scanned_at BETWEEN ? AND ?', [$source, min($times), max($times)]),
                 fn($x) => !isset($rows[$x['scan_key']])
             );
             foreach (array_chunk(array_column($gone, 'id'), 200) as $ids) {
-                Db::query('DELETE FROM attendance_scans WHERE id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')', $ids);
+                Db::query('UPDATE attendance_scans SET removed_at = NOW() WHERE id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')', $ids);
+            }
+            if ($gone) {
+                Audit::log('attendance', 'scan', null, 'removed_in_sheet', ['count' => count($gone), 'ids' => array_slice(array_column($gone, 'id'), 0, 500)]);
             }
             return count($gone);
         });
@@ -174,9 +180,9 @@ class AttendanceController
     private function ready(): void
     {
         try {
-            Db::value('SELECT 1 FROM attendance_settings LIMIT 1');
+            Db::value('SELECT removed_at FROM attendance_scans LIMIT 1');
         } catch (\PDOException $e) {
-            throw new HttpException(503, '근태현황 표가 아직 없습니다. setup.php 로 DB 업데이트(070)를 먼저 실행해 주세요.');
+            throw new HttpException(503, '근태현황 표가 아직 준비되지 않았습니다. setup.php 로 DB 업데이트(070·071)를 먼저 실행해 주세요.');
         }
     }
 
