@@ -6,3 +6,4 @@ storage/*
 node_modules/
 app/config/setup.key
 app/config/naver_maps.php
+app/config/private_key.php*

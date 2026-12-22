@@ -1,5 +1,6 @@
 // 급여 (12-22 사용자): 지급일로 조회 → 확인 → 확정 → 명세서 공개. 계산은 모두 서버(Modules/Payroll/Calc.php)
 import { api, esc, formData, icon, modal, options, showErrors, today, toast, won } from '../core.js';
+import { openOnClick, searchAddress } from '../address.js';
 import { download, makeFormBook } from '../xlsx.js';
 import { once, printSlip, slipHtml, slipName, slipPdf } from '../payslip.js';
 
@@ -184,10 +185,10 @@ async function staff(box, actions) {
   const pay = p => p.basis === 'month' ? `월 ${won(p.base)}` : p.basis === 'day' ? `일급 ${won(p.daily)}` : `시급 ${won(p.hourly)}`;
   const none = r.items.filter(u => u.active && !u.profiles.length);
   actions.innerHTML = '';
-  box.innerHTML = `<div class="notice navy">${icon.shield}<div>직원 계정은 [권한 관리]의 사용자와 같습니다. 목록에 없는 직원은 그곳에서 먼저 추가해 주세요. 주민등록번호와 계좌번호는 받지 않습니다.</div></div>
+  box.innerHTML = `<div class="notice navy">${icon.shield}<div>직원 계정은 [권한 관리]의 사용자와 같습니다. 목록에 없는 직원은 그곳에서 먼저 추가해 주세요. 주민등록번호와 주소는 암호화해 저장하고, 급여 권한이 있는 사람만 봅니다. 명세서와 엑셀에는 나오지 않습니다.</div></div>
     <section class="card"><div class="card-h"><h2>직원 ${r.items.length}명</h2>${none.length ? `<span class="pill orange">설정 전 ${none.length}명</span>` : ''}<button type="button" class="btn sm" data-rule disabled>고른 직원 정산 기준 바꾸기</button></div>
-    <div class="scroll-x"><table class="t pr-list"><thead><tr><th><input type="checkbox" data-all aria-label="모두 고르기"></th><th>직원</th><th>소속</th><th>구분</th><th>정산기간·지급일</th><th class="r">급여</th><th class="r">식대</th><th class="r">차량유지비</th><th>입사일</th><th>적용 시작</th></tr></thead><tbody>
-    ${r.items.map(u => { const a = at(u), p = a?.data; return `<tr class="click" data-u="${u.id}"><td data-stop><input type="checkbox" data-pick aria-label="${esc(u.name)} 고르기"${p ? '' : ' disabled'}></td><td><div class="stack"><b>${esc(u.name)}</b><span class="sub">${esc(u.role_label)}${u.active ? '' : ' · 로그인 중지'}</span></div></td>${p ? `<td>${esc(p.employer)}</td><td>${KINDS[p.kind]}</td><td>${esc(ruleText(rule(p.rule)))}</td><td class="r">${pay(p)}</td><td class="r">${won(p.meal)}</td><td class="r">${won(p.car)}</td><td>${esc(p.hired_on || '—')}${p.left_on ? `<div class="sub o">퇴사 ${esc(p.left_on)}</div>` : ''}</td><td>${esc(a.effective_on)}</td>` : '<td colspan="8"><span class="sub">급여 설정 전. 눌러서 넣어 주세요.</span></td>'}</tr>`; }).join('')}</tbody></table></div></section>`;
+    <div class="scroll-x"><table class="t pr-list"><thead><tr><th><input type="checkbox" data-all aria-label="모두 고르기"></th><th>직원</th><th>소속</th><th>구분</th><th>정산기간·지급일</th><th class="r">급여</th><th class="r">식대</th><th class="r">차량유지비</th><th>입사일</th><th>주민번호·주소</th><th>적용 시작</th></tr></thead><tbody>
+    ${r.items.map(u => { const a = at(u), p = a?.data; return `<tr class="click" data-u="${u.id}"><td data-stop><input type="checkbox" data-pick aria-label="${esc(u.name)} 고르기"${p ? '' : ' disabled'}></td><td><div class="stack"><b>${esc(u.name)}</b><span class="sub">${esc(u.role_label)}${u.active ? '' : ' · 로그인 중지'}</span></div></td>${p ? `<td>${esc(p.employer)}</td><td>${KINDS[p.kind]}</td><td>${esc(ruleText(rule(p.rule)))}</td><td class="r">${pay(p)}</td><td class="r">${won(p.meal)}</td><td class="r">${won(p.car)}</td><td>${esc(p.hired_on || '—')}${p.left_on ? `<div class="sub o">퇴사 ${esc(p.left_on)}</div>` : ''}</td><td>${u.has.rrn && u.has.address ? '넣음' : `<span class="sub o">${[u.has.rrn ? '' : '주민번호', u.has.address ? '' : '주소'].filter(Boolean).join('·')} 없음</span>`}</td><td>${esc(a.effective_on)}</td>` : '<td colspan="9"><span class="sub">급여 설정 전. 눌러서 넣어 주세요.</span></td>'}</tr>`; }).join('')}</tbody></table></div></section>`;
   const again = () => staff(box, actions);
   const btn = box.querySelector('[data-rule]');
   const picked = () => [...box.querySelectorAll('[data-u]')].filter(t => t.querySelector('[data-pick]').checked).map(t => Number(t.dataset.u));
@@ -199,13 +200,21 @@ async function staff(box, actions) {
     once(m.el.querySelector('[data-ok]'), async () => { await api('/payroll/staff', { method: 'PUT', body: { ids, ...formData(m.el.querySelector('form')) } }); m.close(); toast('바꾸었습니다.'); await again(); });
   };
 
-  function edit(u) {
+  async function edit(u) {
+    let own;
+    try { own = await api(`/payroll/staff/${u.id}/private`); } catch (e) { return toast(e.message, true); }
+    const plainHttp = location.protocol === 'http:' && location.hostname !== 'localhost'; // 암호화되지 않은 주소로는 번호를 보내지 않음
     const a = at(u), p = a?.data || { employer: u.company || '', kind: 'regular', rule: r.rules[0].key, basis: 'month', week_hours: 40, family: 1, children: 0, tax_rate: 100, ins: { pension: 1, health: 1, employ: 1 }, weekly_pay: 'included' };
     const inp = (k, label, more = '') => `<label class="field"${more}>${label}<input class="inp num" name="${k}" value="${p[k] || ''}" inputmode="numeric"></label>`;
     const sel = (k, label, list) => `<label class="field">${label}<select class="inp" name="${k}">${options(list.map(([id, name]) => ({ id, name })), p[k])}</select></label>`;
     const m = modal(`${u.name} 급여 설정`, `<form data-f style="display:grid;gap:16px">
       <div class="grid g3"><label class="field">적용 시작일<input class="inp" type="date" name="effective_on" value="${a ? now.slice(0, 8) + '01' : now.slice(0, 5) + '01-01'}"></label><label class="field">소속 사업자<input class="inp" name="employer" value="${esc(p.employer)}" list="pr-emp"></label><label class="field">사원번호<input class="inp" name="emp_no" value="${esc(p.emp_no || '')}"></label></div>
       <datalist id="pr-emp">${[...new Set([...r.companies, ...r.items.flatMap(x => x.profiles.map(y => y.data.employer))])].map(x => `<option value="${esc(x)}">`).join('')}</datalist>
+      <div style="display:grid;gap:10px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:14px 0"><b>신고용 개인정보</b>
+        <div class="grid g2"><label class="field">주민등록번호 (외국인등록번호)<span style="display:flex;gap:6px"><input class="inp" name="rrn" inputmode="numeric" autocomplete="off" maxlength="14" placeholder="${esc(own.rrn || '000000-0000000')}"${plainHttp ? ' disabled' : ''}>${own.rrn && !plainHttp ? '<button type="button" class="btn" data-reveal>전체 보기</button>' : ''}</span></label>
+          <label class="field">주소<span style="display:flex;gap:6px"><input class="inp" name="address" autocomplete="off" maxlength="255" value="${esc(own.address || '')}"><button type="button" class="btn" data-find>주소 검색</button></span></label></div>
+        <span class="sub">${plainHttp ? '주민등록번호는 https 주소로 접속해야 넣고 볼 수 있습니다.' : `원천세와 4대보험 신고에만 쓰세요. ${own.rrn ? '번호는 비워 두면 그대로이고, 새로 적으면 바뀝니다. 전체를 보면 이력에 남습니다.' : '저장하면 뒷자리는 가려집니다.'}`}</span>
+        ${own.rrn ? '<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="rrn_delete"> 저장된 주민등록번호 지우기</label>' : ''}</div>
       <div class="grid g3">${sel('kind', '구분', Object.entries(KINDS))}${sel('rule', '정산기간·지급일', r.rules.map(x => [x.key, ruleText(x)]))}${sel('basis', '급여 형태', [['month', '월급'], ['day', '일급'], ['hour', '시급']])}</div>
       <div class="grid g3">${inp('base', '월 기본급', ' data-b="month"')}${inp('daily', '일급', ' data-b="day"')}${inp('hourly', '시급')}${inp('meal', '식대 (월)')}${inp('car', '차량유지비 (월)')}${inp('weekend_daily', '주말 하루 금액 (정한 직원만)')}</div>
       <div class="grid g3"><label class="field">입사일<input class="inp" type="date" name="hired_on" value="${esc(p.hired_on || '')}"></label><label class="field">퇴사일<input class="inp" type="date" name="left_on" value="${esc(p.left_on || '')}"></label></div>
@@ -227,12 +236,20 @@ async function staff(box, actions) {
       f.hourly.placeholder = b === 'hour' || !v ? '' : `비우면 ${won(Math.round(b === 'day' ? v / 8 : v / 209))}`;
     };
     f.addEventListener('input', sync); sync();
+    f.rrn.addEventListener('input', () => { const x = f.rrn.value.replace(/\D/g, '').slice(0, 13); f.rrn.value = x.length > 6 ? `${x.slice(0, 6)}-${x.slice(6)}` : x; });
+    const find = f.querySelector('[data-find]'), see = f.querySelector('[data-reveal]');
+    find.onclick = async () => { try { const x = await searchAddress(); if (x) { f.address.value = `${x.address} `; f.address.focus(); } } catch (e) { toast(e.message, true); } };
+    openOnClick(f.address, find);
+    if (see) once(see, async () => {
+      if (see.textContent === '가리기') { f.rrn.placeholder = own.rrn; see.textContent = '전체 보기'; return; }
+      f.rrn.placeholder = (await api(`/payroll/staff/${u.id}/rrn`, { method: 'POST' })).rrn; see.textContent = '가리기';
+    });
     const ok = m.el.querySelector('[data-ok]');
     ok.onclick = async () => {
-      const v = formData(f);
+      const { rrn, rrn_delete, address, ...v } = formData(f);
       v.ins = { pension: v.ins_pension, health: v.ins_health, employ: v.ins_employ };
       ok.disabled = true;
-      try { await api(`/payroll/staff/${u.id}`, { method: 'PUT', body: { effective_on: v.effective_on, data: v } }); m.close(); toast('저장했습니다.'); await again(); } catch (e) { showErrors(f, e); ok.disabled = false; }
+      try { await api(`/payroll/staff/${u.id}`, { method: 'PUT', body: { effective_on: v.effective_on, data: v, private: { rrn, rrn_delete, address } } }); m.close(); toast('저장했습니다.'); await again(); } catch (e) { showErrors(f, e); ok.disabled = false; }
     };
   }
 }

@@ -16,5 +16,7 @@ $router->add('GET', '/payroll/history', [PayrollController::class, 'history'], '
 $router->add('GET', '/payroll/staff', [PayrollController::class, 'staff'], 'payroll.manage');
 $router->add('PUT', '/payroll/staff', [PayrollController::class, 'saveRule'], 'payroll.manage');
 $router->add('PUT', '/payroll/staff/{id}', [PayrollController::class, 'saveStaff'], 'payroll.manage');
+$router->add('GET', '/payroll/staff/{id}/private', [PayrollController::class, 'staffPrivate'], 'payroll.manage');
+$router->add('POST', '/payroll/staff/{id}/rrn', [PayrollController::class, 'revealRrn'], 'payroll.manage');
 $router->add('GET', '/payroll/settings', [PayrollController::class, 'settings'], 'payroll.manage');
 $router->add('PUT', '/payroll/settings', [PayrollController::class, 'saveSettings'], 'payroll.manage');

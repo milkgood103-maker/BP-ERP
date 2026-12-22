@@ -171,26 +171,53 @@ class PayrollController
     {
         $this->ready();
         $prof = Profile::all();
+        $has = StaffPrivate::has();
         $items = [];
         foreach ($this->users() as $u) {
-            $items[] = ['id' => (int)$u['id'], 'name' => $u['name'], 'role_label' => Auth::perm()['labels'][$u['role']] ?? '직원', 'phone' => $u['phone'], 'company' => $u['company'] ?? null, 'active' => (int)$u['active'], 'profiles' => $prof[(int)$u['id']] ?? []];
+            $items[] = ['id' => (int)$u['id'], 'name' => $u['name'], 'role_label' => Auth::perm()['labels'][$u['role']] ?? '직원', 'phone' => $u['phone'], 'company' => $u['company'] ?? null, 'active' => (int)$u['active'], 'profiles' => $prof[(int)$u['id']] ?? [],
+                'has' => $has[(int)$u['id']] ?? ['rrn' => false, 'address' => false]];
         }
         return ['items' => $items, 'rules' => Settings::rules(), 'companies' => array_column(Db::all('SELECT name FROM companies ORDER BY sort, name'), 'name')];
     }
 
-    public function saveStaff(Request $req): array
+    /** 주민등록번호는 뒷자리를 가려서 */
+    public function staffPrivate(Request $req): array
+    {
+        header('Cache-Control: no-store');
+        return StaffPrivate::show($this->staffId($req));
+    }
+
+    public function revealRrn(Request $req): array
+    {
+        header('Cache-Control: no-store');
+        return ['rrn' => StaffPrivate::reveal($this->staffId($req))];
+    }
+
+    private function staffId(Request $req): int
     {
         $this->ready();
         $id = $req->id();
         if (!isset($this->users()[$id])) {
             throw new HttpException(404, '직원이 없습니다.');
         }
+        return $id;
+    }
+
+    public function saveStaff(Request $req): array
+    {
+        $id = $this->staffId($req);
         $on = Settings::day($req->get('effective_on'), '적용 시작일');
         $p = Profile::clean((array)$req->get('data', []));
+        $private = StaffPrivate::clean((array)$req->get('private', []));
         $before = Db::value('SELECT data FROM payroll_profiles WHERE user_id = ? AND effective_on <= ? ORDER BY effective_on DESC LIMIT 1', [$id, $on]);
-        Db::query('INSERT INTO payroll_profiles (user_id, effective_on, data, created_by) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE data = VALUES(data), created_by = VALUES(created_by)', [$id, $on, json_encode($p, JSON_UNESCAPED_UNICODE), Auth::id()]);
-        $old = $before ? json_decode($before, true) : [];
-        Audit::log('payroll', 'profile', $id, 'update', ['effective_on' => $on, 'changed' => array_keys(array_filter($p, fn($v, $k) => ($old[$k] ?? null) !== $v, ARRAY_FILTER_USE_BOTH))]);
+        Db::transaction(function () use ($id, $on, $p, $before, $private) {
+            Db::query('INSERT INTO payroll_profiles (user_id, effective_on, data, created_by) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE data = VALUES(data), created_by = VALUES(created_by)', [$id, $on, json_encode($p, JSON_UNESCAPED_UNICODE), Auth::id()]);
+            $old = $before ? json_decode($before, true) : [];
+            Audit::log('payroll', 'profile', $id, 'update', ['effective_on' => $on, 'changed' => array_keys(array_filter($p, fn($v, $k) => ($old[$k] ?? null) !== $v, ARRAY_FILTER_USE_BOTH))]);
+            if ($private) {
+                StaffPrivate::save($id, $private);
+            }
+        });
         return ['ok' => true];
     }
 
