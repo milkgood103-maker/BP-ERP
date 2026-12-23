@@ -11,6 +11,7 @@ use App\Core\Input;
 use App\Core\LoginGuard;
 use App\Core\Password;
 use App\Core\Request;
+use App\Modules\Attendance\PunchController;
 
 /**
  * 앱 회원가입 (12-22 사용자: 아이디 = 휴대폰번호, 비밀번호·이름). 승인 없이 바로 로그인되고 임시권한으로 시작 (12-23 사용자)
@@ -212,11 +213,12 @@ class SignupController
             $id = $link ?: $old;
             // 확인 전에 "이름(끝자리)"로 쌓인 출퇴근을 이 직원 이름으로
             $as = ['worker' => $attendance, 'worker_key' => mb_substr(self::nameKey($attendance), 0, 80)];
+            $job = PunchController::lastJob($as['worker_key']);
             $now = Db::value('SELECT company FROM users WHERE id = ?', [$id]);
-            Db::query("UPDATE attendance_scans SET worker = ?, worker_key = ?, company = COALESCE(company, ?) WHERE user_id = ? AND source = 'app'", [$as['worker'], $as['worker_key'], $now, $id]);
+            Db::query("UPDATE attendance_scans SET worker = ?, worker_key = ?, company = COALESCE(company, ?), job = COALESCE(job, ?) WHERE user_id = ? AND source = 'app'", [$as['worker'], $as['worker_key'], $now, $job, $id]);
             foreach (Db::all("SELECT id, data FROM punch_requests WHERE user_id = ? AND status IN ('draft', 'wait')", [$id]) as $q) {
                 $row = json_decode($q['data'], true);
-                $row = $as + ['user_id' => $id, 'company' => $row['company'] ?? $now] + $row;
+                $row = $as + ['user_id' => $id, 'company' => $row['company'] ?? $now, 'job' => $row['job'] ?? $job] + $row;
                 Db::query('UPDATE punch_requests SET data = ? WHERE id = ?', [json_encode($row, JSON_UNESCAPED_UNICODE), $q['id']]);
             }
             Audit::log('core', 'user', $id, $link ? 'link' : 'confirm', ['login_id' => $u['login_id'], 'role' => $role, 'from' => $old]);

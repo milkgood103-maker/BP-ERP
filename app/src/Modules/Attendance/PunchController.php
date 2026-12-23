@@ -52,8 +52,8 @@ class PunchController
                 'strict' => $overtime->rule($key, date('Y-m-d'))['strict'], 'to_decide' => Overtime::waiting($u),
                 'wait' => (int)Db::value("SELECT COUNT(*) FROM overtime_requests WHERE user_id = ? AND status = 'wait'", [$u['id']]),
             ] : null,
-            'shifts' => $shifts, 'jobs' => $names('job'),
-            'last' => $last ? array_intersect_key($last, array_flip(['kind', 'scanned_at', 'shift', 'job', 'work_date'])) : null,
+            'shifts' => $shifts,
+            'last' => $last ? array_intersect_key($last, array_flip(['kind', 'scanned_at', 'shift', 'work_date'])) : null,
             'days' => array_reverse($days),
             'recent' => array_map(fn($s) => array_intersect_key($s, array_flip(['kind', 'scanned_at', 'center', 'source', 'place', 'distance_m'])), array_reverse(array_merge(...array_slice(array_values($group), -2) ?: [[]]))),
         ];
@@ -109,7 +109,7 @@ class PunchController
             'scan_key' => sha1("app|{$u['id']}|$now|$kind"), 'source' => 'app', 'scanned_at' => $now,
             'work_date' => date('Y-m-d', strtotime(substr($now, 0, 10) . ($early ? ' -1 day' : ''))),
             'worker' => mb_substr($name, 0, 80), 'worker_key' => mb_substr($key, 0, 80), 'kind' => $kind,
-            'center' => ($place === 'in' ? $site : null) ?? ($last['center'] ?? null), 'job' => Input::str($in, 'job', 100) ?? ($open['job'] ?? null),
+            'center' => ($place === 'in' ? $site : null) ?? ($last['center'] ?? null), 'job' => self::lastJob($key),
             'company' => ($u['company'] ?? null) ?: ($last['company'] ?? null), 'shift' => $shift, 'note' => Input::str($in, 'note', 500), 'extra' => $extra ? implode(', ', $extra) : null,
             'user_id' => $u['id'], 'place' => $place, 'distance_m' => $distance, 'accuracy_m' => $accuracy, 'mock' => Input::bool($in, 'mock'),
             'device_hash' => ($h = LoginGuard::deviceHash($in['device_id'] ?? null)) !== '' ? substr($h, 0, 16) : null,
@@ -261,10 +261,16 @@ class PunchController
         return SignupController::nameKey(self::workerName($u));
     }
 
+    /** 근무 형태는 앱에서 받지 않고(12-23 사용자) 설문 등에 마지막으로 적힌 값을 이어 씀 (백암센터 리퍼실 퇴근 시각 판정에 필요) */
+    public static function lastJob(string $key): ?string
+    {
+        return Db::value('SELECT job FROM attendance_scans WHERE worker_key = ? AND job IS NOT NULL AND removed_at IS NULL ORDER BY scanned_at DESC LIMIT 1', [$key]) ?: null;
+    }
+
     /** 마지막으로 찍은 기록. 승인을 기다리는 것도 포함 (출근이 승인 전이어도 퇴근 근무조가 이어지게) */
     private function last(string $key, int $userId): ?array
     {
-        $a = Db::one('SELECT kind, scanned_at, work_date, shift, job, center, company FROM attendance_scans WHERE worker_key = ? AND removed_at IS NULL ORDER BY scanned_at DESC LIMIT 1', [$key]);
+        $a = Db::one('SELECT kind, scanned_at, work_date, shift, center, company FROM attendance_scans WHERE worker_key = ? AND removed_at IS NULL ORDER BY scanned_at DESC LIMIT 1', [$key]);
         $b = Db::one("SELECT data FROM punch_requests WHERE user_id = ? AND status = 'wait' ORDER BY punched_at DESC LIMIT 1", [$userId]);
         $b = $b ? json_decode($b['data'], true) : null;
         return $b && (!$a || $b['scanned_at'] > $a['scanned_at']) ? $b : $a;

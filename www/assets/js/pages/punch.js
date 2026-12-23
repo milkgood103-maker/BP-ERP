@@ -25,8 +25,7 @@ export async function render(page, actions) {
   page.innerHTML = `${isMobile() ? installHint() : ''}
     <section class="card punch"><div class="punch-now"><span data-date></span><b data-clock></b>
       <span class="sub">${working ? `${esc(md(r.last.scanned_at))} ${esc(hm(r.last.scanned_at))}에 출근했습니다` : r.last ? `마지막 기록 ${esc(md(r.last.scanned_at))} ${esc(hm(r.last.scanned_at))} ${KIND[r.last.kind]}` : '아직 찍은 기록이 없습니다'}</span></div>
-      <form data-f><div class="grid g2"><label class="field">근무조<select class="inp" name="shift">${options(r.shifts.map(x => ({ id: x, name: x.replace('~', ' ~ ') })), r.last?.shift, { empty: '선택' })}</select></label>
-        <label class="field">근무 형태<select class="inp" name="job">${options(r.jobs.map(x => ({ id: x, name: x })), r.last?.job, { empty: '선택 안 함' })}</select></label></div>
+      <form data-f><div class="grid"><label class="field">근무조<select class="inp" name="shift">${options(r.shifts.map(x => ({ id: x, name: x.replace('~', ' ~ ') })), r.last?.shift, { empty: '선택' })}</select></label></div>
         <details><summary>${strict ? '요청사항' : '추가근무·요청사항'}</summary><div class="punch-more">${strict ? '' : '<label class="ck"><input type="checkbox" value="추가근무" data-extra> 추가근무</label><label class="ck"><input type="checkbox" value="휴일특근" data-extra> 휴일특근</label>'}
           <input class="inp" name="note" maxlength="300" placeholder="${strict ? '예: 오전 반차' : '예: 18:00~20:00 잔업, 오전 반차'}" aria-label="요청사항"></div></details></form>
       <div class="punch-btns">${button('in')}${button('out')}</div>
@@ -76,7 +75,7 @@ export async function render(page, actions) {
     }
     try {
       msg.textContent = '저장하는 중입니다…';
-      const done = await api('/attendance/punch', { method: 'POST', body: { kind, ...at, shift: f.shift.value, job: f.job.value, note: f.note.value.trim(), extra: [...f.querySelectorAll('[data-extra]:checked')].map(x => x.value), device_id: deviceId() } });
+      const done = await api('/attendance/punch', { method: 'POST', body: { kind, ...at, shift: f.shift.value, note: f.note.value.trim(), extra: [...f.querySelectorAll('[data-extra]:checked')].map(x => x.value), device_id: deviceId() } });
       if (done.request_id) {
         const sent = await askReason(done);
         await render(page, actions);
