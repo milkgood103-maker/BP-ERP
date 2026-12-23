@@ -9,6 +9,7 @@ use App\Core\Db;
 use App\Core\HttpException;
 use App\Core\Input;
 use App\Core\Request;
+use App\Modules\Attendance\AttendanceController;
 use App\Modules\Attendance\Judge;
 use App\Modules\Core\Affiliation;
 use App\Modules\Core\SignupController;
@@ -140,7 +141,7 @@ class OutsourceController
                 if (isset($have[$key])) {
                     continue;
                 }
-                $p = ['name' => $x['name'], 'hired_on' => $x['hired_on'], 'left_on' => $x['left_on'], 'allow' => $x['allow']];
+                $p = ['name' => $x['name'], 'hired_on' => $x['hired_on'], 'left_on' => $x['left_on'], 'allow' => $x['allow'], 'since' => $x['hired_on'] ? null : $ym];
                 foreach (['base', 'hourly', 'fee'] as $k) {
                     if ($x[$k] > 0 && $x[$k] != $v['common'][$k]) {
                         $p[$k] = $x[$k];
@@ -211,6 +212,8 @@ class OutsourceController
         // 이 달에 하루도 없는 사람(입사 전·퇴사 뒤)은 뺌
         $people = array_values(array_filter($v['data']['people'] ?? [], fn($p) => ($s = Calc::span($p, $ym))[0] <= $s[1]));
         [$days, $others] = $this->scans($people, $f['scan_name'] ?: $f['name'], $ym);
+        // 입사일 없이 나중에 넣은 사람은 넣은 달부터. 그 전 달은 일한 기록이 있을 때만
+        $people = array_values(array_filter($people, fn($p) => ($p['since'] ?? '') <= $ym || isset($days[$p['key']]) || isset($billed[$p['key']]) || !empty($edits['qty'][$p['key']])));
         // 근태를 받기 전 달은 도급사 정산서의 시간으로
         $use = $edits['use'] ?? ($billed && !$days ? 'file' : 'scan');
         if (!$billed) {
@@ -264,8 +267,9 @@ class OutsourceController
                 $others[$s['worker_key']]['on'][$s['work_date']] = true;
             }
         }
+        $grace = AttendanceController::graceSet(); // 봐주는 시간은 근태 관리의 판정 기준과 같게
         foreach ($group as $k => $days) {
-            $group[$k] = array_map(fn($x) => Judge::day($x, ['late_grace' => 0, 'early_grace' => 10], time()), $days);
+            $group[$k] = array_map(fn($x) => Judge::day($x, $grace, time()), $days);
         }
         return [$group, array_values(array_map(fn($x) => ['name' => $x['name'], 'days' => count($x['on'])], $others))];
     }
@@ -349,6 +353,9 @@ class OutsourceController
             $x = ['name' => $name, 'hired_on' => $this->day($p['hired_on'] ?? null, $name), 'left_on' => $this->day($p['left_on'] ?? null, $name), 'allow' => $this->number($p['allow'] ?? '', "$name 직책수당", 0, 1e8) ?? 0];
             if ($x['hired_on'] && $x['left_on'] && $x['left_on'] < $x['hired_on']) {
                 throw new HttpException(422, "$name 의 퇴사일이 입사일보다 빠릅니다.");
+            }
+            if (!$x['hired_on'] && !empty($p['since'])) {
+                $x['since'] = $this->ym($p['since'], 'since');
             }
             foreach (Calc::OWN as $k) {
                 $v = $this->number($p[$k] ?? '', "$name 단가", 0, 1e8);

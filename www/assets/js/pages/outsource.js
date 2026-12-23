@@ -110,7 +110,7 @@ async function bill(box, actions, f, ym, go) {
       try {
         const v = (await api(`/outsource/${f.id}/rates`)).items.find(x => x.from_ym === r.from_ym);
         const names = [...r.only_scan.map(x => x.name), ...r.only_file];
-        await api(`/outsource/${f.id}/rates`, { method: 'PUT', body: { from_ym: v.from_ym, common: v.data.common, people: [...v.data.people, ...names.filter((x, i) => names.indexOf(x) === i).map(name => ({ name }))] } });
+        await api(`/outsource/${f.id}/rates`, { method: 'PUT', body: { from_ym: v.from_ym, common: v.data.common, people: [...v.data.people, ...names.filter((x, i) => names.indexOf(x) === i).map(name => ({ name, since: ym }))] } });
         toast('넣었습니다. 단가와 입사일이 다른 사람은 단가테이블에서 고쳐 주세요.'); go();
       } catch (e) { fail(e); }
     });
@@ -197,7 +197,7 @@ async function rates(box, actions, f, ym, go) {
 
   function draw() {
     const c = cur.data.common;
-    const row = (p = {}) => `<tr data-p><td><input class="inp sm" data-k="name" value="${esc(p.name || '')}" maxlength="80" aria-label="이름" style="width:110px"></td>${[['hired_on', '입사일'], ['left_on', '퇴사일']].map(([k, l]) => `<td><input class="inp sm" type="date" data-k="${k}" value="${esc(p[k] || '')}" aria-label="${l}" style="width:140px"></td>`).join('')}
+    const row = (p = {}) => `<tr data-p><td><input class="inp sm" data-k="name" value="${esc(p.name || '')}" maxlength="80" aria-label="이름" style="width:110px"><input type="hidden" data-k="since" value="${esc(p.since || '')}"></td>${[['hired_on', '입사일'], ['left_on', '퇴사일']].map(([k, l]) => `<td><input class="inp sm" type="date" data-k="${k}" value="${esc(p[k] || '')}" aria-label="${l}" style="width:140px"></td>`).join('')}
       ${['base', 'allow', 'hourly', 'holiday', 'fee'].map(k => `<td><input class="inp sm num" data-k="${k}" data-won value="${k === 'allow' && !p[k] ? '' : comma(p[k])}" placeholder="${k === 'allow' ? '0' : comma(c[k])}" inputmode="numeric" aria-label="${k === 'allow' ? '직책수당' : WON.find(x => x[0] === k)[1]}" style="width:110px"></td>`).join('')}<td><button type="button" class="btn sm" data-del aria-label="${esc(p.name || '')} 지우기">×</button></td></tr>`;
     actions.innerHTML = `<button type="button" class="btn" data-next${cur.fresh ? ' disabled' : ''}>새 적용월로 저장</button><button type="button" class="btn primary" data-save>저장</button>`;
     box.innerHTML = `${cur.fresh ? `<div class="notice navy">${icon.shield}<div>아직 단가테이블이 없습니다. 디앤비로지스 2026년 10월 정산서의 단가를 먼저 채워 두었으니 이 도급사에 맞게 고쳐 저장해 주세요.</div></div>` : ''}
@@ -221,7 +221,7 @@ async function rates(box, actions, f, ym, go) {
     });
     const save = async from => {
       const v = formData(form), people = [...form.querySelectorAll('[data-p]')].map(tr => Object.fromEntries([...tr.querySelectorAll('[data-k]')].map(i => [i.dataset.k, i.value])));
-      if (people.some(p => !p.name.trim() && Object.values(p).some(x => x.trim()))) return toast('이름이 빈 줄이 있습니다.', true);
+      if (people.some(p => !p.name.trim() && Object.entries(p).some(([k, x]) => k !== 'since' && x.trim()))) return toast('이름이 빈 줄이 있습니다.', true);
       await api(`/outsource/${f.id}/rates`, { method: 'PUT', body: { from_ym: from, common: v, people } });
       toast(`${ymText(from)}부터 쓰는 단가를 저장했습니다.`); go('rates', f.id, from);
     };
