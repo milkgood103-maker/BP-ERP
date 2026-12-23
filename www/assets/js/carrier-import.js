@@ -1,6 +1,6 @@
 // 택배사·수송사 정산서 읽기: 시트·열을 짐작해 줄로 바꿈 (화면 요소를 쓰지 않는 계산만)
 // 롯데·한진·경동택배, 유안로지스틱스·포워드엠·유진소닉 정산서의 머리글을 보고 만듦. 짐작이 틀리면 화면에서 고치고, 고친 지정은 업체마다 저장
-import { cellDate, cellNum, cellText, isReturnRow, plain, squash } from './settle-import.js';
+import { cellDate, cellNum, cellText, isReturn, plain, squash } from './settle-import.js';
 
 export const KINDS = { parcel: '택배', transport: '수송' };
 export const SIDES = { buy: ['매입', '협력사 정산서 (매입)'], sell: ['매출', '고객사 정산서 (매출)'] };
@@ -51,7 +51,36 @@ export function setHeader(sheet, kind, at) {
     if (n > most) { most = n; best = i; }
   });
   const { heads, next } = headsAt(sheet.rows, best);
-  return Object.assign(sheet, { header: best, heads, next, cols: guessCols(kind, heads) });
+  Object.assign(sheet, { header: best, heads, next, cols: guessCols(kind, heads) });
+  return Object.assign(sheet, { part: guessPart(sheet, kind) });
+}
+
+/* 택배비·반품비 나누기 (12-23 사용자: 한 시트에 섞여 있어 시트마다 정함)
+   part = { mode: parcel 모두 택배비 | return 모두 반품비 | col 열 값으로 나눔, col, vals: 반품비로 볼 값, off: 반품으로 보이지만 뺀 값, set: 직접 정함 }
+   직접 정한 것만 업체마다 저장. 짐작한 것은 달마다 파일을 보고 다시 짐작 */
+export const PART_MODES = { parcel: '모두 택배비', return: '모두 반품비', col: '섞여 있음 (열 값으로 나누기)' };
+/** 그 열에 적힌 값과 줄 수. 많은 것부터 */
+export function partValues(sheet, col) {
+  const n = new Map(), ref = sheet.cols.ref_no;
+  for (const r of sheet.rows.slice(sheet.next)) if (ref == null || isRef(r[ref])) { const v = cellText(r[col]), k = squash(v); n.set(k, { key: k, label: n.get(k)?.label ?? v, cnt: (n.get(k)?.cnt || 0) + 1 }); }
+  return [...n.values()].sort((a, b) => b.cnt - a.cnt);
+}
+/** 열을 고르면 반품·회송·회수라고 적힌 값을 반품비로 둠. 지난번에 정한 값(saved)이 있으면 그것에, 새로 생긴 반품 값만 더함 */
+export function partByCol(sheet, col, saved = {}) {
+  const off = saved.off || [];
+  const found = partValues(sheet, col).map(v => v.key).filter(k => RETURN.test(k) && !off.includes(k));
+  return { mode: 'col', col, vals: [...new Set([...(saved.vals || []), ...found])], off };
+}
+function guessPart(sheet, kind) {
+  if (kind !== 'parcel') return { mode: 'parcel' };
+  if (RETURN.test(sheet.name)) return { mode: 'return' };
+  const work = sheet.heads.findIndex(h => squash(h) === '작업구분');
+  if (work >= 0) return partByCol(sheet, work);
+  // 한 칸에 "반품"이라고만 적힌 열. 머리글 없는 칸에 적는 업체도 있어 모든 열을 봄
+  const hits = {};
+  for (const r of sheet.rows.slice(sheet.next)) r.forEach((c, j) => { if (isReturn(c)) hits[j] = (hits[j] || 0) + 1; });
+  const col = Object.entries(hits).sort((a, b) => b[1] - a[1])[0]?.[0];
+  return col == null ? { mode: 'parcel' } : partByCol(sheet, Number(col));
 }
 const ready = (s, kind) => FIELDS[kind].every(f => !f[3] || s.cols[f[0]] != null);
 
@@ -103,7 +132,7 @@ export const guessVat = sheets => sheets.some(s => s.use && s.heads.some(h => ['
 
 /** 시트들 → { rows, bad, moved, stated }. bad 읽지 못한 것, moved 칸이 밀려 바로잡은 줄 수, stated 수송 표의 합계 줄 금액 */
 export function extract(sheets, kind) {
-  const rows = [], bad = [];
+  const rows = [], bad = [], back = [];
   let moved = 0, stated = null;
   for (const s of sheets.filter(x => x.use)) {
     const c = s.cols, boxes = s.heads.map((h, i) => [/^수량_(.+)타입$/.exec(squash(h))?.[1]?.toUpperCase(), i]).filter(x => x[0]);
@@ -127,7 +156,7 @@ export function extract(sheets, kind) {
           get = k => c[k] == null ? '' : cellText(cells[c[k] >= c.ref_no ? c[k] + shift : c[k]]);
         }
       } else if (!get('date') && !get('from_place') && !get('to_place') && !get('customer')) return;
-      const r = { is_return: RETURN.test(s.name) || (kind === 'parcel' && s.heads.some((h, j) => squash(h) === '작업구분' && RETURN.test(cells[j + (j >= c.ref_no ? shift : 0)] ?? '')) || (kind === 'parcel' && isReturnRow(cells))) ? 1 : 0 };
+      const p = s.part, r = { is_return: kind === 'parcel' && (p.mode === 'return' || (p.mode === 'col' && p.vals.includes(squash(cells[p.col + (p.col >= c.ref_no ? shift : 0)])))) ? 1 : 0 };
       for (const [k, label] of FIELDS[kind]) {
         const v = get(k);
         if (v === '' || k === 'reason') continue;
@@ -148,8 +177,12 @@ export function extract(sheets, kind) {
       }
       if (!r.extra) delete r.extra;
       rows.push(r);
+      if (r.is_return && /^(송하인명|보낸분)$/.test(squash(s.heads[c.customer]))) back.push(r);
     });
   }
+  // 반품은 보낸 분이 돌려보낸 사람이라, 받는 분이 이 파일의 고객사이면 서로 바꿈
+  const known = new Set(back.length ? rows.filter(r => !r.is_return).map(r => r.customer) : []);
+  for (const r of back) if (!known.has(r.customer) && r.recipient && known.has(r.recipient)) [r.customer, r.recipient] = [r.recipient, r.customer];
   return { rows, bad, moved, stated };
 }
 /** 나눠 보낼 묶음 [[시작 번호, 줄들]]. 카페24는 요청 본문이 128KB(131,072바이트)를 넘으면 PHP에 닿기 전에 502로 막으므로 크기로 나눔. 서버는 한 번에 1,000줄까지 */
@@ -173,21 +206,24 @@ export function guessMonth(rows) {
 }
 
 /** 업체마다 저장: 열 번호가 아니라 머리글 글자로 기억 */
-export const toConfig = (kind, sheets, vat) => ({ bill: 1, kind, vat: vat ? 1 : 0, sheets: sheets.map(s => ({ name: s.name, use: s.use ? 1 : 0, cols: s.use ? Object.fromEntries(Object.entries(s.cols).map(([k, i]) => [k, squash(s.heads[i])])) : {} })) });
+export const toConfig = (kind, sheets, vat) => ({ bill: 1, kind, vat: vat ? 1 : 0, sheets: sheets.map(s => ({ name: s.name, use: s.use ? 1 : 0, cols: s.use ? Object.fromEntries(Object.entries(s.cols).map(([k, i]) => [k, squash(s.heads[i])])) : {}, ...(s.use && kind === 'parcel' && s.part.set ? { part: { ...s.part, ...(s.part.mode === 'col' ? { head: squash(s.heads[s.part.col]) } : {}) } } : {}) })) });
 /** 저장한 지정이 이 파일에도 맞으면 입힘. 시트 이름이 달마다 달라도 머리글이 같으면 씀. 맞지 않으면 null */
 export function applyConfig(book, config) {
   if (!config?.bill || !FIELDS[config.kind]) return null;
   const used = config.sheets.filter(x => x.use), out = [];
   for (const b of book) {
     const s = setHeader({ ...b, use: false }, config.kind), keys = s.heads.map(squash), same = config.sheets.find(x => squash(x.name) === squash(b.name));
-    const fit = (same ? [same] : used).find(x => x.use && Object.values(x.cols).every(h => keys.includes(h)));
+    const like = x => squash(x.name).replace(/\d/g, '') === squash(b.name).replace(/\d/g, ''); // 달만 다른 이름
+    const fit = (same ? [same] : [...used.filter(like), ...used]).find(x => x.use && Object.values(x.cols).every(h => keys.includes(h)));
     if (same?.use && !fit) return null;
     if (fit && !b.hidden) {
-      s.use = true; 
+      s.use = true;
       // 지난번에는 없던 배차번호 열이 새로 생기면 바로 읽음
-      const no = s.cols.dispatch_no;
+      const no = s.cols.dispatch_no, part = fit.part;
       s.cols = Object.fromEntries(Object.entries(fit.cols).map(([k, h]) => [k, keys.indexOf(h)]));
       if (no != null && s.cols.dispatch_no == null && !Object.values(s.cols).includes(no)) s.cols.dispatch_no = no;
+      if (part?.mode === 'col') { const at = part.head ? keys.indexOf(part.head) : part.col; if (at >= 0) s.part = { ...partByCol(s, at, part), set: 1 }; }
+      else if (part && (same || like(fit))) s.part = { mode: part.mode, set: 1 };
     }
     out.push(s);
   }

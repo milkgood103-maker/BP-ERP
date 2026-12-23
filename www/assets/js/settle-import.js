@@ -59,7 +59,8 @@ export function cellDate(v) {
 }
 
 /** 반품 줄인지: 한 칸에 반품·회송·회수라고만 적힌 줄 (12-22 사용자: 택배비와 반품비를 나눔). 머리글 없는 칸에 적는 업체도 있어 모든 칸을 봄 */
-export const isReturnRow = cells => cells.some(c => typeof c === 'string' && /^(반품|회송|회수)(비|건|택배|출고)?$/.test(c.replace(/\s+/g, '')));
+export const isReturn = c => typeof c === 'string' && /^(반품|회송|회수)(비|건|택배|출고)?$/.test(c.replace(/\s+/g, ''));
+export const isReturnRow = cells => cells.some(isReturn);
 
 /** 시트 이름으로 항목 짐작 */
 export function guessSection(name) {

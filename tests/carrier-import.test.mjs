@@ -51,4 +51,22 @@ check('매출 정산서 짐작', [C.guessSell(one, 'transport', ''), C.guessSell
 const many = Array.from({ length: 2500 }, (_, i) => ({ ref_no: String(100000000000 + i), customer: '한빛식품', recipient: '홍길동'.repeat(i % 7), address: '서울 강북구 번동', amount: 2200 }));
 const packs = C.batches(many), bytes = packs.map(([start, rows]) => new TextEncoder().encode(JSON.stringify({ start, rows })).length);
 check('크기로 나눠 보내기', [packs.length > 3, Math.max(...bytes) < 100000, packs.every(([at, r]) => r[0] === many[at]), packs.flatMap(x => x[1]).length, C.batches(many, 1e9).map(x => x[1].length), C.batches([])], [true, true, true, 2500, [1000, 1000, 500], []]);
+
+// 한 시트에 섞인 택배비·반품비: 열 값으로 나누고, 다음 달에도 같은 기준
+const mixed = (name, rows, head = '지불조건') => ({ name, rows: [['운송장번호', '집하일자', '송하인명', '수하인명', head, '금액'], ...rows] });
+const nov = mixed('11월 발송', [['510000000001', '2026-11-02', '한빛식품', '김하나', 'CD', '2200'], ['510000000002', '2026-11-03', '이두리', '한빛식품', 'CT', '3300'], ['510000000003', '2026-11-03', '한빛식품', '박세나', 'CD', '2200']]);
+const m1 = C.guessBook([nov]), s1 = m1.sheets[0];
+check('표시가 없으면 모두 택배비', [s1.part.mode, C.extract(m1.sheets, 'parcel').rows.filter(r => r.is_return).length], ['parcel', 0]);
+check('열에 적힌 값', C.partValues(s1, 4), [{ key: 'cd', label: 'CD', cnt: 2 }, { key: 'ct', label: 'CT', cnt: 1 }]);
+s1.part = { ...C.partByCol(s1, 4), vals: ['ct'], set: 1 };
+check('고른 값만 반품비, 돌려보낸 사람 대신 고객사', C.extract(m1.sheets, 'parcel').rows.map(r => [r.is_return, r.customer]), [[0, '한빛식품'], [1, '한빛식품'], [0, '한빛식품']]);
+const kept = C.toConfig('parcel', m1.sheets, true);
+const m2 = C.applyConfig([mixed('12월 발송', [['510000000011', '2026-12-02', '한빛식품', '김하나', 'CT', '3300'], ['510000000012', '2026-12-02', '한빛식품', '김하나', 'CD', '2200'], ['510000000013', '2026-12-02', '한빛식품', '김하나', '반품', '3300']])], JSON.parse(JSON.stringify(kept)));
+check('다음 달에도 같은 기준, 새 반품 값은 더함', C.extract(m2.sheets, 'parcel').rows.map(r => r.is_return), [1, 0, 1]);
+const m3 = C.applyConfig([mixed('반품', [['510000000021', '2026-12-02', '이두리', '한빛식품', 'CD', '3300']])], C.toConfig('parcel', C.guessBook([nov]).sheets, true));
+check('처음 보는 반품 시트는 이름대로 반품비', m3.sheets[0].part.mode, 'return');
+const old = JSON.parse(JSON.stringify(kept)); delete old.sheets[0].part;
+const auto = C.toConfig('parcel', C.guessBook([nov]).sheets, true), dec = mixed('12월 발송', [['510000000031', '2026-12-02', '한빛식품', '김하나', '반품', '3300']]);
+check('직접 정하지 않은 시트는 달마다 다시 짐작', C.extract(C.applyConfig([dec], auto).sheets, 'parcel').rows[0].is_return, 1);
+check('나누기 전에 저장한 지정도 그대로 씀', C.applyConfig([nov], old).sheets[0].part.mode, 'parcel');
 process.exit(bad ? 1 : 0);

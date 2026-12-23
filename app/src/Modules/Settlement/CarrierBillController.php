@@ -311,7 +311,17 @@ class CarrierBillController
         $in = $req->input();
         $b = self::find($req->id());
         $ids = array_values(array_unique(array_filter(array_map('intval', is_array($in['ids'] ?? null) ? $in['ids'] : []))));
-        if (!$ids || count($ids) > self::CHUNK) {
+        $every = (int)($in['every'] ?? 0); // 찾은 줄 모두 (화면에 보인 줄 수)
+        if ($every > 0) {
+            if (!in_array($in['action'] ?? '', ['return', 'parcel'], true) || (int)$req->query('bill', 0) !== (int)$b['id']) {
+                throw HttpException::validation(['action' => '할 일을 고르세요.']);
+            }
+            [$where, $q] = self::filter($req);
+            $ids = array_map('intval', array_column(Db::all('SELECT r.id FROM ' . self::FROM . " WHERE $where", $q), 'id'));
+            if (count($ids) !== $every) {
+                throw new HttpException(409, '그 사이 찾은 줄이 바뀌었습니다. 다시 찾아 주세요.');
+            }
+        } elseif (!$ids || count($ids) > self::CHUNK) {
             throw HttpException::validation(['ids' => '고칠 줄을 고르세요.']);
         }
         $action = (string)($in['action'] ?? '');
@@ -327,7 +337,7 @@ class CarrierBillController
         }
         Db::transaction(function () use ($b, $ids, $set, $p, $action, $in) {
             Db::query("UPDATE carrier_bill_rows SET $set WHERE bill_id = ? AND id IN (" . implode(',', $ids) . ')', array_merge($p, [$b['id']]));
-            Audit::log('settlement', 'carrier_bill', (int)$b['id'], 'rows', ['action' => $action, 'customer' => $in['customer'] ?? null, 'own' => !empty($in['own']), 'ids' => $ids]);
+            Audit::log('settlement', 'carrier_bill', (int)$b['id'], 'rows', ['action' => $action, 'customer' => $in['customer'] ?? null, 'own' => !empty($in['own'])] + ($every ? ['count' => $every, 'find' => (string)$req->query('q', '')] : ['ids' => $ids]));
         });
         return ['ok' => true];
     }
@@ -490,7 +500,7 @@ class CarrierBillController
         }
         if (($q = trim((string)$req->query('q', ''))) !== '') {
             $like = '%' . addcslashes($q, '%_\\') . '%';
-            $or = ['r.order_no LIKE ?', 'r.dispatch_no LIKE ?', 'r.recipient LIKE ?', 'r.item LIKE ?', 'r.raw_name LIKE ?', 'r.from_place LIKE ?', 'r.via_place LIKE ?', 'r.to_place LIKE ?', 'r.note LIKE ?'];
+            $or = ['r.order_no LIKE ?', 'r.dispatch_no LIKE ?', 'r.recipient LIKE ?', 'r.item LIKE ?', 'r.size LIKE ?', 'r.raw_name LIKE ?', 'r.from_place LIKE ?', 'r.via_place LIKE ?', 'r.to_place LIKE ?', 'r.note LIKE ?'];
             array_push($p, ...array_fill(0, count($or), $like));
             if (($ref = self::ref($q)) !== null) {
                 $or[] = 'r.ref_no LIKE ?';
