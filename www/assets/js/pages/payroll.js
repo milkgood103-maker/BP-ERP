@@ -295,6 +295,8 @@ async function staff(box, actions) {
     moneyFields(f, WON.map(k => `[name=${k}]`).join(), ['base', 'meal', 'car']);
     const val = k => Number(parseWon(f[k].value)) || 0;
     const auto = new Set(['hourly', 'daily', 'base', 'annual'].filter(k => !p[k])), typed = new Set();
+    const FOUR = ['hourly', 'daily', 'base', 'annual'];
+    let last = p.basis, kept = {}, touched = false; // 급여 형태마다 마지막 모습. 금액을 고치지 않고 형태만 바꿨다 되돌리면 그대로 돌아옴
     for (const k of WON) f[k].value = p[k] ? won(p[k]) : '';
     const put = (x, v) => { f[x].value = v > 0 ? won(Math.round(v)) : ''; };
     const sync = e => {
@@ -308,7 +310,17 @@ async function staff(box, actions) {
       }
       if (b !== 'day') auto.add('daily');
       if (['meal', 'car'].includes(k) && !typed.has('annual')) auto.add('annual');
-      if (k === 'basis') { typed.clear(); auto.add('annual'); if (val(main)) auto.delete(main); }
+      if (FOUR.includes(k)) touched = true;
+      if (k === 'basis') {
+        if (touched) kept = {};
+        kept[last] = { value: FOUR.map(x => f[x].value), auto: [...auto], typed: [...typed] };
+        const old = kept[b];
+        auto.clear(); typed.clear();
+        if (old) { FOUR.forEach((x, i) => { f[x].value = old.value[i]; }); old.auto.forEach(x => auto.add(x)); old.typed.forEach(x => typed.add(x)); }
+        // 이전 형태의 시급·일급은 새 형태의 기준 금액에서 다시 구함 (예전 시급이 월급 직원의 수당에 남지 않게)
+        else FOUR.filter(x => x !== main ? x !== 'base' : !val(x)).forEach(x => auto.add(x));
+        last = b; touched = false;
+      }
       const side = val('meal') + val('car');
       // 월급 직원은 연봉을 적으면 월 기본급을 다시 구함. 그 밖에는 계산 기준이 비었을 때만 다른 칸에서 구함
       if (b === 'month' && typed.has('annual') && !typed.has('base')) auto.add('base');
