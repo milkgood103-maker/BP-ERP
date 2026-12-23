@@ -2,9 +2,10 @@
 import { api, bindPhone, can, esc, fail, formData, icon, lookups, md, mdhm, modal, nameOptions, num, options, showErrors, state, STATUS_PILL, toast, today, toLocalInput, won } from '../core.js';
 import { openCarrierLinkModal, openSendModal, shareKakao } from '../share.js';
 import { addrField, addressRow, bindAddr, bindPlace, boxAddress, boxContact, centerContacts, findPlace, placeInfo, placeList, regionLabel, splitAddress } from '../address.js';
+import { download } from '../xlsx.js';
 import { editPartner } from './partners.js';
 import { editCenter } from './places.js';
-import { arrangeDetail, bindSteps, clearDraft, dayTitle, detailSummary, dispatchCards, filterBar, isMobile, readDraft, saveDraft } from '../mobile.js';
+import { arrangeDetail, bindSteps, clearDraft, dayTitle, detailSummary, dispatchCards, filterBar, inAndroidApp, isMobile, readDraft, saveDraft } from '../mobile.js';
 
 const TABS = [['', '전체'], ['waiting', '배차 대기'], ['assigned', '상차 대기'], ['delivered', '완료'], ['delayed', '지연 우려'], ['cancelled', '취소']];
 const BASIS_FIELD = { pallet: 'pallets', weight: 'weight_kg', cbm: 'cbm' };
@@ -1079,7 +1080,7 @@ function setupFiles(panel, d) {
         thumb(a).then(url => { el.querySelector('span:not(.k)')?.replaceWith(Object.assign(document.createElement('img'), { src: url, alt: a.original_name || '첨부 이미지' })); }).catch(() => {});
       } else {
         el.style.cursor = 'pointer';
-        el.onclick = async e => { if (e.target.closest('[data-del-a]')) return; const url = await thumb(a); window.open(url, '_blank'); };
+        el.onclick = async e => { if (e.target.closest('[data-del-a]')) return; const url = await thumb(a); if (inAndroidApp) download(await (await fetch(url)).blob(), a.original_name || '첨부파일'); else window.open(url, '_blank'); };
       }
     }
   }

@@ -19,6 +19,8 @@ export function onModeChange(redraw) {
 const home = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8v10h-6v-6H9v6H3z"/></svg>';
 const phoneIcon = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h4l2 5-2.5 1.5a11 11 0 0 0 6 6L16 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 5a2 2 0 0 1 2-2z"/></svg>';
 
+if (inAndroidApp) window.print = () => { location.href = 'bperp://print'; };
+
 /** 아래쪽 메뉴 */
 export function bottomBar(current, canSee) {
   const tab = (href, label, ico, on, extra = '') => `<a href="${href}"${on ? ' aria-current="page"' : ''}>${ico}<span>${label}</span>${extra}</a>`;

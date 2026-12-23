@@ -26,3 +26,14 @@ RewriteRule ^api/ api/index.php [L,QSA]
   Header set Cache-Control "no-cache"
 </FilesMatch>
 </IfModule>
+
+# 직원용 안드로이드 설치 파일 (install.html 에서 받음)
+<IfModule mod_mime.c>
+AddType application/vnd.android.package-archive .apk
+</IfModule>
+<IfModule mod_headers.c>
+<FilesMatch "\.apk$">
+  Header set Content-Disposition "attachment; filename=bpfriends-erp.apk"
+  Header set Cache-Control "no-cache"
+</FilesMatch>
+</IfModule>
