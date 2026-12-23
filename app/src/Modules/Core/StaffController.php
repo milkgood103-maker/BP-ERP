@@ -44,7 +44,7 @@ class StaffController
                 'id' => (int)$u['id'], 'name' => $u['name'], 'phone' => $u['phone'], 'role' => $u['role'], 'role_label' => $labels[$u['role']] ?? '직원',
                 'company' => Affiliation::shown($u['company']), 'center_id' => $u['center_id'], 'center_name' => $u['center_name'], 'attendance_name' => $u['attendance_name'],
                 'active' => (int)$u['active'], 'no_login' => (int)$u['no_login'], 'login_id' => $u['no_login'] ? null : $u['login_id'],
-                'emp_no' => $p ? $p['emp_no'] : $u['emp_no'], 'hired_on' => $p ? $p['hired_on'] : $u['hired_on'], 'payroll' => (bool)$p,
+                'emp_no' => $p ? $p['emp_no'] : $u['emp_no'], 'hired_on' => $p ? $p['hired_on'] : $u['hired_on'], 'left_on' => $p['left_on'] ?? null, 'payroll' => (bool)$p,
             ];
         }
         // 출퇴근 기록에는 있는데 등록하지 않은 이름
@@ -203,7 +203,7 @@ class StaffController
         return $u;
     }
 
-    /** 직원마다 오늘 적용되는 급여 설정에서 사원번호·입사일만. 금액과 지급처는 이 화면으로 보내지 않음 @return array<int, array> */
+    /** 직원마다 오늘 적용되는 급여 설정에서 사원번호·입사일·퇴사일만. 금액과 지급처는 이 화면으로 보내지 않음 @return array<int, array> */
     private function profiles(): array
     {
         static $out = null;
@@ -212,7 +212,7 @@ class StaffController
             foreach (Db::all('SELECT user_id, effective_on, data FROM payroll_profiles ORDER BY effective_on') as $r) {
                 if (!isset($out[(int)$r['user_id']]) || $r['effective_on'] <= date('Y-m-d')) {
                     $d = json_decode($r['data'], true);
-                    $out[(int)$r['user_id']] = ['emp_no' => $d['emp_no'] ?? null, 'hired_on' => $d['hired_on'] ?? null];
+                    $out[(int)$r['user_id']] = ['emp_no' => $d['emp_no'] ?? null, 'hired_on' => $d['hired_on'] ?? null, 'left_on' => $d['left_on'] ?? null];
                 }
             }
         }

@@ -1,6 +1,19 @@
 // 직원 등록 (12-23 사용자): 가입 전에 직원을 먼저 등록하고, 가입하면 [권한 관리]의 승인에서 연결. 급여·주민번호는 급여 관리에서
 import { addCompany, companiesModal } from '../companies.js';
-import { api, bindPhone, can, esc, fail, formData, icon, lookups, modal, nameOptions, options, phoneNo, showErrors, toast } from '../core.js';
+import { api, bindPhone, can, esc, fail, formData, icon, lookups, modal, nameOptions, options, phoneNo, showErrors, toast, today } from '../core.js';
+
+/** 근무연수 (12-23 사용자). 입사한 날부터 오늘까지, 퇴사일이 있으면 그날까지 일한 것으로 셈. 예) 2024-09-18 → 2026-12-23 = 2년 3개월 5일 */
+export function tenure(from, left, now = today()) {
+  if (!from) return '';
+  if (from > now) return '입사 전';
+  const day = 86400000, [y, m, d] = from.split('-').map(Number), gone = left && left < now;
+  const end = Date.parse(gone ? left : now) + (gone ? day : 0); // 퇴사일은 마지막으로 일한 날이라 하루를 넣음
+  const at = k => Date.UTC(y, m - 1 + k, Math.min(d, new Date(Date.UTC(y, m + k, 0)).getUTCDate())); // k개월 뒤 같은 날 (없으면 그달 말일)
+  let k = 0;
+  while (at(k + 1) <= end) k++;
+  const days = Math.round((end - at(k)) / day);
+  return [k >= 12 && `${Math.floor(k / 12)}년`, k % 12 && `${k % 12}개월`, (days || !k) && `${days}일`].filter(Boolean).join(' ');
+}
 
 const filter = { q: '', state: 'on' };
 
@@ -15,7 +28,7 @@ export async function render(page, actions) {
   ${r.missing.length ? `<section class="card"><div class="card-h"><h2>미등록 출퇴근 이름 ${r.missing.length}명</h2><span class="sub">최근 60일 · 누르면 등록</span></div><div class="card-b"><div style="display:flex;gap:8px;flex-wrap:wrap">${r.missing.map((x, i) => `<button type="button" class="btn sm" data-miss="${i}" style="flex:none">+ ${esc(x.name)}${x.company ? ` <span class="sub">${esc(x.company)}</span>` : ''}</button>`).join('')}</div></div></section>` : ''}
   <section class="card"><div class="card-h"><h2>직원</h2><button type="button" class="btn sm" data-bulk disabled>고른 직원 소속 바꾸기</button><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><input class="inp sm" type="search" data-q placeholder="이름, 사원번호, 소속, 연락처" aria-label="직원 찾기" value="${esc(filter.q)}" style="width:230px">
     <div class="seg" role="group" aria-label="상태">${[['on', `재직 ${count.on}`], ['before', `가입 전 ${count.before}`], ['off', `퇴사 ${count.off}`]].map(([k, l]) => `<button type="button" data-s="${k}">${l}</button>`).join('')}</div></div></div>
-  <div class="scroll-x"><table class="t"><thead><tr><th><input type="checkbox" data-all aria-label="모두 고르기"></th><th>이름</th><th>사원번호</th><th>소속</th><th>직급</th><th>센터</th><th>연락처</th><th>입사일</th><th>앱 가입</th><th>급여 설정</th></tr></thead><tbody data-rows></tbody></table></div></section>`;
+  <div class="scroll-x"><table class="t"><thead><tr><th><input type="checkbox" data-all aria-label="모두 고르기"></th><th>이름</th><th>사원번호</th><th>소속</th><th>직급</th><th>센터</th><th>연락처</th><th>입사일</th><th>근무연수</th><th>앱 가입</th><th>급여 설정</th></tr></thead><tbody data-rows></tbody></table></div></section>`;
 
   const rows = page.querySelector('[data-rows]');
   const draw = () => {
@@ -23,8 +36,8 @@ export async function render(page, actions) {
     const list = r.items.filter(u => (filter.state === 'off' ? !u.active : u.active && (filter.state === 'on' || u.no_login))
       && words.every(w => [u.name, u.emp_no, u.company, u.phone, (u.phone || '').replace(/\D/g, ''), u.center_name, u.role_label].join(' ').toLowerCase().includes(w)));
     page.querySelectorAll('[data-s]').forEach(b => b.setAttribute('aria-pressed', b.dataset.s === filter.state));
-    rows.innerHTML = list.map(u => `<tr class="click" data-u="${u.id}"><td data-stop><input type="checkbox" data-pick aria-label="${esc(u.name)} 고르기"></td><td><div class="stack"><b>${esc(u.name)}</b>${u.attendance_name && u.attendance_name !== u.name ? `<span class="sub">근태 이름 ${esc(u.attendance_name)}</span>` : ''}</div></td><td>${esc(u.emp_no || '—')}</td><td>${esc(u.company || '—')}</td><td>${esc(u.role_label)}</td><td>${esc(u.center_name || '—')}</td><td>${esc(u.phone ? phoneNo(u.phone) : '—')}</td><td>${esc(u.hired_on || '—')}</td>
-      <td>${u.no_login ? '<span class="pill">가입 전</span>' : '<span class="pill green">연결됨</span>'}</td><td>${u.payroll ? '<span class="pill green">있음</span>' : '<span class="pill orange">없음</span>'}</td></tr>`).join('') || '<tr><td colspan="10"><div class="empty">맞는 직원이 없습니다.</div></td></tr>';
+    rows.innerHTML = list.map(u => `<tr class="click" data-u="${u.id}"><td data-stop><input type="checkbox" data-pick aria-label="${esc(u.name)} 고르기"></td><td><div class="stack"><b>${esc(u.name)}</b>${u.attendance_name && u.attendance_name !== u.name ? `<span class="sub">근태 이름 ${esc(u.attendance_name)}</span>` : ''}</div></td><td>${esc(u.emp_no || '—')}</td><td>${esc(u.company || '—')}</td><td>${esc(u.role_label)}</td><td>${esc(u.center_name || '—')}</td><td>${esc(u.phone ? phoneNo(u.phone) : '—')}</td><td>${esc(u.hired_on || '—')}</td><td>${u.active || u.left_on ? tenure(u.hired_on, u.left_on) || '—' : '—'}${u.left_on ? `<div class="sub">퇴사 ${esc(u.left_on)}</div>` : ''}</td>
+      <td>${u.no_login ? '<span class="pill">가입 전</span>' : '<span class="pill green">연결됨</span>'}</td><td>${u.payroll ? '<span class="pill green">있음</span>' : '<span class="pill orange">없음</span>'}</td></tr>`).join('') || '<tr><td colspan="11"><div class="empty">맞는 직원이 없습니다.</div></td></tr>';
     rows.querySelectorAll('[data-u]').forEach(tr => { tr.onclick = e => { if (!e.target.closest('[data-stop]')) edit(r.items.find(u => String(u.id) === tr.dataset.u)); }; tr.querySelector('[data-pick]').onchange = mark; });
     all.checked = false; mark();
   };
