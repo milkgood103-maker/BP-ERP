@@ -26,6 +26,7 @@ $router->add('DELETE', "$s/{id}", [SettlementController::class, 'destroy'], 'set
 // 매칭 관리: 품목 → 계약 단가, 주문유형·상태 → 청구율
 $router->add('GET', '/settlement-maps', [MapController::class, 'index'], 'settle.view');
 $router->add('PUT', '/settlement-maps', [MapController::class, 'save'], 'settle.edit');
+$router->add('PUT', '/settlement-maps/pallet', [MapController::class, 'pallet'], 'settle.edit');
 
 // 택배·수송 정산서: 협력사가 보낸 것(매입, 여러 고객사가 섞임)과 고객사에 청구한 것(매출)
 $c = '/carrier-bills';
