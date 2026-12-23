@@ -108,10 +108,37 @@ class LaborCalc
         return $o;
     }
 
-    /** 실제 지급 합계, 증빙 없는 금액 */
-    public static function paid(array $pays): array
+    /**
+     * 한 주의 지급을 센터·보낸 곳마다 맞춤. 센터를 적지 않은 지급(여러 센터 몫을 한 번에 준 것)은 그 보낸 곳의 남은 금액에 센터 순서대로 채우고,
+     * 남으면 마지막 센터에 더 준 것으로 둠. 일한 기록이 없는 곳에 준 돈도 줄을 만들어 사라지지 않게 함
+     * @param array $parts [{center, supplier_id, days, buy}]
+     * @param array $pays [{center, supplier_id, amount, proof}]
+     * @return array parts + {paid, none(증빙 없는 지급), left}
+     */
+    public static function settle(array $parts, array $pays): array
     {
-        $sum = fn(array $list) => (int)round(array_sum(array_column($list, 'amount')));
-        return ['total' => $sum($pays), 'none' => $sum(array_filter($pays, fn($p) => $p['proof'] === 'none'))];
+        $parts = array_map(fn($p) => $p + ['paid' => 0, 'none' => 0], array_values($parts));
+        $put = function (int $i, int $won, string $proof) use (&$parts): void {
+            $parts[$i]['paid'] += $won;
+            $parts[$i]['none'] += $proof === 'none' ? $won : 0;
+        };
+        usort($pays, fn($a, $b) => (($a['center'] ?? null) === null) <=> (($b['center'] ?? null) === null)); // 센터를 적은 것부터
+        foreach ($pays as $p) {
+            $center = $p['center'] ?? null;
+            $from = (int)($p['supplier_id'] ?? 0);
+            $won = (int)round($p['amount']);
+            $mine = array_keys(array_filter($parts, fn($x) => $x['supplier_id'] === $from && ($center === null || $x['center'] === $center)));
+            if (!$mine) {
+                $parts[] = ['center' => $center ?? '', 'supplier_id' => $from, 'days' => 0, 'buy' => 0, 'paid' => 0, 'none' => 0];
+                $mine = [count($parts) - 1];
+            }
+            foreach ($mine as $i) {
+                $part = min($won, max(0, $parts[$i]['buy'] - $parts[$i]['paid']));
+                $put($i, $part, $p['proof']);
+                $won -= $part;
+            }
+            $put(end($mine), $won, $p['proof']);
+        }
+        return array_map(fn($x) => $x + ['left' => $x['buy'] - $x['paid']], $parts);
     }
 }

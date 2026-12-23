@@ -175,7 +175,7 @@ class LaborController
             if (!isset(LaborCalc::PROOFS[$p['proof'] ?? ''])) {
                 throw new HttpException(422, '증빙을 골라 주세요. 없으면 [증빙 없음]을 고르면 됩니다.');
             }
-            $pays[] = ['paid_on' => $on, 'supplier_id' => Input::int($p, 'supplier_id'), 'amount' => $amount, 'proof' => $p['proof'], 'memo' => Input::str($p, 'memo', 200)];
+            $pays[] = ['paid_on' => $on, 'center' => Input::str($p, 'center', 100), 'supplier_id' => Input::int($p, 'supplier_id'), 'amount' => $amount, 'proof' => $p['proof'], 'memo' => Input::str($p, 'memo', 200)];
         }
         usort($pays, fn($a, $b) => strcmp($a['paid_on'], $b['paid_on']));
         Db::query('INSERT INTO labor_weeks (due, pays, updated_by) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE pays = VALUES(pays), updated_by = VALUES(updated_by)', [$due, json_encode($pays, JSON_UNESCAPED_UNICODE), Auth::id()]);
@@ -261,7 +261,7 @@ class LaborController
         $all = $this->versions();
         $today = date('Y-m-d');
         $now = LaborCalc::due($today);
-        $out = ['due' => $due, 'today' => $today, 'ready' => (bool)$all, 'weeks' => [], 'people' => [], 'others' => [], 'lost' => [], 'pays' => [], 'centers' => [], 'dates' => []];
+        $out = ['due' => $due, 'today' => $today, 'ready' => (bool)$all, 'weeks' => [], 'people' => [], 'others' => [], 'lost' => [], 'pays' => [], 'dates' => []];
         if (!$all) {
             return $out;
         }
@@ -280,20 +280,14 @@ class LaborController
                 $weeks[$k]['need'] += $x['days'];
                 continue;
             }
-            $b = &$weeks[$k]['by'][$x['supplier_id']];
-            $b = ['days' => ($b['days'] ?? 0) + $x['days'], 'buy' => ($b['buy'] ?? 0) + $x['buy']];
+            $b = &$weeks[$k]['by'][$x['center'] . '|' . $x['supplier_id']];
+            $b = ['center' => $x['center'], 'supplier_id' => $x['supplier_id'], 'days' => ($b['days'] ?? 0) + $x['days'], 'buy' => ($b['buy'] ?? 0) + $x['buy']];
             unset($b);
         }
         foreach ($weeks as $k => $w) {
-            // 인력을 보낸 곳마다 따로 (0 은 정하지 않음). 한 곳에 더 준 돈으로 다른 곳의 미지급을 지우지 않음
-            foreach ($pays[$k] ?? [] as $p) {
-                $w['by'][(int)($p['supplier_id'] ?? 0)] ??= ['days' => 0, 'buy' => 0];
-            }
-            $by = [];
-            foreach ($w['by'] as $id => $x) {
-                $p = LaborCalc::paid(array_filter($pays[$k] ?? [], fn($p) => (int)($p['supplier_id'] ?? 0) === $id));
-                $by[] = ['supplier_id' => $id, 'paid' => $p['total'], 'none' => $p['none'], 'left' => $x['buy'] - $p['total'], 'state' => LaborCalc::state($x['buy'], $p['total'], $k, $today)] + $x;
-            }
+            // 센터와 보낸 곳마다 따로 (보낸 곳 0 은 정하지 않음). 한 곳에 더 준 돈으로 다른 곳의 미지급을 지우지 않음
+            ksort($w['by']);
+            $by = array_map(fn($x) => $x + ['state' => LaborCalc::state($x['buy'], $x['paid'], $k, $today)], LaborCalc::settle($w['by'], $pays[$k] ?? []));
             $out['weeks'][] = ['by' => $by] + $w;
         }
         $out['weeks'] = array_reverse($out['weeks']);
@@ -313,16 +307,8 @@ class LaborController
             $p['buy'] += $x['buy'];
             $p['cells'][$x['date']] = array_intersect_key($x, array_flip(['center', 'days', 'auto', 'edited', 'warn', 'need']));
             $out['people'][$x['key']] = $p;
-            if ($x['need'] ?? null) {
-                continue;
-            }
-            $c = $out['centers'][$x['center'] . '|' . $x['supplier_id']] ?? ['center' => $x['center'], 'supplier_id' => $x['supplier_id'], 'days' => 0, 'buy' => 0];
-            $c['days'] += $x['days'];
-            $c['buy'] += $x['buy'];
-            $out['centers'][$x['center'] . '|' . $x['supplier_id']] = $c;
         }
         usort($out['people'], fn($a, $b) => $a['name'] <=> $b['name']);
-        $out['centers'] = array_values($out['centers']);
         return ['pays' => $pays[$due] ?? [], 'others' => $d['others'], 'lost' => $d['lost']] + $out;
     }
 

@@ -32,5 +32,11 @@ check('보낸 곳이 하나면 사람을 정하지 않아도 됨', [LaborCalc::p
 check('보낸 곳이 둘이면 사람마다 정한 줄', [LaborCalc::pick($two, 2), LaborCalc::pick($two, null), LaborCalc::pick($two, 3)], [$row(2), null, null]);
 $u = LaborCalc::upgrade(['rules' => [['center' => '백암센터', 'job' => null, 'sale' => 1, 'sell' => 100, 'buy' => 90]], 'people' => ['가']]);
 check('v204 설정 읽기', [$u['rules'][0]['sell_pay'], $u['rules'][0]['buy_pay'], $u['rules'][0]['buy_meal'], $u['pick']], [100, 90, 0, ['가' => 'in']]);
-check('증빙 없는 지급액', LaborCalc::paid([['amount' => 100, 'proof' => 'tax'], ['amount' => 50, 'proof' => 'none']]), ['total' => 150, 'none' => 50]);
+$parts = [['center' => '백암센터', 'supplier_id' => 1, 'days' => 1, 'buy' => 100], ['center' => '백암센터', 'supplier_id' => 2, 'days' => 1, 'buy' => 70], ['center' => '원삼센터', 'supplier_id' => 1, 'days' => 1, 'buy' => 50]];
+$pay = fn(?string $c, int $s, int $won, string $proof = 'tax') => ['center' => $c, 'supplier_id' => $s, 'amount' => $won, 'proof' => $proof];
+$got = fn(array $pays) => array_map(fn($x) => [$x['paid'], $x['none'], $x['left']], LaborCalc::settle($parts, $pays));
+check('센터를 적은 지급', $got([$pay('원삼센터', 1, 30, 'none')]), [[0, 0, 100], [0, 0, 70], [30, 30, 20]]);
+check('여러 센터를 한 번에 준 지급은 나눔', $got([$pay(null, 1, 120), $pay('백암센터', 1, 40)]), [[100, 0, 0], [0, 0, 70], [60, 0, -10]]);
+check('센터를 적기 전(v205)의 지급', LaborCalc::settle([$parts[2]], [['supplier_id' => 1, 'amount' => 50, 'proof' => 'tax']])[0]['left'], 0);
+check('일한 기록이 없는 곳에 준 돈', LaborCalc::settle([], [$pay(null, 3, 10)])[0], ['center' => '', 'supplier_id' => 3, 'days' => 0, 'buy' => 0, 'paid' => 10, 'none' => 0, 'left' => -10]);
 exit($fail ? 1 : 0);
