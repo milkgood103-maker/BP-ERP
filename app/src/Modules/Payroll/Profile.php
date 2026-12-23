@@ -5,6 +5,7 @@ namespace App\Modules\Payroll;
 
 use App\Core\Db;
 use App\Core\HttpException;
+use App\Modules\Core\Affiliation;
 
 /** 직원별 급여 설정과, 명세서마다 사람이 고친 값의 입력 정리 */
 class Profile
@@ -42,7 +43,7 @@ class Profile
             }
         };
         $p = [
-            'employer' => mb_substr(trim((string)($in['employer'] ?? '')), 0, 60),
+            'employer' => Affiliation::payer(mb_substr(trim((string)($in['employer'] ?? '')), 0, 60)),
             'emp_no' => mb_substr(trim((string)($in['emp_no'] ?? '')), 0, 40),
             'kind' => $pick('kind', array_keys(Calc::KINDS)),
             'rule' => $pick('rule', array_column(Settings::rules(), 'key')),
@@ -136,7 +137,9 @@ class Profile
     {
         $out = [];
         foreach (Db::all('SELECT user_id, effective_on, data FROM payroll_profiles ORDER BY effective_on DESC') as $r) {
-            $out[(int)$r['user_id']][] = ['effective_on' => $r['effective_on'], 'data' => json_decode($r['data'], true)];
+            $data = json_decode($r['data'], true);
+            $data['employer'] = Affiliation::payer($data['employer'] ?? '');
+            $out[(int)$r['user_id']][] = ['effective_on' => $r['effective_on'], 'data' => $data];
         }
         return $out;
     }

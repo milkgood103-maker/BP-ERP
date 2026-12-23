@@ -33,7 +33,7 @@ class Affiliation
         return $new === null && self::shown($before) === null ? $before : $new;
     }
 
-    /** 지급처 이름: 목록에 적은 것 + 급여 설정에 이미 쓴 것 @return string[] */
+    /** 지급처 이름: 목록에 적은 것 + 급여 설정에 이미 쓴 것. 대소문자·띄어쓰기만 다르면 같은 회사로 보고 목록에 적은 표기 하나만 둠 @return string[] */
     public static function payers(): array
     {
         $names = [];
@@ -49,7 +49,21 @@ class Affiliation
         } catch (\PDOException $e) {
             // 090 전
         }
-        return array_values(array_unique(array_filter($names, fn($n) => $n !== '')));
+        $out = [];
+        foreach ($names as $n) {
+            if ($n !== '') {
+                $out[self::key($n)] ??= $n;
+            }
+        }
+        return array_values($out);
+    }
+
+    /** 지급처 이름을 목록의 표기로 맞춤 (PU로지스 → Pu로지스). 목록에 없으면 그대로 */
+    public static function payer(?string $name): string
+    {
+        static $list = null;
+        $list ??= array_combine(array_map([self::class, 'key'], self::payers()), self::payers());
+        return $list[self::key((string)$name)] ?? (string)$name;
     }
 
     /** 등록한 직원의 소속 {근태 이름 키: 소속 또는 null}. 설문에 직원이 적은 회사보다 먼저 씀 @return array<string, ?string> */
