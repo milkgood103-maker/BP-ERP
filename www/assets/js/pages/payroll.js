@@ -6,6 +6,7 @@ import { comma, liveComma } from './quotes.js';
 import { once, printSlip, slipHtml, slipName, slipPdf } from '../payslip.js';
 
 const TABS = [['run', '급여 계산'], ['staff', '직원 급여 설정'], ['history', '지급내역'], ['settings', '급여 기준']];
+const SIGN_URL = 'https://glosign.com/v2/company/sign/detail'; // 글로싸인 전자계약 (12-23 사용자). 링크만이고 자료는 주고받지 않음
 const KINDS = { regular: '정규직', business: '임시직(3.3%)' };
 const DED = [['tax', '소득세'], ['local', '지방소득세'], ['pension', '국민연금'], ['health', '건강보험'], ['care', '장기요양보험'], ['employ', '고용보험']];
 const md = s => `${Number(s.slice(5, 7))}/${Number(s.slice(8))}`;
@@ -19,7 +20,7 @@ const n = v => Number(v || 0).toLocaleString('ko-KR', { maximumFractionDigits: 2
 
 export async function render(page, actions, [tab = 'run', ...rest]) {
   if (tab === 'slip') return slip(page, actions, rest);
-  page.innerHTML = `<div class="seg" role="group" aria-label="급여 메뉴" style="align-self:flex-start">${TABS.map(([k, l]) => `<button type="button" data-tab="${k}" aria-pressed="${tab === k}">${l}</button>`).join('')}</div><div data-body style="display:flex;flex-direction:column;gap:16px;min-width:0"></div>`;
+  page.innerHTML = `<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap"><div class="seg" role="group" aria-label="급여 메뉴">${TABS.map(([k, l]) => `<button type="button" data-tab="${k}" aria-pressed="${tab === k}">${l}</button>`).join('')}</div><a class="btn" href="${SIGN_URL}" target="_blank" rel="noopener noreferrer" title="글로싸인을 새 탭으로 엽니다" style="text-decoration:none">전자계약</a></div><div data-body style="display:flex;flex-direction:column;gap:16px;min-width:0"></div>`;
   page.querySelectorAll('[data-tab]').forEach(b => { b.onclick = () => { location.hash = `#/payroll/${b.dataset.tab}`; }; });
   await ({ staff, history, settings }[tab] || run)(page.querySelector('[data-body]'), actions, rest);
 }
