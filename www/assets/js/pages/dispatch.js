@@ -3,6 +3,7 @@ import { api, bindPhone, can, esc, fail, formData, icon, lookups, md, mdhm, moda
 import { openCarrierLinkModal, openSendModal, shareKakao } from '../share.js';
 import { addrField, addressRow, bindAddr, bindPlace, boxAddress, boxContact, centerContacts, findPlace, placeInfo, placeList, regionLabel, splitAddress } from '../address.js';
 import { download } from '../xlsx.js';
+import { combo } from '../combo.js';
 import { editPartner } from './partners.js';
 import { editCenter } from './places.js';
 import { arrangeDetail, bindSteps, clearDraft, dayTitle, detailSummary, dispatchCards, filterBar, inAndroidApp, isMobile, readDraft, saveDraft } from '../mobile.js';
@@ -58,6 +59,8 @@ export async function render(page, actions, [id]) {
     <div class="seg" role="group" aria-label="상태" data-tabs></div>
   </div>
   <section class="card scroll-x" data-list><div class="empty">불러오는 중…</div></section>`;
+  // 고객사명·수송사: 글자를 적어 찾기 (12-23 사용자)
+  if (!isMobile()) for (const [n, f] of [['customer_id', 'customer'], ['carrier_id', 'carrier']]) combo(page.querySelector(`.filters [name=${n}]`), { extra: fullName(f), placeholder: n === 'customer_id' ? '전체 고객사' : '전체 수송사' });
   page.querySelector('.filters').addEventListener('change', e => {
     if (!e.target.name) return;
     filters[e.target.name] = e.target.value;
@@ -241,6 +244,9 @@ async function openExtras(d, onSaved) {
 /**
  * 같은 주소로 배차가 여러 번 쌓인 일회성 장소: 센터로 등록할지 묻고, 누르면 주소·담당자를 채운 센터 등록 창을 엶 (12-21 사용자 요청)
  */
+/** 목록에서 상호명으로도 찾게: 고객사·수송사 번호 → 거래처 상호명 */
+const fullName = kind => o => { const p = (L.partners || []).find(x => String(x[kind + '_id']) === o.value); return p ? [p.full_name, p.name] : ''; };
+
 function suggestCenter(x) {
   return new Promise(resolve => {
     const m = modal('센터로 등록할까요?', `<p style="margin:0;line-height:1.6">${esc(x.side)} <b>${esc(x.address)}</b> 주소로 배차가 <b>${x.count}번</b> 있었습니다.<br>센터로 등록해 두면 다음부터 센터명으로 바로 고를 수 있습니다.</p>`,
@@ -481,6 +487,10 @@ async function openPanel(page, id, editing = false, prefill = null) {
   </div>`;
 
   const form = panel.querySelector('[data-form]');
+  // 고객사명·협력사·수송협력사: 목록 대신 글자를 적어 찾기 (12-23 사용자). 약칭·상호명 둘 다로 찾음
+  combo(form.customer_id, { extra: fullName('customer') });
+  combo(form.carrier_id, { extra: fullName('carrier') });
+  combo(form.haul_carrier_id, { extra: fullName('carrier'), placeholder: '없음' });
   panel.scrollTop = 0;
   const steps = mobile && editable ? bindSteps(panel, form, isNew) : null;
   if (mobile && !editable) arrangeDetail(panel);
@@ -583,6 +593,8 @@ async function openPanel(page, id, editing = false, prefill = null) {
     const p = (L.partners || []).find(x => String(x.id) === String(pid));
     return { ...rest, customer_id: p?.is_customer == 1 && p.customer_id ? p.customer_id : form.customer_id.value, billing_account_id: '', bill_partner_id: pid || '' };
   }
+  const partnerFull = id => { const p = (L.partners || []).find(x => String(x.id) === String(id)); return p ? [p.full_name, p.name] : ''; };
+  const billFull = o => o.value.startsWith('p:') ? partnerFull(o.value.slice(2)) : partnerFull(L.billing_accounts.find(b => String(b.id) === o.value)?.bill_partner_id);
   const billingFor = cid => L.billing_accounts.filter(b => String(b.customer_id) === String(cid));
   // 청구처 선택: 이 고객사의 청구처 + 다른 거래처(고객사·운영사·협력사)도 바로 고를 수 있음 ("p:거래처번호", 저장할 때 청구처로 추가)
   function billingOptions(cid, sel) {
@@ -596,6 +608,7 @@ async function openPanel(page, id, editing = false, prefill = null) {
   function fillSingleBilling(sel) {
     if (!form.billing_account_id) return;
     form.billing_account_id.innerHTML = billingOptions(form.customer_id.value, sel ?? '');
+    combo(form.billing_account_id, { extra: billFull });
   }
   function syncBilling() {
     if (!showSale) return;
@@ -626,6 +639,7 @@ async function openPanel(page, id, editing = false, prefill = null) {
       <span style="min-width:90px;text-align:right;font-weight:600" data-amt>${l.amount != null ? won(l.amount) : '—'}</span>
       ${editable ? `<button type="button" class="x-btn" data-rm="${i}" aria-label="청구처 빼기" style="width:28px;height:28px">×</button>` : ''}
     </div>`).join('');
+    box.querySelectorAll('[data-lf=partner_id]').forEach(el => combo(el, { extra: o => partnerFull(o.value) }));
   }
   let previewTimer;
   async function preview() {
