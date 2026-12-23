@@ -46,13 +46,35 @@ h3 { margin: 14px 4px 0; font-size: 20px; }
 .bar { background: #fff; border-radius: 22px; padding: 10px 14px; } .bar svg { width: 25px; height: 25px; stroke: #3a6fd8; } .url { background: #e6eaf1; border-radius: 9px; padding: 4px 14px; font-size: 14px; color: var(--sub); }
 .items > div { padding: 11px 2px; border-top: 1px solid var(--line); } .items > div:first-child { border: 0; }
 details { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; } summary { font-weight: 700; color: var(--navy); padding: 4px 0; }
+/* 인쇄: 컴퓨터에서만 단추가 보임. 고른 언어와 휴대폰 종류를 그림까지 A4 한 장에 */
+.print { display: none; gap: 8px; } .print > * { flex: 1; min-height: 46px; display: grid; place-items: center; border: 1px solid var(--navy); border-radius: 12px; background: #fff; color: var(--navy); font: inherit; font-size: 16px; font-weight: 700; text-decoration: none; cursor: pointer; }
+.scan { display: none; }
+@media (hover: hover) and (pointer: fine) { .print { display: flex; } }
+@page { size: A4 portrait; margin: 9mm; }
+@media print {
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { background: #fff; font-size: 10.5pt; line-height: 1.4; }
+  header { display: grid; grid-template-columns: auto 1fr auto; gap: 0 5mm; align-items: center; text-align: left; padding: 4mm 5mm; border-radius: 4mm; }
+  header img { width: 17mm; height: 17mm; border-radius: 4mm; } h1 { margin: 0; font-size: 19pt; } header p { font-size: 11pt; }
+  .scan { display: flex; align-items: center; gap: 4mm; font-size: 10pt; text-align: right; max-width: 92mm; } .scan b { display: block; margin-top: 1mm; font-size: 12.5pt; line-height: 1.25; } .qr { flex: none; width: 27mm; height: 27mm; background: #fff; padding: 2mm; border-radius: 2mm; }
+  main { max-width: none; margin: 4mm 0 0; padding: 0; display: block; columns: 2; column-gap: 4mm; } main .card { margin: 0 0 3mm; }
+  [data-langs], .print, .warn, [data-os][aria-pressed=false] { display: none !important; }
+  .tabs, main > .sub { column-span: all; } .tabs { display: block; margin-bottom: 2mm; padding: 0; box-shadow: none; } .tabs button[aria-pressed=true] { height: auto; padding: 0; background: none; color: var(--navy); font-size: 15pt; }
+  .card { padding: 4mm; border-radius: 3mm; break-inside: avoid; } .card h2 { font-size: 12.5pt; margin-bottom: 1mm; } .n { width: 6.5mm; height: 6.5mm; font-size: 11pt; } .card p { margin: 1mm 0; } .sub { font-size: 9.5pt; } h3 { margin: 1mm 0 2mm; break-after: avoid; font-size: 13pt; color: var(--navy); }
+  .big { padding: 2.5mm; font-size: 12pt; border-radius: 2.5mm; } .pic { margin: 2mm 0 0; padding: 2.5mm; border-radius: 3mm; border-width: 1px; font-size: 9.5pt; } .dlg { padding: 2.5mm; border-radius: 2.5mm; box-shadow: none; } .row.r { margin-top: 2mm; } .items > div { padding: 1.5mm 1mm; } .pic .dlg + .dlg { margin-top: 2.5mm !important; }
+  html:not([lang=ko]) body { font-size: 10pt; line-height: 1.35; } html:not([lang=ko]) h1 { font-size: 16pt; }
+  /* 안드로이드는 단계가 많아 한 장에 들어가게 조금 줄임 */
+  details .pic { display: none; } main:has([data-for=android]:not([hidden])) { zoom: .89; } html:not([lang=ko]) main:has([data-for=android]:not([hidden])) { zoom: .83; }
+  .hit { outline-width: 2px; outline-offset: 3px; } .bar { padding: 1.5mm 4mm; } details { margin-top: 2mm; padding-top: 1.5mm; } summary { list-style: none; padding: 0; }
+}
 </style>
 </head>
 <body>
-<header><img src="assets/img/app-icon-512.png" alt=""><h1>BP프렌즈 앱 설치</h1><p>한 번만 설치하면 됩니다</p></header>
+<header><img src="assets/img/app-icon-512.png" alt=""><div><h1>BP프렌즈 앱 설치</h1><p>한 번만 설치하면 됩니다</p></div><div class="scan"><div><span>휴대폰 카메라로 찍거나 주소를 입력하세요</span><b>erp.bpfriends.co.kr<br>/erp/install.html</b></div><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 33 33" class="qr"><path stroke="#000" d="M0 0.5h7m1 0h1m1 0h2m2 0h2m2 0h3m2 0h1m2 0h7m-33 1h1m5 0h1m1 0h5m1 0h2m1 0h1m1 0h3m1 0h1m2 0h1m5 0h1m-33 1h1m1 0h3m1 0h1m1 0h3m1 0h2m4 0h3m2 0h2m1 0h1m1 0h3m1 0h1m-33 1h1m1 0h3m1 0h1m1 0h3m3 0h2m1 0h1m1 0h1m2 0h2m2 0h1m1 0h3m1 0h1m-33 1h1m1 0h3m1 0h1m1 0h1m3 0h1m4 0h2m1 0h1m1 0h2m2 0h1m1 0h3m1 0h1m-33 1h1m5 0h1m3 0h4m4 0h2m1 0h1m1 0h1m2 0h1m5 0h1m-33 1h7m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h7m-25 1h2m1 0h1m1 0h1m2 0h2m1 0h3m1 0h2m-24 1h2m1 0h1m1 0h2m2 0h2m3 0h3m1 0h1m1 0h1m2 0h1m1 0h1m1 0h5m-32 1h2m1 0h2m2 0h1m5 0h2m4 0h1m3 0h4m3 0h2m-32 1h2m1 0h7m4 0h3m2 0h1m3 0h1m1 0h2m2 0h3m-33 1h2m1 0h1m1 0h1m1 0h1m4 0h3m1 0h1m2 0h3m2 0h2m2 0h1m2 0h2m-33 1h1m4 0h2m1 0h1m1 0h1m4 0h1m4 0h2m1 0h1m2 0h2m1 0h1m1 0h1m-31 1h1m2 0h1m2 0h1m2 0h3m1 0h1m2 0h1m2 0h2m2 0h3m2 0h2m1 0h1m-29 1h4m1 0h3m2 0h1m3 0h1m2 0h1m3 0h1m3 0h1m1 0h2m-33 1h2m1 0h1m1 0h1m7 0h5m1 0h3m4 0h2m3 0h1m-31 1h2m3 0h3m2 0h3m2 0h1m1 0h4m2 0h3m2 0h1m-28 1h1m1 0h1m2 0h3m2 0h2m1 0h2m1 0h1m1 0h1m1 0h1m2 0h3m3 0h2m-33 1h1m3 0h3m2 0h2m1 0h1m1 0h2m1 0h1m2 0h1m3 0h2m4 0h1m1 0h1m-33 1h3m2 0h1m1 0h1m2 0h3m2 0h3m2 0h2m1 0h1m2 0h3m3 0h1m-33 1h3m3 0h1m2 0h3m4 0h2m1 0h4m2 0h3m1 0h1m1 0h1m-31 1h2m4 0h1m1 0h1m7 0h2m1 0h2m2 0h3m2 0h1m1 0h2m-33 1h1m2 0h1m2 0h3m1 0h1m2 0h2m1 0h1m1 0h1m1 0h3m1 0h5m2 0h2m-32 1h1m2 0h2m2 0h1m1 0h2m3 0h1m1 0h5m2 0h1m4 0h1m1 0h1m-32 1h1m1 0h2m2 0h3m4 0h2m1 0h1m3 0h2m1 0h6m2 0h1m-24 1h2m1 0h1m3 0h1m1 0h1m2 0h1m3 0h1m3 0h2m1 0h2m-33 1h7m1 0h1m1 0h4m3 0h2m2 0h1m1 0h2m1 0h1m1 0h1m1 0h3m-33 1h1m5 0h1m3 0h1m1 0h4m1 0h1m1 0h3m2 0h1m3 0h1m3 0h1m-33 1h1m1 0h3m1 0h1m1 0h5m1 0h2m2 0h1m2 0h1m2 0h6m2 0h1m-33 1h1m1 0h3m1 0h1m2 0h1m1 0h1m4 0h2m2 0h1m2 0h2m3 0h1m1 0h3m-33 1h1m1 0h3m1 0h1m1 0h1m2 0h3m4 0h1m1 0h1m1 0h1m1 0h2m2 0h2m2 0h1m-33 1h1m5 0h1m1 0h1m1 0h1m2 0h3m2 0h2m1 0h6m1 0h1m2 0h1m-32 1h7m2 0h3m2 0h1m1 0h6m1 0h4m1 0h1m2 0h2"/></svg></div></header>
 <main>
   <div data-langs></div>
   <div class="tabs" role="group" aria-label="휴대폰 종류"><button type="button" data-os="android">갤럭시·안드로이드</button><button type="button" data-os="iphone">아이폰</button></div>
+  <div class="print"><button type="button" data-print="android">안드로이드용 인쇄</button><button type="button" data-print="iphone">아이폰용 인쇄</button></div>
 
   <section class="card warn" data-kakao hidden><h2><span>먼저 <span data-browser>인터넷</span>에서 열어 주세요</span></h2>
     <p>카카오톡 안에서는 설치가 안 될 수 있습니다.</p><a class="big" data-out href="#">인터넷으로 열기</a>
@@ -108,6 +130,11 @@ details { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px
   }
   $('[data-os]').forEach(function (b) { b.onclick = function () { show(b.dataset.os); }; });
   show(/iPhone|iPad|iPod/.test(ua) ? 'iphone' : 'android');
+  $('[data-print]').forEach(function (b) { b.onclick = function () { show(b.dataset.print); print(); }; });
+  // 접어 둔 내용도 펼쳐서 인쇄하고 되돌림
+  var folded = [];
+  window.addEventListener('beforeprint', function () { folded = $('details:not([open])'); folded.forEach(function (d) { d.open = true; }); });
+  window.addEventListener('afterprint', function () { folded.forEach(function (d) { d.open = false; }); });
   $('[data-kakao]')[0].hidden = !kakao;
   $('[data-out]')[0].href = 'kakaotalk://web/openExternal?url=' + encodeURIComponent(location.href.split('#')[0]);
 </script>
@@ -115,6 +142,8 @@ details { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px
 import { addTexts, applyAll, langBar } from './assets/js/i18n.js';
 // 휴대폰 단추 이름은 휴대폰이 한국어일 수도 있어 한국어를 괄호로 같이 보여 줌
 addTexts([
+  ["안드로이드용 인쇄", "Android uchun chop etish", "Print for Android"], ["아이폰용 인쇄", "iPhone uchun chop etish", "Print for iPhone"],
+  ["휴대폰 카메라로 찍거나 주소를 입력하세요", "Kamera bilan skanerlang yoki manzilni yozing", "Scan with your camera or type the address"],
   ["BP프렌즈 앱 설치", "BP프렌즈 ilovasini o‘rnatish", "Install the BP프렌즈 app"],
   ["한 번만 설치하면 됩니다", "Faqat bir marta o‘rnatasiz", "You only need to install it once"],
   ["휴대폰 종류", "Telefon turi", "Phone type"],
