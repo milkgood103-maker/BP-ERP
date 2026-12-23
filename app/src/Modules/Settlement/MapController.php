@@ -33,14 +33,15 @@ class MapController
         foreach (Db::all("SELECT m.*, u.name AS by_name FROM settlement_maps m LEFT JOIN users u ON u.id = m.updated_by WHERE m.kind IN ('item', 'delivery')") as $m) {
             $saved["{$m['kind']}|{$m['customer_name']}|{$m['section']}|{$m['src_hash']}"] = $m;
         }
-        foreach (array_diff_key($saved, $found) as $key => $m) { // 이어 두었지만 최근 정산에는 안 나온 것
+        foreach (array_diff_key($saved, array_flip(array_column($found, 'map'))) as $key => $m) { // 이어 두었지만 최근 정산에는 안 나온 것
             $parts = explode(' | ', $m['src']);
-            $found[$key] = ['kind' => $m['kind'], 'customer' => $m['customer_name'], 'section' => $m['section'] === 'parcel' && $parts[0] === '반품' ? 'return' : $m['section'], 'src' => $m['src'],
+            $found[$key] = ['map' => $key, 'kind' => $m['kind'], 'customer' => $m['customer_name'], 'section' => $m['section'] === 'parcel' && $parts[0] === '반품' ? 'return' : $m['section'], 'src' => $m['src'],
                 'data' => $m['kind'] === 'delivery' && count($parts) === 2 ? ['order_type' => $parts[0], 'status' => $parts[1]] : null, 'last' => null, 'date' => date('Y-m-d'), 'orders' => 0, 'drafts' => 0];
         }
         $contracts = SettlementController::contracts(array_values(array_unique(array_column($found, 'customer'))));
         $items = $choices = $short = [];
-        foreach ($found as $key => $f) {
+        $pallets = SettlementController::pallets();
+        foreach ($found as $f) {
             $section = $f['kind'] === 'delivery' ? 'delivery' : Calc::base($f['section']);
             $usable = SettlementController::usable($contracts[$f['customer']] ?? [], $f['kind'] === 'delivery' ? 'install' : $section, $f['date']);
             foreach ($usable as $c) {
@@ -52,9 +53,9 @@ class MapController
                     }
                 }
             }
-            $items[] = self::resolve($f, $section, $usable, $saved[$key] ?? null);
+            $items[] = self::resolve($f, $section, $usable, $saved[$f['map']] ?? null, $pallets[$f['customer']] ?? []);
         }
-        usort($items, fn($a, $b) => [$a['customer'], $a['section'], $a['src']] <=> [$b['customer'], $b['section'], $b['src']]);
+        usort($items, fn($a, $b) => [$a['customer'], $a['section'], $a['src'], $a['data']->item_code ?? ''] <=> [$b['customer'], $b['section'], $b['src'], $b['data']->item_code ?? '']);
         return ['items' => $items, 'choices' => (object)array_map('array_keys', $choices), 'short' => (object)$short, 'sections' => SettlementController::SECTIONS, 'since' => $since];
     }
 
@@ -75,12 +76,35 @@ class MapController
             throw HttpException::validation(['target' => '계약에 없는 항목입니다. 새로 열어 다시 골라 주세요.']);
         }
         Db::transaction(function () use ($kind, $customer, $section, $src, $target) {
-            // 같은 고객사의 확인 중인 정산을 열어 둔 사람이 예전 금액으로 확정하지 않게 판 번호를 올림
-            Db::query("UPDATE partner_settlements SET version = version + 1 WHERE status <> 'confirmed' AND id IN (SELECT settlement_id FROM partner_settlement_rows WHERE customer_name = ?)", [$customer]);
+            self::touchDrafts($customer);
             SettlementController::saveMap($kind, $customer, Calc::base($section), $src, $target);
             Audit::log('settlement', 'settlement_map', 0, 'map', ['kind' => $kind, 'customer' => $customer, 'section' => $section, 'src' => $src, 'target' => $target]);
         });
         return ['ok' => true];
+    }
+
+    /** 보관비 품목의 파렛트 적재 기준 (12-23 사용자: 보관비 연결은 파레트 적재량을 넣을 수 있어야). 정산 검증의 [보관 적재 기준]과 같은 값 {customer, center, item_code, item, per_plt, area} */
+    public function pallet(Request $req): array
+    {
+        SettlementController::guard();
+        $in = $req->input();
+        $customer = (string)Input::str($in, 'customer', 100);
+        $save = SettlementController::palletInput([$in]);
+        if (!Db::value("SELECT id FROM partner_settlement_rows WHERE customer_name = ? AND section = 'storage' LIMIT 1", [$customer])) {
+            throw HttpException::validation(['customer' => '보관비 정산이 없는 고객사입니다.']);
+        }
+        Db::transaction(function () use ($customer, $save) {
+            self::touchDrafts($customer);
+            SettlementController::savePallets($customer, $save);
+            Audit::log('settlement', 'settlement_map', 0, 'storage_items', ['customer' => $customer, 'items' => array_values($save)]);
+        });
+        return ['ok' => true];
+    }
+
+    /** 같은 고객사의 확인 중인 정산을 열어 둔 사람이 예전 금액으로 확정하지 않게 판 번호를 올림 */
+    private static function touchDrafts(string $customer): void
+    {
+        Db::query("UPDATE partner_settlements SET version = version + 1 WHERE status <> 'confirmed' AND id IN (SELECT settlement_id FROM partner_settlement_rows WHERE customer_name = ?)", [$customer]);
     }
 
     /** 정산 한 건의 줄에서 품목과 주문유형·상태를 모음. 뒤에 나온(최근) 줄의 내용으로 계약을 찾음 */
@@ -101,10 +125,13 @@ class MapController
                 $list[] = ['delivery', 'delivery', 'delivery', Calc::deliverySource($data)];
             }
             foreach ($list as [$kind, $section, $mapSection, $src]) {
-                $key = "$kind|{$r['customer_name']}|$mapSection|" . SettlementController::hash($src);
+                $key = $map = "$kind|{$r['customer_name']}|$mapSection|" . SettlementController::hash($src);
+                if ($base === 'storage' && Calc::noClaim($data)) { // 적재 기준은 품목코드마다라, 이름이 같아도 코드가 다르면 따로 보여 줌
+                    $key .= '|' . SettlementController::storageHash($data['item_code'] ?? null, $data['item'] ?? null);
+                }
                 $date = $data['date'] ?? date('Y-m-t', strtotime($s['ym'] . '-01'));
                 if (!isset($found[$key]) || $found[$key]['last'] < $s['ym'] || $found[$key]['date'] <= $date) {
-                    $found[$key] = ['kind' => $kind, 'customer' => $r['customer_name'], 'section' => $section, 'src' => $src, 'data' => $data, 'last' => $s['ym'], 'date' => $date] + ($found[$key] ?? ['orders' => 0, 'drafts' => 0]);
+                    $found[$key] = ['map' => $map, 'kind' => $kind, 'customer' => $r['customer_name'], 'section' => $section, 'src' => $src, 'data' => $data, 'last' => $s['ym'], 'date' => $date] + ($found[$key] ?? ['orders' => 0, 'drafts' => 0]);
                 }
                 $orders[$key][$r['order_no'] ?: "#{$r['id']}"] = true;
             }
@@ -119,7 +146,7 @@ class MapController
      * 지금 계약에서 이어지는 항목.
      * state: saved 직접 연결 / auto 자동 / none 연결 필요 / lost 이어 둔 항목이 계약에서 없어짐 / contract 쓸 수 있는 계약 없음
      */
-    private static function resolve(array $f, string $section, array $usable, ?array $map): array
+    private static function resolve(array $f, string $section, array $usable, ?array $map, array $pallets): array
     {
         $data = $f['data'];
         $target = $map['target'] ?? null;
@@ -135,7 +162,13 @@ class MapController
         }
         $label = $hit ? Calc::label($section, $hit['data']) : null;
         $plain = $rate && !$hit && $std === ['설치', '배송완료']; // 계약에 청구율이 없으면 설치·배송완료는 100%
-        return ['kind' => $f['kind'], 'customer' => $f['customer'], 'section' => $f['section'], 'src' => $f['src'], 'data' => (object)array_intersect_key($data ?? [], array_flip(['item', 'item_code', 'type', 'order_type', 'status'])),
+        $pallet = null;
+        if ($section === 'storage' && $data !== null && Calc::noClaim($data)) { // 재고 수량으로 계산하는 보관비
+            $p = SettlementController::withPallet($data, $pallets);
+            $unit = Calc::storageQty([], $hit['data'] ?? [])['unit'];
+            $pallet = ['per_plt' => $p['per_plt'] ?? null, 'area' => $p['area'] ?? null, 'unit' => $unit, 'missing' => $unit !== '개' && (empty($p['per_plt']) || ($unit === '평' && empty($p['area'])))];
+        }
+        return ['pallet' => $pallet, 'kind' => $f['kind'], 'customer' => $f['customer'], 'section' => $f['section'], 'src' => $f['src'], 'data' => (object)array_intersect_key($data ?? [], array_flip(['item', 'item_code', 'type', 'order_type', 'status', 'center'])),
             'std' => $std, 'target' => $label, 'price' => $hit ? Calc::prices($section, $hit) : ($plain && $usable ? [['', 100.0]] : []),
             'state' => match (true) {
                 !$usable => 'contract',

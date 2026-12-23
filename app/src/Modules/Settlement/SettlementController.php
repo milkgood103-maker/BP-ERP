@@ -451,7 +451,22 @@ class SettlementController
         self::guard();
         $in = $req->input();
         $customer = (string)Input::str($in, 'customer', 100);
-        $items = array_slice(is_array($in['items'] ?? null) ? array_values($in['items']) : [], 0, self::MAX_ROWS);
+        $save = self::palletInput(array_slice(is_array($in['items'] ?? null) ? array_values($in['items']) : [], 0, self::MAX_ROWS));
+        Db::transaction(function () use ($req, $customer, $save) {
+            $s = self::draft($req->id());
+            if (!Db::value("SELECT id FROM partner_settlement_rows WHERE settlement_id = ? AND customer_name = ? AND section = 'storage' LIMIT 1", [$s['id'], $customer])) {
+                throw HttpException::validation(['customer' => '이 정산본에 없는 고객사입니다.']);
+            }
+            self::savePallets($customer, $save);
+            self::touch($s);
+            Audit::log('settlement', 'partner_settlement', (int)$s['id'], 'storage_items', ['customer' => $customer, 'items' => array_values($save)]);
+        });
+        return ['ok' => true];
+    }
+
+    /** 적재 기준 입력값 확인 [{center, item_code, item, per_plt, area}] @return array<string,array> 품목 열쇠 => 저장할 값 */
+    public static function palletInput(array $items): array
+    {
         $save = [];
         foreach ($items as $it) {
             $it = is_array($it) ? $it : [];
@@ -471,23 +486,37 @@ class SettlementController
         if (!$save) {
             throw HttpException::validation(['items' => '저장할 품목이 없습니다.']);
         }
-        Db::transaction(function () use ($req, $customer, $save) {
-            $s = self::draft($req->id());
-            if (!Db::value("SELECT id FROM partner_settlement_rows WHERE settlement_id = ? AND customer_name = ? AND section = 'storage' LIMIT 1", [$s['id'], $customer])) {
-                throw HttpException::validation(['customer' => '이 정산본에 없는 고객사입니다.']);
-            }
-            foreach ($save as $hash => $r) {
-                Db::query('INSERT INTO settlement_storage_items (customer_name, center_name, item_hash, item_code, item_name, per_plt, area, updated_by, updated_at) VALUES (?,?,?,?,?,?,?,?,NOW())
-                    ON DUPLICATE KEY UPDATE item_code = VALUES(item_code), item_name = VALUES(item_name), per_plt = VALUES(per_plt), area = VALUES(area), updated_by = VALUES(updated_by), updated_at = NOW()',
-                    [$customer, $r['center'], $hash, $r['item_code'], $r['item_name'], $r['per_plt'], $r['area'], Auth::id()]);
-            }
-            self::touch($s);
-            Audit::log('settlement', 'partner_settlement', (int)$s['id'], 'storage_items', ['customer' => $customer, 'items' => array_values($save)]);
-        });
-        return ['ok' => true];
+        return $save;
     }
 
-    private static function storageHash(?string $code, ?string $name, ?string $center = null): ?string
+    /** 적재 기준 저장. 정산 검증의 [보관 적재 기준]과 매칭 관리가 같은 값을 씀 */
+    public static function savePallets(string $customer, array $save): void
+    {
+        foreach ($save as $hash => $r) {
+            Db::query('INSERT INTO settlement_storage_items (customer_name, center_name, item_hash, item_code, item_name, per_plt, area, updated_by, updated_at) VALUES (?,?,?,?,?,?,?,?,NOW())
+                ON DUPLICATE KEY UPDATE item_code = VALUES(item_code), item_name = VALUES(item_name), per_plt = VALUES(per_plt), area = VALUES(area), updated_by = VALUES(updated_by), updated_at = NOW()',
+                [$customer, $r['center'], $hash, $r['item_code'], $r['item_name'], $r['per_plt'], $r['area'], Auth::id()]);
+        }
+    }
+
+    /** 저장해 둔 적재 기준 모두 [고객사][품목 열쇠] => {per_plt, area} */
+    public static function pallets(): array
+    {
+        $out = [];
+        foreach (Db::all('SELECT customer_name, item_hash, per_plt, area FROM settlement_storage_items') as $p) {
+            $out[$p['customer_name']][$p['item_hash']] = array_map('floatval', array_filter(['per_plt' => $p['per_plt'], 'area' => $p['area']], fn($x) => $x !== null));
+        }
+        return $out;
+    }
+
+    /** 이 센터의 적재 기준 → 센터 없이 적어 둔 공통 기준 → 파일의 적재량 순으로 채운 줄. $saved = 그 고객사의 pallets() */
+    public static function withPallet(array $data, array $saved): array
+    {
+        $find = fn(?string $center) => $saved[self::storageHash($data['item_code'] ?? null, $data['item'] ?? null, $center) ?? ''] ?? [];
+        return $find($data['center'] ?? null) + $find(null) + $data;
+    }
+
+    public static function storageHash(?string $code, ?string $name, ?string $center = null): ?string
     {
         $key = Calc::squash($code) !== '' ? $code : $name;
         return Calc::squash($key) === '' ? null : self::hash(Calc::squash($center) === '' ? (string)$key : "center|$center|$key");
@@ -549,12 +578,7 @@ class SettlementController
         $maps = self::maps();
         $dups = self::duplicates($s, $rows);
         $monthEnd = date('Y-m-t', strtotime($s['ym'] . '-01'));
-        $pallets = [];
-        if (in_array('storage', array_column($rows, 'section'), true)) {
-            foreach (Db::all('SELECT customer_name, item_hash, per_plt, area FROM settlement_storage_items') as $p) {
-                $pallets[$p['customer_name']][$p['item_hash']] = array_map('floatval', array_filter(['per_plt' => $p['per_plt'], 'area' => $p['area']], fn($x) => $x !== null));
-            }
-        }
+        $pallets = in_array('storage', array_column($rows, 'section'), true) ? self::pallets() : [];
         $centers = array_flip(CenterController::labels(true));
         $out = $choices = [];
         foreach ($rows as $r) {
@@ -565,9 +589,8 @@ class SettlementController
             $raw = $r['section'];
             $section = Calc::base($raw);
             $customer = $r['customer_name'];
-            if ($section === 'storage' && Calc::noClaim($data)) { // 이 센터의 적재 기준 → 센터 없이 적어 둔 공통 기준 → 파일의 적재량
-                $saved = fn(?string $center) => $pallets[$customer][self::storageHash($data['item_code'] ?? null, $data['item'] ?? null, $center) ?? ''] ?? [];
-                $data = $saved($data['center'] ?? null) + $saved(null) + $data;
+            if ($section === 'storage' && Calc::noClaim($data)) {
+                $data = self::withPallet($data, $pallets[$customer] ?? []);
             }
             $target = fn(string $kind, string $sec, string $src): ?string => $maps["$kind|$customer|$sec|" . self::hash($src)] ?? null;
             $usable = self::usable($contracts[$customer] ?? [], $section, $data['date'] ?? $monthEnd);
