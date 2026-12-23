@@ -9,6 +9,7 @@ use App\Core\HttpException;
 use App\Core\Input;
 use App\Core\LoginGuard;
 use App\Core\Request;
+use App\Modules\Core\Affiliation;
 
 /** 근태 관리: 구글 시트에서 받은 출퇴근 기록 조회. 기록을 고치는 곳은 구글 시트 한 곳 */
 class AttendanceController
@@ -36,8 +37,11 @@ class AttendanceController
             $group[$s['work_date'] . '|' . $s['worker_key']][] = $s;
         }
         $now = time();
+        // 등록한 직원은 직원 등록의 소속, 아니면 설문에 적은 소속. 급여 지급처 이름은 보내지 않음
+        $staff = Affiliation::byWorker();
+        $company = fn(array $s) => (array_key_exists($s['worker_key'], $staff) ? $staff[$s['worker_key']] : Affiliation::shown($s['company'])) ?? '없음';
         return [
-            'items' => array_map(fn($scans) => Judge::day($scans, $this->grace($set), $now) + ['app' => self::appInfo($scans, $phones)], array_values($group)),
+            'items' => array_map(fn($scans) => ['company' => $company($scans[0])] + Judge::day($scans, $this->grace($set), $now) + ['app' => self::appInfo($scans, $phones)], array_values($group)),
             // 시트에서 사라져 계산에서 빠진 기록
             'removed' => Db::all('SELECT scanned_at, work_date, worker, kind, center, removed_at FROM attendance_scans
                 WHERE work_date BETWEEN ? AND ? AND removed_at IS NOT NULL ORDER BY removed_at DESC, scanned_at', [$from, $to]),

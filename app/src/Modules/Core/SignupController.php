@@ -106,7 +106,7 @@ class SignupController
             return ['items' => [], 'companies' => [], 'used' => []];
         }
         $rows = Db::all("SELECT id, phone, name, company, repeats, created_at FROM signups WHERE status = 'pending' ORDER BY id");
-        $staff = StaffController::waiting();
+        $staff = array_map(fn($s) => ['company' => Affiliation::shown($s['company'])] + $s, StaffController::waiting());
         $users = Db::all('SELECT id, login_id, name, phone, attendance_name FROM users' . (StaffController::ready() ? ' WHERE no_login = 0' : ''));
         $sheet = array_column(Db::all('SELECT worker_key, company FROM attendance_scans WHERE removed_at IS NULL AND work_date > CURDATE() - INTERVAL 100 DAY ORDER BY scanned_at'), 'company', 'worker_key'); // 이름마다 마지막 소속
         foreach ($rows as &$r) {
@@ -119,7 +119,8 @@ class SignupController
             }
             $r['matches'] = (object)$r['matches'];
             $r['in_sheet'] = array_key_exists(self::nameKey($r['name']), $sheet); // 승인하면 설문 기록과 이어짐
-            $r['sheet_company'] = $sheet[self::nameKey($r['name'])] ?? null;
+            $r['company'] = Affiliation::shown($r['company']);
+            $r['sheet_company'] = Affiliation::shown($sheet[self::nameKey($r['name'])] ?? null);
             foreach ($users as $u) {
                 if ($u['login_id'] === $r['phone']) {
                     $r['account'] = $u['name'];
@@ -132,7 +133,7 @@ class SignupController
             }
         }
         unset($r);
-        return ['items' => $rows, 'staff' => $staff, 'companies' => self::companyNames(), 'used' => array_column(Db::all("SELECT DISTINCT company FROM attendance_scans WHERE company IS NOT NULL AND work_date > CURDATE() - INTERVAL 100 DAY ORDER BY company LIMIT 100"), 'company')];
+        return ['items' => $rows, 'staff' => $staff, 'companies' => self::companyNames(), 'used' => array_values(array_filter(array_column(Db::all("SELECT DISTINCT company FROM attendance_scans WHERE company IS NOT NULL AND work_date > CURDATE() - INTERVAL 100 DAY ORDER BY company LIMIT 100"), 'company'), [Affiliation::class, 'shown']))];
     }
 
     /** 승인. staff_id 가 있으면 등록해 둔 직원에게 아이디·비밀번호를 붙이고(급여·근태가 그대로 이어짐), 'new' 면 새 직원.

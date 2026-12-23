@@ -21,6 +21,7 @@ $router->add('POST', '/users/{id}/unlock', [UserController::class, 'unlock'], 'u
 // 직원 등록: 가입 전 직원도 등록하고 가입 승인 때 연결
 $router->add('GET', '/staff', [StaffController::class, 'index'], 'users.manage');
 $router->add('POST', '/staff', [StaffController::class, 'store'], 'users.manage');
+$router->add('PUT', '/staff/company', [StaffController::class, 'company'], 'users.manage');
 $router->add('PUT', '/staff/{id}', [StaffController::class, 'update'], 'users.manage');
 $router->add('DELETE', '/staff/{id}', [StaffController::class, 'destroy'], 'users.manage');
 

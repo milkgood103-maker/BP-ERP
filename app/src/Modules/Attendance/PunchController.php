@@ -10,6 +10,7 @@ use App\Core\HttpException;
 use App\Core\Input;
 use App\Core\LoginGuard;
 use App\Core\Request;
+use App\Modules\Core\Affiliation;
 use App\Modules\Core\SignupController;
 use App\Modules\Transport\RouteController;
 
@@ -35,13 +36,14 @@ class PunchController
             $group[$s['work_date']][] = $s;
         }
         $grace = AttendanceController::graceSet();
-        $days = array_map(fn($scans) => Judge::day($scans, $grace, time()), array_values($group));
+        $company = Affiliation::shown($u['company'] ?? null);
+        $days = array_map(fn($scans) => ['company' => $company] + Judge::day($scans, $grace, time()), array_values($group));
         $last = $this->last($key, (int)$u['id']);
         $names = fn(string $col) => array_column(Db::all("SELECT $col AS v, COUNT(*) n FROM attendance_scans WHERE $col IS NOT NULL AND work_date > CURDATE() - INTERVAL 100 DAY GROUP BY $col ORDER BY n DESC LIMIT 40"), 'v');
         $shifts = $names('shift') ?: self::SHIFTS;
         sort($shifts);
         return [
-            'now' => date('Y-m-d H:i:s'), 'name' => self::workerName($u), 'company' => $u['company'] ?? null,
+            'now' => date('Y-m-d H:i:s'), 'name' => self::workerName($u), 'company' => $company,
             'consent' => !empty($u['location_consent_at']),
             'requests' => Db::all("SELECT kind, punched_at, reason, status FROM punch_requests WHERE user_id = ? AND (status = 'wait' OR (status = 'rejected' AND decided_at > NOW() - INTERVAL 7 DAY)) ORDER BY punched_at DESC LIMIT 20", [$u['id']]),
             'to_approve' => Auth::can('attendance.edit') ? (int)Db::value("SELECT COUNT(*) FROM punch_requests WHERE status = 'wait'") : 0,
@@ -151,8 +153,8 @@ class PunchController
         if (!LoginGuard::ready()) {
             return ['items' => []];
         }
-        return ['items' => Db::all("SELECT q.id, q.kind, q.punched_at, q.reason, q.place, q.distance_m, q.accuracy_m, q.center, u.name, u.company
-            FROM punch_requests q JOIN users u ON u.id = q.user_id WHERE q.status = 'wait' ORDER BY q.punched_at")];
+        return ['items' => array_map(fn($q) => ['company' => Affiliation::shown($q['company'])] + $q, Db::all("SELECT q.id, q.kind, q.punched_at, q.reason, q.place, q.distance_m, q.accuracy_m, q.center, u.name, u.company
+            FROM punch_requests q JOIN users u ON u.id = q.user_id WHERE q.status = 'wait' ORDER BY q.punched_at"))];
     }
 
     /** 승인하면 누른 시각이 출퇴근 시각이 됨. 본인 것은 본인이 승인할 수 없음 (대표는 됨) */

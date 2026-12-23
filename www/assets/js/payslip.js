@@ -13,7 +13,7 @@ export function slipHtml(s, { draft = false } = {}) {
     <h1>급여명세서</h1>${draft ? '<p class="slip-draft">확정 전 미리보기</p>' : ''}
     <div class="qd-block"><table><tbody>
       <tr><th>성명</th><td>${esc(s.name)}</td><th>사원번호</th><td>${esc(s.emp_no)}</td></tr>
-      <tr><th>소속</th><td>${esc(s.employer)}</td><th>지급일</th><td>${day(s.paid_on)}</td></tr>
+      <tr><th>지급처</th><td>${esc(s.employer)}</td><th>지급일</th><td>${day(s.paid_on)}</td></tr>
       <tr><th>정산기간</th><td colspan="3">${day(s.from)} ~ ${day(s.to)}</td></tr></tbody></table></div>
     ${table('지급 내역', s.pay, s.gross, '지급할 금액이 없습니다.')}
     ${table('공제 내역', s.deduct, s.off, '공제가 없습니다.')}

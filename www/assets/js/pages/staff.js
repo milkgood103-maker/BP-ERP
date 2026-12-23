@@ -13,9 +13,9 @@ export async function render(page, actions) {
   const count = { on: r.items.filter(u => u.active).length, before: r.items.filter(u => u.active && u.no_login).length, off: r.items.filter(u => !u.active).length };
   page.innerHTML = `${r.waiting ? `<a class="notice navy" href="#/users" style="text-decoration:none">${icon.shield}<div><b>가입 승인을 기다리는 신청 ${r.waiting}건</b>이 있습니다. 눌러서 등록한 직원과 연결해 주세요.</div></a>` : ''}
   ${r.missing.length ? `<section class="card"><div class="card-h"><h2>미등록 출퇴근 이름 ${r.missing.length}명</h2><span class="sub">최근 60일 · 누르면 등록</span></div><div class="card-b"><div style="display:flex;gap:8px;flex-wrap:wrap">${r.missing.map((x, i) => `<button type="button" class="btn sm" data-miss="${i}" style="flex:none">+ ${esc(x.name)}${x.company ? ` <span class="sub">${esc(x.company)}</span>` : ''}</button>`).join('')}</div></div></section>` : ''}
-  <section class="card"><div class="card-h"><h2>직원</h2><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><input class="inp sm" type="search" data-q placeholder="이름, 사원번호, 소속, 연락처" aria-label="직원 찾기" value="${esc(filter.q)}" style="width:230px">
+  <section class="card"><div class="card-h"><h2>직원</h2><button type="button" class="btn sm" data-bulk disabled>고른 직원 소속 바꾸기</button><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><input class="inp sm" type="search" data-q placeholder="이름, 사원번호, 소속, 연락처" aria-label="직원 찾기" value="${esc(filter.q)}" style="width:230px">
     <div class="seg" role="group" aria-label="상태">${[['on', `재직 ${count.on}`], ['before', `가입 전 ${count.before}`], ['off', `퇴사 ${count.off}`]].map(([k, l]) => `<button type="button" data-s="${k}">${l}</button>`).join('')}</div></div></div>
-  <div class="scroll-x"><table class="t"><thead><tr><th>이름</th><th>사원번호</th><th>소속</th><th>직급</th><th>센터</th><th>연락처</th><th>입사일</th><th>앱 가입</th><th>급여 설정</th></tr></thead><tbody data-rows></tbody></table></div></section>`;
+  <div class="scroll-x"><table class="t"><thead><tr><th><input type="checkbox" data-all aria-label="모두 고르기"></th><th>이름</th><th>사원번호</th><th>소속</th><th>직급</th><th>센터</th><th>연락처</th><th>입사일</th><th>앱 가입</th><th>급여 설정</th></tr></thead><tbody data-rows></tbody></table></div></section>`;
 
   const rows = page.querySelector('[data-rows]');
   const draw = () => {
@@ -23,9 +23,21 @@ export async function render(page, actions) {
     const list = r.items.filter(u => (filter.state === 'off' ? !u.active : u.active && (filter.state === 'on' || u.no_login))
       && words.every(w => [u.name, u.emp_no, u.company, u.phone, (u.phone || '').replace(/\D/g, ''), u.center_name, u.role_label].join(' ').toLowerCase().includes(w)));
     page.querySelectorAll('[data-s]').forEach(b => b.setAttribute('aria-pressed', b.dataset.s === filter.state));
-    rows.innerHTML = list.map(u => `<tr class="click" data-u="${u.id}"><td><div class="stack"><b>${esc(u.name)}</b>${u.attendance_name && u.attendance_name !== u.name ? `<span class="sub">근태 이름 ${esc(u.attendance_name)}</span>` : ''}</div></td><td>${esc(u.emp_no || '—')}</td><td>${esc(u.company || '—')}</td><td>${esc(u.role_label)}</td><td>${esc(u.center_name || '—')}</td><td>${esc(u.phone ? phoneNo(u.phone) : '—')}</td><td>${esc(u.hired_on || '—')}</td>
-      <td>${u.no_login ? '<span class="pill">가입 전</span>' : '<span class="pill green">연결됨</span>'}</td><td>${u.payroll ? '<span class="pill green">있음</span>' : '<span class="pill orange">없음</span>'}</td></tr>`).join('') || '<tr><td colspan="9"><div class="empty">맞는 직원이 없습니다.</div></td></tr>';
-    rows.querySelectorAll('[data-u]').forEach(tr => { tr.onclick = () => edit(r.items.find(u => String(u.id) === tr.dataset.u)); });
+    rows.innerHTML = list.map(u => `<tr class="click" data-u="${u.id}"><td data-stop><input type="checkbox" data-pick aria-label="${esc(u.name)} 고르기"></td><td><div class="stack"><b>${esc(u.name)}</b>${u.attendance_name && u.attendance_name !== u.name ? `<span class="sub">근태 이름 ${esc(u.attendance_name)}</span>` : ''}</div></td><td>${esc(u.emp_no || '—')}</td><td>${esc(u.company || '—')}</td><td>${esc(u.role_label)}</td><td>${esc(u.center_name || '—')}</td><td>${esc(u.phone ? phoneNo(u.phone) : '—')}</td><td>${esc(u.hired_on || '—')}</td>
+      <td>${u.no_login ? '<span class="pill">가입 전</span>' : '<span class="pill green">연결됨</span>'}</td><td>${u.payroll ? '<span class="pill green">있음</span>' : '<span class="pill orange">없음</span>'}</td></tr>`).join('') || '<tr><td colspan="10"><div class="empty">맞는 직원이 없습니다.</div></td></tr>';
+    rows.querySelectorAll('[data-u]').forEach(tr => { tr.onclick = e => { if (!e.target.closest('[data-stop]')) edit(r.items.find(u => String(u.id) === tr.dataset.u)); }; tr.querySelector('[data-pick]').onchange = mark; });
+    all.checked = false; mark();
+  };
+  const all = page.querySelector('[data-all]'), bulk = page.querySelector('[data-bulk]');
+  const picked = () => [...rows.querySelectorAll('[data-u]')].filter(t => t.querySelector('[data-pick]').checked).map(t => Number(t.dataset.u));
+  const mark = () => { bulk.disabled = !picked().length; };
+  all.onchange = () => { rows.querySelectorAll('[data-pick]').forEach(c => { c.checked = all.checked; }); mark(); };
+  bulk.onclick = () => {
+    const ids = picked();
+    if (!r.companies.length) { toast('[소속 목록]에 이름을 먼저 넣어 주세요.', true); return; }
+    const m = modal(`직원 ${ids.length}명의 소속`, `<form data-f><label class="field">소속<select class="inp" name="company">${nameOptions(r.companies, '', '골라 주세요')}</select></label></form><span class="sub">직원 등록과 근태 관리에 보이는 이름만 바뀝니다. 급여 지급처는 그대로입니다.</span>`, { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>바꾸기</button>' });
+    const f = m.el.querySelector('form'), ok = m.el.querySelector('[data-ok]');
+    ok.onclick = async () => { ok.disabled = true; try { await api('/staff/company', { method: 'PUT', body: { ids, ...formData(f) } }); m.close(); toast('바꾸었습니다.'); reload(); } catch (e) { ok.disabled = false; showErrors(f, e); } };
   };
   page.querySelector('[data-q]').oninput = e => { filter.q = e.target.value; draw(); };
   page.querySelectorAll('[data-s]').forEach(b => { b.onclick = () => { filter.state = b.dataset.s; draw(); }; });

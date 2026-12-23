@@ -11,6 +11,7 @@ use App\Core\Input;
 use App\Core\Request;
 use App\Modules\Attendance\Judge;
 use App\Modules\Attendance\PunchController;
+use App\Modules\Core\Affiliation;
 
 /**
  * 급여 (12-22 사용자). 엑셀처럼 지급일 하나로 조회 → 확인 → [확정] → [명세서 공개].
@@ -174,12 +175,37 @@ class PayrollController
         header('Cache-Control: no-store');
         $private = StaffPrivate::all();
         $work = $this->workNow($prof);
+        $payers = Affiliation::payers();
         $items = [];
         foreach ($this->users() as $u) {
-            $items[] = ['id' => (int)$u['id'], 'name' => $u['name'], 'role_label' => Auth::perm()['labels'][$u['role']] ?? '직원', 'phone' => $u['phone'], 'company' => $u['company'] ?? null, 'emp_no' => $u['emp_no'] ?? null, 'hired_on' => $u['hired_on'] ?? null, 'no_login' => (int)($u['no_login'] ?? 0), 'active' => (int)$u['active'], 'profiles' => $prof[(int)$u['id']] ?? [],
+            $items[] = ['id' => (int)$u['id'], 'name' => $u['name'], 'role_label' => Auth::perm()['labels'][$u['role']] ?? '직원', 'phone' => $u['phone'], 'payer' => in_array($u['company'] ?? null, $payers, true) ? $u['company'] : null, 'emp_no' => $u['emp_no'] ?? null, 'hired_on' => $u['hired_on'] ?? null, 'no_login' => (int)($u['no_login'] ?? 0), 'active' => (int)$u['active'], 'profiles' => $prof[(int)$u['id']] ?? [],
                 'private' => $private[(int)$u['id']] ?? ['rrn' => null, 'address' => null], 'work' => $work[(int)$u['id']] ?? null];
         }
-        return ['items' => $items, 'rules' => Settings::rules(), 'set' => array_intersect_key(Settings::policy(), ['month_hours' => 1, 'ordinary_all' => 1]), 'companies' => array_column(Db::all('SELECT name FROM companies ORDER BY sort, name'), 'name')];
+        return ['items' => $items, 'rules' => Settings::rules(), 'set' => array_intersect_key(Settings::policy(), ['month_hours' => 1, 'ordinary_all' => 1]), 'payers' => $payers];
+    }
+
+    /** 지급처 목록 고치기. 급여 설정에 쓰고 있는 이름은 지워도 목록에 다시 나옴 */
+    public function savePayers(Request $req): array
+    {
+        $this->ready();
+        $names = [];
+        foreach ((array)$req->get('items', []) as $v) {
+            $v = is_string($v) ? mb_substr(trim(preg_replace('/\s+/u', ' ', $v)), 0, 60) : '';
+            if ($v !== '') {
+                $names[mb_strtolower($v)] ??= $v;
+            }
+        }
+        if (count($names) > 50) {
+            throw new HttpException(422, '지급처는 50개까지 넣을 수 있습니다.');
+        }
+        Db::transaction(function () use ($names) {
+            Db::query('DELETE FROM payroll_payers');
+            foreach (array_values($names) as $i => $n) {
+                Db::query('INSERT INTO payroll_payers (name, sort) VALUES (?, ?)', [$n, $i]);
+            }
+        });
+        Audit::log('payroll', 'payers', null, 'update', ['count' => count($names)]);
+        return ['payers' => Affiliation::payers()];
     }
 
     /** 직원마다 다음 지급일(오늘 포함)의 정산기간에 근태로 센 근무일수와 기본급·식대·차량유지비 합계 @return array<int, array> */
@@ -257,22 +283,23 @@ class PayrollController
         return ['ok' => true];
     }
 
-    /** 여러 직원의 정산기간·지급일을 한 번에 바꿈. 고르지 않은 쪽과 나머지 설정은 그대로 */
+    /** 여러 직원의 정산기간·지급일·지급처를 한 번에 바꿈. 고르지 않은 쪽과 나머지 설정은 그대로 */
     public function saveRule(Request $req): array
     {
         $this->ready();
         $on = Settings::day($req->get('effective_on'), '적용 시작일');
         $key = (string)$req->get('rule', '');
         $pay = (string)$req->get('pay', '');
-        if ($key === '' && $pay === '') {
-            throw new HttpException(422, '정산기간이나 지급일을 골라 주세요.');
+        $payer = mb_substr(trim((string)$req->get('employer', '')), 0, 60);
+        if ($key === '' && $pay === '' && $payer === '') {
+            throw new HttpException(422, '바꿀 것을 하나 이상 골라 주세요.');
         }
         if (($key !== '' && !Settings::rule($key)) || ($pay !== '' && !ctype_digit($pay))) {
             throw HttpException::validation(['rule' => '정산기간과 지급일을 확인해 주세요.']);
         }
         $ids = array_values(array_unique(array_map('intval', (array)$req->get('ids', []))));
         $prof = Profile::all();
-        Db::transaction(function () use ($ids, $prof, $on, $key, $pay) {
+        Db::transaction(function () use ($ids, $prof, $on, $key, $pay, $payer) {
             foreach ($ids as $id) {
                 $at = $this->profileAt($prof[$id] ?? [], $on);
                 $name = $this->users()[$id]['name'] ?? '고른';
@@ -281,11 +308,13 @@ class PayrollController
                 }
                 $new = ['rule' => $key ?: $at['data']['rule'], 'pay' => $pay !== '' ? (int)$pay : (Settings::ruleOf($at['data'])['pay'] ?? null)];
                 $rule = Settings::rule($new['rule']);
-                if (!$rule || $new['pay'] === null || !Settings::payOk($rule, $new['pay']) || ($pay === '' && $rule['type'] !== Settings::rule($at['data']['rule'])['type'])) {
+                if ($key === '' && $pay === '') {
+                    $new = []; // 지급처만 바꿈
+                } elseif (!$rule || $new['pay'] === null || !Settings::payOk($rule, $new['pay']) || ($pay === '' && $rule['type'] !== Settings::rule($at['data']['rule'])['type'])) {
                     throw new HttpException(422, "$name 직원은 매월과 매주가 달라 지급일을 함께 골라야 합니다.");
                 }
-                Db::query('INSERT INTO payroll_profiles (user_id, effective_on, data, created_by) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE data = VALUES(data), created_by = VALUES(created_by)', [$id, $on, json_encode($new + $at['data'], JSON_UNESCAPED_UNICODE), Auth::id()]);
-                Audit::log('payroll', 'profile', $id, 'update', ['effective_on' => $on, 'changed' => array_keys(array_filter(['rule' => $key !== '', 'pay' => $pay !== '']))]);
+                Db::query('INSERT INTO payroll_profiles (user_id, effective_on, data, created_by) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE data = VALUES(data), created_by = VALUES(created_by)', [$id, $on, json_encode(($payer !== '' ? ['employer' => $payer] : []) + $new + $at['data'], JSON_UNESCAPED_UNICODE), Auth::id()]);
+                Audit::log('payroll', 'profile', $id, 'update', ['effective_on' => $on, 'changed' => array_keys(array_filter(['rule' => $key !== '', 'pay' => $pay !== '', 'employer' => $payer !== '']))]);
             }
         });
         return ['ok' => true, 'count' => count($ids)];

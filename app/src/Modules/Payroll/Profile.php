@@ -75,7 +75,7 @@ class Profile
             $err['children'] = '자녀 수는 본인을 포함한 가족 수보다 적어야 합니다.';
         }
         if ($p['employer'] === '') {
-            $err['employer'] = '명세서에 적을 소속 사업자를 적어 주세요.';
+            $err['employer'] = '급여가 나가는 지급처를 골라 주세요.';
         }
         if ($p['hired_on'] && $p['left_on'] && $p['left_on'] < $p['hired_on']) {
             $err['left_on'] = '퇴사일이 입사일보다 빠릅니다.';

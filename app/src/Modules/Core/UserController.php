@@ -29,6 +29,7 @@ class UserController
                 FROM users u LEFT JOIN login_guards g ON g.guard_key = LOWER(u.login_id) GROUP BY u.id'), null, 'id');
             foreach ($rows as &$u) {
                 $u += $more[$u['id']] ?? [];
+                $u['company'] = Affiliation::shown($u['company'] ?? null);
             }
             unset($u);
         }
@@ -126,7 +127,7 @@ class UserController
             }
         }
         if (array_key_exists('attendance_name', $before) && array_key_exists('attendance_name', $in)) {
-            $data['company'] = Input::str($in, 'company', 100);
+            $data['company'] = Affiliation::kept(Input::str($in, 'company', 100), $before['company'] ?? null);
             $data['attendance_name'] = Input::str($in, 'attendance_name', 80);
             if ($data['attendance_name'] !== null && $data['attendance_name'] !== $before['attendance_name']) {
                 SignupController::assertName($data['attendance_name'], $id);

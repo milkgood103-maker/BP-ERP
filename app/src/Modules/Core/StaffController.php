@@ -42,7 +42,7 @@ class StaffController
             $names[SignupController::nameKey($u['attendance_name'] ?: $u['name'])] = true;
             $items[] = [
                 'id' => (int)$u['id'], 'name' => $u['name'], 'phone' => $u['phone'], 'role' => $u['role'], 'role_label' => $labels[$u['role']] ?? '직원',
-                'company' => $u['company'] ?? $p['employer'] ?? null, 'center_id' => $u['center_id'], 'center_name' => $u['center_name'], 'attendance_name' => $u['attendance_name'],
+                'company' => Affiliation::shown($u['company']), 'center_id' => $u['center_id'], 'center_name' => $u['center_name'], 'attendance_name' => $u['attendance_name'],
                 'active' => (int)$u['active'], 'no_login' => (int)$u['no_login'], 'login_id' => $u['no_login'] ? null : $u['login_id'],
                 'emp_no' => $p ? $p['emp_no'] : $u['emp_no'], 'hired_on' => $p ? $p['hired_on'] : $u['hired_on'], 'payroll' => (bool)$p,
             ];
@@ -51,7 +51,7 @@ class StaffController
         $missing = [];
         foreach (Db::all('SELECT worker, worker_key, company, center, work_date FROM attendance_scans WHERE removed_at IS NULL AND work_date > CURDATE() - INTERVAL 60 DAY ORDER BY scanned_at DESC') as $s) {
             if (!isset($names[$s['worker_key']])) {
-                $missing[$s['worker_key']] ??= ['name' => $s['worker'], 'company' => $s['company'], 'center' => $s['center'], 'last_on' => $s['work_date']];
+                $missing[$s['worker_key']] ??= ['name' => $s['worker'], 'company' => Affiliation::shown($s['company']), 'center' => $s['center'], 'last_on' => $s['work_date']];
             }
         }
         return [
@@ -80,6 +80,28 @@ class StaffController
         }
         Audit::log('core', 'staff', (int)$before['id'], 'update', Audit::diff($before, $data));
         return ['ok' => true];
+    }
+
+    /** 고른 직원들의 소속을 한 번에 바꿈 */
+    public function company(Request $req): array
+    {
+        $this->assertReady();
+        $name = Input::str($req->input(), 'company', 100);
+        if ($name === null || !in_array($name, SignupController::companyNames(), true)) {
+            throw HttpException::validation(['company' => '소속을 골라 주세요.']);
+        }
+        $ids = array_values(array_unique(array_map('intval', (array)$req->get('ids', []))));
+        Db::transaction(function () use ($ids, $name) {
+            foreach ($ids as $id) {
+                $u = Db::one("SELECT id, role, company FROM users WHERE id = ? AND role NOT IN ('carrier', 'customer')", [$id]) ?? throw new HttpException(404, '직원이 없습니다.');
+                if ($u['role'] === 'ceo' && Auth::user()['role'] !== 'ceo') {
+                    throw new HttpException(403, '대표 정보는 대표만 고칠 수 있습니다.');
+                }
+                Db::update('users', ['company' => $name, 'updated_at' => date('Y-m-d H:i:s')], $id);
+                Audit::log('core', 'staff', $id, 'update', Audit::diff($u, ['company' => $name]));
+            }
+        });
+        return ['ok' => true, 'count' => count($ids)];
     }
 
     /** 잘못 등록한 직원 지우기. 가입했거나 급여 자료가 있으면 지우지 않음 */
@@ -121,7 +143,7 @@ class StaffController
         $id = (int)($before['id'] ?? 0);
         $data = [
             'name' => trim(preg_replace('/\s+/u', ' ', (string)Input::str($in, 'name', 50))),
-            'phone' => Input::str($in, 'phone', 30), 'company' => Input::str($in, 'company', 100), 'center_id' => Input::int($in, 'center_id'),
+            'phone' => Input::str($in, 'phone', 30), 'company' => Affiliation::kept(Input::str($in, 'company', 100), $before['company'] ?? null), 'center_id' => Input::int($in, 'center_id'),
             'attendance_name' => Input::str($in, 'attendance_name', 80), 'active' => $before && array_key_exists('active', $in) ? Input::bool($in, 'active') : (int)($before['active'] ?? 1),
         ];
         $errors = [];
@@ -181,7 +203,7 @@ class StaffController
         return $u;
     }
 
-    /** 직원마다 오늘 적용되는 급여 설정에서 사원번호·입사일·소속만. 금액은 이 화면으로 보내지 않음 @return array<int, array> */
+    /** 직원마다 오늘 적용되는 급여 설정에서 사원번호·입사일만. 금액과 지급처는 이 화면으로 보내지 않음 @return array<int, array> */
     private function profiles(): array
     {
         static $out = null;
@@ -190,7 +212,7 @@ class StaffController
             foreach (Db::all('SELECT user_id, effective_on, data FROM payroll_profiles ORDER BY effective_on') as $r) {
                 if (!isset($out[(int)$r['user_id']]) || $r['effective_on'] <= date('Y-m-d')) {
                     $d = json_decode($r['data'], true);
-                    $out[(int)$r['user_id']] = ['emp_no' => $d['emp_no'] ?? null, 'hired_on' => $d['hired_on'] ?? null, 'employer' => $d['employer'] ?? null];
+                    $out[(int)$r['user_id']] = ['emp_no' => $d['emp_no'] ?? null, 'hired_on' => $d['hired_on'] ?? null];
                 }
             }
         }
