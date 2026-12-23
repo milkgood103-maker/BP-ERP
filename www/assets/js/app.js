@@ -26,6 +26,8 @@ import * as myPayslips from './pages/my-payslips.js';
 import * as quotePresets from './pages/quote-presets.js';
 import { mustChangeView, passwordModal, signupForm } from './account.js';
 import { deviceId } from './geo.js';
+import { langBar } from './i18n.js';
+import { forgetLogin, forgetPassword, savedId, savedPassword, saveLogin } from './remember.js';
 import { bottomBar, clearDraft, inAndroidApp, isMobile, onModeChange, syncMobile } from './mobile.js';
 
 const ROUTES = {
@@ -109,7 +111,7 @@ function layout(current) {
       <div class="tt"><span class="crumb">${esc(ROUTES[current].crumb)} / ${esc(ROUTES[current].title)}</span><h1>${esc(ROUTES[current].title)}</h1></div>
       <div data-actions style="display:flex;gap:8px;flex-wrap:wrap"></div>
     </header>
-    <div class="page" data-page></div>
+    <div class="page" data-page${['punch', 'overtime'].includes(current) ? ' data-i18n' : ''}></div>
   </div></div>${isMobile() ? bottomBar(current, canSee) : ''}`;
   document.body.classList.toggle('r-dispatch', current === 'dispatch');
   app.querySelector('[data-logout]').onclick = logout;
@@ -167,21 +169,31 @@ async function pollOvertime() {
 window.addEventListener('bp:overtime', pollOvertime);
 
 function loginView(id = '') {
+  const saved = isMobile() ? savedId() : ''; // 저장은 휴대폰만 (사무실 PC 는 여럿이 쓸 수 있음)
+  id ||= saved;
   app.innerHTML = `<div class="login"><div class="login-in">
   <div class="slogan"><b>Best Partner Friends</b><span>최고의 파트너이자, 영원한 친구가 되겠습니다.</span></div>
+  ${langBar()}
   <form>
     <div class="logo"><img src="assets/img/symbol-navy.svg" alt=""><div><h1>BP프렌즈</h1><span class="sub">ERP</span></div></div>
     <label class="field">아이디<input class="inp" name="login_id" autocomplete="username" value="${esc(id)}" required></label>
     <label class="field">비밀번호<input class="inp" name="password" type="password" autocomplete="current-password" required></label>
+    ${isMobile() ? `<label class="ck"><input type="checkbox" name="remember"${saved ? ' checked' : ''}> 아이디·비밀번호 저장</label>` : ''}
     <button class="btn primary lg">로그인</button>
     <button type="button" class="btn lg" data-signup>직원 회원가입</button>
   </form></div></div>`;
   const f = app.querySelector('form');
   (id ? f.password : f.login_id).focus();
+  if (saved && id === saved) savedPassword().then(pw => { if (pw && !f.password.value && f.login_id.value === saved) { f.password.value = pw; f.password.blur(); } });
+  if (f.remember) f.remember.onchange = () => { if (!f.remember.checked) forgetLogin(); };
   f.querySelector('[data-signup]').onclick = () => signupForm(f, loginView, login);
   f.onsubmit = async e => {
     e.preventDefault();
-    try { await login(f.login_id.value, f.password.value); } catch (err) { fail(err); }
+    const id = f.login_id.value.trim(), password = f.password.value, keep = f.remember?.checked;
+    try {
+      await login(id, password);
+      if (keep) await saveLogin(id, password); else if (f.remember) forgetLogin();
+    } catch (err) { if (err.status === 401 && id === savedId()) { forgetPassword(); f.password.value = ''; } fail(err); }
   };
 }
 

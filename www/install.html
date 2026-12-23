@@ -34,11 +34,13 @@ main { max-width: 560px; margin: -14px auto 0; padding: 0 14px 40px; display: fl
 .big { display: block; width: 100%; padding: 16px; border: 0; border-radius: 13px; background: var(--navy); color: #fff; font: inherit; font-size: 18px; font-weight: 700; text-align: center; text-decoration: none; }
 .warn { background: #fff6e9; border-color: #f0c98a; }
 h3 { margin: 14px 4px 0; font-size: 20px; }
+[data-langs] { min-height: 46px; } .langs { display: flex; gap: 6px; } .langs button { flex: 1; min-height: 46px; border: 1px solid var(--line); border-radius: 12px; background: #fff; font: inherit; font-size: 16px; color: var(--sub); }
+.langs button[aria-pressed=true] { border: 2px solid var(--navy); color: var(--navy); font-weight: 700; }
 /* 휴대폰 화면을 간단히 그린 그림 */
 .pic { margin: 12px 0 4px; border: 2px solid #c6cedb; border-radius: 16px; background: #eef1f6; padding: 14px; font-size: 15px; line-height: 1.45; }
 .dlg { background: #fff; border-radius: 13px; padding: 14px; box-shadow: 0 2px 8px #0002; } .dlg b { display: block; margin-bottom: 4px; }
 .row { display: flex; align-items: center; gap: 10px; justify-content: space-between; } .r { justify-content: flex-end; gap: 18px; margin-top: 12px; color: #3a6fd8; font-weight: 600; }
-.hit { outline: 3px solid #e2571c; outline-offset: 5px; border-radius: 6px; }
+.hit { display: inline-block; outline: 3px solid #e2571c; outline-offset: 5px; border-radius: 6px; }
 .sw { width: 44px; height: 26px; border-radius: 13px; background: #34a853; position: relative; flex: none; } .sw::after { content: ""; position: absolute; right: 3px; top: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; }
 .sw.off { background: #b8c0cc; } .sw.off::after { right: auto; left: 3px; }
 .bar { background: #fff; border-radius: 22px; padding: 10px 14px; } .bar svg { width: 25px; height: 25px; stroke: #3a6fd8; } .url { background: #e6eaf1; border-radius: 9px; padding: 4px 14px; font-size: 14px; color: var(--sub); }
@@ -49,6 +51,7 @@ details { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px
 <body>
 <header><img src="assets/img/app-icon-512.png" alt=""><h1>BP프렌즈 앱 설치</h1><p>한 번만 설치하면 됩니다</p></header>
 <main>
+  <div data-langs></div>
   <div class="tabs" role="group" aria-label="휴대폰 종류"><button type="button" data-os="android">갤럭시·안드로이드</button><button type="button" data-os="iphone">아이폰</button></div>
 
   <section class="card warn" data-kakao hidden><h2><span>먼저 <span data-browser>인터넷</span>에서 열어 주세요</span></h2>
@@ -107,6 +110,68 @@ details { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px
   show(/iPhone|iPad|iPod/.test(ua) ? 'iphone' : 'android');
   $('[data-kakao]')[0].hidden = !kakao;
   $('[data-out]')[0].href = 'kakaotalk://web/openExternal?url=' + encodeURIComponent(location.href.split('#')[0]);
+</script>
+<script type="module">
+import { addTexts, applyAll, langBar } from './assets/js/i18n.js';
+// 휴대폰 단추 이름은 휴대폰이 한국어일 수도 있어 한국어를 괄호로 같이 보여 줌
+addTexts([
+  ["BP프렌즈 앱 설치", "BP프렌즈 ilovasini o‘rnatish", "Install the BP프렌즈 app"],
+  ["한 번만 설치하면 됩니다", "Faqat bir marta o‘rnatasiz", "You only need to install it once"],
+  ["휴대폰 종류", "Telefon turi", "Phone type"],
+  ["갤럭시·안드로이드", "Galaxy · Android", "Galaxy · Android"],
+  ["아이폰", "iPhone", "iPhone"],
+  ["먼저 <span data-browser=\"\">{0}</span>에서 열어 주세요", "Avval <span data-browser=\"\">{0}</span> orqali oching", "First, open this in <span data-browser=\"\">{0}</span>"],
+  ["인터넷", "brauzer", "your browser"],
+  ["사파리", "Safari", "Safari"],
+  ["카카오톡 안에서는 설치가 안 될 수 있습니다.", "KakaoTalk ichida o‘rnatib bo‘lmasligi mumkin.", "Installing may not work inside KakaoTalk."],
+  ["인터넷으로 열기", "Brauzerda ochish", "Open in browser"],
+  ["안 열리면 오른쪽 아래나 위의 점 세 개(⋮) 또는 공유 단추를 누르고 [다른 브라우저로 열기]를 고르세요.", "Ochilmasa, o‘ng past yoki yuqoridagi uch nuqta (⋮) yoki ulashish tugmasini bosib, [다른 브라우저로 열기] (boshqa brauzerda ochish) ni tanlang.", "If it does not open, tap the three dots (⋮) or the share button at the bottom or top right and choose [다른 브라우저로 열기] (open in another browser)."],
+  ["설치 파일 받기", "O‘rnatish faylini yuklab olish", "Download the app file"],
+  ["\"유해한 파일일 수 있음\"이라고 나오면 [무시하고 다운로드]를 누르세요. 앱 스토어를 거치지 않은 파일이면 모두 나오는 안내입니다.", "«Fayl zararli bo‘lishi mumkin» (유해한 파일일 수 있음) deb chiqsa, [baribir yuklab olish] (무시하고 다운로드) ni bosing. Bu xabar do‘kondan olinmagan barcha fayllarda chiqadi.", "If it says \"File might be harmful\" (유해한 파일일 수 있음), tap [Download anyway] (무시하고 다운로드). This appears for every file that is not from an app store."],
+  ["받은 파일 열기", "Yuklangan faylni ochish", "Open the file"],
+  ["아래에 뜨는 [열기]를 누르거나, 화면 위를 내려 알림에서 <b>bpfriends-erp.apk</b>를 누릅니다.", "Pastda chiqqan [Ochish] (열기) ni bosing yoki ekranni yuqoridan pastga suring va bildirishnomalarda <b>bpfriends-erp.apk</b> ni bosing.", "Tap [Open] (열기) at the bottom, or swipe down from the top and tap <b>bpfriends-erp.apk</b> in the notifications."],
+  ["다운로드 완료", "Yuklab olindi", "Download complete"],
+  ["열기", "Ochish (열기)", "Open (열기)"],
+  ["설치 허용하기", "O‘rnatishga ruxsat berish", "Allow the install"],
+  ["처음이면 허용하라는 창이 뜹니다. [설정]을 누르고 스위치를 켠 다음 뒤로 돌아옵니다.", "Birinchi marta ruxsat so‘raladi. [Sozlamalar] (설정) ni bosing, tugmani yoqing va orqaga qayting.", "The first time, you are asked for permission. Tap [Settings] (설정), turn the switch on, then go back."],
+  ["보안을 위해 이 출처의 알 수 없는 앱을 설치할 수 없습니다", "Xavfsizlik uchun bu manbadan noma’lum ilovalarni o‘rnatib bo‘lmaydi", "For your security, your phone cannot install unknown apps from this source"],
+  ["취소", "Bekor qilish", "Cancel"],
+  ["설정", "Sozlamalar (설정)", "Settings (설정)"],
+  ["이 출처 허용", "Bu manbaga ruxsat (이 출처 허용)", "Allow from this source (이 출처 허용)"],
+  ["설치 누르기", "O‘rnatishni bosing", "Tap Install"],
+  ["[설치]를 누릅니다. \"앱 검사를 권장합니다\" 같은 창이 나오면 검사하거나 [세부정보 더보기]에서 [무시하고 설치]를 고릅니다.", "[O‘rnatish] (설치) ni bosing. «Ilovani tekshirish tavsiya etiladi» kabi oyna chiqsa, tekshiring yoki [Batafsil] (세부정보 더보기) ichida [Baribir o‘rnatish] (무시하고 설치) ni tanlang.", "Tap [Install] (설치). If a window suggests scanning the app, scan it, or open [More details] (세부정보 더보기) and choose [Install anyway] (무시하고 설치)."],
+  ["이 앱을 설치하시겠습니까?", "Bu ilovani o‘rnatasizmi?", "Do you want to install this app?"],
+  ["설치", "O‘rnatish (설치)", "Install (설치)"],
+  ["갤럭시에서 \"보안 위험 자동 차단\"이라고 나와요", "Galaxy telefonida «보안 위험 자동 차단» (Auto Blocker) deb chiqsa", "My Galaxy shows \"Auto Blocker\" (보안 위험 자동 차단)"],
+  ["1. 휴대폰 [설정] → [보안 및 개인정보 보호] → [보안 위험 자동 차단]을 잠시 끕니다.", "1. Telefonda [Sozlamalar] (설정) → [Xavfsizlik va maxfiylik] (보안 및 개인정보 보호) → [Auto Blocker] (보안 위험 자동 차단) ni vaqtincha o‘chiring.", "1. In [Settings] (설정) → [Security and privacy] (보안 및 개인정보 보호), turn [Auto Blocker] (보안 위험 자동 차단) off for a moment."],
+  ["2. 받은 파일을 다시 열어 설치합니다.", "2. Yuklangan faylni qayta ochib o‘rnating.", "2. Open the file again and install it."],
+  ["3. 설치가 끝나면 꼭 다시 켜 주세요.", "3. O‘rnatib bo‘lgach, albatta qayta yoqing.", "3. When you are done, be sure to turn it back on."],
+  ["보안 위험 자동 차단", "Auto Blocker (보안 위험 자동 차단)", "Auto Blocker (보안 위험 자동 차단)"],
+  ["사파리에서 공유 누르기", "Safarida «Ulashish»ni bosing", "Tap Share in Safari"],
+  ["이 화면을 사파리로 연 채로 아래쪽 공유 단추를 누릅니다. 공유 단추가 안 보이면 주소 옆 점 세 개(⋯)를 누르고 [공유]를 고릅니다.", "Bu sahifa Safarida ochiq turganda pastdagi ulashish tugmasini bosing. Tugma ko‘rinmasa, manzil yonidagi uch nuqta (⋯) ni bosib, [Ulashish] (공유) ni tanlang.", "With this page open in Safari, tap the share button at the bottom. If you do not see it, tap the three dots (⋯) next to the address and choose [Share] (공유)."],
+  ["공유 단추", "Ulashish tugmasi", "Share button"],
+  ["홈 화면에 추가", "Bosh ekranga qo‘shish", "Add to Home Screen"],
+  ["목록을 위로 밀어 올려 [홈 화면에 추가]를 누르고, 오른쪽 위 [추가]를 누릅니다. [웹 앱으로 열기]가 보이면 켜 둡니다.", "Ro‘yxatni yuqoriga suring, [Bosh ekranga qo‘shish] (홈 화면에 추가) ni, so‘ng o‘ng yuqoridagi [Qo‘shish] (추가) ni bosing. [Veb-ilova sifatida ochish] (웹 앱으로 열기) ko‘rinsa, yoqib qo‘ying.", "Scroll the list up, tap [Add to Home Screen] (홈 화면에 추가), then [Add] (추가) at the top right. If you see [Open as Web App] (웹 앱으로 열기), leave it on."],
+  ["복사하기", "Nusxalash", "Copy"],
+  ["책갈피에 추가", "Xatcho‘plarga qo‘shish", "Add Bookmark"],
+  ["홈 화면에 추가 ＋", "Bosh ekranga qo‘shish (홈 화면에 추가) ＋", "Add to Home Screen (홈 화면에 추가) ＋"],
+  ["홈 화면에서 열기", "Bosh ekrandan oching", "Open it from the Home Screen"],
+  ["홈 화면에 생긴 <b>BP프렌즈</b> 아이콘을 누릅니다. 앞으로는 이 아이콘으로만 여세요.", "Bosh ekranda paydo bo‘lgan <b>BP프렌즈</b> belgisini bosing. Bundan keyin faqat shu belgi orqali oching.", "Tap the new <b>BP프렌즈</b> icon on your Home Screen. From now on, always open it from this icon."],
+  ["설치한 다음", "O‘rnatgandan keyin", "After installing"],
+  ["앱을 열고 [회원가입]을 누릅니다. 휴대폰 번호가 아이디입니다. 비밀번호(숫자 4자리 이상)와 이름을 적으면 바로 시작됩니다.", "Ilovani oching, tilni tanlang va [Ro‘yxatdan o‘tish] ni bosing. Telefon raqamingiz login bo‘ladi. Parol (kamida 4 ta raqam) va ismingizni yozsangiz, darhol boshlaysiz.", "Open the app, choose your language and tap [Sign up]. Your phone number is your ID. Enter a password (4 or more digits) and your name to start right away."],
+  ["이미 ERP 아이디가 있으면 가입하지 않고 그 아이디로 로그인합니다.", "ERP loginingiz bo‘lsa, ro‘yxatdan o‘tmang, o‘sha login bilan kiring.", "If you already have an ERP ID, do not sign up. Log in with that ID."],
+  ["위치 허용", "Joylashuvga ruxsat berish", "Allow location"],
+  ["[출근]을 처음 누르면 위치를 쓸지 묻습니다. <b>정확한 위치</b>로 두고 <b data-allow=\"\">{0}</b>을 누릅니다. 위치는 출근·퇴근을 누르는 순간에만 확인합니다.", "[Kelish] ni birinchi marta bosganda joylashuv so‘raladi. <b>Aniq joylashuv</b> (정확한 위치) ni qoldirib, <b data-allow=\"\">{0}</b> ni bosing. Joylashuv faqat [Kelish] va [Ketish] bosilganda tekshiriladi.", "The first time you press [Clock in], you are asked about your location. Keep <b>Precise</b> (정확한 위치) and tap <b data-allow=\"\">{0}</b>. Your location is checked only when you press Clock in or Clock out."],
+  ["[허용]", "[Ruxsat berish] (허용)", "[Allow] (허용)"],
+  ["[앱 사용 중에만 허용]", "[Ilovadan foydalanilganda] (앱 사용 중에만 허용)", "[While using the app] (앱 사용 중에만 허용)"],
+  ["BP프렌즈에서 위치를 사용하도록 허용할까요?", "BP프렌즈 ilovasiga joylashuvdan foydalanishga ruxsat berasizmi?", "Allow BP프렌즈 to use your location?"],
+  ["실수로 거부했어요", "Adashib rad etdim", "I refused by mistake"],
+  ["[설정] → [애플리케이션] → [BP프렌즈] → [권한] → [위치]에서 [앱 사용 중에만 허용]을 고르고, [정확한 위치 사용]을 켭니다.", "[Sozlamalar] (설정) → [Ilovalar] (애플리케이션) → [BP프렌즈] → [Ruxsatlar] (권한) → [Joylashuv] (위치) ichida [Ilovadan foydalanilganda] (앱 사용 중에만 허용) ni tanlang va [Aniq joylashuv] (정확한 위치 사용) ni yoqing.", "Go to [Settings] (설정) → [Apps] (애플리케이션) → [BP프렌즈] → [Permissions] (권한) → [Location] (위치), choose [While using the app] (앱 사용 중에만 허용) and turn on [Use precise location] (정확한 위치 사용)."],
+  ["[설정] → [개인정보 보호 및 보안] → [위치 서비스]를 켜고, 그 아래 [Safari 웹 사이트]에서 [앱을 사용하는 동안]을 고르고 [정확한 위치]를 켭니다.", "[Sozlamalar] (설정) → [Maxfiylik va xavfsizlik] (개인정보 보호 및 보안) → [Joylashuv xizmatlari] (위치 서비스) ni yoqing. Pastdagi [Safari veb-saytlari] (Safari 웹 사이트) ichida [Ilovadan foydalanganda] (앱을 사용하는 동안) ni tanlang va [Aniq joylashuv] (정확한 위치) ni yoqing.", "Turn on [Settings] (설정) → [Privacy & Security] (개인정보 보호 및 보안) → [Location Services] (위치 서비스). Below it, under [Safari Websites] (Safari 웹 사이트), choose [While Using the App] (앱을 사용하는 동안) and turn on [Precise Location] (정확한 위치)."],
+  ["안 되는 것이 있으면 화면을 찍어 관리자에게 보내 주세요.", "Biror narsa ishlamasa, ekran rasmini menejerga yuboring.", "If something does not work, send a screenshot to a manager."]
+]);
+document.querySelector('[data-langs]').innerHTML = langBar();
+applyAll();
 </script>
 </body>
 </html>

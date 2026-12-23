@@ -1,4 +1,5 @@
 // 추가 근무·토요일(휴일) 근무 신청 (12-23 사용자: 신청 → 수석 승인, 대표 참조. 승인된 것만 계산). PC 와 휴대폰이 같은 화면을 씀
+import { tr } from '../i18n.js';
 import { api, d, esc, fail, formData, icon, md, mdhm, modal, options, showErrors, toast } from '../core.js';
 
 const WEEK = '일월화수목금토';
@@ -50,7 +51,7 @@ export async function render(page, actions) {
 
   async function act(b, action, x) {
     if (action === 'reject' || action === 'revoke') return refuse(action, x);
-    if (action === 'cancel' && !confirm('이 신청을 취소할까요?')) return;
+    if (action === 'cancel' && !confirm(tr('이 신청을 취소할까요?'))) return;
     b.disabled = true;
     try { await api(`/attendance/overtime/${x.id}`, { method: 'POST', body: { action } }); await again(action === 'approve' ? '승인했습니다.' : '신청을 취소했습니다.'); } catch (e) { b.disabled = false; fail(e); }
   }

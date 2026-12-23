@@ -1,5 +1,6 @@
 // 앱 회원가입, 동의 문구, 비밀번호 바꾸기 (12-22 사용자: 아이디 = 휴대폰번호, 비밀번호 숫자 4자리부터, 매니저 이상은 8자 이상 섞어서)
 import { api, bindPhone, formData, modal, showErrors, state, toast } from './core.js';
+import { savedId, savedPassword, saveLogin } from './remember.js';
 
 const STAFF = ['ceo', 'lead', 'senior', 'manager'];
 export const RULE = role => STAFF.includes(role) ? '8자 이상, 영문·숫자·특수기호(!, @ 등)를 모두 섞어 주세요' : ['temp', 'worker'].includes(role) ? '숫자 4자리 이상' : '8자 이상';
@@ -41,7 +42,7 @@ const passwordFields = () => `<label class="field">지금 비밀번호<input cla
 async function savePassword(f) {
   const { again, ...body } = formData(f);
   if (again !== body.new) { showErrors(f, { fields: { again: '비밀번호가 서로 다릅니다.' }, message: '입력값을 확인하세요.' }); return false; }
-  try { await api('/auth/password', { method: 'POST', body }); toast('비밀번호를 바꿨습니다.'); return true; } catch (err) { showErrors(f, err); return false; }
+  try { await api('/auth/password', { method: 'POST', body }); if (savedId() && await savedPassword() === body.current) await saveLogin(savedId(), body.new); toast('비밀번호를 바꿨습니다.'); return true; } catch (err) { showErrors(f, err); return false; }
 }
 
 export function passwordModal() {

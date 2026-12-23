@@ -3,6 +3,7 @@ import { api, can, d, esc, fail, hm, icon, md, modal, options, pad, showErrors, 
 import { deviceId, far, position } from '../geo.js';
 import { installHint, isMobile } from '../mobile.js';
 import { LOCATION, passwordModal } from '../account.js';
+import { lang, langBar, tr } from '../i18n.js';
 import { pills } from './attendance.js';
 
 const WEEK = '일월화수목금토';
@@ -21,12 +22,12 @@ export async function render(page, actions) {
   const working = r.last?.kind === 'in' && now() - d(r.last.scanned_at) < 20 * 3600e3;
   const month = r.now.slice(0, 7), mine = r.days.filter(x => x.date.startsWith(month));
   const count = f => mine.filter(x => x.flags.includes(f)).length;
-  const button = k => `<button type="button" class="punch-btn${(k === 'out') === working ? ' on' : ''}" data-punch="${k}">${KIND[k]}<small>${k === 'in' ? 'kelish' : 'ketish'}</small></button>`;
-  page.innerHTML = `${isMobile() ? installHint() : ''}
+  const button = k => `<button type="button" class="punch-btn${(k === 'out') === working ? ' on' : ''}" data-punch="${k}">${KIND[k]}<small data-no-i18n>${lang !== 'ko' ? KIND[k] : k === 'in' ? 'kelish' : 'ketish'}</small></button>`;
+  page.innerHTML = `${langBar()}${isMobile() ? installHint() : ''}
     <section class="card punch"><div class="punch-now"><span data-date></span><b data-clock></b>
       <span class="sub">${working ? `${esc(md(r.last.scanned_at))} ${esc(hm(r.last.scanned_at))}에 출근했습니다` : r.last ? `마지막 기록 ${esc(md(r.last.scanned_at))} ${esc(hm(r.last.scanned_at))} ${KIND[r.last.kind]}` : '아직 찍은 기록이 없습니다'}</span></div>
       <form data-f><div class="grid"><label class="field">근무조<select class="inp" name="shift">${options(r.shifts.map(x => ({ id: x, name: x.replace('~', ' ~ ') })), r.last?.shift, { empty: '선택' })}</select></label></div>
-        <details><summary>${strict ? '요청사항' : '추가근무·요청사항'}</summary><div class="punch-more">${strict ? '' : '<label class="ck"><input type="checkbox" value="추가근무" data-extra> 추가근무</label><label class="ck"><input type="checkbox" value="휴일특근" data-extra> 휴일특근</label>'}
+        <details><summary>${strict ? '요청사항' : '추가근무·요청사항'}</summary><div class="punch-more">${strict ? '' : '<label class="ck"><input type="checkbox" value="추가근무" data-extra> 추가근무</label><label class="ck"><input type="checkbox" value="휴일특근" data-extra> 휴일특근</label>'}${lang === 'ko' ? '' : '<label class="ck"><input type="checkbox" data-half> 반차</label>'}
           <input class="inp" name="note" maxlength="300" placeholder="${strict ? '예: 오전 반차' : '예: 18:00~20:00 잔업, 오전 반차'}" aria-label="요청사항"></div></details></form>
       <div class="punch-btns">${button('in')}${button('out')}</div>
       <p class="sub" data-msg role="status">누르는 순간에만 위치를 확인합니다.</p></section>
@@ -60,7 +61,7 @@ export async function render(page, actions) {
     if (!r.consent && !await askConsent()) return;
     r.consent = true;
     const recent = r.last && now() - d(r.last.scanned_at) < 3600e3 && r.last.kind === kind;
-    if (recent && !confirm(`${hm(r.last.scanned_at)}에 이미 ${KIND[kind]}을 찍었습니다. 한 번 더 찍을까요?`)) return;
+    if (recent && !confirm(tr(`${hm(r.last.scanned_at)}에 이미 ${KIND[kind]}을 찍었습니다. 한 번 더 찍을까요?`))) return;
     buttons.forEach(b => { b.disabled = true; });
     msg.textContent = '위치를 확인하는 중입니다…';
     let at = {};
@@ -75,7 +76,8 @@ export async function render(page, actions) {
     }
     try {
       msg.textContent = '저장하는 중입니다…';
-      const done = await api('/attendance/punch', { method: 'POST', body: { kind, ...at, shift: f.shift.value, note: f.note.value.trim(), extra: [...f.querySelectorAll('[data-extra]:checked')].map(x => x.value), device_id: deviceId() } });
+      const done = await api('/attendance/punch', { method: 'POST', body: { kind, ...at, shift: f.shift.value, note: [f.querySelector('[data-half]')?.checked && '반차', f.note.value.trim()].filter(Boolean).join(' '), // 근태 판정이 요청사항의 '반차'를 읽음
+        extra: [...f.querySelectorAll('[data-extra]:checked')].map(x => x.value), device_id: deviceId() } });
       if (done.request_id) {
         const sent = await askReason(done);
         await render(page, actions);
