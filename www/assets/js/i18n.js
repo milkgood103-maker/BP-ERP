@@ -160,6 +160,7 @@ const TEXT = [
   ['아이디 또는 비밀번호가 맞지 않습니다.', 'Login yoki parol noto‘g‘ri.', 'The ID or password is wrong.'],
   ['로그인이 필요합니다.', 'Tizimga kiring.', 'Please log in.'], ['로그인이 만료되었습니다. 다시 로그인하세요.', 'Kirish muddati tugadi. Qayta kiring.', 'Your login has expired. Please log in again.'],
   ['권한이 없습니다.', 'Ruxsat yo‘q.', 'You do not have permission.'], ['서버 응답을 읽을 수 없습니다.', 'Server javobini o‘qib bo‘lmadi.', 'Could not read the server response.'],
+  ['서버가 요청을 처리하지 못했습니다. 잠시 뒤 다시 해 주세요. ({0})', 'Server so‘rovni bajara olmadi. Birozdan keyin qayta urining. ({0})', 'The server could not process the request. Please try again shortly. ({0})'],
   ['비밀번호를 여러 번 틀려 잠겼습니다. 대표나 수석매니저에게 풀어 달라고 해 주세요.', 'Parol ko‘p marta noto‘g‘ri kiritildi va login qulflandi. Menejerdan ochib berishni so‘rang.', 'Locked after too many wrong passwords. Ask a manager to unlock it.'],
   ['비밀번호를 여러 번 틀려 잠시 잠겼습니다. {0}분 뒤에 다시 해 주세요.', 'Parol ko‘p marta noto‘g‘ri kiritildi. {0} daqiqadan keyin qayta urining.', 'Locked for a while after too many wrong passwords. Try again in {0} minutes.'],
   ['이 인터넷 주소에서 시도가 너무 많습니다. 잠시 뒤에 다시 해 주세요.', 'Urinishlar juda ko‘p. Birozdan keyin qayta urining.', 'Too many attempts. Please try again later.'],

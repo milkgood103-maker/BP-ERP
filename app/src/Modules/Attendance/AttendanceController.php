@@ -8,6 +8,7 @@ use App\Core\Db;
 use App\Core\HttpException;
 use App\Core\Input;
 use App\Core\LoginGuard;
+use App\Core\Parts;
 use App\Core\Request;
 use App\Modules\Core\Affiliation;
 
@@ -104,9 +105,18 @@ class AttendanceController
         $this->ready();
         $set = $this->all();
         $hash = $set['key_hash'] ?? null;
-        $key = $req->get('key');
+        $of = (int)$req->query('of', 0); // 128KB가 넘으면 시트가 나눠 보냄
+        $key = $of ? ($_SERVER['HTTP_X_ERP_KEY'] ?? null) : $req->get('key');
         if (!$hash || !is_string($key) || !hash_equals($hash, hash('sha256', $key))) {
             throw new HttpException(403, '연결 키가 맞지 않습니다. ERP 근태 관리의 [시트 연결]에서 새 코드를 받아 주세요.');
+        }
+        if ($of) {
+            $id = (string)$req->query('id', '');
+            Parts::put('sheet', $id, $n = (int)$req->query('n', -1), (string)file_get_contents('php://input'));
+            if ($n < $of - 1) {
+                return ['ok' => true];
+            }
+            $req->setInput((array)json_decode((string)file_get_contents(Parts::join('sheet', $id, $of)), true));
         }
         $source = Input::str($req->input(), 'sheet_id', 100);
         if ($source === null || $source !== ($set['sheet_id'] ?? null)) {

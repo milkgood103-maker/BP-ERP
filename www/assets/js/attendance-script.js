@@ -39,13 +39,20 @@ function bpErpPost(since) {
     })
     .map(v => v.map(r => r.map(c => c instanceof Date ? Utilities.formatDate(c, zone, 'yyyy-MM-dd HH:mm:ss') : String(c))));
   if (!tabs.length) throw new Error('출퇴근 응답이 있는 탭을 찾지 못했습니다.');
-  const res = UrlFetchApp.fetch(BP_ERP_URL, {
-    method: 'post',
-    contentType: 'application/json',
-    payload: JSON.stringify({ key: BP_ERP_KEY, sheet_id: book.getId(), title: book.getName(), since: since ? Utilities.formatDate(new Date(since), zone, 'yyyy-MM-dd HH:mm:ss') : null, tabs }),
-    muteHttpExceptions: true,
-  });
-  if (res.getResponseCode() !== 200) throw new Error('ERP 전송 실패 ' + res.getResponseCode() + ': ' + res.getContentText().slice(0, 300));
+  // 서버가 한 번에 128KB까지만 받아 90KB씩 나눠 보냄
+  const all = Utilities.newBlob(JSON.stringify({ sheet_id: book.getId(), title: book.getName(), since: since ? Utilities.formatDate(new Date(since), zone, 'yyyy-MM-dd HH:mm:ss') : null, tabs })).getBytes();
+  const id = Utilities.getUuid().replace(/-/g, ''), of = Math.ceil(all.length / 90000);
+  let res;
+  for (let n = 0; n < of; n++) {
+    res = UrlFetchApp.fetch(BP_ERP_URL + '?id=' + id + '&n=' + n + '&of=' + of, {
+      method: 'post',
+      contentType: 'application/octet-stream',
+      headers: { 'X-ERP-Key': BP_ERP_KEY },
+      payload: all.slice(n * 90000, (n + 1) * 90000),
+      muteHttpExceptions: true,
+    });
+    if (res.getResponseCode() !== 200) throw new Error('ERP 전송 실패 ' + res.getResponseCode() + ': ' + res.getContentText().slice(0, 300));
+  }
   console.log('ERP로 보냈습니다: ' + res.getContentText());
 }
 `;

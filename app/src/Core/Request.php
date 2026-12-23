@@ -26,7 +26,10 @@ class Request
     {
         if ($this->json === null) {
             $type = $_SERVER['CONTENT_TYPE'] ?? '';
-            if (stripos($type, 'application/json') !== false) {
+            if (preg_match('/^(\w+):(\d+)$/', $_SERVER['HTTP_X_PARTS'] ?? '', $m) && Auth::id()) {
+                $decoded = json_decode((string)file_get_contents(Parts::join('u' . Auth::id(), $m[1], (int)$m[2])), true); // 나눠 받은 큰 본문
+                $this->json = is_array($decoded) ? $decoded : [];
+            } elseif (stripos($type, 'application/json') !== false) {
                 $decoded = json_decode(file_get_contents('php://input') ?: '', true);
                 $this->json = is_array($decoded) ? $decoded : [];
             } else {
@@ -36,9 +39,36 @@ class Request
         return $this->json;
     }
 
+    /** 올린 파일들 [{name, tmp_name, error, size}]. 큰 파일은 화면이 나눠 보내고 _files 에 조각 번호만 적음 */
+    public function files(string $key): array
+    {
+        $out = [];
+        if ($f = $_FILES[$key] ?? null) {
+            foreach ((array)$f['name'] as $i => $n) {
+                $at = fn($k) => is_array($f[$k]) ? $f[$k][$i] : $f[$k];
+                $out[] = ['name' => $n, 'tmp_name' => $at('tmp_name'), 'error' => $at('error'), 'size' => $at('size')];
+            }
+            return $out;
+        }
+        $sent = $this->input()['_files'][$key] ?? null;
+        foreach (is_array($sent) && Auth::id() ? array_slice($sent, 0, 20) : [] as $x) {
+            if (is_array($x)) {
+                $tmp = Parts::join('u' . Auth::id(), (string)($x['id'] ?? ''), (int)($x['count'] ?? 0));
+                $out[] = ['name' => (string)($x['name'] ?? ''), 'tmp_name' => $tmp, 'error' => UPLOAD_ERR_OK, 'size' => (int)filesize($tmp)];
+            }
+        }
+        return $out;
+    }
+
     public function get(string $key, $default = null)
     {
         return $this->input()[$key] ?? $default;
+    }
+
+    /** 본문을 이미 읽어 둔 것으로 바꿈 (구글 시트가 나눠 보낸 근태) */
+    public function setInput(array $in): void
+    {
+        $this->json = $in;
     }
 
     public function query(string $key, $default = null)

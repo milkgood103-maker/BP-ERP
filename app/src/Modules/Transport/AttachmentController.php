@@ -7,6 +7,7 @@ use App\Core\Audit;
 use App\Core\Auth;
 use App\Core\Db;
 use App\Core\HttpException;
+use App\Core\Parts;
 use App\Core\Request;
 
 /** 사진 · 인수증 첨부 (카톡·문자로 받은 이미지를 직원이 업로드) */
@@ -34,11 +35,11 @@ class AttachmentController
         if (!Auth::can('transport.attachment.upload')) {
             throw new HttpException(403, '권한이 없습니다.');
         }
-        $kind = $_POST['kind'] ?? 'photo';
+        $kind = (string)$req->get('kind', 'photo');
         if (!isset(self::KINDS[$kind])) {
             $kind = 'photo';
         }
-        $files = $this->normalizeFiles($_FILES['files'] ?? $_FILES['file'] ?? null);
+        $files = $req->files('files') ?: $req->files('file');
         if (!$files) {
             throw HttpException::validation(['files' => '올릴 파일을 선택하세요.']);
         }
@@ -60,7 +61,7 @@ class AttachmentController
             }
             $name = date('Y/m/') . bin2hex(random_bytes(12)) . '.' . self::ALLOWED[$mime];
             $path = self::baseDir() . '/' . $name;
-            if (!move_uploaded_file($f['tmp_name'], $path)) {
+            if (!Parts::move($f['tmp_name'], $path)) {
                 throw new HttpException(500, '파일 저장에 실패했습니다.');
             }
             self::shrinkImage($path, $mime);
@@ -124,21 +125,6 @@ class AttachmentController
     private static function baseDir(): string
     {
         return rtrim((string)config('storage_path'), '/') . '/attachments';
-    }
-
-    private function normalizeFiles($f): array
-    {
-        if (!$f) {
-            return [];
-        }
-        if (!is_array($f['name'])) {
-            return [$f];
-        }
-        $out = [];
-        foreach ($f['name'] as $i => $n) {
-            $out[] = ['name' => $n, 'tmp_name' => $f['tmp_name'][$i], 'error' => $f['error'][$i], 'size' => $f['size'][$i]];
-        }
-        return $out;
     }
 
     /** 휴대폰 원본 사진은 커서 긴 변 2000px 로 줄여 저장 (GD 있을 때만) */
