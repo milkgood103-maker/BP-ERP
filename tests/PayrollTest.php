@@ -31,7 +31,7 @@ for ($t = strtotime('2026-11-23'); $t <= strtotime('2026-12-18'); $t += 86400) {
         $week[date('Y-m-d', $t)] = $day(date('Y-m-d', $t));
     }
 }
-$run = fn(array $p, array $days, array $edits = [], array $set = [], array $hol = []) => Calc::run($p + $base, '2026-11-21', '2026-12-20', array_values($days), $edits, $set + Settings::DEFAULTS, $rate, $hol);
+$run = fn(array $p, array $days, array $edits = [], array $set = [], array $hol = []) => Calc::run($p + $base, '2026-11-21', '2026-12-20', array_values($days), $edits, $set + ['ordinary_all' => 0] + Settings::DEFAULTS, $rate, $hol);
 
 check('간이세액표', [TaxTable::tax(2000000, 1, 0), TaxTable::tax(3000000, 2, 0), TaxTable::tax(5000000, 1, 0), TaxTable::tax(10000000, 1, 0)], [19520, 56850, 335470, 1507400]);
 
@@ -82,5 +82,9 @@ check('정산기간', [Settings::period($rules['m21'], '2027-01-26'), Settings::
 $late = ['pay' => 5] + $rules['m21'];
 check('지급일을 따로 정하면 그 전에 끝난 기간', [Settings::period($late, '2027-01-05'), Settings::period($late, '2027-01-26'), Settings::period(['pay' => 20] + $rules['m21'], '2027-01-20'), Settings::period(['pay' => 31] + $rules['m1'], '2027-02-28')],
     [['2026-11-21', '2026-12-20'], null, ['2026-12-21', '2027-01-20'], ['2027-01-01', '2027-01-31']]);
+// 12-23 사용자: 월급 직원의 시급 = (기본급 + 식대 + 차량유지비) ÷ 209시간이 기본
+$p = ['base' => 2090000, 'meal' => 200000, 'car' => 200000];
+check('통상시급 기본은 합계로', [Calc::hourly($p + $base, Settings::DEFAULTS), Calc::hourly($p + $base, ['ordinary_all' => 0] + Settings::DEFAULTS)], [11914, 10000]);
+check('직접 적은 시급과 일급 직원은 그대로', [Calc::hourly(['hourly' => 13000] + $p + $base, Settings::DEFAULTS), Calc::hourly(['basis' => 'day', 'daily' => 100000] + $p + $base, Settings::DEFAULTS)], [13000, 12500]);
 echo $fail ? "$fail 개 실패\n" : "모두 통과\n";
 exit($fail ? 1 : 0);

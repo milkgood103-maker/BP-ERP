@@ -11,7 +11,7 @@ class Settings
 {
     /** 사용자 엑셀의 값. 토·휴일 모두 1.5배, 지각은 규정이 없어 빼지 않음 (12-22 사용자). 시간은 분 */
     public const DEFAULTS = [
-        'month_hours' => 209, 'ordinary_all' => 0,
+        'month_hours' => 209, 'ordinary_all' => 1,
         'ot_rate' => 1.5, 'sat_rate' => 1.5, 'hol_rate' => 1.5, 'hol_over_rate' => 1.5, 'night_rate' => 0.5,
         'ot_unit' => 30, 'rest_30' => 270, 'rest_60' => 540,
         'late_cut' => 0, 'late_grace' => 0, 'early_grace' => 10,
