@@ -435,14 +435,10 @@ class SettlementController
             if (!in_array($kind, ['item', 'delivery'], true) || $src === '') {
                 throw HttpException::validation(['src' => '이을 품목을 다시 골라 주세요.']);
             }
-            if ($target === '') {
-                Db::query('DELETE FROM settlement_maps WHERE kind = ? AND customer_name = ? AND section = ? AND src_hash = ?', [$kind, $customer, Calc::base($section), self::hash($src)]);
-            } else {
-                if (!in_array($target, self::evaluate($s)['choices']["$customer|$section"] ?? [], true)) {
-                    throw HttpException::validation(['target' => '계약에 없는 단가 항목입니다. 새로 열어 다시 골라 주세요.']);
-                }
-                self::saveMap($kind, $customer, Calc::base($section), $src, $target);
+            if ($target !== '' && !in_array($target, self::evaluate($s)['choices']["$customer|$section"] ?? [], true)) {
+                throw HttpException::validation(['target' => '계약에 없는 단가 항목입니다. 새로 열어 다시 골라 주세요.']);
             }
+            self::saveMap($kind, $customer, Calc::base($section), $src, $target);
             self::touch($s);
             Audit::log('settlement', 'partner_settlement', (int)$s['id'], 'map', ['kind' => $kind, 'customer' => $customer, 'section' => $section, 'src' => $src, 'target' => $target]);
         });
@@ -647,7 +643,7 @@ class SettlementController
     }
 
     /** 그 날짜에 쓸 수 있는 계약. 기간 안 → 기간은 지났지만 종료하지 않은 계약(갱신 협의 중) 순서, 가장 앞선 묶음만 */
-    private static function usable(array $contracts, string $section, string $date): array
+    public static function usable(array $contracts, string $section, string $date): array
     {
         $best = [];
         foreach ($contracts as $c) {
@@ -774,7 +770,7 @@ class SettlementController
     }
 
     /** 고객사별 계약(구조·단가 포함), 최근 시작 먼저 @return array<string, array> */
-    private static function contracts(array $customers): array
+    public static function contracts(array $customers): array
     {
         if (!$customers) {
             return [];
@@ -846,8 +842,13 @@ class SettlementController
         return ['name' => $name, 'config' => $json];
     }
 
-    private static function saveMap(string $kind, string $customer, string $section, string $src, string $target): void
+    /** 이어 둔 것 저장. target 이 빈칸이면 지움 */
+    public static function saveMap(string $kind, string $customer, string $section, string $src, string $target): void
     {
+        if ($target === '') {
+            Db::query('DELETE FROM settlement_maps WHERE kind = ? AND customer_name = ? AND section = ? AND src_hash = ?', [$kind, $customer, $section, self::hash($src)]);
+            return;
+        }
         Db::query('INSERT INTO settlement_maps (kind, customer_name, section, src_hash, src, target, updated_by, updated_at) VALUES (?,?,?,?,?,?,?,NOW())
             ON DUPLICATE KEY UPDATE target = VALUES(target), updated_by = VALUES(updated_by), updated_at = NOW()', [$kind, $customer, $section, self::hash($src), $src, $target, Auth::id()]);
     }
@@ -861,7 +862,7 @@ class SettlementController
         return $out;
     }
 
-    private static function hash(string $src): string
+    public static function hash(string $src): string
     {
         return sha1(Calc::squash($src));
     }
@@ -875,7 +876,7 @@ class SettlementController
     {
         $data = self::json($r['data']);
         return ['id' => (int)$r['id'], 'no' => (int)$r['sort'] + 1, 'section' => $r['section'], 'customer' => $r['customer_name'], 'data' => (object)$data,
-            'src' => Calc::source($r['section'], $data), 'delivery_src' => trim(($data['order_type'] ?? '') . ' | ' . ($data['status'] ?? ''), ' |'),
+            'src' => Calc::source($r['section'], $data), 'delivery_src' => Calc::deliverySource($data),
             'bill_row' => $r['bill_row_id'] === null ? null : (int)$r['bill_row_id'], 'resolve' => $r['resolve_as'], 'note' => $r['note'], 'calc' => $calc];
     }
 
