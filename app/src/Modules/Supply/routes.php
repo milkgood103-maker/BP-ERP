@@ -9,6 +9,7 @@ $router->add('GET', '/supplies/stats', [SupplyController::class, 'stats'], 'supp
 $router->add('POST', '/supplies', [SupplyController::class, 'store'], 'supply.request');
 $router->add('POST', '/supplies/import', [SupplyController::class, 'import'], 'supply.manage');
 $router->add('POST', '/supplies/options', [SupplyController::class, 'saveOption'], 'supply.manage');
+$router->add('DELETE', '/supplies/options/{id}', [SupplyController::class, 'deleteOption'], 'supply.manage');
 $router->add('PUT', '/supplies/{id}', [SupplyController::class, 'update'], 'supply.request');
 $router->add('DELETE', '/supplies/{id}', [SupplyController::class, 'destroy'], 'supply.request');
 $router->add('POST', '/supplies/{id}/buy', [SupplyController::class, 'buy'], 'supply.manage');

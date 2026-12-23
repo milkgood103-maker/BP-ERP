@@ -239,13 +239,15 @@ export async function render(page, actions) {
     const show = () => {
       m.el.querySelector('.seg').innerHTML = [['item', '품목'], ['center', '센터'], ['shop', '쇼핑몰']].map(([k, l]) => `<button type="button" data-k="${k}" aria-pressed="${k === kind}">${l}</button>`).join('');
       m.el.querySelectorAll('[data-k]').forEach(b => { b.onclick = () => { kind = b.dataset.k; show(); }; });
-      const row = o => `<form class="m-row" data-id="${o.id || ''}"><input class="inp sm" name="name" maxlength="50" aria-label="이름" value="${esc(o.name || '')}" placeholder="${o.id ? '' : '새 이름'}">${o.id ? `<label class="m-row sub" style="flex:none"><input type="checkbox" name="active"${o.active ? ' checked' : ''}>사용</label>` : ''}<button class="btn sm">${o.id ? '저장' : '추가'}</button></form>`;
-      m.el.querySelector('[data-body]').innerHTML = `<div style="display:flex;flex-direction:column;gap:8px">${row({})}<span class="sub">이름을 바꾸면 지난 내역도 새 이름으로 바뀝니다. 사용을 끄면 새 요청에서만 빠집니다.</span>${meta.options.filter(o => o.kind === kind).map(row).join('')}</div>`;
+      const row = o => `<form class="m-row" data-id="${o.id || ''}"><input class="inp sm" name="name" maxlength="50" aria-label="이름" value="${esc(o.name || '')}" placeholder="${o.id ? '' : '새 이름'}">${o.id ? `<label class="m-row sub" style="flex:none"><input type="checkbox" name="active"${o.active ? ' checked' : ''}>사용</label>` : ''}<button class="btn sm">${o.id ? '저장' : '추가'}</button>${o.id ? '<button type="button" class="btn sm" data-del>삭제</button>' : ''}</form>`;
+      m.el.querySelector('[data-body]').innerHTML = `<div style="display:flex;flex-direction:column;gap:8px">${row({})}<span class="sub">이름을 바꾸면 지난 내역도 새 이름으로 바뀝니다. 사용을 끄거나 삭제해도 지난 내역은 그대로입니다.</span>${meta.options.filter(o => o.kind === kind).map(row).join('')}</div>`;
       m.el.querySelectorAll('form').forEach(fm => {
-        fm.onsubmit = async e => {
-          e.preventDefault();
-          try { await api('/supplies/options', { method: 'POST', body: { kind, id: fm.dataset.id, ...formData(fm) } }); changed = true; meta = await api('/supplies/meta'); toast('저장했습니다.'); show(); } catch (err) { showErrors(fm, err); }
-        };
+        const save = async (path, opt, msg) => { try { await api(path, opt); changed = true; meta = await api('/supplies/meta'); toast(msg); show(); } catch (err) { showErrors(fm, err); } };
+        fm.onsubmit = e => { e.preventDefault(); save('/supplies/options', { method: 'POST', body: { kind, id: fm.dataset.id, ...formData(fm) } }, '저장했습니다.'); };
+        fm.querySelector('[data-del]')?.addEventListener('click', () => {
+          const o = meta.options.find(x => x.id === Number(fm.dataset.id));
+          if (confirm(`"${o.name}"을(를) 목록에서 삭제할까요? 되돌릴 수 없습니다.`)) save(`/supplies/options/${o.id}`, { method: 'DELETE' }, '삭제했습니다.');
+        });
       });
     };
     show();

@@ -247,6 +247,16 @@ class SupplyController
         });
     }
 
+    /** 고르기 목록에서만 지움. 지난 줄은 이름을 글자로 갖고 있어 그대로 남음 */
+    public function deleteOption(Request $req): array
+    {
+        $id = $req->id();
+        $old = Db::one('SELECT * FROM supply_options WHERE id = ?', [$id]) ?? throw new HttpException(404, '없는 항목입니다.');
+        Db::query('DELETE FROM supply_options WHERE id = ?', [$id]);
+        Audit::log('supply', 'option', $id, 'delete', $old);
+        return ['ok' => true];
+    }
+
     /**
      * 구글 시트에서 가져오기. 같은 줄은 한 번만 넣고, 전에 가져온 줄이 아직 구매 대기인데 시트에 구매 내역이 적혔으면 그 내용만 채움.
      * commit 이 없으면 넣어 본 뒤 되돌려 결과만 알려 줌
