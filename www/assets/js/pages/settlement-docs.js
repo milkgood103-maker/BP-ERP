@@ -82,8 +82,10 @@ async function list(page, actions) {
 async function detail(page, actions, key) {
   let d, date = today(), show = { bill: true, sheet: true, detail: true, stock: true }; // 처음부터 모두 선택 (12-22 사용자)
   const load = async () => { d = await api('/settlement-docs/view', { query: key }); draw(); };
+  /** 파일 이름 뒤의 정산 종류 (12-23 사용자): 같은 회사를 약칭별로 따로 뽑으면 상호명이 같아 파일 이름이 겹침 */
+  const kinds = () => { const list = d.groups.filter(g => g.items.some(x => x.amount)).map(g => g.label); return list.length ? `_${list.length > 3 ? `${list[0]} 외 ${list.length - 1}` : list.join('·')}` : ''; };
   // 밖으로 나가는 문서·메일·파일 이름은 상호명 (12-23 사용자: 약칭은 내부에서만)
-  const base = () => `${d.from.name}_${ymText(d.ym)} ${d.customer_info.name} ${d.role === 'customer' ? '물류비 정산 내역' : '정산서'}`.replace(/[\\/:*?"<>|]/g, ' ');
+  const base = () => `${d.from.name}_${ymText(d.ym)} ${d.customer_info.name} ${d.role === 'customer' ? '물류비 정산 내역' : '정산서'}${kinds()}`.replace(/[\\/:*?"<>|]/g, ' ');
   const guardDocs = () => { if (!sheets().length) throw new Error('내보낼 문서를 하나 이상 고르세요.'); };
 
   function draw() {
