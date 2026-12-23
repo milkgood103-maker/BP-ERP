@@ -28,3 +28,7 @@ cd oms && php -S localhost:8080 -t www tools/dev-router.php
 ```
 
 시험: 빈 DB(이름이 `_test` 로 끝나야 함)를 만들고 `OMS_TEST_DB=oms_test php oms/tests/ApiTest.php`
+
+## 카페24에 올리기
+
+`sh oms/tools/deploy/build.sh 결과폴더` 로 묶음을 만들어 PC의 한 폴더에 두고 `oms.cmd` 를 실행합니다(FTP는 국내 접속만 됨). 웹 루트의 `oms/` 폴더에만 올리고, 업데이트도 같은 방법입니다. DB 접속 정보는 서버에 있는 ERP 설정(`erp/app/config/config.php`)을 읽어 씁니다.
