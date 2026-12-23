@@ -165,7 +165,7 @@ class PartnerController
         if (!$data['is_customer'] && !$data['is_operator'] && !$data['is_carrier'] && !$data['is_labor']) {
             $errors['types'] = '구분(고객사·운영사·협력사·인력업체)을 하나 이상 고르세요.';
         }
-        self::checkAlias($data, $before, !empty($in['copy_of']), $errors);
+        self::checkAlias($data, $before, $errors);
         $contacts = self::validateContacts($in['contacts'] ?? [], $errors);
         if ($errors) {
             throw HttpException::validation($errors);
@@ -192,19 +192,19 @@ class PartnerController
 
     /**
      * 한 회사를 약칭만 다르게 여러 거래처로 두고 따로 정산함 (12-23 사용자, 예: 로지스올홈케어).
-     * 견적·계약·정산은 약칭으로 거래처를 구분하므로, 같은 사업자번호끼리(또는 복사할 때) 약칭이 겹치면 한 곳으로 섞임 → 막음.
+     * 견적·계약·정산은 약칭(없으면 상호명)으로 거래처를 구분하므로, 새로 등록하거나 이름을 바꿀 때 겹치면 한 곳으로 섞임 → 막음 (다른 회사끼리도).
      * 이미 겹쳐 있던 거래처는 이름을 바꾸지 않는 한 그대로 저장됨
      */
-    private static function checkAlias(array $data, ?array $before, bool $copy, array &$errors): void
+    private static function checkAlias(array $data, ?array $before, array &$errors): void
     {
         $show = fn(array $p) => Calc::plain(($p['short_name'] ?? '') !== '' ? $p['short_name'] : $p['name']);
         $mine = $show($data);
-        if ($before && $show($before) === $mine && $before['biz_no'] === $data['biz_no']) {
+        if ($before && $show($before) === $mine) {
             return;
         }
-        foreach (Db::all('SELECT id, name, short_name, biz_no FROM partners WHERE id <> ?', [$before['id'] ?? 0]) as $p) {
-            if ($show($p) === $mine && ($copy || ($data['biz_no'] !== null && $p['biz_no'] === $data['biz_no']))) {
-                $errors['short_name'] = '"' . ($p['short_name'] ?: $p['name']) . '"(으)로 이미 등록된 거래처가 있습니다. 정산이 섞이지 않게 약칭을 다르게 적어 주세요.';
+        foreach (Db::all('SELECT name, short_name FROM partners WHERE id <> ?', [$before['id'] ?? 0]) as $p) {
+            if ($show($p) === $mine) {
+                $errors['short_name'] = '"' . ($p['short_name'] ?: $p['name']) . '" 이름을 쓰는 거래처가 이미 있습니다' . ($p['short_name'] && $p['short_name'] !== $p['name'] ? ' (' . $p['name'] . ')' : '') . '. 견적·계약·정산은 약칭으로 거래처를 구분해서, 약칭이 같으면 두 곳의 정산이 섞입니다. 약칭을 다르게 적어 주세요.';
                 return;
             }
         }

@@ -51,23 +51,31 @@ class CenterController
         // 운영사 이름(약칭 또는 상호명, 띄어쓰기 무시) → 번호
         $key = fn($v) => mb_strtolower(preg_replace('/\s+/u', '', (string)$v));
         $ops = [];
-        $list = Db::all('SELECT id, name, short_name FROM partners WHERE is_operator = 1 ORDER BY id');
-        foreach (['short_name', 'name'] as $col) { // 약칭 먼저: 상호명이 같은 거래처가 여럿일 수 있음 (12-23 거래처 복사)
+        // 상호명이 같은 거래처가 여럿일 수 있음(약칭만 다르게 복사, 12-23): 약칭 먼저, 상호명은 한 곳일 때만. 여러 곳이면 $many 에 그 약칭들
+        $index = function (array $list, array &$many) use ($key): array {
+            $short = $full = [];
             foreach ($list as $o) {
-                if ($o[$col] !== null && $o[$col] !== '') {
-                    $ops[$key($o[$col])] ??= (int)$o['id'];
+                if ((string)$o['short_name'] !== '') {
+                    $short[$key($o['short_name'])] ??= $o;
+                }
+                $full[$key($o['name'])][] = $o;
+            }
+            foreach ($full as $k => $same) {
+                if (isset($short[$k])) {
+                    continue;
+                }
+                if (count($same) > 1) {
+                    $many[$k] ??= implode(', ', array_map(fn($o) => $o['short_name'] ?: $o['name'], $same));
+                } else {
+                    $short[$k] = $same[0];
                 }
             }
-        }
+            return $short;
+        };
+        $many = [];
+        $ops = array_map(fn($o) => (int)$o['id'], $index(Db::all('SELECT id, name, short_name FROM partners WHERE is_operator = 1 ORDER BY id'), $many));
         // 운영사 구분은 없지만 거래처에는 있는 이름 (예: 고객사로만 등록) → [운영사로도 지정] 안내용
-        $others = [];
-        foreach (Db::all('SELECT id, name, short_name, is_customer, is_carrier FROM partners WHERE is_operator = 0') as $o) {
-            foreach ([$o['short_name'], $o['name']] as $n) {
-                if ($n !== null && $n !== '') {
-                    $others[$key($n)] ??= $o;
-                }
-            }
-        }
+        $others = $index(Db::all('SELECT id, name, short_name, is_customer, is_carrier FROM partners WHERE is_operator = 0 ORDER BY id'), $many);
         $out = [];
         $pdo = Db::pdo();
         $pdo->beginTransaction();
@@ -79,6 +87,9 @@ class CenterController
                     $opName = trim((string)($r['operator'] ?? ''));
                     if ($opName === '') {
                         throw HttpException::validation(['operator_id' => '운영사가 비어 있습니다.']);
+                    }
+                    if (!isset($ops[$key($opName)]) && isset($many[$key($opName)])) {
+                        throw HttpException::validation(['operator_id' => "상호명이 \"$opName\"인 거래처가 여러 곳입니다. 약칭으로 골라 주세요: {$many[$key($opName)]}"]);
                     }
                     if (!isset($ops[$key($opName)])) {
                         if ($o = $others[$key($opName)] ?? null) {

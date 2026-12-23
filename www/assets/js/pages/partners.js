@@ -180,7 +180,6 @@ export function editPartner(p = newPartner(), { editable = can('master.edit'), o
     body.contacts = contacts;
     if (!p.id && body.is_customer) body.create_default_billing = 1;
     if (p.copy_of) { // 화면에 없는 지급 계좌·협력사 종류도 원래 거래처와 같게
-      body.copy_of = p.copy_of;
       if (p.bank_info) body.bank_info = p.bank_info;
       if (p.carrier_kind) body.carrier_kind = p.carrier_kind;
     }

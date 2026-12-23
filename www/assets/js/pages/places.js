@@ -188,11 +188,13 @@ export function importCenters({ onDone } = {}) {
   async function editRow(src) {
     const L = await lookups().catch(() => state.lookups || {});
     // 엑셀에 약칭이나 상호명 어느 쪽을 적어도 같은 운영사로 고름 (값은 상호명: 약칭이 겹쳐 "약칭 (상호명)"으로 보일 때도 서버가 찾게)
-    const ops = L.operators || [], opHit = ops.find(o => o.name === src.operator) || ops.find(o => o.full_name === src.operator), value = o => ops.filter(x => x.full_name === o.full_name).length > 1 && !o.name.endsWith(`(${o.full_name})`) ? o.name : o.full_name || o.name; // 상호명이 같은 거래처가 여럿이면 약칭으로 구분
+    const ops = L.operators || [], same = n => ops.filter(o => o.full_name === n), opHit = ops.find(o => o.name === src.operator) || (same(src.operator).length === 1 ? same(src.operator)[0] : null);
+    // 상호명이 같은 거래처가 여럿이면 약칭으로 구분
+    const value = o => same(o.full_name).length > 1 ? o.name.replace(` (${o.full_name})`, '') : o.full_name || o.name;
     const fail0 = last?.rows.find(z => z.row === src.row);
     const em = modal(`엑셀 ${src.row}번 줄 고치기`, `<form class="grid g2" data-rf>
       <label class="field">센터명<input class="inp" name="name" value="${esc(src.name || '')}"></label>
-      <label class="field">운영사<select class="inp" name="operator">${opHit || !src.operator ? '' : `<option value="${esc(src.operator)}" selected>${esc(src.operator)} (${fail0?.partner_id ? '운영사 구분 없음' : '거래처에 없음'})</option>`}${options(ops.map(o => ({ id: value(o), name: o.name })), opHit ? value(opHit) : src.operator, { empty: '선택' })}</select></label>
+      <label class="field">운영사<select class="inp" name="operator">${opHit || !src.operator ? '' : `<option value="${esc(src.operator)}" selected>${esc(src.operator)} (${same(src.operator).length > 1 ? '여러 곳, 약칭으로 고르기' : fail0?.partner_id ? '운영사 구분 없음' : '거래처에 없음'})</option>`}${options(ops.map(o => ({ id: value(o), name: o.name })), opHit ? value(opHit) : src.operator, { empty: '선택' })}</select></label>
       ${fail0?.partner_id && !opHit ? `<div class="notice" style="grid-column:1/-1;align-items:center;gap:8px"><span style="flex:1">${esc(fail0.error)}</span><button type="button" class="btn sm primary" data-op-here>${esc(fail0.partner_name || src.operator)} 운영사로도 지정</button></div>` : ''}
       <div class="field" style="grid-column:1/-1"><span>주소</span><div style="display:flex;gap:6px"><input class="inp" name="address" value="${esc(src.address || '')}" style="flex:1"><button type="button" class="btn" data-as>주소 검색</button></div></div>
       <label class="field" style="grid-column:1/-1">상세 주소<input class="inp" name="address_detail" value="${esc(src.address_detail || '')}"></label>
