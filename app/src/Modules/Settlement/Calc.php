@@ -262,6 +262,27 @@ class Calc
         return $sum;
     }
 
+    /** 고객사 단가(청구율은 %)를 화면에 보일 모양으로. 설치비는 권역마다 @return array<array{0:string,1:float|string|null}> */
+    public static function prices(string $section, array $item): array
+    {
+        if ($section === 'install') {
+            return array_values(array_filter(array_map(fn($k, $name) => [$name, self::price($item, [$k], 0)], array_keys(self::REGIONS), self::REGIONS), fn($x) => $x[1] !== null));
+        }
+        return [['', self::price($item, $section === 'delivery' ? ['pct'] : self::UNIT[$section], 0)]];
+    }
+
+    /** 품목 단가를 찾아야 하는 줄인지. 추가비만 적힌 줄은 아님 */
+    public static function priced(array $row): bool
+    {
+        return self::noClaim($row) || (float)($row['amount'] ?? 0) != 0.0 || isset($row['unit']) || !array_filter(array_intersect_key($row, self::EXTRAS));
+    }
+
+    /** 주문유형·상태를 청구율 줄과 이을 때의 열쇠 (settlement_maps.src) */
+    public static function deliverySource(array $row): string
+    {
+        return trim(($row['order_type'] ?? '') . ' | ' . ($row['status'] ?? ''), ' |');
+    }
+
     /** 수량에 해당하는 곱: 보관은 엑셀 식대로 평수 × (추가 사용일이 있으면 일수/30, 천원 올림) */
     private static function amount(string $section, array $row, float $unit): float
     {
@@ -357,8 +378,7 @@ class Calc
         $units = $extras = $parts = []; // 단계별 단가·추가비·단가를 이루는 칸 (거래명세서·정산서의 내역)
         $rates = array_fill_keys($path, 1.0);
 
-        $hasBase = $noClaim || (float)($row['amount'] ?? 0) != 0.0 || isset($row['unit']);
-        if ($hasBase || !array_filter(array_intersect_key($row, self::EXTRAS))) {
+        if (self::priced($row)) {
             // 보관료는 어느 센터의 재고인지 정해야 함 (12-22 사용자). 금액이 적힌 줄은 계약 단가가 센터별일 때만
             $noCenter = $section === 'storage' && self::squash($row['center'] ?? '') === '' && ($noClaim || array_filter($items, fn($it) => self::squash($it['data']['center'] ?? '') !== ''));
             if ($noCenter) {
@@ -465,7 +485,7 @@ class Calc
     private static function rates(array $contract, array $row, array $names, array $path, callable $target, array &$out): array
     {
         $std = self::delivery($row);
-        $src = trim(($row['order_type'] ?? '') . ' | ' . ($row['status'] ?? ''), ' |');
+        $src = self::deliverySource($row);
         $it = self::deliveryItem($std, $contract['items']['delivery'] ?? [], $target('delivery', 'delivery', $src));
         $out['std'] = $std;
         $out['rate_name'] = $it ? self::label('delivery', $it['data']) : null;
