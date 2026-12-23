@@ -37,7 +37,7 @@ class StaffController
         $labels = Auth::perm()['labels'];
         $profiles = $this->profiles();
         $items = $names = [];
-        foreach (Db::all("SELECT u.*, c.name AS center_name FROM users u LEFT JOIN centers c ON c.id = u.center_id WHERE u.role NOT IN ('carrier', 'customer') ORDER BY u.active DESC, u.name, u.id") as $u) {
+        foreach (Db::all("SELECT u.*, c.name AS center_name FROM users u LEFT JOIN centers c ON c.id = u.center_id WHERE u.role NOT IN ('carrier', 'customer') ORDER BY u.active DESC, FIELD(u.role, 'ceo', 'lead', 'senior', 'manager', 'temp', 'worker'), u.name, u.id") as $u) {
             $p = $profiles[(int)$u['id']] ?? null;
             $names[SignupController::nameKey($u['attendance_name'] ?: $u['name'])] = true;
             $items[] = [
