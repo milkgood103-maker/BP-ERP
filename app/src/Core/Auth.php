@@ -102,7 +102,7 @@ class Auth
         'quote.view', 'quote.edit', 'quote.cost', 'quote.delete', 'quote.unconfirm',
         'contract.view', 'contract.edit', 'contract.cost', 'contract.delete',
         'settle.view', 'settle.edit', 'settle.confirm', 'settle.unconfirm',
-        'attendance.view', 'attendance.edit', 'payroll.manage',
+        'attendance.view', 'attendance.edit', 'payroll.manage', 'supply.request', 'supply.manage',
         'master.view', 'master.edit', 'users.manage',
     ];
     /** 외부 계정이 받을 수 있는 권한 (그 밖은 화면에서 켜도 저장·적용 안 됨: 협력사에 매출, 고객사에 매입 금액 금지) */

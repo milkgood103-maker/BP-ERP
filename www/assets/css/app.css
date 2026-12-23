@@ -490,3 +490,7 @@ body.m [data-draft] > span { flex-basis: 100% !important; } body.m [data-draft] 
 
 /* 급여 설정: 기본급·식대·차량유지비·합계 한 줄 */
 .pr-pay { grid-template-columns: repeat(4, minmax(0, 1fr)); } @media (max-width: 700px) { .pr-pay { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* 비품 현황: 12달 표가 한 화면에 들어오게 */
+.t.sup-m td, .t.sup-m th { padding: 9px 8px; } .t.sup-m td:first-child, .t.sup-m th:first-child { padding-left: 14px; position: sticky; left: 0; background: #fff; } .t.sup-m thead th:first-child, .t.sup-m tfoot td:first-child { background: var(--th); }
+.t.sup-l td, .t.sup-l th { padding: 10px 9px; } .t.sup-l td.wrap { min-width: 190px; }

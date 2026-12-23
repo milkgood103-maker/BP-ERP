@@ -21,6 +21,8 @@ import * as punch from './pages/punch.js';
 import * as payroll from './pages/payroll.js';
 import * as outsource from './pages/outsource.js';
 import * as labor from './pages/labor.js';
+import * as supplies from './pages/supplies.js';
+import * as supplyStats from './pages/supply-stats.js';
 import * as staff from './pages/staff.js';
 import * as overtime from './pages/overtime.js';
 import * as myPayslips from './pages/my-payslips.js';
@@ -54,6 +56,8 @@ const ROUTES = {
   outsource: { page: outsource, title: '도급 관리', crumb: '인사관리', perm: 'payroll.manage' },
   labor: { page: labor, title: '임시직 관리', crumb: '인사관리', perm: 'payroll.manage' },
   'my-payslips': { page: myPayslips, title: '급여명세서', crumb: '인사관리', when: u => !u.partner_id && !['carrier', 'customer'].includes(u.role) }, // 직급 없는 직원(worker)도 본인 것은 봄
+  supplies: { page: supplies, title: '비품 구매', crumb: '비품관리', perm: 'supply.request' },
+  'supply-stats': { page: supplyStats, title: '비품 현황', crumb: '비품관리', perm: 'supply.manage' },
   places: { page: places, title: '센터 등록', crumb: '기준정보', perm: 'master.view' },
   options: { page: optionsPage, title: '배차 기준정보', crumb: '기준정보', perm: 'master.view' },
   partners: { page: partners, title: '거래처 관리', crumb: '기준정보', perm: 'master.view' },
@@ -98,12 +102,13 @@ function layout(current) {
     ${canSee('contracts') ? `<div class="nav nav-group"><div class="nav-title">계약관리</div>${navLink('contract-new', '계약 등록', icon.doc, current)}${navLink('contracts', '계약 조회', icon.shield, current)}</div>` : ''}
     ${canSee('partner-settlements') ? `<div class="nav nav-group"><div class="nav-title">정산관리</div>${navLink('partner-settlements', '정산 검증', icon.wallet, current)}${navLink('settlement-maps', '매칭 관리', icon.shield, current)}${navLink('settlement-docs', '정산서 출력', icon.doc, current)}${navLink('carrier-bills', '청구데이터', icon.truck, current)}</div>` : ''}` : ''}
     <div class="nav nav-group"><div class="nav-title">인사관리</div>${navLink('staff', '직원 등록', icon.plus, current)}${navLink('attendance', '근태 관리', icon.clock, current)}${navLink('overtime', '추가 근무', icon.clock, current, '<span class="badge" data-ot-badge hidden></span>')}${navLink('payroll', '급여 관리', icon.wallet, current)}${navLink('outsource', '도급 관리', icon.bldg, current)}${navLink('labor', '임시직 관리', icon.wallet, current)}${isMobile() ? '' : navLink('my-payslips', '급여명세서', icon.doc, current)}</div>
+    ${canSee('supplies') ? `<div class="nav nav-group"><div class="nav-title">비품관리</div>${navLink('supplies', '비품 구매', icon.box, current, '<span class="badge" data-supply-badge hidden></span>')}${navLink('supply-stats', '비품 현황', icon.chart, current)}</div>` : ''}
     <div class="nav nav-group"><div class="nav-title">기준정보</div>
       ${navLink('partners', '거래처 관리', icon.bldg, current)}
       ${navLink('places', '센터 등록', icon.pin, current)}
       ${navLink('options', '배차 기준정보', icon.truck, current)}
     </div>
-    ${u.internal ? `<div class="nav nav-group"><div class="nav-title">준비중</div>${soon('비품관리', icon.box)}${soon('지출관리', icon.wallet)}${soon('손익관리', icon.chart)}</div>` : ''}
+    ${u.internal ? `<div class="nav nav-group"><div class="nav-title">준비중</div>${soon('지출관리', icon.wallet)}${soon('손익관리', icon.chart)}</div>` : ''}
     ${canSee('users') ? `<div class="nav nav-group"><div class="nav-title">설정</div>${navLink('users', '권한 관리', icon.shield, current, '<span class="badge" data-new-badge hidden></span>')}</div>` : ''}
     <div class="me"><div class="av">${esc(u.name.slice(0, 1))}</div><div><b>${esc(u.name)}</b><small>${esc(u.role_label)}</small></div><button type="button" data-password>비밀번호</button><button type="button" data-logout>로그아웃</button></div>
   </nav>
@@ -170,6 +175,16 @@ async function pollOvertime() {
 }
 window.addEventListener('bp:overtime', pollOvertime);
 
+/** 구매를 기다리는 비품 요청 수 (구매 담당) */
+async function pollSupplies() {
+  if (!can('supply.manage')) return;
+  try {
+    const { n } = await api('/supplies/count');
+    document.querySelectorAll('[data-supply-badge]').forEach(b => { b.hidden = !n; b.textContent = n; b.title = `구매 대기 ${n}건`; });
+  } catch {}
+}
+window.addEventListener('bp:supplies', pollSupplies);
+
 function loginView(id = '') {
   const saved = isMobile() ? savedId() : ''; // 저장은 휴대폰만 (사무실 PC 는 여럿이 쓸 수 있음)
   id ||= saved;
@@ -216,7 +231,7 @@ async function route() {
       state.user = me.user; state.config = cfg;
     } catch { return; }
     clearInterval(pollTimer);
-    pollTimer = setInterval(() => { pollSubmissions(); pollOvertime(); }, 60000);
+    pollTimer = setInterval(() => { pollSubmissions(); pollOvertime(); pollSupplies(); }, 60000);
     if ('Notification' in window && Notification.permission === 'default' && state.user.internal) {
       document.addEventListener('click', () => Notification.requestPermission(), { once: true });
     }
@@ -228,7 +243,7 @@ async function route() {
   const { page, actions } = layout(key);
   try { await ROUTES[key].page.render(page, actions, rest); }
   catch (e) { page.innerHTML = `<div class="card empty">${esc(e.message)}</div>`; }
-  pollSubmissions(); pollOvertime();
+  pollSubmissions(); pollOvertime(); pollSupplies();
 }
 
 window.addEventListener('hashchange', route);
