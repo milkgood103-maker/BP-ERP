@@ -26,6 +26,10 @@ check('하루에서 확인할 것', [LaborCalc::warn($d('2026-12-01', ['ot' => 9
 check('월~토는 그 주 토요일, 일요일은 다음 토요일', array_map([LaborCalc::class, 'due'], ['2026-12-20', '2026-12-21', '2026-12-26', '2026-12-27', '2026-12-31']), ['2026-12-26', '2026-12-26', '2026-12-26', '2027-01-02', '2027-01-02']);
 $st = fn(int $buy, int $paid, string $due) => LaborCalc::state($buy, $paid, $due, '2026-12-23');
 check('지급 상태', [$st(100, 0, '2026-12-19'), $st(100, 40, '2026-12-19'), $st(100, 100, '2026-12-19'), $st(100, 0, '2026-12-26'), $st(0, 0, '2026-12-19')], ['unpaid', 'part', 'paid', 'wait', 'none']);
+$row = fn(?int $s) => ['center' => '백암센터', 'supplier_id' => $s];
+$two = [$row(1), $row(2)];
+check('보낸 곳이 하나면 사람을 정하지 않아도 됨', [LaborCalc::pick([$row(1)], null), LaborCalc::pick([$row(null)], 2)], [$row(1), $row(null)]);
+check('보낸 곳이 둘이면 사람마다 정한 줄', [LaborCalc::pick($two, 2), LaborCalc::pick($two, null), LaborCalc::pick($two, 3)], [$row(2), null, null]);
 $u = LaborCalc::upgrade(['rules' => [['center' => '백암센터', 'job' => null, 'sale' => 1, 'sell' => 100, 'buy' => 90]], 'people' => ['가']]);
 check('v204 설정 읽기', [$u['rules'][0]['sell_pay'], $u['rules'][0]['buy_pay'], $u['rules'][0]['buy_meal'], $u['pick']], [100, 90, 0, ['가' => 'in']]);
 check('증빙 없는 지급액', LaborCalc::paid([['amount' => 100, 'proof' => 'tax'], ['amount' => 50, 'proof' => 'none']]), ['total' => 150, 'none' => 50]);

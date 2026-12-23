@@ -14,15 +14,39 @@ class LaborCalc
     /** 지급 증빙. 없으면 없다고 그대로 보여 줌 */
     public const PROOFS = ['tax' => '세금계산서', 'withhold' => '원천징수 신고', 'none' => '증빙 없음'];
 
-    /** v204 에 저장한 설정(업무·연장이 있던 모양) → 지금 모양. 같은 센터는 첫 줄만 */
+    /** v204 에 저장한 설정(업무·연장이 있던 모양) → 지금 모양. 센터와 보낸 곳이 같은 줄은 첫 줄만 */
     public static function upgrade(array $data): array
     {
         $rules = [];
         foreach ($data['rules'] ?? [] as $r) {
-            $rules[$r['center']] ??= ['center' => $r['center'], 'sale' => (int)$r['sale'], 'customer_id' => $r['customer_id'] ?? null, 'customer' => $r['customer'] ?? null, 'supplier_id' => $r['supplier_id'] ?? null,
+            $rules[self::key($r)] ??= ['key' => self::key($r), 'center' => $r['center'], 'sale' => (int)$r['sale'], 'customer_id' => $r['customer_id'] ?? null, 'customer' => $r['customer'] ?? null, 'supplier_id' => $r['supplier_id'] ?? null,
                 'sell_pay' => $r['sell_pay'] ?? $r['sell'] ?? 0, 'sell_meal' => $r['sell_meal'] ?? 0, 'buy_pay' => $r['buy_pay'] ?? $r['buy'] ?? 0, 'buy_meal' => $r['buy_meal'] ?? 0];
         }
         return ['rules' => array_values($rules), 'pick' => $data['pick'] ?? array_fill_keys($data['people'] ?? [], 'in')];
+    }
+
+    /** 단가 줄 하나를 가리키는 이름: 센터 + 인력을 보낸 곳 */
+    public static function key(array $r): string
+    {
+        return $r['center'] . '|' . ($r['supplier_id'] ?? '');
+    }
+
+    /**
+     * 한 사람의 하루에 쓸 단가 줄. 보낸 곳이 하나뿐인 센터는 그 줄, 둘 이상이면 사람마다 정해 둔 보낸 곳의 줄.
+     * 정해지지 않으면 null (금액에서 조용히 빠지지 않게 화면에 "보낸 곳 필요"로 표시)
+     * @param array $rules 그 센터의 단가 줄들
+     */
+    public static function pick(array $rules, ?int $supplier): ?array
+    {
+        if (count($rules) === 1) {
+            return reset($rules);
+        }
+        foreach ($rules as $r) {
+            if ($supplier !== null && $r['supplier_id'] === $supplier) {
+                return $r;
+            }
+        }
+        return null;
     }
 
     /**

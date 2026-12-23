@@ -20,6 +20,7 @@ $router->add('PUT', '/labor/rules', [LaborController::class, 'saveRules'], 'payr
 $router->add('GET', '/labor/month', [LaborController::class, 'month'], 'payroll.manage');
 $router->add('GET', '/labor/weeks', [LaborController::class, 'weeks'], 'payroll.manage');
 $router->add('PUT', '/labor/day', [LaborController::class, 'saveDay'], 'payroll.manage');
+$router->add('PUT', '/labor/people', [LaborController::class, 'savePeople'], 'payroll.manage');
 $router->add('PUT', '/labor/pick', [LaborController::class, 'pick'], 'payroll.manage');
 $router->add('PUT', '/labor/pays', [LaborController::class, 'savePays'], 'payroll.manage');
 $router->add('POST', '/labor/confirm', [LaborController::class, 'confirm'], 'payroll.manage');
