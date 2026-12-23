@@ -51,6 +51,8 @@ class Calc
                 if ($weekday) {
                     if ($p['full']) {
                         $n['worked']++;
+                        $n['days']++;
+                        $n['total'] += 480;
                     } elseif (isset($leave[$date])) {
                         $n['leave']++;
                     } else {

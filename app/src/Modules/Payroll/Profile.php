@@ -47,7 +47,8 @@ class Profile
             'kind' => $pick('kind', array_keys(Calc::KINDS)),
             'rule' => $pick('rule', array_column(Settings::rules(), 'key')),
             'basis' => $pick('basis', ['month', 'day', 'hour']),
-            'base' => $won('base'), 'daily' => $won('daily'), 'hourly' => $won('hourly'), 'meal' => $won('meal'), 'car' => $won('car'),
+            'base' => $won('base'), 'daily' => $won('daily'), 'hourly' => $won('hourly'), 'annual' => $won('annual'), // 연봉은 적어 두는 값이고 계산에는 쓰지 않음
+            'meal' => $won('meal'), 'car' => $won('car'),
             'weekend_daily' => $won('weekend_daily'),
             'week_hours' => $int('week_hours', 1, 52, 40),
             'weekly_pay' => ($in['weekly_pay'] ?? '') === 'pay' ? 'pay' : 'included', // 일당에 포함 (12-22 사용자)
@@ -57,6 +58,12 @@ class Profile
             'pension_base' => $won('pension_base'), 'health_base' => $won('health_base'),
             'hired_on' => $day('hired_on', '입사일'), 'left_on' => $day('left_on', '퇴사일'),
         ];
+        // 지급일은 정산기간과 따로 정함 (12-23 사용자). 비우면 그 기준의 기본 지급일
+        $rule = Settings::rule($p['rule']);
+        $p['pay'] = ($in['pay'] ?? '') === '' ? null : (int)$in['pay'];
+        if ($rule && $p['pay'] !== null && (!is_numeric($in['pay']) || !Settings::payOk($rule, $p['pay']))) {
+            $err['pay'] = '지급일을 골라 주세요.';
+        }
         $need = ['month' => ['base', '월 기본급'], 'day' => ['daily', '일급'], 'hour' => ['hourly', '시급']][$p['basis']] ?? null;
         if ($need && !$p[$need[0]] && !isset($err[$need[0]])) {
             $err[$need[0]] = "{$need[1]}을 적어 주세요.";

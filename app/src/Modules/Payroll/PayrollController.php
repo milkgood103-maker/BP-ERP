@@ -171,13 +171,49 @@ class PayrollController
     {
         $this->ready();
         $prof = Profile::all();
-        $has = StaffPrivate::has();
+        header('Cache-Control: no-store');
+        $private = StaffPrivate::all();
+        $work = $this->workNow($prof);
         $items = [];
         foreach ($this->users() as $u) {
             $items[] = ['id' => (int)$u['id'], 'name' => $u['name'], 'role_label' => Auth::perm()['labels'][$u['role']] ?? '직원', 'phone' => $u['phone'], 'company' => $u['company'] ?? null, 'active' => (int)$u['active'], 'profiles' => $prof[(int)$u['id']] ?? [],
-                'has' => $has[(int)$u['id']] ?? ['rrn' => false, 'address' => false]];
+                'private' => $private[(int)$u['id']] ?? ['rrn' => null, 'address' => null], 'work' => $work[(int)$u['id']] ?? null];
         }
-        return ['items' => $items, 'rules' => Settings::rules(), 'companies' => array_column(Db::all('SELECT name FROM companies ORDER BY sort, name'), 'name')];
+        return ['items' => $items, 'rules' => Settings::rules(), 'set' => array_intersect_key(Settings::policy(), ['month_hours' => 1, 'ordinary_all' => 1]), 'companies' => array_column(Db::all('SELECT name FROM companies ORDER BY sort, name'), 'name')];
+    }
+
+    /** 직원마다 다음 지급일(오늘 포함)의 정산기간에 근태로 센 근무일수와 기본급·식대·차량유지비 합계 @return array<int, array> */
+    private function workNow(array $prof): array
+    {
+        $targets = [];
+        foreach ($this->users() as $id => $u) {
+            for ($i = 0; $i <= 62 && !isset($targets[$id]) && isset($prof[$id]); $i++) {
+                $payOn = date('Y-m-d', strtotime("+$i day"));
+                foreach ($prof[$id] as $row) {
+                    $rule = Settings::ruleOf($row['data']);
+                    $per = $rule ? Settings::period($rule, $payOn) : null;
+                    $p = $per ? $this->profileAt($prof[$id], $per[1]) : null;
+                    if ($p && $p['effective_on'] === $row['effective_on']) {
+                        $slip = Db::one('SELECT * FROM payroll_slips WHERE user_id = ? AND period_from = ? AND period_to = ?', [$id, ...$per]);
+                        $targets[$id] = $this->make($u, $per[0], $per[1], $payOn, $prof[$id], $slip);
+                        break;
+                    }
+                }
+            }
+        }
+        $out = [];
+        try {
+            $this->load($targets);
+            foreach ($targets as $id => $t) {
+                $done = ($t['slip']['result'] ?? null) !== null;
+                $r = $done ? json_decode($t['slip']['result'], true) : $this->calc($t);
+                $sum = array_sum(array_column(array_filter($r['pay'], fn($x) => in_array($x['key'], ['base', 'meal', 'car'], true)), 'amount'));
+                $out[$id] = ['from' => $t['from'], 'to' => $t['to'], 'days' => $r['work']['days'], 'worked' => $r['work']['worked'], 'weekdays' => $r['work']['weekdays'], 'sum' => $sum];
+            }
+        } catch (HttpException $e) {
+            // 근태 표나 요율이 없어도 직원 설정은 열려야 함
+        }
+        return $out;
     }
 
     /** 주민등록번호는 뒷자리를 가려서 */
@@ -221,26 +257,35 @@ class PayrollController
         return ['ok' => true];
     }
 
-    /** 여러 직원의 정산기간·지급일을 한 번에 바꿈. 나머지 설정은 그대로 */
+    /** 여러 직원의 정산기간·지급일을 한 번에 바꿈. 고르지 않은 쪽과 나머지 설정은 그대로 */
     public function saveRule(Request $req): array
     {
         $this->ready();
         $on = Settings::day($req->get('effective_on'), '적용 시작일');
-        $rule = (string)$req->get('rule');
-        if (!Settings::rule($rule)) {
-            throw HttpException::validation(['rule' => '정산 기준을 골라 주세요.']);
+        $key = (string)$req->get('rule', '');
+        $pay = (string)$req->get('pay', '');
+        if ($key === '' && $pay === '') {
+            throw new HttpException(422, '정산기간이나 지급일을 골라 주세요.');
+        }
+        if (($key !== '' && !Settings::rule($key)) || ($pay !== '' && !ctype_digit($pay))) {
+            throw HttpException::validation(['rule' => '정산기간과 지급일을 확인해 주세요.']);
         }
         $ids = array_values(array_unique(array_map('intval', (array)$req->get('ids', []))));
         $prof = Profile::all();
-        Db::transaction(function () use ($ids, $prof, $on, $rule) {
+        Db::transaction(function () use ($ids, $prof, $on, $key, $pay) {
             foreach ($ids as $id) {
                 $at = $this->profileAt($prof[$id] ?? [], $on);
+                $name = $this->users()[$id]['name'] ?? '고른';
                 if (!$at || !isset($this->users()[$id])) {
-                    throw new HttpException(422, ($this->users()[$id]['name'] ?? '고른') . " 직원은 $on 에 적용되는 급여 설정이 없습니다.");
+                    throw new HttpException(422, "$name 직원은 $on 에 적용되는 급여 설정이 없습니다.");
                 }
-                $data = json_encode(['rule' => $rule] + $at['data'], JSON_UNESCAPED_UNICODE);
-                Db::query('INSERT INTO payroll_profiles (user_id, effective_on, data, created_by) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE data = VALUES(data), created_by = VALUES(created_by)', [$id, $on, $data, Auth::id()]);
-                Audit::log('payroll', 'profile', $id, 'update', ['effective_on' => $on, 'changed' => ['rule']]);
+                $new = ['rule' => $key ?: $at['data']['rule'], 'pay' => $pay !== '' ? (int)$pay : (Settings::ruleOf($at['data'])['pay'] ?? null)];
+                $rule = Settings::rule($new['rule']);
+                if (!$rule || $new['pay'] === null || !Settings::payOk($rule, $new['pay']) || ($pay === '' && $rule['type'] !== Settings::rule($at['data']['rule'])['type'])) {
+                    throw new HttpException(422, "$name 직원은 매월과 매주가 달라 지급일을 함께 골라야 합니다.");
+                }
+                Db::query('INSERT INTO payroll_profiles (user_id, effective_on, data, created_by) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE data = VALUES(data), created_by = VALUES(created_by)', [$id, $on, json_encode($new + $at['data'], JSON_UNESCAPED_UNICODE), Auth::id()]);
+                Audit::log('payroll', 'profile', $id, 'update', ['effective_on' => $on, 'changed' => array_keys(array_filter(['rule' => $key !== '', 'pay' => $pay !== '']))]);
             }
         });
         return ['ok' => true, 'count' => count($ids)];
@@ -344,7 +389,7 @@ class PayrollController
         foreach ($this->users() as $id => $u) {
             $done = [];
             foreach ($prof[$id] ?? [] as $row) {
-                $rule = Settings::rule($row['data']['rule']);
+                $rule = Settings::ruleOf($row['data']);
                 $per = $rule ? Settings::period($rule, $payOn) : null;
                 // 정산기간 끝 날에 적용되는 설정 하나만
                 if (!$per || $row['effective_on'] > $per[1]) {
@@ -397,7 +442,7 @@ class PayrollController
             throw new HttpException(422, "{$u['name']} 직원의 급여 설정이 없습니다.");
         }
         // 주소를 바꿔 아무 기간이나 만들지 못하게: 지급 조건에 맞는 기간이거나 이미 있는 명세서(보류)만
-        if (!$slip && Settings::period(Settings::rule($t['profile']['rule']) ?? ['type' => 'month', 'start' => 1, 'pay' => 0], $payOn) !== [$from, $to]) {
+        if (!$slip && Settings::period(Settings::ruleOf($t['profile']) ?? ['type' => 'month', 'start' => 1, 'pay' => 0], $payOn) !== [$from, $to]) {
             throw new HttpException(422, '이 지급일의 정산기간이 아닙니다.');
         }
         return $t;
@@ -582,13 +627,12 @@ class PayrollController
     {
         $used = [];
         foreach (Profile::all() as $list) {
-            $used[$list[0]['data']['rule']] = true;
+            if ($rule = Settings::ruleOf($list[0]['data'])) {
+                $used[$rule['key'] . '|' . $rule['pay']] = $rule;
+            }
         }
         $out = [];
-        foreach (Settings::rules() as $rule) {
-            if (!isset($used[$rule['key']])) {
-                continue;
-            }
+        foreach ($used as $rule) {
             for ($i = -35; $i <= 35; $i++) {
                 $d = date('Y-m-d', strtotime("$i day"));
                 if ($p = Settings::period($rule, $d)) {

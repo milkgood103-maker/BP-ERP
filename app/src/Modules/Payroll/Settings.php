@@ -60,7 +60,19 @@ class Settings
         return null;
     }
 
-    /** @return array{0:string,1:string}|null 이 날 지급하는 정산기간 */
+    /** 직원의 지급 조건: 정산기간은 rule, 지급일은 직원에게 따로 정한 pay(없으면 그 기준의 기본 지급일) */
+    public static function ruleOf(array $profile): ?array
+    {
+        $r = self::rule($profile['rule']);
+        return $r && isset($profile['pay']) ? ['pay' => $profile['pay']] + $r : $r;
+    }
+
+    public static function payOk(array $rule, int $pay): bool
+    {
+        return $rule['type'] === 'week' ? $pay >= 0 && $pay <= 6 : $pay >= 1 && $pay <= 31;
+    }
+
+    /** @return array{0:string,1:string}|null 이 날 지급하는 정산기간 (지급일 전에 끝난 가장 가까운 기간) */
     public static function period(array $rule, string $payOn): ?array
     {
         $t = strtotime($payOn);
@@ -76,6 +88,11 @@ class Settings
             return null;
         }
         $prev = strtotime('-1 month', strtotime(date('Y-m-01', $t)));
+        // 21일~20일을 다음 달 5일에 주는 경우처럼, 지급일이 이번 달 끝일보다 앞이면 한 달 앞의 기간
+        if ($rule['start'] > 1 && $rule['pay'] < $rule['start'] - 1) {
+            $t = $prev;
+            $prev = strtotime('-1 month', $prev);
+        }
         if ($rule['start'] === 1) {
             return [date('Y-m-01', $prev), date('Y-m-t', $prev)];
         }
@@ -135,9 +152,9 @@ class Settings
             foreach (array_values($in['rules']) as $i => $r) {
                 $type = ($r['type'] ?? '') === 'week' ? 'week' : 'month';
                 $row = ['key' => (string)($r['key'] ?? ''), 'name' => trim((string)($r['name'] ?? '')), 'type' => $type, 'start' => $type === 'week' ? 1 : (int)($r['start'] ?? 0), 'pay' => (int)($r['pay'] ?? -1)];
-                $ok = $row['name'] !== '' && mb_strlen($row['name']) <= 60 && ($type === 'week' ? $row['pay'] >= 0 && $row['pay'] <= 6 : $row['start'] >= 1 && $row['start'] <= 28 && $row['pay'] >= 1 && $row['pay'] <= 31);
-                if (!$ok || ($type === 'month' && $row['start'] > 1 && $row['pay'] < $row['start'] - 1)) {
-                    throw HttpException::validation(['rules' => ($i + 1) . '번째 지급 조건을 확인해 주세요. 시작일은 1~28일이고, 지급일은 정산기간이 끝난 뒤여야 합니다.']);
+                $ok = $row['name'] !== '' && mb_strlen($row['name']) <= 60 && ($type === 'week' ? $row['pay'] >= 0 && $row['pay'] <= 6 : $row['start'] >= 1 && $row['start'] <= 28 && self::payOk($row, $row['pay']));
+                if (!$ok) {
+                    throw HttpException::validation(['rules' => ($i + 1) . '번째 정산기간을 확인해 주세요. 시작일은 1~28일, 지급일은 1~31일입니다.']);
                 }
                 if (!preg_match('/^\w{1,20}$/', $row['key'])) {
                     $row['key'] = 'r' . bin2hex(random_bytes(4));
@@ -146,11 +163,16 @@ class Settings
             }
             $keys = array_column($v, 'key');
             if (!$v || count(array_unique($keys)) !== count($keys)) {
-                throw HttpException::validation(['rules' => '지급 조건을 확인해 주세요.']);
+                throw HttpException::validation(['rules' => '정산기간을 확인해 주세요.']);
             }
+            $types = array_column($v, 'type', 'key');
             foreach (Db::all('SELECT data FROM payroll_profiles') as $p) {
-                if (!in_array(json_decode($p['data'], true)['rule'], $keys, true)) {
-                    throw HttpException::validation(['rules' => '직원이 쓰고 있는 지급 조건은 지울 수 없습니다.']);
+                $p = json_decode($p['data'], true);
+                if (!isset($types[$p['rule']])) {
+                    throw HttpException::validation(['rules' => '직원이 쓰고 있는 정산기간은 지울 수 없습니다.']);
+                }
+                if ($types[$p['rule']] !== self::rule($p['rule'])['type']) {
+                    throw HttpException::validation(['rules' => '직원이 쓰고 있는 정산기간은 매월과 매주를 서로 바꿀 수 없습니다. 새로 추가해 주세요.']);
                 }
             }
             self::write('rules', $v);

@@ -73,10 +73,14 @@ check('주휴 따로', $won($run(['weekly_pay' => 'pay'] + $biz, $week)['pay'])[
 $r = $run(['hired_on' => '2026-12-07'], $week);
 check('중간 입사는 다닌 날만', [$won($r['pay'])['base'], $r['missing']], [1567500, []]);
 check('공제 직접 입력', $won($run([], $week, ['ded' => ['tax' => 0, 'health' => 100000]])['deduct'])['health'], 100000);
-check('찍지 않는 직원', $won($run(['full' => true], [])['pay'])['base'], 3135000);
+$r = $run(['full' => true], []);
+check('찍지 않는 직원', [$won($r['pay'])['base'], $r['work']['days'], $r['work']['total']], [3135000, 20, 160.0]);
 
 $rules = array_column(Settings::RULES, null, 'key');
 check('정산기간', [Settings::period($rules['m21'], '2027-01-26'), Settings::period($rules['m1'], '2027-03-26'), Settings::period($rules['w1'], '2026-12-21'), Settings::period($rules['w6'], '2026-12-26'), Settings::period($rules['m21'], '2027-01-25')],
     [['2026-12-21', '2027-01-20'], ['2027-02-01', '2027-02-28'], ['2026-12-14', '2026-12-19'], ['2026-12-14', '2026-12-19'], null]);
+$late = ['pay' => 5] + $rules['m21'];
+check('지급일을 따로 정하면 그 전에 끝난 기간', [Settings::period($late, '2027-01-05'), Settings::period($late, '2027-01-26'), Settings::period(['pay' => 20] + $rules['m21'], '2027-01-20'), Settings::period(['pay' => 31] + $rules['m1'], '2027-02-28')],
+    [['2026-11-21', '2026-12-20'], null, ['2026-12-21', '2027-01-20'], ['2027-01-01', '2027-01-31']]);
 echo $fail ? "$fail 개 실패\n" : "모두 통과\n";
 exit($fail ? 1 : 0);

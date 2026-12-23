@@ -18,24 +18,33 @@ class StaffPrivate
 {
     private const KEY_FILE = APP_ROOT . '/config/private_key.php';
 
-    /** @return array<int, array{rrn:bool,address:bool}> 넣었는지만 */
-    public static function has(): array
+    /** 직원 목록용: 번호는 뒷자리를 가림. 풀지 못한 값은 목록을 막지 않고 표시만 @return array<int, array{rrn:?string,address:?string}> */
+    public static function all(): array
     {
         try {
-            $rows = Db::all('SELECT user_id, rrn IS NOT NULL AS rrn, address IS NOT NULL AS address FROM staff_private');
+            $rows = Db::all('SELECT user_id, rrn, address FROM staff_private');
         } catch (\PDOException $e) {
             return []; // 092 전
         }
         $out = [];
         foreach ($rows as $r) {
-            $out[(int)$r['user_id']] = ['rrn' => (bool)$r['rrn'], 'address' => (bool)$r['address']];
+            $id = (int)$r['user_id'];
+            try {
+                $out[$id] = self::masked($r, $id);
+            } catch (HttpException $e) {
+                $out[$id] = ['rrn' => '풀지 못함', 'address' => '풀지 못함'];
+            }
         }
         return $out;
     }
 
     public static function show(int $userId): array
     {
-        $r = self::row($userId);
+        return self::masked(self::row($userId), $userId);
+    }
+
+    private static function masked(array $r, int $userId): array
+    {
         $rrn = self::open($r['rrn'] ?? null, "rrn:$userId");
         return ['rrn' => $rrn === null ? null : substr($rrn, 0, 6) . '-*******', 'address' => self::open($r['address'] ?? null, "address:$userId")];
     }

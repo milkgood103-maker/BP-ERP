@@ -10,6 +10,8 @@ const DED = [['tax', '소득세'], ['local', '지방소득세'], ['pension', '�
 const md = s => `${Number(s.slice(5, 7))}/${Number(s.slice(8))}`;
 const WEEK = '일월화수목금토';
 const wd = s => WEEK[new Date(`${s}T00:00:00`).getDay()];
+/** 실제로 나온 날(토·휴일 포함), 아래에 평일만 */
+const workDays = w => `<div class="stack" style="align-items:flex-end"><b>${n(w.days)}일</b><span class="sub">평일 ${n(w.worked)}/${w.weekdays}</span></div>`;
 const slipUrl = x => `#/payroll/slip/${x.user_id}/${x.from}/${x.to}/${x.pay_on}`;
 const sum = (list, f) => list.reduce((a, x) => a + (f(x) || 0), 0);
 const n = v => Number(v || 0).toLocaleString('ko-KR', { maximumFractionDigits: 2 });
@@ -57,8 +59,8 @@ async function run(box, actions, [payOn]) {
         <div class="kpi dark"><span class="l">차인지급액</span><span class="v">${T(x => x.net)}<small>원</small></span><span class="sub">회사 부담금 ${T(x => x.company_total)}원 별도</span></div>
         <div class="kpi${warn.length ? ' warn' : ''}"><span class="l">확인 필요</span><span class="v">${warn.length}<small>명</small></span><span class="sub">이름을 눌러 확인</span></div></div>
       <section class="card"><div class="card-h"><h2>${md(r.pay_on)}(${wd(r.pay_on)}) 지급</h2><button type="button" class="btn sm" data-send disabled>명세서 공개</button><button type="button" class="btn sm primary" data-confirm disabled>고른 직원 확정</button></div>
-      <div class="scroll-x"><table class="t pr-list"><thead><tr><th><input type="checkbox" data-all aria-label="모두 고르기"></th><th>직원</th><th>상태</th><th>정산기간</th><th class="r">출근</th><th class="r">지각·조퇴</th><th class="r">기본급</th><th class="r">식대·차량</th><th class="r">추가수당</th><th class="r">그 밖</th><th class="r">지급 합계</th>${DED.map(([, l]) => `<th class="r">${l}</th>`).join('')}<th class="r">그 밖의 공제</th><th class="r">공제 합계</th><th class="r">차인지급액</th><th>확인할 것</th></tr></thead><tbody>
-      ${list.map(x => { const p = x.pay, extra = EXTRA.reduce((a, k) => a + (p[k] || 0), 0); return `<tr class="click" data-k="${key(x)}"><td data-stop><input type="checkbox" data-pick aria-label="${esc(x.name)} 고르기"${x.status === 'hold' ? ' disabled' : ''}></td><td><div class="stack"><b>${esc(x.name)}</b><span class="sub">${esc(x.employer)} · ${KINDS[x.kind]}</span></div></td><td>${status(x)}</td><td>${md(x.from)} ~ ${md(x.to)}</td><td class="r">${n(x.work.worked)}/${x.work.weekdays}일</td><td class="r">${x.qty.late ? `${n(x.qty.late)}분` : '—'}</td><td class="r">${won(p.base || 0)}</td><td class="r">${won((p.meal || 0) + (p.car || 0))}</td><td class="r">${won(extra)}</td><td class="r">${won((p.late || 0) + (p.add || 0))}</td><td class="r"><b>${won(x.gross)}</b></td>${DED.map(([k]) => `<td class="r">${won(x.deduct[k] || 0)}</td>`).join('')}<td class="r">${won(x.deduct.cut || 0)}</td><td class="r">${won(x.off)}</td><td class="r"><b>${won(x.net)}</b></td><td class="wrap" style="min-width:440px">${x.changed.length || x.redo ? `${x.changed.length ? `<div class="sub o">확정 뒤 출퇴근 ${x.changed.length}일 바뀜</div>` : ''}${x.redo ? `<div class="sub o">지금 기준으로 다시 계산하면 실지급 ${won(x.redo.net)}</div>` : ''}` : x.status === 'confirmed' ? '' : x.warn.map(w => `<div class="sub o">${esc(w)}</div>`).join('')}</td></tr>`; }).join('')}
+      <div class="scroll-x"><table class="t pr-list"><thead><tr><th><input type="checkbox" data-all aria-label="모두 고르기"></th><th>직원</th><th>상태</th><th>사원번호</th><th>정산기간</th><th class="r">근무일수</th><th class="r">지각·조퇴</th><th class="r">기본급</th><th class="r">식대</th><th class="r">차량유지비</th><th class="r">급여합계</th><th class="r">추가수당</th><th class="r">그 밖</th><th class="r">지급 합계</th>${DED.map(([, l]) => `<th class="r">${l}</th>`).join('')}<th class="r">그 밖의 공제</th><th class="r">공제 합계</th><th class="r">차인지급액</th><th>확인할 것</th></tr></thead><tbody>
+      ${list.map(x => { const p = x.pay, extra = EXTRA.reduce((a, k) => a + (p[k] || 0), 0); return `<tr class="click" data-k="${key(x)}"><td data-stop><input type="checkbox" data-pick aria-label="${esc(x.name)} 고르기"${x.status === 'hold' ? ' disabled' : ''}></td><td><div class="stack"><b>${esc(x.name)}</b><span class="sub">${esc(x.employer)} · ${KINDS[x.kind]}</span></div></td><td>${status(x)}</td><td>${esc(x.emp_no || '—')}</td><td>${md(x.from)} ~ ${md(x.to)}</td><td class="r">${workDays(x.work)}</td><td class="r">${x.qty.late ? `${n(x.qty.late)}분` : '—'}</td><td class="r">${won(p.base || 0)}</td><td class="r">${won(p.meal || 0)}</td><td class="r">${won(p.car || 0)}</td><td class="r"><b>${won((p.base || 0) + (p.meal || 0) + (p.car || 0))}</b></td><td class="r">${won(extra)}</td><td class="r">${won((p.late || 0) + (p.add || 0))}</td><td class="r"><b>${won(x.gross)}</b></td>${DED.map(([k]) => `<td class="r">${won(x.deduct[k] || 0)}</td>`).join('')}<td class="r">${won(x.deduct.cut || 0)}</td><td class="r">${won(x.off)}</td><td class="r"><b>${won(x.net)}</b></td><td class="wrap" style="min-width:440px">${x.changed.length || x.redo ? `${x.changed.length ? `<div class="sub o">확정 뒤 출퇴근 ${x.changed.length}일 바뀜</div>` : ''}${x.redo ? `<div class="sub o">지금 기준으로 다시 계산하면 실지급 ${won(x.redo.net)}</div>` : ''}` : x.status === 'confirmed' ? '' : x.warn.map(w => `<div class="sub o">${esc(w)}</div>`).join('')}</td></tr>`; }).join('')}
       </tbody></table></div></section>` : `<section class="card"><div class="empty">${md(r.pay_on)}에 지급할 직원이 없습니다.<br>[직원 급여 설정]에서 직원마다 정산 기준을 정하면 그 지급일에 나타납니다.</div></section>`}`;
     const $ = q => box.querySelector(q);
     $('[name=pay_on]').onchange = e => e.target.value && (location.hash = `#/payroll/run/${e.target.value}`);
@@ -96,8 +98,8 @@ function confirmPay(list, payOn, done) {
 }
 
 function sendSlips(list, done) {
-  const text = '급여명세서가 올라왔습니다. ERP에 로그인해 [내 급여명세서]에서 확인해 주세요.\n' + new URL('#/my-payslips', location.href.split('#')[0]).href;
-  const m = modal('명세서 공개', `<div>${list.map(x => esc(x.name)).join(', ')} 직원의 [내 급여명세서]에 명세서가 나타납니다. 본인만 볼 수 있습니다.</div>
+  const text = '급여명세서가 올라왔습니다. ERP에 로그인해 [급여명세서]에서 확인해 주세요.\n' + new URL('#/my-payslips', location.href.split('#')[0]).href;
+  const m = modal('명세서 공개', `<div>${list.map(x => esc(x.name)).join(', ')} 직원의 [급여명세서]에 명세서가 나타납니다. 본인만 볼 수 있습니다.</div>
     <div class="notice navy">${icon.chat}<div>카톡이나 문자는 자동으로 나가지 않습니다. 아래 안내를 복사해 단톡방에 알려 주세요. 금액은 들어 있지 않습니다.</div></div><pre class="msg">${esc(text)}</pre>`,
   { footer: '<button type="button" class="btn" data-copy>안내 복사</button><button type="button" class="btn primary" data-ok>공개</button>' });
   m.el.querySelector('[data-copy]').onclick = async () => { try { await navigator.clipboard.writeText(text); toast('복사했습니다.'); } catch { toast('안내 글을 직접 선택해 복사해 주세요.', true); } };
@@ -113,10 +115,10 @@ function ledger(list, payOn) {
   const base = { sz: 9, bd: 'tttt', h: 'center' };
   const money = { ...base, f: '_-* #,##0_-;-* #,##0_-;_-* "-"_-;_-@_-' };
   const p = k => x => x.pay[k] || 0, d = k => x => x.deduct[k] || 0, c = k => x => x.company[k] || 0;
-  const cols = [['소속명', x => x.employer], ['구분', x => KINDS[x.kind]], ['상태', x => x.status === 'confirmed' ? '확정' : '확정 전'], ['직원명', x => x.name], ['정산기간', x => `${md(x.from)}-${md(x.to)}`], ['근무일수', x => x.work.worked],
+  const cols = [['소속명', x => x.employer], ['구분', x => KINDS[x.kind]], ['상태', x => x.status === 'confirmed' ? '확정' : '확정 전'], ['직원명', x => x.name], ['정산기간', x => `${md(x.from)}-${md(x.to)}`], ['사원번호', x => x.emp_no], ['근무일수', x => x.work.days], ['평일 근무', x => x.work.worked],
     ['기본급', p('base'), 1], ['식대', p('meal'), 1], ['차량유지비', p('car'), 1], ['급여합계', x => p('base')(x) + p('meal')(x) + p('car')(x), 1], ['평일OT시간', x => x.qty.ot], ['토요근무', x => x.qty.sat], ['휴일근무', x => x.qty.hol + x.qty.hol_over],
     ['추가수당합계', x => EXTRA.reduce((a, k) => a + p(k)(x), 0), 1], ['지각·조퇴(분)', x => x.qty.late], ['지각·조퇴 공제', p('late'), 1], ['기타지급', p('add'), 1], ['급여액', x => x.gross, 1], ...DED.map(([k, l]) => [l, d(k), 1]), ['기타공제', d('cut'), 1], ['공제합계', x => x.off, 1], ['차인지급액', x => x.net, 1],
-    ['회사_국민연금', c('pension'), 1], ['회사_건강보험', c('health'), 1], ['회사_장기요양보험', c('care'), 1], ['회사_고용보험', c('employ'), 1], ['회사_산재보험', c('accident'), 1], ['회사부담금합계', x => x.company_total, 1], ['사원번호', x => x.emp_no], ['확인할 것', x => x.status === 'confirmed' ? '' : x.warn.join(', ')]];
+    ['회사_국민연금', c('pension'), 1], ['회사_건강보험', c('health'), 1], ['회사_장기요양보험', c('care'), 1], ['회사_고용보험', c('employ'), 1], ['회사_산재보험', c('accident'), 1], ['회사부담금합계', x => x.company_total, 1], ['확인할 것', x => x.status === 'confirmed' ? '' : x.warn.join(', ')]];
   const cell = (v, s) => ({ v, s });
   const rows = [cols.map(([l]) => cell(l, { ...base, b: true, bg: 'B4C6E7' })), ...list.map(x => cols.map(([, g, m]) => cell(g(x), m ? money : base))),
     cols.map(([l, g, m], i) => cell(i === 0 ? '합계' : m ? sum(list, g) : '', { ...(m ? money : base), b: true }))];
@@ -178,17 +180,30 @@ async function slip(page, actions, [user, from, to, payOn]) {
 }
 
 /* ---------- 직원 급여 설정 ---------- */
+/** 시급·일급 직원의 한 달 시간. 주 40시간이면 174시간, 주휴수당을 따로 주면 209시간 */
+const monthHours = p => { const w = Number(p.week_hours) || 40; return Math.ceil((w + (p.weekly_pay === 'pay' && w >= 15 ? Math.min(w, 40) / 5 : 0)) * 365 / 84); };
+/** 시급·월급(월 합계)·연봉. 직접 적은 값이 없으면 계산 기준 금액에서 구함. 서버의 Calc::hourly 와 같은 식 */
+function figures(p, set) {
+  const v = k => Number(p[k]) || 0;
+  const hourly = v('hourly') || Math.round(p.basis === 'day' ? v('daily') / 8 : p.basis === 'month' ? (v('base') + (set.ordinary_all ? v('meal') + v('car') : 0)) / set.month_hours : 0);
+  const base = p.basis === 'month' ? v('base') : v('base') || Math.round(hourly * monthHours(p));
+  return { hourly, base, total: base + v('meal') + v('car'), annual: v('annual') || (base + v('meal') + v('car')) * 12 };
+}
 async function staff(box, actions) {
   const r = await api('/payroll/staff');
   const now = today(), rule = k => r.rules.find(x => x.key === k);
   const at = u => u.profiles.find(p => p.effective_on <= now) || u.profiles.at(-1);
   const pay = p => p.basis === 'month' ? `월 ${won(p.base)}` : p.basis === 'day' ? `일급 ${won(p.daily)}` : `시급 ${won(p.hourly)}`;
+  /** 같은 사업자에서 사원번호가 같은 다른 직원 */
+  const same = (u, p) => r.items.some(x => x.id !== u.id && at(x)?.data.emp_no === p.emp_no && at(x).data.employer === p.employer);
   const none = r.items.filter(u => u.active && !u.profiles.length);
   actions.innerHTML = '';
-  box.innerHTML = `<div class="notice navy">${icon.shield}<div>직원 계정은 [권한 관리]의 사용자와 같습니다. 목록에 없는 직원은 그곳에서 먼저 추가해 주세요. 주민등록번호와 주소는 암호화해 저장하고, 급여 권한이 있는 사람만 봅니다. 명세서와 엑셀에는 나오지 않습니다.</div></div>
-    <section class="card"><div class="card-h"><h2>직원 ${r.items.length}명</h2>${none.length ? `<span class="pill orange">설정 전 ${none.length}명</span>` : ''}<button type="button" class="btn sm" data-rule disabled>고른 직원 정산 기준 바꾸기</button></div>
-    <div class="scroll-x"><table class="t pr-list"><thead><tr><th><input type="checkbox" data-all aria-label="모두 고르기"></th><th>직원</th><th>소속</th><th>구분</th><th>정산기간·지급일</th><th class="r">급여</th><th class="r">식대</th><th class="r">차량유지비</th><th>입사일</th><th>주민번호·주소</th><th>적용 시작</th></tr></thead><tbody>
-    ${r.items.map(u => { const a = at(u), p = a?.data; return `<tr class="click" data-u="${u.id}"><td data-stop><input type="checkbox" data-pick aria-label="${esc(u.name)} 고르기"${p ? '' : ' disabled'}></td><td><div class="stack"><b>${esc(u.name)}</b><span class="sub">${esc(u.role_label)}${u.active ? '' : ' · 로그인 중지'}</span></div></td>${p ? `<td>${esc(p.employer)}</td><td>${KINDS[p.kind]}</td><td>${esc(ruleText(rule(p.rule)))}</td><td class="r">${pay(p)}</td><td class="r">${won(p.meal)}</td><td class="r">${won(p.car)}</td><td>${esc(p.hired_on || '—')}${p.left_on ? `<div class="sub o">퇴사 ${esc(p.left_on)}</div>` : ''}</td><td>${u.has.rrn && u.has.address ? '넣음' : `<span class="sub o">${[u.has.rrn ? '' : '주민번호', u.has.address ? '' : '주소'].filter(Boolean).join('·')} 없음</span>`}</td><td>${esc(a.effective_on)}</td>` : '<td colspan="9"><span class="sub">급여 설정 전. 눌러서 넣어 주세요.</span></td>'}</tr>`; }).join('')}</tbody></table></div></section>`;
+  box.innerHTML = `<div class="notice navy">${icon.shield}<div>직원 계정은 [권한 관리]의 사용자와 같습니다. 목록에 없는 직원은 그곳에서 먼저 추가해 주세요. 주민등록번호와 주소는 암호화해 저장하고, 급여 권한이 있는 사람만 봅니다. 명세서와 엑셀에는 나오지 않습니다.<br>근무일수는 다음 지급일의 정산기간에 근태현황에서 출근한 날을 센 것입니다. 토·휴일에 나온 날도 들어갑니다.</div></div>
+    <section class="card"><div class="card-h"><h2>직원 ${r.items.length}명</h2>${none.length ? `<span class="pill orange">설정 전 ${none.length}명</span>` : ''}<button type="button" class="btn sm" data-rule disabled>고른 직원 정산기간·지급일 바꾸기</button></div>
+    <div class="scroll-x"><table class="t pr-list"><thead><tr><th><input type="checkbox" data-all aria-label="모두 고르기"></th><th>직원</th><th>사원번호</th><th>소속</th><th>구분</th><th>정산기간</th><th>지급일</th><th class="r">근무일수</th><th class="r">급여 (계산 기준)</th><th class="r">식대</th><th class="r">차량유지비</th><th class="r">합계</th><th class="r">시급</th><th class="r">월급 (기본급)</th><th class="r">연봉</th><th>입사일</th><th>주민번호</th><th>주소</th><th>적용 시작</th></tr></thead><tbody>
+    ${r.items.map(u => { const a = at(u), p = a?.data, w = u.work, no = '<span class="sub o">없음</span>'; return `<tr class="click" data-u="${u.id}"><td data-stop><input type="checkbox" data-pick aria-label="${esc(u.name)} 고르기"${p ? '' : ' disabled'}></td><td><div class="stack"><b>${esc(u.name)}</b><span class="sub">${esc(u.role_label)}${u.active ? '' : ' · 로그인 중지'}</span></div></td>${p ? `<td>${p.emp_no ? `${esc(p.emp_no)}${same(u, p) ? '<div class="sub o">번호 겹침</div>' : ''}` : no}</td><td>${esc(p.employer)}</td><td>${KINDS[p.kind]}</td><td>${esc(rule(p.rule)?.name || '—')}</td><td>${payText(rule(p.rule), p.pay)}</td>
+      <td class="r">${w ? `<div class="stack" style="align-items:flex-end"><b>${n(w.days)}일</b><span class="sub">${md(w.from)} ~ ${md(w.to)}</span></div>` : '—'}</td><td class="r">${pay(p)}</td><td class="r">${won(p.meal)}</td><td class="r">${won(p.car)}</td><td class="r">${p.basis === 'month' ? `<b>${won(p.base + p.meal + p.car)}</b>` : w ? `<div class="stack" style="align-items:flex-end"><b>${won(w.sum)}</b><span class="sub">일한 만큼</span></div>` : '—'}</td>${(() => { const x = figures(p, r.set), est = p.basis === 'month' ? '' : '<div class="sub">예상</div>'; return `<td class="r">${won(x.hourly)}</td><td class="r">${won(x.base)}${est}</td><td class="r">${won(x.annual)}${p.annual ? '' : est}</td>`; })()}
+      <td>${esc(p.hired_on || '—')}${p.left_on ? `<div class="sub o">퇴사 ${esc(p.left_on)}</div>` : ''}</td><td>${u.private.rrn ? esc(u.private.rrn) : no}</td><td title="${esc(u.private.address || '')}"><div style="max-width:220px;overflow:hidden;text-overflow:ellipsis">${u.private.address ? esc(u.private.address) : no}</div></td><td>${esc(a.effective_on)}</td>` : '<td colspan="17"><span class="sub">급여 설정 전. 눌러서 넣어 주세요.</span></td>'}</tr>`; }).join('')}</tbody></table></div></section>`;
   const again = () => staff(box, actions);
   const btn = box.querySelector('[data-rule]');
   const picked = () => [...box.querySelectorAll('[data-u]')].filter(t => t.querySelector('[data-pick]').checked).map(t => Number(t.dataset.u));
@@ -196,7 +211,12 @@ async function staff(box, actions) {
   box.querySelector('[data-all]').onchange = e => { box.querySelectorAll('[data-pick]:not(:disabled)').forEach(c => { c.checked = e.target.checked; }); btn.disabled = !picked().length; };
   btn.onclick = () => {
     const ids = picked();
-    const m = modal(`직원 ${ids.length}명의 정산 기준`, `<form data-f class="grid g2"><label class="field">정산기간·지급일<select class="inp" name="rule">${options(r.rules.map(x => ({ id: x.key, name: ruleText(x) })))}</select></label><label class="field">적용 시작일<input class="inp" type="date" name="effective_on" value="${now}"></label></form><span class="sub">급여액 등 다른 설정은 그대로입니다. 적용 시작일이 들어 있는 정산기간부터 바뀝니다. 새 기준의 기간이 지난 급여와 겹치면 확정할 때 막습니다.</span>`, { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>바꾸기</button>' });
+    const types = [...new Set(ids.map(id => rule(at(r.items.find(u => u.id === id)).data.rule)?.type))];
+    const m = modal(`직원 ${ids.length}명의 정산기간·지급일`, `<form data-f class="grid g3"><label class="field">정산기간<select class="inp" name="rule">${options(r.rules.map(x => ({ id: x.key, name: x.name })), '', { empty: '그대로' })}</select></label><label class="field">지급일<select class="inp" name="pay"></select></label><label class="field">적용 시작일<input class="inp" type="date" name="effective_on" value="${now}"></label></form><span class="sub">급여액 등 다른 설정은 그대로입니다. 적용 시작일이 들어 있는 정산기간부터 바뀝니다. 새 기간이 지난 급여와 겹치면 확정할 때 막습니다.</span>`, { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>바꾸기</button>' });
+    const g = m.el.querySelector('form');
+    // 매월과 매주 직원을 섞어 골랐으면 정산기간을 고른 뒤에 지급일을 고름
+    const fill = () => { const type = g.rule.value ? rule(g.rule.value).type : types.length === 1 ? types[0] : null; g.pay.innerHTML = options(type ? payDays(type) : [], '', { empty: '그대로' }); g.pay.disabled = !type; };
+    g.rule.onchange = fill; fill();
     once(m.el.querySelector('[data-ok]'), async () => { await api('/payroll/staff', { method: 'PUT', body: { ids, ...formData(m.el.querySelector('form')) } }); m.close(); toast('바꾸었습니다.'); await again(); });
   };
 
@@ -208,15 +228,20 @@ async function staff(box, actions) {
     const inp = (k, label, more = '') => `<label class="field"${more}>${label}<input class="inp num" name="${k}" value="${p[k] || ''}" inputmode="numeric"></label>`;
     const sel = (k, label, list) => `<label class="field">${label}<select class="inp" name="${k}">${options(list.map(([id, name]) => ({ id, name })), p[k])}</select></label>`;
     const m = modal(`${u.name} 급여 설정`, `<form data-f style="display:grid;gap:16px">
-      <div class="grid g3"><label class="field">적용 시작일<input class="inp" type="date" name="effective_on" value="${a ? now.slice(0, 8) + '01' : now.slice(0, 5) + '01-01'}"></label><label class="field">소속 사업자<input class="inp" name="employer" value="${esc(p.employer)}" list="pr-emp"></label><label class="field">사원번호<input class="inp" name="emp_no" value="${esc(p.emp_no || '')}"></label></div>
+      <div class="grid g3"><label class="field">적용 시작일<input class="inp" type="date" name="effective_on" value="${a ? now.slice(0, 8) + '01' : now.slice(0, 5) + '01-01'}"></label><label class="field">소속 사업자<input class="inp" name="employer" value="${esc(p.employer)}" list="pr-emp"></label><label class="field">사원번호 (경리나라와 같게)<input class="inp" name="emp_no" value="${esc(p.emp_no || '')}"></label></div>
       <datalist id="pr-emp">${[...new Set([...r.companies, ...r.items.flatMap(x => x.profiles.map(y => y.data.employer))])].map(x => `<option value="${esc(x)}">`).join('')}</datalist>
       <div style="display:grid;gap:10px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:14px 0"><b>신고용 개인정보</b>
-        <div class="grid g2"><label class="field">주민등록번호 (외국인등록번호)<span style="display:flex;gap:6px"><input class="inp" name="rrn" inputmode="numeric" autocomplete="off" maxlength="14" placeholder="${esc(own.rrn || '000000-0000000')}"${plainHttp ? ' disabled' : ''}>${own.rrn && !plainHttp ? '<button type="button" class="btn" data-reveal>전체 보기</button>' : ''}</span></label>
-          <label class="field">주소<span style="display:flex;gap:6px"><input class="inp" name="address" autocomplete="off" maxlength="255" value="${esc(own.address || '')}"><button type="button" class="btn" data-find>주소 검색</button></span></label></div>
+        <div class="grid g3"><label class="field">주민등록번호 (외국인등록번호)<span style="display:flex;gap:6px"><input class="inp" name="rrn" inputmode="numeric" autocomplete="off" maxlength="14" placeholder="${esc(own.rrn || '000000-0000000')}"${plainHttp ? ' disabled' : ''}>${own.rrn && !plainHttp ? '<button type="button" class="btn" data-reveal>전체 보기</button>' : ''}</span></label>
+          <label class="field" style="grid-column:span 2">주소<span style="display:flex;gap:6px"><input class="inp" name="address" autocomplete="off" maxlength="255" value="${esc(own.address || '')}"><button type="button" class="btn" data-find>주소 검색</button></span></label></div>
         <span class="sub">${plainHttp ? '주민등록번호는 https 주소로 접속해야 넣고 볼 수 있습니다.' : `원천세와 4대보험 신고에만 쓰세요. ${own.rrn ? '번호는 비워 두면 그대로이고, 새로 적으면 바뀝니다. 전체를 보면 이력에 남습니다.' : '저장하면 뒷자리는 가려집니다.'}`}</span>
         ${own.rrn ? '<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="rrn_delete"> 저장된 주민등록번호 지우기</label>' : ''}</div>
-      <div class="grid g3">${sel('kind', '구분', Object.entries(KINDS))}${sel('rule', '정산기간·지급일', r.rules.map(x => [x.key, ruleText(x)]))}${sel('basis', '급여 형태', [['month', '월급'], ['day', '일급'], ['hour', '시급']])}</div>
-      <div class="grid g3">${inp('base', '월 기본급', ' data-b="month"')}${inp('daily', '일급', ' data-b="day"')}${inp('hourly', '시급')}${inp('meal', '식대 (월)')}${inp('car', '차량유지비 (월)')}${inp('weekend_daily', '주말 하루 금액 (정한 직원만)')}</div>
+      <div class="grid g3">${sel('kind', '구분', Object.entries(KINDS))}${sel('basis', '급여 형태 (계산 기준)', [['month', '월급'], ['day', '일급'], ['hour', '시급']])}</div>
+      <div class="grid g3">${sel('rule', '정산기간', r.rules.map(x => [x.key, x.name]))}<label class="field">지급일<select class="inp" name="pay"></select></label></div>
+      <div style="display:grid;gap:10px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:14px 0">
+        <div class="grid g3" data-pay>${['hourly:시급', 'daily:일급', 'base:월급 (기본급)', 'annual:연봉'].map(x => { const [k, l] = x.split(':'); return `<label class="field" data-m="${k}"><span>${l} <span class="pill navy" style="padding:0 7px;line-height:1.3" data-main hidden>계산 기준</span></span><input class="inp num" name="${k}" inputmode="numeric"></label>`; }).join('')}</div>
+        <div class="grid g3">${inp('meal', '식대 (월)')}${inp('car', '차량유지비 (월)')}<label class="field">합계 (기본급+식대+차량유지비)<output class="inp num" data-total style="display:flex;align-items:center;justify-content:flex-end;background:var(--th);font-weight:700"></output></label></div>
+        <span class="sub" data-how></span></div>
+      <div class="grid g3">${inp('weekend_daily', '주말 하루 금액 (정한 직원만)')}</div>
       <div class="grid g3"><label class="field">입사일<input class="inp" type="date" name="hired_on" value="${esc(p.hired_on || '')}"></label><label class="field">퇴사일<input class="inp" type="date" name="left_on" value="${esc(p.left_on || '')}"></label></div>
       <div class="grid g3" data-hourly>${sel('weekly_pay', '주휴수당', [['included', '일급·시급에 포함'], ['pay', '따로 지급']])}<label class="field">1주 정한 근로시간<input class="inp num" name="week_hours" value="${p.week_hours}"></label></div>
       <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="full"${p.full ? ' checked' : ''}> 출퇴근을 찍지 않는 직원 (평일을 모두 출근한 것으로 계산)</label>
@@ -227,15 +252,43 @@ async function staff(box, actions) {
       <span class="sub">급여가 바뀌면 적용 시작일을 바꿔 저장하세요. 이전 급여는 그대로 남습니다.${u.profiles.length > 1 ? ` 지난 설정: ${u.profiles.map(x => x.effective_on).join(', ')}` : ''}</span></form>`,
     { wide: true, footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>저장</button>' });
     const f = m.el.querySelector('form');
-    const sync = () => {
-      const b = f.basis.value;
-      f.querySelectorAll('[data-b]').forEach(x => { x.hidden = x.dataset.b !== b; });
+    // 시급·월급·연봉: 하나를 적으면 나머지를 채움. 채운 칸(auto)은 저장하지 않아 다음에도 계산 기준에서 다시 구함
+    const MAIN = { month: 'base', day: 'daily', hour: 'hourly' };
+    const val = k => Number(f[k].value.replace(/,/g, '')) || 0;
+    const auto = new Set(['hourly', 'daily', 'base', 'annual'].filter(k => !p[k])), typed = new Set();
+    for (const k of ['hourly', 'daily', 'base', 'annual', 'meal', 'car', 'weekend_daily', 'pension_base', 'health_base']) f[k].value = p[k] ? won(p[k]) : '';
+    const sync = e => {
+      const b = f.basis.value, main = MAIN[b], k = e?.target?.name;
+      if (['hourly', 'daily', 'base', 'annual'].includes(k)) {
+        if (val(k)) { typed.add(k); auto.delete(k); } else { typed.delete(k); auto.add(k); }
+        if (k !== 'annual' && !typed.has('annual')) auto.add('annual');
+      }
+      if (['meal', 'car'].includes(k) && !typed.has('annual')) auto.add('annual');
+      if (k === 'basis') { typed.clear(); for (const x of ['annual', ...(b === 'month' ? [] : ['base'])]) auto.add(x); if (val(main)) auto.delete(main); }
+      const hours = b === 'month' ? r.set.month_hours : monthHours({ week_hours: f.week_hours.value, weekly_pay: f.weekly_pay.value });
+      const side = val('meal') + val('car');
+      const put = (x, v) => { f[x].value = v > 0 ? won(Math.round(v)) : ''; };
+      // 월급 직원은 연봉을 적으면 월 기본급을 다시 구함. 그 밖에는 계산 기준이 비었을 때만 다른 칸에서 구함
+      if (b === 'month' && typed.has('annual') && !typed.has('base')) auto.add('base');
+      if (auto.has(main)) {
+        const month = typed.has('base') && b !== 'month' ? val('base') : typed.has('annual') ? val('annual') / 12 - side : 0;
+        const hour = typed.has('hourly') ? val('hourly') : month / hours;
+        put(main, b === 'month' ? month || hour * hours : b === 'day' ? hour * 8 : hour);
+      }
+      const x = figures({ basis: b, week_hours: f.week_hours.value, weekly_pay: f.weekly_pay.value, meal: val('meal'), car: val('car'), daily: val('daily'), hourly: auto.has('hourly') && b !== 'hour' ? 0 : val('hourly'), base: auto.has('base') && b !== 'month' ? 0 : val('base'), annual: auto.has('annual') ? 0 : val('annual') }, r.set);
+      for (const n2 of ['hourly', 'base', 'annual']) if (auto.has(n2) && n2 !== main) put(n2, x[n2]);
+      f.querySelectorAll('[data-m]').forEach(el => { const on = el.dataset.m === main; el.querySelector('[data-main]').hidden = !on; el.querySelector('input').style.cssText = on ? 'border-color:var(--navy);font-weight:700' : ''; if (el.dataset.m === 'daily') el.hidden = b !== 'day'; });
+      f.querySelector('[data-pay]').style.gridTemplateColumns = b === 'day' ? 'repeat(4, minmax(0, 1fr))' : '';
       f.querySelector('[data-hourly]').hidden = b === 'month';
       f.querySelector('[data-reg]').hidden = f.kind.value !== 'regular';
-      const v = Number((b === 'day' ? f.daily : f.base).value.replace(/,/g, '')) || 0;
-      f.hourly.placeholder = b === 'hour' || !v ? '' : `비우면 ${won(Math.round(b === 'day' ? v / 8 : v / 209))}`;
+      f.querySelector('[data-total]').textContent = won(x.total);
+      const gap = b === 'month' && Math.abs(x.annual - x.total * 12) >= 12;
+      f.querySelector('[data-how]').innerHTML = (b === 'month' ? `급여는 <b>월급(기본급)</b>으로 계산하고, 시급은 연장·토·휴일 수당에 씁니다. 연봉은 합계 × 12이고, 연봉을 적으면 월급이 바뀝니다.`
+        : `급여는 <b>${b === 'day' ? '일급 × 나온 날' : '시급 × 일한 시간'}</b>으로 계산합니다. 월급과 연봉은 한 달 ${hours}시간으로 어림한 참고 금액이라 급여에 쓰지 않습니다.`) + (gap ? '<div class="o"><b>연봉이 합계 × 12와 다릅니다. 급여는 월급(기본급)으로 계산합니다.</b></div>' : '');
     };
     f.addEventListener('input', sync); sync();
+    const fillPay = v => { const x = rule(f.rule.value); f.pay.innerHTML = options(payDays(x.type), v ?? x.pay); };
+    f.rule.onchange = () => fillPay(); fillPay(p.pay);
     f.rrn.addEventListener('input', () => { const x = f.rrn.value.replace(/\D/g, '').slice(0, 13); f.rrn.value = x.length > 6 ? `${x.slice(0, 6)}-${x.slice(6)}` : x; });
     const find = f.querySelector('[data-find]'), see = f.querySelector('[data-reveal]');
     find.onclick = async () => { try { const x = await searchAddress(); if (x) { f.address.value = `${x.address} `; f.address.focus(); } } catch (e) { toast(e.message, true); } };
@@ -247,13 +300,15 @@ async function staff(box, actions) {
     const ok = m.el.querySelector('[data-ok]');
     ok.onclick = async () => {
       const { rrn, rrn_delete, address, ...v } = formData(f);
+      for (const k of auto) if (k !== MAIN[v.basis]) v[k] = ''; // 자동으로 채운 칸
       v.ins = { pension: v.ins_pension, health: v.ins_health, employ: v.ins_employ };
       ok.disabled = true;
       try { await api(`/payroll/staff/${u.id}`, { method: 'PUT', body: { effective_on: v.effective_on, data: v, private: { rrn, rrn_delete, address } } }); m.close(); toast('저장했습니다.'); await again(); } catch (e) { showErrors(f, e); ok.disabled = false; }
     };
   }
 }
-const ruleText = x => !x ? '—' : x.type === 'week' ? `${x.name}, 매주 ${WEEK[x.pay]}요일` : `${x.name}, ${x.pay}일 지급`;
+const payDays = type => type === 'week' ? [...WEEK].map((w, i) => ({ id: i, name: `매주 ${w}요일` })) : Array.from({ length: 31 }, (_, i) => ({ id: i + 1, name: i === 30 ? '매월 말일' : `매월 ${i + 1}일` }));
+const payText = (x, v) => !x ? '—' : payDays(x.type).find(d => d.id === (v ?? x.pay))?.name || '—';
 
 /* ---------- 지급내역 ---------- */
 async function history(box, actions, [year]) {
@@ -275,12 +330,12 @@ async function settings(box, actions) {
   const num = (k, label, unit) => `<label class="field">${label}<span class="unit-wrap"><input class="inp num" name="${k}" value="${p[k]}" inputmode="decimal"><i>${unit}</i></span></label>`;
   const sel = (k, label, list) => `<label class="field">${label}<select class="inp" name="${k}">${options(list.map(([id, name]) => ({ id, name })), p[k])}</select></label>`;
   const pct = v => Number((v * 100).toFixed(5));
-  const ruleRow = x => `<tr data-key="${esc(x.key || '')}"><td><input class="inp sm" data-k="name" value="${esc(x.name || '')}" aria-label="이름" style="min-width:230px"></td><td><select class="inp sm" data-k="type" aria-label="주기" style="width:90px">${options([{ id: 'month', name: '매월' }, { id: 'week', name: '매주' }], x.type)}</select></td><td data-c></td><td><button type="button" class="btn sm" data-del aria-label="지우기">×</button></td></tr>`;
-  const ruleCells = x => x.type === 'week' ? `지난주 월~토를 <select class="inp sm" data-k="pay" aria-label="지급 요일" style="display:inline-block;width:100px">${options([...WEEK].map((w, i) => ({ id: i, name: `${w}요일` })), x.pay)}</select> 지급`
-    : `<input class="inp sm num" data-k="start" value="${x.start}" aria-label="시작일" style="display:inline-block;width:60px">일부터 한 달, <input class="inp sm num" data-k="pay" value="${x.pay}" aria-label="지급일" style="display:inline-block;width:60px">일 지급`;
+  const ruleRow = x => `<tr data-key="${esc(x.key || '')}"><td><input class="inp sm" data-k="name" value="${esc(x.name || '')}" aria-label="이름" style="min-width:230px"></td><td><select class="inp sm" data-k="type" aria-label="주기" style="width:90px">${options([{ id: 'month', name: '매월' }, { id: 'week', name: '매주' }], x.type)}</select></td><td data-c></td><td data-p></td><td><button type="button" class="btn sm" data-del aria-label="지우기">×</button></td></tr>`;
+  const ruleCells = x => x.type === 'week' ? '지난주 월요일 ~ 토요일' : `<input class="inp sm num" data-k="start" value="${x.start}" aria-label="시작일" style="display:inline-block;width:60px">일부터 한 달`;
+  const rulePay = x => `<select class="inp sm" data-k="pay" aria-label="기본 지급일" style="width:130px">${options(payDays(x.type), x.pay)}</select>`;
   const holRow = x => `<div data-hol style="display:flex;gap:6px"><input class="inp sm" type="date" value="${esc(x.day || '')}" aria-label="휴무일" style="width:150px"><input class="inp sm" data-n value="${esc(x.name || '')}" placeholder="이름" aria-label="휴무일 이름" style="width:180px"><button type="button" class="btn sm" data-del aria-label="지우기">×</button></div>`;
   box.innerHTML = `
-    <section class="card"><div class="card-h"><h2>정산기간과 지급일</h2><span class="sub">직원마다 이 가운데 하나를 고릅니다</span></div><div class="scroll-x"><table class="t"><thead><tr><th>이름</th><th>주기</th><th>기간과 지급일</th><th></th></tr></thead><tbody data-rules>${r.rules.map(ruleRow).join('')}</tbody></table></div><div class="card-b"><span class="sub">시작일이 1일이면 지난달 1일부터 말일까지, 21일이면 지난달 21일부터 이번 달 20일까지입니다.</span><div style="display:flex;gap:8px"><button type="button" class="btn sm" data-add-rule>${icon.plus}기준 추가</button><button type="button" class="btn sm primary" data-save-rules>저장</button></div></div></section>
+    <section class="card"><div class="card-h"><h2>정산기간과 지급일</h2><span class="sub">정산기간은 직원마다 이 가운데 하나를 고르고, 지급일은 직원마다 따로 바꿀 수 있습니다</span></div><div class="scroll-x"><table class="t"><thead><tr><th>이름</th><th>주기</th><th>정산기간</th><th>기본 지급일</th><th></th></tr></thead><tbody data-rules>${r.rules.map(ruleRow).join('')}</tbody></table></div><div class="card-b"><span class="sub">시작일이 1일이면 지난달 1일부터 말일까지, 21일이면 21일부터 다음 달 20일까지입니다. 지급일 전에 끝난 가장 가까운 기간을 줍니다.</span><div style="display:flex;gap:8px"><button type="button" class="btn sm" data-add-rule>${icon.plus}기준 추가</button><button type="button" class="btn sm primary" data-save-rules>저장</button></div></div></section>
     <section class="card"><div class="card-h"><h2>수당과 시간</h2><span class="sub">토·휴일 1.5배, 지각은 빼지 않음으로 시작합니다</span></div><form class="card-b" data-policy>
       <div class="grid g3">${num('ot_rate', '평일 연장', '배')}${num('sat_rate', '토요일', '배')}${num('hol_rate', '휴일 8시간까지', '배')}${num('hol_over_rate', '휴일 8시간 초과', '배')}${num('night_rate', '야간(밤 10시~오전 6시) 더하기', '배')}${num('month_hours', '월급을 시급으로 나누는 시간', '시간')}</div>
       <div class="grid g3">${sel('ordinary_all', '월급 직원의 시급 계산', [[0, '기본급만'], [1, '기본급 + 식대 + 차량유지비']])}${sel('late_cut', '지각·조퇴한 시간', [[1, '실제 분만큼 뺌'], [0, '빼지 않음']])}${num('ot_unit', '연장·토·휴일 시간을 버리는 단위', '분')}${num('late_grace', '지각 봐주는 시간', '분')}${num('early_grace', '조퇴 봐주는 시간', '분')}</div>
@@ -291,7 +346,7 @@ async function settings(box, actions) {
     <section class="card"><div class="card-h"><h2>휴무일</h2><span class="sub">이 날 일하면 휴일근무, 쉬면 급여에서 빠지지 않습니다. 일요일은 넣지 않아도 됩니다</span></div><div class="card-b"><div data-hols style="display:grid;gap:6px">${r.holidays.map(holRow).join('')}</div><div style="display:flex;gap:8px"><button type="button" class="btn sm" data-add-hol>${icon.plus}휴무일 추가</button><button type="button" class="btn sm primary" data-save-hols>저장</button></div></div></section>`;
   const $ = q => box.querySelector(q), again = () => settings(box, actions);
   const put = async body => { await api('/payroll/settings', { method: 'PUT', body }); toast('저장했습니다.'); await again(); };
-  const bindRule = (tr, x) => { const c = tr.querySelector('[data-c]'); c.innerHTML = ruleCells(x); tr.querySelector('[data-k=type]').onchange = e => { c.innerHTML = ruleCells(e.target.value === 'week' ? { type: 'week', pay: 1 } : { type: 'month', start: 1, pay: 25 }); }; };
+  const bindRule = (tr, x) => { const put = v => { tr.querySelector('[data-c]').innerHTML = ruleCells(v); tr.querySelector('[data-p]').innerHTML = rulePay(v); }; put(x); tr.querySelector('[data-k=type]').onchange = e => put(e.target.value === 'week' ? { type: 'week', pay: 1 } : { type: 'month', start: 1, pay: 25 }); };
   [...$('[data-rules]').children].forEach((tr, i) => bindRule(tr, r.rules[i]));
   $('[data-add-rule]').onclick = () => { const x = { type: 'month', start: 1, pay: 25 }; $('[data-rules]').insertAdjacentHTML('beforeend', ruleRow(x)); bindRule($('[data-rules]').lastElementChild, x); };
   $('[data-add-hol]').onclick = () => $('[data-hols]').insertAdjacentHTML('beforeend', holRow({}));
