@@ -315,9 +315,9 @@ async function upload(page, actions) {
       try {
         const start = force => api('/carrier-bills', { method: 'POST', body: force ? { ...head, force: 1 } : head });
         try { ({ id } = await start(false)); } catch (e) { if (e.status !== 409 || !confirm(`${e.message} 그래도 하나 더 올릴까요? 이미 있는 운송장이나 같은 운행은 자동으로 뺍니다.`)) throw e; ({ id } = await start(true)); }
-        for (let i = 0; i < rows.length; i += 1000) {
-          btn.textContent = `올리는 중 ${won(Math.min(i + 1000, rows.length))} / ${won(rows.length)}줄`;
-          await api(`/carrier-bills/${id}/rows`, { method: 'POST', body: { start: i, rows: rows.slice(i, i + 1000) } });
+        for (const [from, part] of C.batches(rows)) {
+          btn.textContent = `올리는 중 ${won(from + part.length)} / ${won(rows.length)}줄`;
+          await api(`/carrier-bills/${id}/rows`, { method: 'POST', body: { start: from, rows: part } });
         }
         const r = await api(`/carrier-bills/${id}/finish`, { method: 'POST', body: { count: rows.length } });
         toast(r.duplicates ? `올렸습니다. 이미 올라와 있는 ${won(r.duplicates)}줄은 중복이라 뺐습니다.` : '올렸습니다.');

@@ -46,4 +46,9 @@ check('배차번호 새 열 읽기', [e.rows.length, e.rows[0].dispatch_no, e.ro
 // 고객사 한 곳뿐인 수송 정산서는 매출로 짐작. 다른 협력사 이름이 파일에 있거나 고객사가 섞이면 매입
 const one = [{ customer: '한빛식품' }, { customer: '한빛식품' }];
 check('매출 정산서 짐작', [C.guessSell(one, 'transport', ''), C.guessSell(one, 'transport', '한빛 식품'), C.guessSell(one, 'transport', '새길운수'), C.guessSell(one, 'parcel', ''), C.guessSell(e.rows, 'transport', '')], ['한빛식품', '한빛식품', '', '', '']);
+
+// 카페24 요청 크기 한도(128KB)를 넘지 않게 나누고, 빠지거나 겹치는 줄이 없음
+const many = Array.from({ length: 2500 }, (_, i) => ({ ref_no: String(100000000000 + i), customer: '한빛식품', recipient: '홍길동'.repeat(i % 7), address: '서울 강북구 번동', amount: 2200 }));
+const packs = C.batches(many), bytes = packs.map(([start, rows]) => new TextEncoder().encode(JSON.stringify({ start, rows })).length);
+check('크기로 나눠 보내기', [packs.length > 3, Math.max(...bytes) < 100000, packs.every(([at, r]) => r[0] === many[at]), packs.flatMap(x => x[1]).length, C.batches(many, 1e9).map(x => x[1].length), C.batches([])], [true, true, true, 2500, [1000, 1000, 500], []]);
 process.exit(bad ? 1 : 0);

@@ -152,6 +152,18 @@ export function extract(sheets, kind) {
   }
   return { rows, bad, moved, stated };
 }
+/** 나눠 보낼 묶음 [[시작 번호, 줄들]]. 카페24는 요청 본문이 128KB(131,072바이트)를 넘으면 PHP에 닿기 전에 502로 막으므로 크기로 나눔. 서버는 한 번에 1,000줄까지 */
+export function batches(rows, maxBytes = 90000, maxRows = 1000) {
+  const out = [], size = r => new TextEncoder().encode(JSON.stringify(r)).length + 1;
+  let from = 0, bytes = 0;
+  rows.forEach((r, i) => {
+    const n = size(r);
+    if (i > from && (bytes + n > maxBytes || i - from >= maxRows)) { out.push([from, rows.slice(from, i)]); from = i; bytes = 0; }
+    bytes += n;
+  });
+  if (rows.length) out.push([from, rows.slice(from)]);
+  return out;
+}
 export const sumOf = rows => Math.round(rows.reduce((a, r) => a + r.amount, 0));
 /** 가장 많은 달 */
 export function guessMonth(rows) {
