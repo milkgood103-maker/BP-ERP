@@ -10,19 +10,23 @@ $fail = 0;
 function check(string $name, $got, $want): void
 {
     global $fail;
-    $ok = $got == $want;
+    $ok = $got === $want;
     echo ($ok ? 'PASS ' : 'FAIL ') . $name . ($ok ? '' : ' → ' . json_encode($got, JSON_UNESCAPED_UNICODE)) . PHP_EOL;
     $fail += $ok ? 0 : 1;
 }
-$rule = ['center' => '백암센터', 'job' => null, 'sale' => 1, 'unit' => 'day', 'sell' => 150000, 'sell_ot' => 20000, 'buy' => 120000, 'buy_ot' => 15000];
-$only = ['center' => '원삼센터', 'sale' => 0, 'unit' => 'hour', 'buy' => 12000] + $rule;
-check('매출·매입 센터', LaborCalc::money($rule, ['days' => 3, 'hours' => 24, 'ot' => 1.5]), ['sell' => 480000, 'buy' => 382500, 'gain' => 97500]);
-check('매입만 있는 센터', LaborCalc::money($only, ['days' => 1, 'hours' => 8, 'ot' => 0]), ['sell' => 0, 'buy' => 96000, 'gain' => -96000]);
-$rules = [$rule, ['job' => '리퍼실'] + $rule, $only];
-check('업무까지 맞는 설정 먼저', [LaborCalc::match($rules, '백암센터', '리퍼실'), LaborCalc::match($rules, '백암센터', '피킹'), LaborCalc::match($rules, '박곡리센터', null)], [1, 0, null]);
-$d = fn(string $on, array $x = []) => $x + ['date' => $on, 'in' => '08:00', 'out' => '17:00', 'work' => 480, 'ot' => 0, 'over' => 0, 'flags' => []];
-$h = LaborCalc::hours([$d('2026-12-01', ['ot' => 86, 'work' => 566]), $d('2026-12-02', ['out' => null, 'work' => null]), $d('2026-12-03', ['over' => 60])], '2026-12-10');
-check('근태로 세기', $h['qty'], ['days' => 3, 'hours' => 16, 'ot' => 1.5]);
-check('확인할 것', $h['warn'], ['출근이나 퇴근 기록을 확인할 날 12/2', '신청하지 않은 연장 1시간은 넣지 않음']);
+$both = ['center' => '백암센터', 'sale' => 1, 'sell_pay' => 150000, 'sell_meal' => 8000, 'buy_pay' => 120000, 'buy_meal' => 7000];
+check('매출·매입 센터', LaborCalc::money($both, 2.5), ['sell' => 395000, 'buy' => 317500, 'gain' => 77500]);
+check('매입만 있는 센터는 청구 단가가 있어도 매출 0', LaborCalc::money(['sale' => 0] + $both, 1), ['sell' => 0, 'buy' => 127000, 'gain' => -127000]);
+check('소속이 없으면 임시직', [LaborCalc::skip(null, null, null), LaborCalc::skip(null, null, '없음')], [null, null]);
+check('임시직이 아닌 사람', [LaborCalc::skip(null, null, '가회사'), LaborCalc::skip(null, '직원 등록', null)], ['소속 가회사', '직원 등록']);
+check('화면에서 정한 것이 먼저', [LaborCalc::skip('in', '직원 등록', '가회사'), LaborCalc::skip('out', null, null)], [null, '직접 뺌']);
+$d = fn(string $on, array $x = []) => $x + ['date' => $on, 'in' => '08:00', 'out' => '17:00', 'ot' => 0, 'flags' => []];
+check('하루에서 확인할 것', [LaborCalc::warn($d('2026-12-01', ['ot' => 90]), '2026-12-10'), LaborCalc::warn($d('2026-12-02', ['out' => null]), '2026-12-10'), LaborCalc::warn($d('2026-12-10', ['out' => null]), '2026-12-10')], [['신청한 연장 1.5시간은 금액에 없음'], ['퇴근 기록 없음'], []]);
+// 2026-12-21(월) ~ 26(토), 20·27일은 일요일
+check('월~토는 그 주 토요일, 일요일은 다음 토요일', array_map([LaborCalc::class, 'due'], ['2026-12-20', '2026-12-21', '2026-12-26', '2026-12-27', '2026-12-31']), ['2026-12-26', '2026-12-26', '2026-12-26', '2027-01-02', '2027-01-02']);
+$st = fn(int $buy, int $paid, string $due) => LaborCalc::state($buy, $paid, $due, '2026-12-23');
+check('지급 상태', [$st(100, 0, '2026-12-19'), $st(100, 40, '2026-12-19'), $st(100, 100, '2026-12-19'), $st(100, 0, '2026-12-26'), $st(0, 0, '2026-12-19')], ['unpaid', 'part', 'paid', 'wait', 'none']);
+$u = LaborCalc::upgrade(['rules' => [['center' => '백암센터', 'job' => null, 'sale' => 1, 'sell' => 100, 'buy' => 90]], 'people' => ['가']]);
+check('v204 설정 읽기', [$u['rules'][0]['sell_pay'], $u['rules'][0]['buy_pay'], $u['rules'][0]['buy_meal'], $u['pick']], [100, 90, 0, ['가' => 'in']]);
 check('증빙 없는 지급액', LaborCalc::paid([['amount' => 100, 'proof' => 'tax'], ['amount' => 50, 'proof' => 'none']]), ['total' => 150, 'none' => 50]);
 exit($fail ? 1 : 0);

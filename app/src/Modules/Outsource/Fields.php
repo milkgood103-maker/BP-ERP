@@ -5,7 +5,7 @@ namespace App\Modules\Outsource;
 
 use App\Core\HttpException;
 
-/** 도급 관리와 외부 인력비가 같이 쓰는 입력값 확인 */
+/** 도급 관리와 임시직 관리가 같이 쓰는 입력값 확인 */
 trait Fields
 {
     /** 빈칸은 null, 숫자가 아니면 오류. 정수면 int 로 (저장한 값이 화면에 그대로 나오게) */

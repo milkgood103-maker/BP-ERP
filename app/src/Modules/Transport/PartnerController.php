@@ -19,7 +19,7 @@ use App\Core\Request;
 class PartnerController
 {
     public const STATUSES = ['active' => '거래중', 'hold' => '보류', 'ended' => '거래종료'];
-    public const TYPES = ['customer' => '고객사', 'operator' => '운영사', 'carrier' => '협력사'];
+    public const TYPES = ['customer' => '고객사', 'operator' => '운영사', 'carrier' => '협력사', 'labor' => '인력업체'];
 
     public function index(Request $req): array
     {
@@ -33,7 +33,7 @@ class PartnerController
         if (isset(self::TYPES[$type])) {
             $where[] = "p.is_$type = 1";
         } elseif ($type === 'none') {
-            $where[] = 'p.is_customer = 0 AND p.is_operator = 0 AND p.is_carrier = 0';
+            $where[] = 'p.is_customer = 0 AND p.is_operator = 0 AND p.is_carrier = 0 AND p.is_labor = 0';
         }
         $status = (string)$req->query('status');
         if (isset(self::STATUSES[$status])) {
@@ -41,7 +41,7 @@ class PartnerController
             $params[] = $status;
         }
         $rows = Db::all(
-            "SELECT p.id, p.name, p.short_name, p.biz_no, p.is_customer, p.is_operator, p.is_carrier, p.customer_id, p.carrier_id, p.status, p.address,
+            "SELECT p.id, p.name, p.short_name, p.biz_no, p.is_customer, p.is_operator, p.is_carrier, p.is_labor, p.customer_id, p.carrier_id, p.status, p.address,
                     r.kind AS carrier_kind,
                     pc.name AS contact_name, pc.phone AS contact_phone, pc.email AS contact_email,
                     (SELECT COUNT(*) FROM partner_contacts x WHERE x.partner_id = p.id) AS contact_count,
@@ -150,6 +150,7 @@ class PartnerController
             'is_customer' => Input::bool($in, 'is_customer'),
             'is_operator' => Input::bool($in, 'is_operator'),
             'is_carrier' => Input::bool($in, 'is_carrier'),
+            'is_labor' => Input::bool($in, 'is_labor'),
             'address' => Input::str($in, 'address'),
             'memo' => Input::str($in, 'memo', 1000),
             'status' => isset(self::STATUSES[$in['status'] ?? '']) ? $in['status'] : 'active',
@@ -160,8 +161,8 @@ class PartnerController
         }
         Input::required($data, ['name' => '상호명']);
         $errors = [];
-        if (!$data['is_customer'] && !$data['is_operator'] && !$data['is_carrier']) {
-            $errors['types'] = '구분(고객사·운영사·협력사)을 하나 이상 고르세요.';
+        if (!$data['is_customer'] && !$data['is_operator'] && !$data['is_carrier'] && !$data['is_labor']) {
+            $errors['types'] = '구분(고객사·운영사·협력사·인력업체)을 하나 이상 고르세요.';
         }
         $contacts = self::validateContacts($in['contacts'] ?? [], $errors);
         if ($errors) {
