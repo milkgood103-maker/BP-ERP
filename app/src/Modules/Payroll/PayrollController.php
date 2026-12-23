@@ -401,6 +401,9 @@ class PayrollController
         if ($list === null) {
             $list = [];
             foreach (Db::all("SELECT * FROM users WHERE role NOT IN ('carrier', 'customer') ORDER BY active DESC, name, id") as $u) {
+                if (!empty($u['link_pending'])) {
+                    continue; // 앱에서 가입했지만 누구인지 아직 확인하지 않음
+                }
                 unset($u['password_hash']);
                 $list[(int)$u['id']] = $u;
             }

@@ -100,7 +100,7 @@ function layout(current) {
       ${navLink('options', '배차 기준정보', icon.truck, current)}
     </div>
     ${u.internal ? `<div class="nav nav-group"><div class="nav-title">준비중</div>${soon('비품관리', icon.box)}${soon('지출관리', icon.wallet)}${soon('손익관리', icon.chart)}</div>` : ''}
-    ${canSee('users') ? `<div class="nav nav-group"><div class="nav-title">설정</div>${navLink('users', '권한 관리', icon.shield, current)}</div>` : ''}
+    ${canSee('users') ? `<div class="nav nav-group"><div class="nav-title">설정</div>${navLink('users', '권한 관리', icon.shield, current, '<span class="badge" data-new-badge hidden></span>')}</div>` : ''}
     <div class="me"><div class="av">${esc(u.name.slice(0, 1))}</div><div><b>${esc(u.name)}</b><small>${esc(u.role_label)}</small></div><button type="button" data-password>비밀번호</button><button type="button" data-logout>로그아웃</button></div>
   </nav>
   <div class="main">
@@ -123,7 +123,7 @@ function layout(current) {
 
 async function logout() {
   try { await api('/auth/logout', { method: 'POST' }); } catch {}
-  setToken(null); state.user = null; lastOvertime = null; clearDraft(); location.hash = '#/login';
+  setToken(null); state.user = null; lastOvertime = lastNew = null; clearDraft(); location.hash = '#/login';
 }
 
 /** 협력사 입력 도착 알림 (1분마다 확인) */
@@ -147,12 +147,15 @@ async function pollSubmissions() {
   } catch {}
 }
 
-/** 내가 승인할 추가 근무 신청 수 (수석, 대표는 수석 본인 신청만) */
-let lastOvertime = null;
+/** 내가 승인할 추가 근무 신청 수 (수석, 대표는 수석 본인 신청만)와 확인할 새 가입자 수 */
+let lastOvertime = null, lastNew = null;
 async function pollOvertime() {
   if (!canSee('overtime') || !['ceo', 'lead'].includes(state.user.role)) return;
   try {
-    const { n } = await api('/attendance/overtime/count');
+    const { n, newcomers = 0 } = await api('/attendance/overtime/count');
+    document.querySelectorAll('[data-new-badge]').forEach(b => { b.hidden = !newcomers; b.textContent = newcomers; b.title = `확인할 새 가입자 ${newcomers}명`; });
+    if (lastNew !== null && newcomers > lastNew) toast('앱에 새로 가입한 직원이 있습니다. 권한 관리에서 확인해 주세요.');
+    lastNew = newcomers;
     document.querySelectorAll('[data-ot-badge]').forEach(b => { b.hidden = !n; b.textContent = n; b.title = `승인할 추가 근무 ${n}건`; });
     if (lastOvertime !== null && n > lastOvertime) {
       if (isMobile()) toast('추가 근무 신청이 들어왔습니다.');
@@ -175,15 +178,18 @@ function loginView(id = '') {
   </form></div></div>`;
   const f = app.querySelector('form');
   (id ? f.password : f.login_id).focus();
-  f.querySelector('[data-signup]').onclick = () => signupForm(f, loginView);
+  f.querySelector('[data-signup]').onclick = () => signupForm(f, loginView, login);
   f.onsubmit = async e => {
     e.preventDefault();
-    try {
-      const r = await api('/auth/login', { method: 'POST', body: { login_id: f.login_id.value, password: f.password.value, device_id: deviceId(), device: inAndroidApp ? 'android-app' : isMobile() ? 'mobile-web' : 'web' } });
-      setToken(r.token); state.user = r.user;
-      location.hash = r.user.role === 'worker' ? '#/punch' : r.user.internal && !isMobile() ? '#/dashboard' : '#/dispatch';
-    } catch (err) { fail(err); }
+    try { await login(f.login_id.value, f.password.value); } catch (err) { fail(err); }
   };
+}
+
+async function login(id, password) {
+  const r = await api('/auth/login', { method: 'POST', body: { login_id: id, password, device_id: deviceId(), device: inAndroidApp ? 'android-app' : isMobile() ? 'mobile-web' : 'web' } });
+  setToken(r.token); state.user = r.user;
+  const to = r.user.role === 'worker' ? '#/punch' : r.user.internal && !isMobile() ? '#/dashboard' : '#/dispatch';
+  if (location.hash === to) route(); else location.hash = to; // 주소가 같으면 hashchange 가 오지 않음
 }
 
 async function route() {

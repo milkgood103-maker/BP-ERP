@@ -30,8 +30,10 @@ $router->add('POST', '/signup', [SignupController::class, 'store'], 'public');
 $router->add('GET', '/signup/companies', [SignupController::class, 'companies'], 'users.manage');
 $router->add('PUT', '/signup/companies', [SignupController::class, 'saveCompanies'], 'users.manage');
 $router->add('GET', '/signups', [SignupController::class, 'index'], 'users.manage');
-$router->add('POST', '/signups/{id}/approve', [SignupController::class, 'approve'], 'users.manage');
-$router->add('POST', '/signups/{id}/reject', [SignupController::class, 'reject'], 'users.manage');
+$router->add('POST', '/signups/{id}/link', [SignupController::class, 'link'], 'users.manage');
+$router->add('POST', '/signups/{id}/block', [SignupController::class, 'block'], 'users.manage');
+$router->add('POST', '/signups/{id}/allow', [SignupController::class, 'allow'], 'users.manage');
+$router->add('POST', '/signups/{id}/release', [SignupController::class, 'release'], 'users.manage');
 
 $router->add('GET', '/centers', [CenterController::class, 'index'], 'master.view');
 $router->add('POST', '/centers', [CenterController::class, 'store'], 'master.edit');

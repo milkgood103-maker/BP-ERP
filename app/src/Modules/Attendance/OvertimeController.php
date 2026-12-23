@@ -9,6 +9,7 @@ use App\Core\Db;
 use App\Core\HttpException;
 use App\Core\Input;
 use App\Core\Request;
+use App\Modules\Core\SignupController;
 
 /** 추가 근무·토요일(휴일) 근무 신청 (12-23 사용자: 신청 → 수석 승인, 대표 참조) */
 class OvertimeController
@@ -42,7 +43,7 @@ class OvertimeController
     /** 메뉴 숫자 표시 */
     public function count(Request $req): array
     {
-        return ['n' => Overtime::waiting(Auth::user())];
+        return ['n' => Overtime::waiting(Auth::user()), 'newcomers' => Auth::can('users.manage') ? SignupController::newcomers() : 0];
     }
 
     public function create(Request $req): array

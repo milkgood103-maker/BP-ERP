@@ -30,7 +30,7 @@ class Auth
         $ok = password_verify($password, $user['password_hash'] ?? self::NO_USER_HASH);
         if (!$user || !$ok) {
             LoginGuard::failed();
-            throw new HttpException(401, '아이디 또는 비밀번호가 맞지 않습니다.' . ($phone ? ' 새로 가입했다면 승인된 뒤에 로그인할 수 있습니다.' : ''));
+            throw new HttpException(401, '아이디 또는 비밀번호가 맞지 않습니다.');
         }
         LoginGuard::passed($key, $bucket, (int)$user['id'], $deviceHash);
         // 저장된 비밀번호는 암호화돼 있어 로그인할 때 입력한 값으로만 규칙에 맞는지 알 수 있음
