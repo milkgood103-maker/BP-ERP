@@ -37,7 +37,7 @@ class StaffController
         $labels = Auth::perm()['labels'];
         $profiles = $this->profiles();
         $items = $names = [];
-        foreach (Db::all("SELECT u.*, c.name AS center_name FROM users u LEFT JOIN centers c ON c.id = u.center_id WHERE u.role NOT IN ('carrier', 'customer') ORDER BY u.active DESC, FIELD(u.role, 'ceo', 'lead', 'senior', 'manager', 'temp', 'worker'), u.name, u.id") as $u) {
+        foreach (Db::all("SELECT u.*, c.name AS center_name FROM users u LEFT JOIN centers c ON c.id = u.center_id WHERE u.role NOT IN ('carrier', 'customer') ORDER BY u.active DESC, u.name, u.id") as $u) {
             $p = $profiles[(int)$u['id']] ?? null;
             $names[SignupController::nameKey($u['attendance_name'] ?: $u['name'])] = true;
             $items[] = [
@@ -47,6 +47,9 @@ class StaffController
                 'emp_no' => $p ? $p['emp_no'] : $u['emp_no'], 'hired_on' => $p ? $p['hired_on'] : $u['hired_on'], 'left_on' => $p['left_on'] ?? null, 'payroll' => (bool)$p,
             ];
         }
+        // 직급 순 (12-23 사용자): 권한표에 적은 순서. 퇴사는 뒤로, 같은 직급은 이름 순
+        $rank = array_flip(array_keys($labels));
+        usort($items, fn($a, $b) => [$b['active'], $rank[$a['role']] ?? 99] <=> [$a['active'], $rank[$b['role']] ?? 99]);
         // 출퇴근 기록에는 있는데 등록하지 않은 이름
         $missing = [];
         foreach (Db::all('SELECT worker, worker_key, company, center, work_date FROM attendance_scans WHERE removed_at IS NULL AND work_date > CURDATE() - INTERVAL 60 DAY ORDER BY scanned_at DESC') as $s) {
