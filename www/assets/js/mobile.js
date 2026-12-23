@@ -65,7 +65,7 @@ export function dayTitle(from, to) {
 
 /** 목록 위 조건: 날짜 넘기기 + 검색 + [조건]. 이름(name)과 data-* 는 PC 조건 칸과 같아 같은 코드로 동작함 */
 export function filterBar(filters, { ranges, centers, customers, carriers }) {
-  const extra = [filters.center_id, filters.customer_id, filters.carrier_id].filter(Boolean).length;
+  const extra = [filters.center_q, filters.customer_q, filters.carrier_q].filter(Boolean).length;
   return `${installHint()}<div class="filters m-filters">
     <div class="m-day"><button type="button" class="btn" data-day="-1" aria-label="하루 전">‹</button><b data-day-title></b><button type="button" class="btn" data-day="1" aria-label="하루 뒤">›</button></div>
     <div class="m-find"><input class="inp" type="search" name="q" placeholder="고객사, 지명, 차량, 기사" aria-label="검색" value="${esc(filters.q)}"><button type="button" class="btn" data-more aria-expanded="false">조건${extra ? ` ${extra}` : ''}</button></div>

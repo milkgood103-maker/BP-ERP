@@ -401,6 +401,26 @@ class DispatchController
             $where .= ' AND (d.customer_id = ? OR EXISTS (SELECT 1 FROM dispatch_charges x WHERE x.dispatch_id = d.id AND x.customer_id = ?))';
             array_push($params, (int)$v, (int)$v);
         }
+        // 조회 칸에 적은 글자가 든 배차 (12-23 사용자: 목록에서 고르지 않고 적어서 찾기, 비우면 전체)
+        if (($v = trim((string)$req->query('center_q'))) !== '') {
+            $where .= ' AND (d.center_id IN (SELECT ce.id FROM centers ce WHERE ce.name LIKE ?) OR d.origin LIKE ? OR d.destination LIKE ? OR d.waypoints LIKE ?)';
+            array_push($params, ...array_fill(0, 4, "%$v%"));
+        }
+        // 고객사·수송사 이름(약칭·상호명). 외부 계정은 이 칸이 없고, 가려진 약칭을 알아낼 수 있어 받지 않음
+        if (Auth::isInternal()) {
+            if (($v = trim((string)$req->query('customer_q'))) !== '') {
+                $ids = 'SELECT pa.customer_id FROM partners pa WHERE pa.customer_id IS NOT NULL AND (pa.name LIKE ? OR pa.short_name LIKE ?) UNION SELECT cu.id FROM customers cu WHERE cu.name LIKE ?';
+                $where .= " AND (d.customer_id IN ($ids) OR EXISTS (SELECT 1 FROM dispatch_charges x WHERE x.dispatch_id = d.id AND x.customer_id IN ($ids)))";
+                array_push($params, ...array_fill(0, 6, "%$v%"));
+            }
+            if (($v = trim((string)$req->query('carrier_q'))) !== '') {
+                $ids = 'SELECT pa.carrier_id FROM partners pa WHERE pa.carrier_id IS NOT NULL AND (pa.name LIKE ? OR pa.short_name LIKE ?) UNION SELECT cr.id FROM carriers cr WHERE cr.name LIKE ?';
+                // 수송협력사는 볼 수 있는 직원만 (못 보는 직원이 조회로 알아내지 않게)
+                $haul = self::canHaul();
+                $where .= " AND (d.carrier_id IN ($ids)" . ($haul ? " OR d.haul_carrier_id IN ($ids)" : '') . ')';
+                array_push($params, ...array_fill(0, $haul ? 6 : 3, "%$v%"));
+            }
+        }
         if ($v = $req->query('billing_type')) {
             $where .= ' AND d.billing_type = ?';
             $params[] = $v;
