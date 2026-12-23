@@ -1,4 +1,4 @@
-// 도급비 정산 (12-23 사용자): 도급사마다 단가테이블 → 달마다 근태로 공급가액 계산 → 확정. 계산은 모두 서버(Modules/Outsource/Calc.php)
+// 도급 관리 (12-23 사용자): 도급사마다 단가테이블 → 달마다 근태로 공급가액 계산 → 확정. 계산은 모두 서버(Modules/Outsource/Calc.php)
 import { api, esc, fail, formData, icon, modal, nameOptions, options, showErrors, today, toast, won } from '../core.js';
 import { colName, download, makeFormBook, readBook } from '../xlsx.js';
 import { comma, liveComma } from './quotes.js';
