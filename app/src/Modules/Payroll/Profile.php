@@ -59,6 +59,9 @@ class Profile
             'pension_base' => $won('pension_base'), 'health_base' => $won('health_base'),
             'hired_on' => $day('hired_on', '입사일'), 'left_on' => $day('left_on', '퇴사일'),
         ];
+        if ($p['basis'] !== 'month') {
+            $p['base'] = $p['annual'] = 0; // 일급·시급 직원은 일급과 시급만 (12-23 사용자)
+        }
         // 지급일은 정산기간과 따로 정함 (12-23 사용자). 비우면 그 기준의 기본 지급일
         $rule = Settings::rule($p['rule']);
         $p['pay'] = ($in['pay'] ?? '') === '' ? null : (int)$in['pay'];
