@@ -130,6 +130,27 @@ const TEXT = [
   ['예: 물량이 많아 상차 마무리', 'Masalan: yuk ko‘p, yuklashni tugatish', 'For example: many goods, finishing loading'],
   ['평일은 정해진 근무가 끝난 뒤의 시간만, 토요일·휴일은 일할 시간 전체를 적어 주세요. 자정을 넘기면 시작한 날짜로 신청합니다.', 'Ish kunlari faqat smenadan keyingi vaqtni, shanba va dam olish kunlari butun ish vaqtini yozing. Yarim tundan o‘tsa, boshlangan sana bilan ariza bering.', 'On weekdays, enter only the time after your shift. On Saturdays and holidays, enter the whole time. If it goes past midnight, use the start date.'],
   ['{0} 근무', '{0}: ish', '{0}: work'],
+  // 매니저 이상도 보는 메뉴와 승인 안내 (직원 화면에 두 언어가 섞이지 않게)
+  ['대시보드', 'Boshqaruv paneli', 'Dashboard'], ['수송관리', 'Tashish', 'Transport'], ['배차 관리', 'Reyslar', 'Dispatch'], ['배차', 'Reyslar', 'Dispatch'], ['배차 등록', 'Yangi reys', 'Add'], ['모두', 'Hammasi', 'All'],
+  ['수송 정산', 'Tashish hisob-kitobi', 'Transport settlement'], ['손익 분석', 'Foyda va zarar', 'Profit analysis'], ['수송 단가', 'Tashish narxlari', 'Transport rates'],
+  ['견적관리', 'Narx takliflari', 'Quotes'], ['견적 등록', 'Yangi taklif', 'New quote'], ['견적 기준', 'Taklif me’yorlari', 'Quote standards'], ['고객사별 단가표', 'Mijozlar narxlari', 'Prices by customer'],
+  ['계약관리', 'Shartnomalar', 'Contracts'], ['계약 등록', 'Yangi shartnoma', 'New contract'], ['계약 조회', 'Shartnomalar ro‘yxati', 'Contract list'],
+  ['정산관리', 'Hisob-kitob', 'Settlement'], ['정산 검증', 'Hisobni tekshirish', 'Settlement check'], ['정산서 출력', 'Hisobni chop etish', 'Print settlement'], ['청구데이터', 'Hisob ma’lumotlari', 'Billing data'],
+  ['직원 등록', 'Xodimlar ro‘yxati', 'Staff'], ['근태 관리', 'Davomat', 'Attendance'], ['급여 관리', 'Ish haqi', 'Payroll'], ['도급 관리', 'Pudrat', 'Outsourcing'], ['임시직 관리', 'Vaqtinchalik xodimlar', 'Temporary staff'],
+  ['기준정보', 'Asosiy ma’lumotlar', 'Basic data'], ['거래처 관리', 'Hamkorlar', 'Partners'], ['센터 등록', 'Markazlar', 'Centers'], ['배차 기준정보', 'Reys sozlamalari', 'Dispatch settings'],
+  ['준비중', 'Tayyorlanmoqda', 'Coming soon'], ['예정', 'Tez orada', 'Soon'], ['비품관리', 'Jihozlar', 'Supplies'], ['지출관리', 'Xarajatlar', 'Expenses'], ['손익관리', 'Foyda va zarar', 'Profit and loss'], ['설정', 'Sozlamalar', 'Settings'], ['권한 관리', 'Ruxsatlar', 'Permissions'],
+  ['대표', 'Direktor', 'CEO'], ['수석매니저', 'Bosh menejer', 'Lead manager'], ['선임매니저', 'Katta menejer', 'Senior manager'], ['매니저', 'Menejer', 'Manager'], ['임시직', 'Vaqtinchalik xodim', 'Temporary staff'],
+  ['<b>승인할 추가 근무 {0}건</b>이 있습니다. 눌러서 확인하세요.', '<b>Tasdiqlash kerak bo‘lgan qo‘shimcha ish: {0} ta.</b> Ko‘rish uchun bosing.', '<b>{0} overtime requests to approve.</b> Tap to check.'],
+  ['<b>승인할 출퇴근 {0}건</b>이 있습니다. 눌러서 근태 관리에서 확인하세요.', '<b>Tasdiqlash kerak bo‘lgan kelish-ketish: {0} ta.</b> Ko‘rish uchun bosing.', '<b>{0} clock records to approve.</b> Tap to check in Attendance.'],
+  ['적용 시작일', 'Boshlanish sanasi', 'Start date'], ['내 신청', 'Mening arizalarim', 'My requests'], ['승인을 기다리는 신청이 없습니다.', 'Kutilayotgan ariza yo‘q.', 'No requests are waiting.'],
+  ['{0}부터 승인된 추가 근무와 토요일·휴일 근무만 계산합니다. 실제로 일한 시간과 겹치는 만큼만 인정됩니다. 승인은 수석이 하고, 대표님은 모든 신청과 결과를 봅니다. 수석 본인의 신청은 대표님이 승인합니다.', '{0} dan boshlab faqat tasdiqlangan qo‘shimcha ish va shanba, dam olish kunidagi ish hisoblanadi. Faqat haqiqatda ishlangan vaqt qabul qilinadi. Arizalarni bosh menejer tasdiqlaydi, direktor hammasini ko‘radi. Bosh menejerning arizasini direktor tasdiqlaydi.', 'From {0}, only approved overtime and Saturday or holiday work is counted, and only for the time actually worked. The lead manager approves, and the CEO sees every request and result. The CEO approves the lead manager’s own requests.'],
+  ['아직 적용 시작일이 없어 지금까지처럼 설문에 적은 추가 근무로 계산합니다. [적용 시작일]을 정하면 그날부터 승인된 것만 계산합니다.', 'Yangi tartib hali boshlanmagan. Qo‘shimcha ish avvalgidek so‘rovnoma bo‘yicha hisoblanadi. [Boshlanish sanasi] belgilansa, shu kundan faqat tasdiqlangani hisoblanadi.', 'The new rule has not started yet. Overtime is still counted from the survey. Once you set a [Start date], only approved work counts from that day.'],
+  ['아직 적용 시작일이 없어 지금까지처럼 설문에 적은 추가 근무로 계산합니다. [적용 시작일]을 정하면 그날부터 승인된 것만 계산합니다. 승인은 수석이 하고, 대표님은 모든 신청과 결과를 봅니다. 수석 본인의 신청은 대표님이 승인합니다.', 'Yangi tartib hali boshlanmagan. Qo‘shimcha ish avvalgidek so‘rovnoma bo‘yicha hisoblanadi. [Boshlanish sanasi] belgilansa, shu kundan faqat tasdiqlangani hisoblanadi. Arizalarni bosh menejer tasdiqlaydi, direktor hammasini ko‘radi.', 'The new rule has not started yet. Overtime is still counted from the survey. Once you set a [Start date], only approved work counts from that day. The lead manager approves, and the CEO sees every request and result.'],
+  ['확인하고 승인', 'Tekshirib tasdiqlash', 'Check and approve'], ['승인 취소', 'Tasdiqni bekor qilish', 'Undo approval'], ['승인했습니다.', 'Tasdiqlandi.', 'Approved.'], ['반려했습니다.', 'Rad etildi.', 'Rejected.'], ['승인 취소했습니다.', 'Tasdiq bekor qilindi.', 'Approval undone.'],
+  ['직원이 볼 사유', 'Xodim ko‘radigan sabab', 'Reason shown to the employee'], ['직원', 'Xodim', 'Employee'], ['{0} 승인 취소', '{0}: tasdiqni bekor qilish', '{0}: undo approval'],
+  ['이 날부터 승인된 것만 계산', 'Shu kundan faqat tasdiqlangani hisoblanadi', 'Count only approved work from this day'], ['저장', 'Saqlash', 'Save'], ['저장했습니다.', 'Saqlandi.', 'Saved.'],
+  ['그 전 날짜는 지금까지처럼 설문에 적은 대로 계산합니다. 비워 두면 적용하지 않습니다. ERP에 로그인하는 우리 직원에게만 적용되고, 도급사 직원과 임시직은 지금 방식 그대로입니다. 휴일은 급여 관리에 등록한 휴무일을 따릅니다.', 'Undan oldingi kunlar so‘rovnoma bo‘yicha hisoblanadi. Bo‘sh qoldirilsa, qo‘llanmaydi. Faqat ERP ga kiradigan o‘z xodimlarimizga tegishli, pudrat va vaqtinchalik xodimlar uchun o‘zgarmaydi. Dam olish kunlari ish haqi bo‘limidagi ro‘yxatga ko‘ra olinadi.', 'Earlier days are still counted from the survey. Leave it empty to not apply the rule. It applies only to our own staff who log in to the ERP; outsourced and temporary staff stay as they are. Holidays follow the days off set in Payroll.'],
+  ['이미 적용 중인 날짜를 바꾸면 확정하지 않은 급여가 다시 계산됩니다. 바꿀까요?', 'Sana o‘zgartirilsa, tasdiqlanmagan ish haqi qayta hisoblanadi. O‘zgartirilsinmi?', 'Changing the date recalculates pay that is not final. Change it?'],
   // 서버가 보내는 안내
   ['입력값을 확인하세요.', 'Kiritilgan ma’lumotni tekshiring.', 'Please check what you entered.'],
   ['아이디 또는 비밀번호가 맞지 않습니다.', 'Login yoki parol noto‘g‘ri.', 'The ID or password is wrong.'],
@@ -166,7 +187,7 @@ export function addTexts(rows) {
   for (const [ko, ...to] of rows) {
     if (!/\{\d\}/.test(ko)) { exact.set(ko, to[COL]); continue; }
     const order = [...ko.matchAll(/\{(\d)\}/g)].map(m => m[1]);
-    patterns.push({ re: new RegExp('^' + ko.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{\d\}/g, '([\\s\\S]+?)') + '$'), order, tag: ko.includes('<'), to: to[COL], size: ko.length });
+    patterns.push({ re: new RegExp('^' + ko.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{\d\}/g, '([\\s\\S]+?)') + '$'), order, tag: ko.includes('<'), dot: ko.includes(' · '), unit: ko.replace(/\{\d\}/g, '').length <= 3, to: to[COL], size: ko.length });
   }
   patterns.sort((a, b) => b.size - a.size); // 더 구체적인 문장 먼저
 }
@@ -179,11 +200,13 @@ export function tr(text, tag = false) {
   const hit = exact.get(s) ?? dates(s);
   if (hit !== undefined) return text.replace(text.trim(), () => hit);
   for (const p of patterns) {
-    if (p.tag !== tag) continue;
+    if (p.tag !== tag || (!tag && !p.dot && s.includes(' · '))) continue; // 점으로 이은 글은 아래에서 나눠서
     const m = p.re.exec(s);
-    if (m) return text.replace(text.trim(), () => p.to.replace(/\{(\d)\}/g, (_, k) => tr(m[1 + p.order.indexOf(k)])));
+    // '{0}일'처럼 짧은 것은 숫자가 있을 때만 ('적용 시작일'을 날수로 읽지 않게)
+    if (m && (!p.unit || /\d/.test(m[1]))) return text.replace(text.trim(), () => p.to.replace(/\{(\d)\}/g, (_, k) => tr(m[1 + p.order.indexOf(k)])));
   }
-  return !tag && s.includes(' · ') ? s.split(' · ').map(tr).join(' · ') : text;
+  const sep = !tag && [' · ', ' / '].find(x => s.includes(x));
+  return sep ? text.replace(text.trim(), () => s.split(sep).map(x => tr(x)).join(sep)) : text;
 }
 function dates(s) {
   const wd = c => DAYS['일월화수목금토'.indexOf(c)];

@@ -22,7 +22,7 @@ export async function render(page, actions) {
   const working = r.last?.kind === 'in' && now() - d(r.last.scanned_at) < 20 * 3600e3;
   const month = r.now.slice(0, 7), mine = r.days.filter(x => x.date.startsWith(month));
   const count = f => mine.filter(x => x.flags.includes(f)).length;
-  const button = k => `<button type="button" class="punch-btn${(k === 'out') === working ? ' on' : ''}" data-punch="${k}">${KIND[k]}<small data-no-i18n>${lang !== 'ko' ? KIND[k] : k === 'in' ? 'kelish' : 'ketish'}</small></button>`;
+  const button = k => `<button type="button" class="punch-btn${(k === 'out') === working ? ' on' : ''}" data-punch="${k}">${KIND[k]}</button>`;
   page.innerHTML = `${langBar()}${isMobile() ? installHint() : ''}
     <section class="card punch"><div class="punch-now"><span data-date></span><b data-clock></b>
       <span class="sub">${working ? `${esc(md(r.last.scanned_at))} ${esc(hm(r.last.scanned_at))}에 출근했습니다` : r.last ? `마지막 기록 ${esc(md(r.last.scanned_at))} ${esc(hm(r.last.scanned_at))} ${KIND[r.last.kind]}` : '아직 찍은 기록이 없습니다'}</span></div>

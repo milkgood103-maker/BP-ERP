@@ -6,7 +6,7 @@ const WEEK = '일월화수목금토';
 const STATUS = { wait: ['승인 대기', 'navy'], approved: ['승인', 'green'], rejected: ['반려', 'orange'], canceled: ['신청 취소', ''] };
 const day = s => `${md(`${s} 00:00:00`)} (${WEEK[d(`${s} 00:00:00`).getDay()]})`;
 const dur = m => [Math.floor(m / 60) && `${Math.floor(m / 60)}시간`, m % 60 && `${m % 60}분`].filter(Boolean).join(' ');
-const TABS = [['wait', '승인 대기'], ['', '전체'], ['mine', '내 신청']];
+const TABS = [['wait', '승인 대기'], ['', '모두'], ['mine', '내 신청']];
 
 export async function render(page, actions) {
   const r = await api('/attendance/overtime');
@@ -95,7 +95,7 @@ export async function render(page, actions) {
     { footer: '<button type="button" class="btn" data-close>닫기</button><button type="button" class="btn primary" data-ok>저장</button>' });
     m.el.querySelector('[data-ok]').onclick = async () => {
       const start = m.el.querySelector('[name=start]').value;
-      if (r.start && r.start <= r.today && start !== r.start && !confirm('이미 적용 중인 날짜를 바꾸면 확정하지 않은 급여가 다시 계산됩니다. 바꿀까요?')) return;
+      if (r.start && r.start <= r.today && start !== r.start && !confirm(tr('이미 적용 중인 날짜를 바꾸면 확정하지 않은 급여가 다시 계산됩니다. 바꿀까요?'))) return;
       try { await api('/attendance/overtime/start', { method: 'PUT', body: { start } }); m.close(); await again('저장했습니다.'); } catch (e) { showErrors(m.el, e); }
     };
   }
