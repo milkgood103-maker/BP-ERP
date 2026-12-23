@@ -1,5 +1,6 @@
 // 권한 관리: 사용자 계정 + 직급별·직원별 권한 (수정은 대표만, 12-22 사용자)
 import { RULE } from '../account.js';
+import { companiesModal } from '../companies.js';
 import { isMobile } from '../mobile.js';
 import { api, bindPhone, esc, fail, formData, icon, lookups, mdhm, modal, nameOptions, options, phoneNo, showErrors, state, toast } from '../core.js';
 
@@ -20,7 +21,7 @@ export async function render(page, actions) {
   const [r, wait, customers, carriers] = await Promise.all([api('/users'), api('/signups'), api('/transport/customers'), api('/transport/carriers')]);
   actions.innerHTML = `<button type="button" class="btn" data-companies>소속 목록</button><button type="button" class="btn primary" data-new>${icon.plus}사용자 추가</button>`;
   actions.querySelector('[data-new]').onclick = () => edit(null);
-  actions.querySelector('[data-companies]').onclick = companies;
+  actions.querySelector('[data-companies]').onclick = () => companiesModal(() => render(page, actions));
   const roles = Object.entries(r.roles);
   const canEdit = !!r.can_edit_permissions;
   const lock = u => Number(u.locked) ? ' <span class="pill orange">잠김</span>' : Number(u.waiting) ? ' <span class="pill orange">잠시 잠김</span>' : '';
@@ -69,19 +70,6 @@ export async function render(page, actions) {
     try { await api(`/signups/${s.id}/reject`, { method: 'POST', body: {} }); toast('거절했습니다.'); render(page, actions); } catch (e) { fail(e); }
   }; });
   page.querySelectorAll('[data-yes]').forEach(b => { b.onclick = () => approve(wait.items.find(x => String(x.id) === b.dataset.yes)); });
-
-  /** 직원 소속 사업자 목록. 가입 화면에서 고르는 이름 */
-  function companies() {
-    const more = wait.used.filter(x => x !== '없음' && !wait.companies.includes(x));
-    const m = modal('소속 목록', `<p class="sub" style="margin:0">직원이 앱에서 가입할 때 고르는 소속 사업자입니다. 한 줄에 하나씩 적으세요. 가입 화면은 누구나 볼 수 있으니 직원 소속만 넣어 주세요.</p>
-      <textarea class="inp" rows="10" data-names aria-label="소속 목록">${esc(wait.companies.join('\n'))}</textarea>
-      ${more.length ? `<div class="sub">출퇴근 설문에 있는 소속: ${more.map(x => `<button type="button" class="btn sm" data-put="${esc(x)}">+ ${esc(x)}</button>`).join(' ')}</div>` : ''}`, { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>저장</button>' });
-    const ta = m.el.querySelector('[data-names]');
-    m.el.querySelectorAll('[data-put]').forEach(b => { b.onclick = () => { ta.value = `${ta.value.trim()}\n${b.dataset.put}`.trim(); b.remove(); }; });
-    m.el.querySelector('[data-ok]').onclick = async () => {
-      try { await api('/signup/companies', { method: 'PUT', body: { items: ta.value.split('\n') } }); m.close(); toast('저장했습니다.'); render(page, actions); } catch (e) { fail(e); }
-    };
-  }
 
   const staffRoles = roles.filter(([k]) => !['carrier', 'customer'].includes(k) && (k !== 'ceo' || state.user.role === 'ceo'));
   function approve(s) {

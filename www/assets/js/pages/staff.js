@@ -1,4 +1,5 @@
 // 직원 등록 (12-23 사용자): 가입 전에 직원을 먼저 등록하고, 가입하면 [권한 관리]의 승인에서 연결. 급여·주민번호는 급여 관리에서
+import { addCompany, companiesModal } from '../companies.js';
 import { api, bindPhone, can, esc, fail, formData, icon, lookups, modal, nameOptions, options, phoneNo, showErrors, toast } from '../core.js';
 
 const filter = { q: '', state: 'on' };
@@ -6,7 +7,8 @@ const filter = { q: '', state: 'on' };
 export async function render(page, actions) {
   const [r, L] = await Promise.all([api('/staff'), lookups()]);
   const reload = () => render(page, actions);
-  actions.innerHTML = `<button type="button" class="btn primary" data-new>${icon.plus}직원 등록</button>`;
+  actions.innerHTML = `<button type="button" class="btn" data-companies>소속 목록</button><button type="button" class="btn primary" data-new>${icon.plus}직원 등록</button>`;
+  actions.querySelector('[data-companies]').onclick = () => companiesModal(reload);
   actions.querySelector('[data-new]').onclick = () => edit({});
   const count = { on: r.items.filter(u => u.active).length, before: r.items.filter(u => u.active && u.no_login).length, off: r.items.filter(u => !u.active).length };
   page.innerHTML = `${r.waiting ? `<a class="notice navy" href="#/users" style="text-decoration:none">${icon.shield}<div><b>가입 승인을 기다리는 신청 ${r.waiting}건</b>이 있습니다. 눌러서 등록한 직원과 연결해 주세요.</div></a>` : ''}
@@ -38,7 +40,8 @@ export async function render(page, actions) {
     const m = modal(u.id ? `${u.name} 직원 정보` : '직원 등록', `<form data-f style="display:grid;gap:14px"><div class="grid g2">
       <label class="field">이름<input class="inp" name="name" maxlength="50" value="${esc(u.name || '')}"></label>
       <label class="field">휴대폰 번호<input class="inp" name="phone" maxlength="13" value="${esc(u.phone || '')}" placeholder="가입할 번호와 같게"></label>
-      <label class="field">소속<select class="inp" name="company">${nameOptions(r.companies, u.company, '선택 안 함')}</select></label>
+      <div class="field"><label for="st-company">소속</label><div style="display:flex;gap:6px"><select class="inp" id="st-company" name="company" style="flex:1;min-width:0">${nameOptions(r.companies, u.company, '선택 안 함')}</select><button type="button" class="btn" data-add-company>+ 추가</button></div>
+        <div data-company-box style="display:flex;gap:6px"><input class="inp" maxlength="100" placeholder="새 소속 이름" aria-label="새 소속 이름" style="flex:1;min-width:0"><button type="button" class="btn primary" data-put-company>넣기</button></div></div>
       <label class="field">직급<select class="inp" name="role"${joined ? ' disabled' : ''}>${joined ? `<option>${esc(u.role_label)}</option>` : options(Object.entries(r.roles).reverse().map(([id, name]) => ({ id, name })), u.role || 'worker')}</select></label>
       <label class="field">사원번호 (경리나라와 같게)<input class="inp" name="emp_no" maxlength="40" value="${esc(u.emp_no || '')}"${lock}></label>
       <label class="field">입사일<input class="inp" type="date" name="hired_on" value="${esc(u.hired_on || '')}"${lock}></label>
@@ -49,6 +52,23 @@ export async function render(page, actions) {
     { footer: `${u.id && u.no_login && !u.payroll ? '<button type="button" class="btn" data-del style="margin-right:auto">삭제</button>' : ''}${u.id && can('payroll.manage') ? '<a class="btn" href="#/payroll/staff" data-pay>급여 설정으로</a>' : ''}<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>저장</button>` });
     const f = m.el.querySelector('[data-f]');
     bindPhone(f.phone);
+    // 새 소속: 넣으면 바로 [소속 목록]에 저장되고 이 직원의 소속으로 골라짐
+    const box = m.el.querySelector('[data-company-box]'), name = box.querySelector('input'), put = box.querySelector('button');
+    const show = on => { box.style.display = on ? 'flex' : 'none'; if (on) name.focus(); };
+    show(false);
+    m.el.querySelector('[data-add-company]').onclick = () => show(box.style.display === 'none');
+    put.onclick = async () => {
+      if (!name.value.trim()) { name.focus(); return; }
+      put.disabled = true;
+      try {
+        const x = await addCompany(name.value);
+        r.companies = x.items;
+        f.company.innerHTML = nameOptions(x.items, x.name, '선택 안 함');
+        name.value = ''; show(false); toast(`소속 목록에 ${x.name}을(를) 넣었습니다.`);
+      } catch (e) { fail(e); }
+      put.disabled = false;
+    };
+    name.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); put.click(); } };
     m.el.querySelector('[data-pay]')?.addEventListener('click', () => m.close());
     m.el.querySelector('[data-del]')?.addEventListener('click', async () => {
       if (!confirm(`${u.name} 직원 등록을 지울까요?`)) return;
@@ -56,6 +76,7 @@ export async function render(page, actions) {
     });
     const ok = m.el.querySelector('[data-ok]');
     ok.onclick = async () => {
+      if (box.style.display !== 'none' && name.value.trim()) { name.focus(); toast('새 소속은 [넣기]를 눌러야 저장됩니다.', true); return; }
       ok.disabled = true;
       try { await api(u.id ? `/staff/${u.id}` : '/staff', { method: u.id ? 'PUT' : 'POST', body: formData(f) }); m.close(); toast('저장했습니다.'); reload(); } catch (e) { ok.disabled = false; showErrors(f, e); }
     };
