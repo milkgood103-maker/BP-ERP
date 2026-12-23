@@ -26,7 +26,8 @@ class Parts
         if ($n === 0) {
             self::purge();
         }
-        if (count(glob("$dir/{$owner}_*") ?: []) >= self::MAX_COUNT * 3) {
+        // 한 사람당, 그리고 모두 합쳐서 (약 128KB × 3,000 = 384MB) 넘으면 받지 않음
+        if (count(glob("$dir/{$owner}_*") ?: []) >= self::MAX_COUNT * 3 || count(glob("$dir/*") ?: []) >= self::MAX_COUNT * 3 * 2.5) {
             throw new HttpException(429, '한꺼번에 보낸 자료가 너무 많습니다. 잠시 뒤 다시 해 주세요.');
         }
         if (@file_put_contents(self::path($owner, $id, $n), $data) !== strlen($data)) {

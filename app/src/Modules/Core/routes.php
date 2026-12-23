@@ -9,6 +9,10 @@ use App\Modules\Core\UserController;
 $router->add('POST', '/auth/login', [AuthController::class, 'login'], 'public');
 // 128KB가 넘는 요청은 화면이 나눠 보냄 (Parts)
 $router->add('POST', '/parts', function (App\Core\Request $req): array {
+    // 가입만 하면 누구나 로그인되므로(임시권한) 회사 직원과 사진을 올리는 협력사만: 아무나 조각으로 서버 용량을 채우지 못하게
+    if (!App\Core\Auth::isInternal() && !App\Core\Auth::can('transport.attachment.upload')) {
+        throw new App\Core\HttpException(403, '권한이 없습니다.');
+    }
     App\Core\Parts::put('u' . App\Core\Auth::id(), (string)$req->query('id', ''), (int)$req->query('n', -1), (string)file_get_contents('php://input'));
     return ['ok' => true];
 });
