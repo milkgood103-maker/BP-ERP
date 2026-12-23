@@ -456,7 +456,7 @@ body.m .m-view .dcols > .dcol > :not([data-keep]) { display: none !important; }
 .m-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; } .m-acts:empty { display: none; } a.btn { text-decoration: none; } .m-call { color: var(--navy); font-weight: 600; }
 .m-kv > div { display: flex; gap: 12px; align-items: baseline; font-size: 14.5px; } .m-kv > div > .sub { flex: 0 0 76px; font-size: 13px; } .m-kv > div > span:last-child { min-width: 0; overflow-wrap: anywhere; white-space: pre-line; } .m-kv:not(:has(> div)) { display: none; }
 .m-more-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .m-more-acts .btn { padding: 0 8px; }
-/* 근태현황 (보기 전용) */
+/* 근태관리 (보기 전용) */
 body.m .m-at .seg { width: 100%; } body.m .m-at .seg button { flex: 1; min-height: 38px; } body.m .m-at > div:nth-child(2) { width: 100%; } body.m .m-at > div:nth-child(2) .inp { flex: 1; } body.m .m-at > select { flex: 1 1 40%; width: auto !important; } body.m .m-at > input { flex: 1 1 100%; width: auto !important; } body.m .m-at .spacer { display: none; }
 body.m .split { gap: 14px; } body.m .split > .list { flex-basis: 100%; } body.m .card-h { padding: 14px; } body.m div.m-card:active { background: #fff; }
 /* 가입·출퇴근 (PC 에서 직원이 열어도 같은 모양) */

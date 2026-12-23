@@ -470,7 +470,7 @@ class PayrollController
         try {
             $rows = Db::all('SELECT * FROM attendance_scans WHERE work_date BETWEEN ? AND ? AND removed_at IS NULL ORDER BY work_date, scanned_at', [$from, max(array_column($targets, 'to'))]);
         } catch (\PDOException $e) {
-            throw new HttpException(503, '근태현황 표가 아직 준비되지 않았습니다. setup.php 로 DB 업데이트(070·071)를 먼저 실행해 주세요.');
+            throw new HttpException(503, '근태관리 표가 아직 준비되지 않았습니다. setup.php 로 DB 업데이트(070·071)를 먼저 실행해 주세요.');
         }
         foreach ($rows as $s) {
             $this->scans[$s['worker_key']][$s['work_date']][] = $s;

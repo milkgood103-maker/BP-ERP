@@ -10,7 +10,7 @@ const PERM_ROWS = [
   ['quote.view', '견적 조회'], ['quote.edit', '견적 등록·수정'], ['quote.cost', '견적 원가·손익 보기'], ['quote.delete', '견적 삭제'], ['quote.unconfirm', '견적 확정 풀기'],
   ['contract.view', '계약 조회 (고객사 단가·계약 구조)'], ['contract.cost', '계약 하불 단가·손익 보기'], ['contract.edit', '계약 등록·수정 (하불 단가 보기도 켜야 함)'], ['contract.delete', '계약 삭제'],
   ['settle.view', '정산검증 조회 (하불 단가 보기도 켜야 함)'], ['settle.edit', '정산 원자료 올리기·주문 처리'], ['settle.confirm', '정산 확정'], ['settle.unconfirm', '정산 확정 해제'],
-  ['attendance.view', '근태현황 보기 (전 직원 출퇴근)'], ['attendance.edit', '근태 시트 연결·판정 기준·근무지 위치·출퇴근 승인'], ['payroll.manage', '급여 (전 직원 급여 보기·설정·확정)'],
+  ['attendance.view', '근태관리 보기 (전 직원 출퇴근)'], ['attendance.edit', '근태 시트 연결·판정 기준·근무지 위치·출퇴근 승인'], ['payroll.manage', '급여관리 (전 직원 급여 보기·설정·확정)'],
   ['master.view', '기준정보 조회'], ['master.edit', '기준정보 등록·수정'], ['users.manage', '사용자 계정 관리'],
 ];
 const has = (list, p) => list.some(x => x === '*' || x === p || (x.endsWith('.*') && p.startsWith(x.slice(0, -1))));
@@ -88,7 +88,7 @@ export async function render(page, actions) {
       <label class="field">직급<select class="inp" name="role">${options([...staffRoles].reverse().map(([id, name]) => ({ id, name })), 'worker')}</select></label>
       <span class="sub">직급은 나중에 사용자 수정에서 바꿀 수 있습니다. 매니저 이상은 처음 로그인할 때 8자 이상 비밀번호로 바꿔야 메뉴가 열립니다.</span>
       <label class="field">소속<select class="inp" name="company">${nameOptions(wait.companies, s.company, '선택')}</select></label>
-      <label class="field">근태현황 이름<input class="inp" name="attendance_name" value="${esc(s.name)}"></label>
+      <label class="field">근태관리 이름<input class="inp" name="attendance_name" value="${esc(s.name)}"></label>
       <span class="sub">출퇴근 설문에 적는 이름과 같으면 기록이 한 사람으로 이어집니다. 같은 이름이 둘이면 "홍길동B"처럼 구분하세요.</span></form>`, { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>승인</button>' });
     const f = m.el.querySelector('[data-f]');
     m.el.querySelector('[data-ok]').onclick = async () => {
@@ -107,7 +107,7 @@ export async function render(page, actions) {
       <label class="field" data-center>센터<select class="inp" name="center_id">${options(L.centers, u.center_id, { empty: '—' })}</select></label>
       <label class="field">연락처<input class="inp" name="phone" value="${esc(u.phone || '')}"></label>
       <label class="field">상태<select class="inp" name="active"><option value="1"${u.active == 1 ? ' selected' : ''}>사용</option><option value="0"${u.active == 1 ? '' : ' selected'}>중지 (로그인 차단)</option></select></label>
-      ${u.id && 'attendance_name' in u ? `<label class="field" data-staff>소속 (근태·급여)<select class="inp" name="company">${nameOptions(wait.companies, u.company, '선택 안 함')}</select></label><label class="field" data-staff>근태현황 이름<input class="inp" name="attendance_name" value="${esc(u.attendance_name || '')}" placeholder="비우면 ${esc(u.name)}"></label>` : ''}
+      ${u.id && 'attendance_name' in u ? `<label class="field" data-staff>소속 (근태·급여)<select class="inp" name="company">${nameOptions(wait.companies, u.company, '선택 안 함')}</select></label><label class="field" data-staff>근태관리 이름<input class="inp" name="attendance_name" value="${esc(u.attendance_name || '')}" placeholder="비우면 ${esc(u.name)}"></label>` : ''}
     </form>${lock(u) ? '<div class="notice"><div>비밀번호를 여러 번 틀려 잠긴 계정입니다. <button type="button" class="btn sm" data-unlock>잠금 풀기</button></div></div>' : ''}${canEdit && u.id && u.role !== 'ceo' ? `<div data-up style="margin-top:14px;border-top:1px solid var(--line,#E5E7EB);padding-top:12px">
       <div style="display:flex;gap:16px;align-items:center;margin-bottom:8px"><b>권한</b>
         <label style="display:flex;gap:6px;align-items:center"><input type="radio" name="pmode" value="role"${u.custom ? '' : ' checked'}> 직급 기본 따름</label>

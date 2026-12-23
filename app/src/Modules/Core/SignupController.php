@@ -176,7 +176,7 @@ class SignupController
         return mb_strtolower(preg_replace('/\s+/u', '', $name));
     }
 
-    /** 근태현황 이름은 직원마다 달라야 함 (같으면 두 사람 기록이 합쳐짐) */
+    /** 근태관리 이름은 직원마다 달라야 함 (같으면 두 사람 기록이 합쳐짐) */
     public static function assertName(string $name, int $userId): void
     {
         foreach (Db::all('SELECT id, name, attendance_name FROM users WHERE id <> ? AND role NOT IN ("carrier", "customer")', [$userId]) as $u) {
