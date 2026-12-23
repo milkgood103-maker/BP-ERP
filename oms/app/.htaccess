@@ -1,0 +1,8 @@
+# 서버 코드·설정·DB 설치 파일: 웹에서 직접 열리지 않게 막음 (카페24: 웹 루트의 erp/app)
+<IfModule mod_authz_core.c>
+  Require all denied
+</IfModule>
+<IfModule !mod_authz_core.c>
+  Order allow,deny
+  Deny from all
+</IfModule>

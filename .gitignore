@@ -4,3 +4,8 @@ storage/*
 !storage/.gitkeep
 .DS_Store
 node_modules/
+oms/app/config/config.php
+oms/app/config/setup.key
+oms/storage/*
+!oms/storage/.htaccess
+!oms/storage/.gitkeep
