@@ -19,6 +19,7 @@ import * as attendance from './pages/attendance.js';
 import * as punch from './pages/punch.js';
 import * as payroll from './pages/payroll.js';
 import * as outsource from './pages/outsource.js';
+import * as labor from './pages/labor.js';
 import * as staff from './pages/staff.js';
 import * as myPayslips from './pages/my-payslips.js';
 import * as quotePresets from './pages/quote-presets.js';
@@ -45,6 +46,7 @@ const ROUTES = {
   staff: { page: staff, title: '직원 등록', crumb: '인사관리', perm: 'users.manage' },
   payroll: { page: payroll, title: '급여 관리', crumb: '인사관리', perm: 'payroll.manage' },
   outsource: { page: outsource, title: '도급 관리', crumb: '인사관리', perm: 'payroll.manage' },
+  labor: { page: labor, title: '외부 인력비', crumb: '인사관리', perm: 'payroll.manage' },
   'my-payslips': { page: myPayslips, title: '급여명세서', crumb: '인사관리', when: u => !u.partner_id && !['carrier', 'customer'].includes(u.role) }, // 직급 없는 직원(worker)도 본인 것은 봄
   places: { page: places, title: '센터 등록', crumb: '기준정보', perm: 'master.view' },
   options: { page: optionsPage, title: '배차 기준정보', crumb: '기준정보', perm: 'master.view' },
@@ -89,7 +91,7 @@ function layout(current) {
       ${navLink('quote-prices', '고객사별 단가표', icon.doc, current)}</div>
     ${canSee('contracts') ? `<div class="nav nav-group"><div class="nav-title">계약관리</div>${navLink('contract-new', '계약 등록', icon.doc, current)}${navLink('contracts', '계약 조회', icon.shield, current)}</div>` : ''}
     ${canSee('partner-settlements') ? `<div class="nav nav-group"><div class="nav-title">정산관리</div>${navLink('partner-settlements', '정산 검증', icon.wallet, current)}${navLink('settlement-docs', '정산서 출력', icon.doc, current)}${navLink('carrier-bills', '청구데이터', icon.truck, current)}</div>` : ''}` : ''}
-    <div class="nav nav-group"><div class="nav-title">인사관리</div>${navLink('staff', '직원 등록', icon.plus, current)}${navLink('attendance', '근태 관리', icon.clock, current)}${navLink('payroll', '급여 관리', icon.wallet, current)}${navLink('outsource', '도급 관리', icon.bldg, current)}${navLink('my-payslips', '급여명세서', icon.doc, current)}</div>
+    <div class="nav nav-group"><div class="nav-title">인사관리</div>${navLink('staff', '직원 등록', icon.plus, current)}${navLink('attendance', '근태 관리', icon.clock, current)}${navLink('payroll', '급여 관리', icon.wallet, current)}${navLink('outsource', '도급 관리', icon.bldg, current)}${navLink('labor', '외부 인력비', icon.wallet, current)}${navLink('my-payslips', '급여명세서', icon.doc, current)}</div>
     <div class="nav nav-group"><div class="nav-title">기준정보</div>
       ${navLink('partners', '거래처 관리', icon.bldg, current)}
       ${navLink('places', '센터 등록', icon.pin, current)}
