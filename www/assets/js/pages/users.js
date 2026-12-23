@@ -28,7 +28,7 @@ export async function render(page, actions) {
   const status = u => (u.active == 1 ? '<span class="pill green">사용</span>' : '<span class="pill">중지</span>') + lock(u);
   const where = u => u.partner_name || u.company || u.center_name || '—';
   page.innerHTML = `
-  ${wait.items.length ? `<section class="card"><div class="card-h"><h2>앱 가입 승인 대기</h2><span class="pill orange">${wait.items.length}</span></div><div class="card-b m-list">${wait.items.map(s => `<div class="m-card" data-wait="${s.id}"><span class="m-row"><b class="m-cust">${esc(s.name)} · ${esc(s.company || '')}</b><span class="sub">${esc(mdhm(s.created_at))}</span></span>
+  ${wait.items.length ? `<section class="card"><div class="card-h"><h2>앱 가입 승인 대기</h2><span class="pill orange">${wait.items.length}</span></div><div class="card-b m-list">${wait.items.map(s => `<div class="m-card" data-wait="${s.id}"><span class="m-row"><b class="m-cust">${esc([s.name, s.company].filter(Boolean).join(' · '))}</b><span class="sub">${esc(mdhm(s.created_at))}</span></span>
     <span>${esc(phoneNo(s.phone))}</span>
     ${[s.account && `이미 계정이 있는 번호입니다(${s.account}). 본인이면 거절하고 비밀번호를 다시 정해 주세요.`, s.same_phone && `ERP 아이디 ${s.same_phone}의 연락처와 같은 번호입니다. 이미 아이디가 있으면 거절하세요.`, s.same_name && `같은 이름의 사용자가 있습니다(${s.same_name}).`, Number(s.repeats) && `같은 번호로 ${s.repeats}번 더 신청했습니다. 본인에게 확인해 주세요.`].filter(Boolean).map(t => `<span class="sub o">${esc(t)}</span>`).join('')}
     ${Object.keys(s.matches || {}).length ? '<b class="sub" style="color:var(--navy)">등록해 둔 직원과 같은 번호나 이름입니다. 승인하면서 연결할 수 있습니다.</b>' : ''}
@@ -79,7 +79,7 @@ export async function render(page, actions) {
       ${staff.length ? `<label class="field" style="grid-column:1 / -1">등록된 직원과 연결<select class="inp" name="staff_id">${options([...staff].sort((x, y) => !!s.matches[y.id] - !!s.matches[x.id]).map(x => ({ id: x.id, name: [x.name, x.company, x.phone && phoneNo(x.phone), HOW[s.matches[x.id]]].filter(Boolean).join(' · ') })).concat({ id: 'new', name: '연결하지 않고 새 직원으로 추가' }), sure || (found.length ? '' : 'new'), found.length && !sure ? { empty: '골라 주세요' } : {})}</select></label><span class="sub" data-linked style="grid-column:1 / -1"></span>` : ''}
       <label class="field">직급<select class="inp" name="role">${options([...staffRoles].reverse().map(([id, name]) => ({ id, name })), 'worker')}</select></label>
       <span class="sub">직급은 나중에 사용자 수정에서 바꿀 수 있습니다. 매니저 이상은 처음 로그인할 때 8자 이상 비밀번호로 바꿔야 메뉴가 열립니다.</span>
-      <label class="field">소속<select class="inp" name="company">${nameOptions(wait.companies, s.company, '선택')}</select></label>
+      <label class="field">소속<select class="inp" name="company">${nameOptions(wait.companies, '', '선택 안 함')}</select></label>
       <label class="field">근태 관리 이름<input class="inp" name="attendance_name"></label>
       <span class="sub">출퇴근 설문에 적는 이름과 같으면 기록이 한 사람으로 이어집니다. 같은 이름이 둘이면 "홍길동B"처럼 구분하세요.</span></form>`, { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>승인</button>' });
     const f = m.el.querySelector('[data-f]');
@@ -87,7 +87,7 @@ export async function render(page, actions) {
     const fill = () => {
       const x = staff.find(v => String(v.id) === f.staff_id?.value);
       f.role.value = x?.role || 'worker';
-      f.company.innerHTML = nameOptions(wait.companies, x?.company || s.company, '선택');
+      f.company.innerHTML = nameOptions(wait.companies, x?.company || s.company || (s.sheet_company === '없음' ? '' : s.sheet_company), '선택 안 함');
       f.attendance_name.value = x ? x.attendance_name || x.name : s.name;
       const note = m.el.querySelector('[data-linked]');
       if (note) note.innerHTML = !x ? '' : `이 직원의 급여 설정과 근태가 가입한 계정으로 이어지고, 공개한 급여명세서를 볼 수 있게 됩니다.${s.matches[x.id] === 'phone' ? '' : ` <b class="sub o">등록된 번호와 같지 않습니다. ${esc(phoneNo(s.phone))} 번호가 본인 것인지 확인해 주세요.</b>`}`;

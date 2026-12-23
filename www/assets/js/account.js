@@ -1,11 +1,11 @@
 // 앱 회원가입, 동의 문구, 비밀번호 바꾸기 (12-22 사용자: 아이디 = 휴대폰번호, 비밀번호 숫자 4자리부터, 매니저 이상은 8자 이상 섞어서)
-import { api, bindPhone, formData, modal, options, showErrors, state, toast } from './core.js';
+import { api, bindPhone, formData, modal, showErrors, state, toast } from './core.js';
 
 const STAFF = ['ceo', 'lead', 'senior', 'manager'];
 export const RULE = role => STAFF.includes(role) ? '8자 이상, 영문·숫자·특수기호(!, @ 등)를 모두 섞어 주세요' : ['temp', 'worker'].includes(role) ? '숫자 4자리 이상' : '8자 이상';
 
 /** 동의 문구 초안 (12-22, 회사 확인 필요) */
-const PRIVACY = `<ul class="terms"><li>모으는 것: 이름, 휴대폰번호, 소속, 출퇴근 기록</li><li>쓰는 곳: 본인 확인, 근태 관리, 급여 계산</li><li>보관: 퇴직한 뒤 3년까지</li><li>동의하지 않을 수 있습니다. 그러면 앱 대신 지금처럼 설문으로 출퇴근을 적습니다.</li></ul>`;
+const PRIVACY = `<ul class="terms"><li>모으는 것: 이름, 휴대폰번호, 출퇴근 기록</li><li>쓰는 곳: 본인 확인, 근태 관리, 급여 계산</li><li>보관: 퇴직한 뒤 3년까지</li><li>동의하지 않을 수 있습니다. 그러면 앱 대신 지금처럼 설문으로 출퇴근을 적습니다.</li></ul>`;
 export const LOCATION = `<ul class="terms"><li>출근·퇴근 버튼을 누르는 순간에만 휴대폰 위치를 확인합니다. 그 밖의 시간에는 확인하지 않습니다.</li><li>쓰는 곳: 근무지에서 찍었는지 확인</li><li>남기는 것: 근무지 안인지 밖인지, 근무지까지의 거리, 휴대폰이 알려 준 오차. 지도 위치(좌표)는 저장하지 않습니다.</li><li>보관: 출퇴근 기록과 같이 퇴직한 뒤 3년까지. 다른 곳에 주지 않습니다.</li><li>동의하지 않거나 나중에 그만둘 수 있습니다. 그러면 설문으로 출퇴근을 적습니다.</li></ul>`;
 
 export function signupForm(box, back) {
@@ -15,19 +15,12 @@ export function signupForm(box, back) {
     <label class="field">비밀번호 (숫자 4자리 이상)<input class="inp" name="password" type="password" inputmode="numeric" autocomplete="new-password" required></label>
     <label class="field">비밀번호 한 번 더<input class="inp" name="again" type="password" inputmode="numeric" autocomplete="new-password" required></label>
     <label class="field">이름<input class="inp" name="name" autocomplete="name" maxlength="50" placeholder="출퇴근 설문에 적던 이름과 같게" required></label>
-    <label class="field">소속<select class="inp" name="company" required><option value="">선택</option></select></label>
     <div class="field agree"><label class="ck"><input type="checkbox" name="agree_privacy"> 개인정보 이용 동의 (필수)</label><details><summary>내용 보기</summary>${PRIVACY}</details></div>
     <div class="field agree"><label class="ck"><input type="checkbox" name="agree_location"> 위치정보 이용 동의 (필수)</label><details><summary>내용 보기</summary>${LOCATION}</details></div>
     <button class="btn primary lg">가입 신청</button><button type="button" class="btn lg" data-back>로그인으로 돌아가기</button>`;
   bindPhone(box.phone);
   box.phone.placeholder = '010-0000-0000';
   box.querySelector('[data-back]').onclick = () => back();
-  // 소속 목록은 ERP 권한 관리의 [소속 목록]에서 관리. 아직 비어 있으면 직접 적음
-  api('/signup/companies').catch(() => ({ items: [] })).then(({ items }) => {
-    if (!box.company) return;
-    if (items.length) box.company.innerHTML = options(items.map(x => ({ id: x, name: x })), '', { empty: '선택' });
-    else box.company.outerHTML = '<input class="inp" name="company" maxlength="100" required>';
-  });
   box.phone.focus();
   box.onsubmit = async e => {
     e.preventDefault();

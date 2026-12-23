@@ -13,7 +13,8 @@ use App\Core\Password;
 use App\Core\Request;
 
 /**
- * 앱 회원가입 (12-22 사용자: 아이디 = 휴대폰번호, 비밀번호·이름·소속). 대표·수석이 승인해야 로그인됨
+ * 앱 회원가입 (12-22 사용자: 아이디 = 휴대폰번호, 비밀번호·이름). 대표·수석이 승인해야 로그인됨
+ * 소속은 가입할 때 받지 않고 직원 등록이나 승인에서 관리자가 정함 (12-23 사용자)
  * 가입 화면은 누구나 볼 수 있으므로 이미 있는 번호인지, 어떤 상태인지는 알려 주지 않음
  */
 class SignupController
@@ -38,12 +39,6 @@ class SignupController
         if (mb_strlen($name) < 2 || !preg_match('/^[\p{L}\p{M}\s.\'‘’`-]+$/u', $name)) {
             $errors['name'] = '이름을 적어 주세요.';
         }
-        $company = trim(preg_replace('/\s+/u', ' ', (string)Input::str($in, 'company', 100)));
-        if ($company === '') {
-            $errors['company'] = '소속을 골라 주세요.';
-        } elseif (($list = self::companyNames()) && !in_array($company, $list, true)) {
-            $errors['company'] = '목록에 있는 소속을 골라 주세요.';
-        }
         foreach (['agree_privacy' => '개인정보', 'agree_location' => '위치정보'] as $k => $label) {
             if (!Input::bool($in, $k)) {
                 $errors[$k] = "$label 이용에 동의해야 가입할 수 있습니다.";
@@ -61,14 +56,14 @@ class SignupController
         if ($old) {
             Db::query('UPDATE signups SET repeats = repeats + 1 WHERE id = ?', [$old]);
         } elseif ((int)Db::value("SELECT COUNT(*) FROM signups WHERE status = 'pending'") < self::MAX_PENDING) {
-            Db::insert('signups', ['phone' => $phone, 'password_hash' => $hash, 'weak_password' => Password::strong($pw) ? 0 : 1, 'name' => $name, 'company' => $company, 'consent_at' => date('Y-m-d H:i:s')]);
+            Db::insert('signups', ['phone' => $phone, 'password_hash' => $hash, 'weak_password' => Password::strong($pw) ? 0 : 1, 'name' => $name, 'consent_at' => date('Y-m-d H:i:s')]);
         } else {
             throw new HttpException(503, '지금은 가입 신청이 너무 많습니다. 관리자에게 알려 주세요.');
         }
         return ['ok' => true];
     }
 
-    /** 가입 화면의 소속 목록 (이름만). 비어 있으면 직접 적음 */
+    /** 소속 목록 (이름만). 사용자 관리 권한만 */
     public function companies(Request $req): array
     {
         return ['items' => LoginGuard::ready() ? self::companyNames() : []];
@@ -113,7 +108,7 @@ class SignupController
         $rows = Db::all("SELECT id, phone, name, company, repeats, created_at FROM signups WHERE status = 'pending' ORDER BY id");
         $staff = StaffController::waiting();
         $users = Db::all('SELECT id, login_id, name, phone, attendance_name FROM users' . (StaffController::ready() ? ' WHERE no_login = 0' : ''));
-        $sheet = array_flip(array_column(Db::all('SELECT DISTINCT worker_key FROM attendance_scans WHERE work_date > CURDATE() - INTERVAL 100 DAY'), 'worker_key'));
+        $sheet = array_column(Db::all('SELECT worker_key, company FROM attendance_scans WHERE removed_at IS NULL AND work_date > CURDATE() - INTERVAL 100 DAY ORDER BY scanned_at'), 'company', 'worker_key'); // 이름마다 마지막 소속
         foreach ($rows as &$r) {
             $r['account'] = $r['same_phone'] = $r['same_name'] = null;
             $r['matches'] = []; // 등록해 둔 직원 가운데 번호나 이름이 같은 사람 {직원 id: phone·name}
@@ -123,7 +118,8 @@ class SignupController
                 }
             }
             $r['matches'] = (object)$r['matches'];
-            $r['in_sheet'] = isset($sheet[self::nameKey($r['name'])]); // 승인하면 설문 기록과 이어짐
+            $r['in_sheet'] = array_key_exists(self::nameKey($r['name']), $sheet); // 승인하면 설문 기록과 이어짐
+            $r['sheet_company'] = $sheet[self::nameKey($r['name'])] ?? null;
             foreach ($users as $u) {
                 if ($u['login_id'] === $r['phone']) {
                     $r['account'] = $u['name'];
@@ -174,6 +170,9 @@ class SignupController
                     throw HttpException::validation(['staff_id' => '이미 연결됐거나 없는 직원입니다. 화면을 새로 열어 주세요.']);
                 }
                 unset($data['name']); // 이름은 회사가 등록한 것을 씀
+                if ($data['company'] === null) {
+                    unset($data['company']);
+                }
                 Db::update('users', $data + ['no_login' => 0, 'updated_at' => date('Y-m-d H:i:s')], $link);
                 $id = $link;
             } else {

@@ -26,7 +26,7 @@ $router->add('DELETE', '/staff/{id}', [StaffController::class, 'destroy'], 'user
 
 // 앱 회원가입: 신청은 누구나, 승인은 사용자 관리 권한(대표·수석)
 $router->add('POST', '/signup', [SignupController::class, 'store'], 'public');
-$router->add('GET', '/signup/companies', [SignupController::class, 'companies'], 'public');
+$router->add('GET', '/signup/companies', [SignupController::class, 'companies'], 'users.manage');
 $router->add('PUT', '/signup/companies', [SignupController::class, 'saveCompanies'], 'users.manage');
 $router->add('GET', '/signups', [SignupController::class, 'index'], 'users.manage');
 $router->add('POST', '/signups/{id}/approve', [SignupController::class, 'approve'], 'users.manage');
