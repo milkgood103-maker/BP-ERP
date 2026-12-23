@@ -1,0 +1,63 @@
+// 직원 등록 (12-23 사용자): 가입 전에 직원을 먼저 등록하고, 가입하면 [권한 관리]의 승인에서 연결. 급여·주민번호는 급여 관리에서
+import { api, bindPhone, can, esc, fail, formData, icon, lookups, modal, nameOptions, options, phoneNo, showErrors, toast } from '../core.js';
+
+const filter = { q: '', state: 'on' };
+
+export async function render(page, actions) {
+  const [r, L] = await Promise.all([api('/staff'), lookups()]);
+  const reload = () => render(page, actions);
+  actions.innerHTML = `<button type="button" class="btn primary" data-new>${icon.plus}직원 등록</button>`;
+  actions.querySelector('[data-new]').onclick = () => edit({});
+  const count = { on: r.items.filter(u => u.active).length, before: r.items.filter(u => u.active && u.no_login).length, off: r.items.filter(u => !u.active).length };
+  page.innerHTML = `${r.waiting ? `<a class="notice navy" href="#/users" style="text-decoration:none">${icon.shield}<div><b>가입 승인을 기다리는 신청 ${r.waiting}건</b>이 있습니다. 눌러서 등록한 직원과 연결해 주세요.</div></a>` : ''}
+  ${r.missing.length ? `<section class="card"><div class="card-h"><h2>미등록 출퇴근 이름 ${r.missing.length}명</h2><span class="sub">최근 60일 · 누르면 등록</span></div><div class="card-b"><div style="display:flex;gap:8px;flex-wrap:wrap">${r.missing.map((x, i) => `<button type="button" class="btn sm" data-miss="${i}" style="flex:none">+ ${esc(x.name)}${x.company ? ` <span class="sub">${esc(x.company)}</span>` : ''}</button>`).join('')}</div></div></section>` : ''}
+  <section class="card"><div class="card-h"><h2>직원</h2><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><input class="inp sm" type="search" data-q placeholder="이름, 사원번호, 소속, 연락처" aria-label="직원 찾기" value="${esc(filter.q)}" style="width:230px">
+    <div class="seg" role="group" aria-label="상태">${[['on', `재직 ${count.on}`], ['before', `가입 전 ${count.before}`], ['off', `퇴사 ${count.off}`]].map(([k, l]) => `<button type="button" data-s="${k}">${l}</button>`).join('')}</div></div></div>
+  <div class="scroll-x"><table class="t"><thead><tr><th>이름</th><th>사원번호</th><th>소속</th><th>직급</th><th>센터</th><th>연락처</th><th>입사일</th><th>앱 가입</th><th>급여 설정</th></tr></thead><tbody data-rows></tbody></table></div></section>`;
+
+  const rows = page.querySelector('[data-rows]');
+  const draw = () => {
+    const words = filter.q.toLowerCase().split(/\s+/).filter(Boolean);
+    const list = r.items.filter(u => (filter.state === 'off' ? !u.active : u.active && (filter.state === 'on' || u.no_login))
+      && words.every(w => [u.name, u.emp_no, u.company, u.phone, (u.phone || '').replace(/\D/g, ''), u.center_name, u.role_label].join(' ').toLowerCase().includes(w)));
+    page.querySelectorAll('[data-s]').forEach(b => b.setAttribute('aria-pressed', b.dataset.s === filter.state));
+    rows.innerHTML = list.map(u => `<tr class="click" data-u="${u.id}"><td><div class="stack"><b>${esc(u.name)}</b>${u.attendance_name && u.attendance_name !== u.name ? `<span class="sub">근태 이름 ${esc(u.attendance_name)}</span>` : ''}</div></td><td>${esc(u.emp_no || '—')}</td><td>${esc(u.company || '—')}</td><td>${esc(u.role_label)}</td><td>${esc(u.center_name || '—')}</td><td>${esc(u.phone ? phoneNo(u.phone) : '—')}</td><td>${esc(u.hired_on || '—')}</td>
+      <td>${u.no_login ? '<span class="pill">가입 전</span>' : '<span class="pill green">연결됨</span>'}</td><td>${u.payroll ? '<span class="pill green">있음</span>' : '<span class="pill orange">없음</span>'}</td></tr>`).join('') || '<tr><td colspan="9"><div class="empty">맞는 직원이 없습니다.</div></td></tr>';
+    rows.querySelectorAll('[data-u]').forEach(tr => { tr.onclick = () => edit(r.items.find(u => String(u.id) === tr.dataset.u)); });
+  };
+  page.querySelector('[data-q]').oninput = e => { filter.q = e.target.value; draw(); };
+  page.querySelectorAll('[data-s]').forEach(b => { b.onclick = () => { filter.state = b.dataset.s; draw(); }; });
+  page.querySelectorAll('[data-miss]').forEach(b => { b.onclick = () => {
+    const x = r.missing[b.dataset.miss];
+    edit({ name: x.name, company: x.company === '없음' ? '' : x.company, center_id: L.centers.find(c => c.name === x.center)?.id });
+  }; });
+  draw();
+
+  function edit(u) {
+    const joined = u.id && !u.no_login, lock = u.payroll ? ' disabled title="급여 관리에서 바꿉니다"' : '';
+    const m = modal(u.id ? `${u.name} 직원 정보` : '직원 등록', `<form data-f style="display:grid;gap:14px"><div class="grid g2">
+      <label class="field">이름<input class="inp" name="name" maxlength="50" value="${esc(u.name || '')}"></label>
+      <label class="field">휴대폰 번호<input class="inp" name="phone" maxlength="13" value="${esc(u.phone || '')}" placeholder="가입할 번호와 같게"></label>
+      <label class="field">소속<select class="inp" name="company">${nameOptions(r.companies, u.company, '선택 안 함')}</select></label>
+      <label class="field">직급<select class="inp" name="role"${joined ? ' disabled' : ''}>${joined ? `<option>${esc(u.role_label)}</option>` : options(Object.entries(r.roles).reverse().map(([id, name]) => ({ id, name })), u.role || 'worker')}</select></label>
+      <label class="field">사원번호 (경리나라와 같게)<input class="inp" name="emp_no" maxlength="40" value="${esc(u.emp_no || '')}"${lock}></label>
+      <label class="field">입사일<input class="inp" type="date" name="hired_on" value="${esc(u.hired_on || '')}"${lock}></label>
+      <label class="field">센터<select class="inp" name="center_id">${options(L.centers, u.center_id, { empty: '—' })}</select></label>
+      <label class="field">근태 관리 이름<input class="inp" name="attendance_name" maxlength="80" value="${esc(u.attendance_name || '')}" placeholder="비우면 이름과 같음"></label>
+      ${u.id ? `<label class="field">재직 상태<select class="inp" name="active"><option value="1">재직</option><option value="0"${u.active ? '' : ' selected'}>퇴사${joined ? ' (로그인 차단)' : ''}</option></select></label>` : ''}</div>
+      <span class="sub">근태 관리 이름은 출퇴근 설문에 적는 이름과 같아야 근무일수가 이어집니다.${u.payroll ? ' 사원번호와 입사일은 급여 관리에서 바꿉니다.' : ''}${joined ? ' 직급과 비밀번호는 권한 관리에서 바꿉니다.' : ' 직원이 나중에 앱에서 가입하면 권한 관리에서 승인하면서 이 직원과 연결합니다.'}</span></form>`,
+    { footer: `${u.id && u.no_login && !u.payroll ? '<button type="button" class="btn" data-del style="margin-right:auto">삭제</button>' : ''}${u.id && can('payroll.manage') ? '<a class="btn" href="#/payroll/staff" data-pay>급여 설정으로</a>' : ''}<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>저장</button>` });
+    const f = m.el.querySelector('[data-f]');
+    bindPhone(f.phone);
+    m.el.querySelector('[data-pay]')?.addEventListener('click', () => m.close());
+    m.el.querySelector('[data-del]')?.addEventListener('click', async () => {
+      if (!confirm(`${u.name} 직원 등록을 지울까요?`)) return;
+      try { await api(`/staff/${u.id}`, { method: 'DELETE' }); m.close(); toast('지웠습니다.'); reload(); } catch (e) { fail(e); }
+    });
+    const ok = m.el.querySelector('[data-ok]');
+    ok.onclick = async () => {
+      ok.disabled = true;
+      try { await api(u.id ? `/staff/${u.id}` : '/staff', { method: u.id ? 'PUT' : 'POST', body: formData(f) }); m.close(); toast('저장했습니다.'); reload(); } catch (e) { ok.disabled = false; showErrors(f, e); }
+    };
+  }
+}

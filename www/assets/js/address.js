@@ -134,7 +134,7 @@ export function bindPlace(box, places, { onChange, onRegion, region } = {}) {
   const show = () => {
     const p = findPlace(places, text.value);
     if (p) { ad.value = ''; det.value = ''; cn.value = ''; cp.value = ''; }
-    box.querySelector('[data-place]').innerHTML = placeBox(places, text.value, !text.disabled && !box.closest('[data-no-contact-edit]')); // 수송단가 창은 담당자 수정 없음
+    box.querySelector('[data-place]').innerHTML = placeBox(places, text.value, !text.disabled && !box.closest('[data-no-contact-edit]')); // 수송 단가 창은 담당자 수정 없음
     box.querySelectorAll('[data-pc-k=contact_phone]').forEach(bindPhone);
     adWrap.hidden = !!p || !ad.value.trim();
   };

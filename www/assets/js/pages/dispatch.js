@@ -712,7 +712,7 @@ async function openPanel(page, id, editing = false, prefill = null) {
   ['sale_amount', 'purchase_amount', 'haul_amount'].forEach(k => form[k]?.addEventListener('input', () => drawPnl()));
   drawPnl();
 
-  // 수송단가: 주소·고객사·수송사·톤수가 바뀌면 맞는 단가를 찾아 제안 (금액이 비어 있으면 바로 채움)
+  // 수송 단가: 주소·고객사·수송사·톤수가 바뀌면 맞는 단가를 찾아 제안 (금액이 비어 있으면 바로 채움)
   const rateBox = panel.querySelector('[data-rate]');
   let rateTimer;
   async function findRate(auto) {
@@ -722,7 +722,7 @@ async function openPanel(page, id, editing = false, prefill = null) {
       date: form.load_at.value,
       origin_sido: form.origin_sido.value, origin_sigungu: form.origin_sigungu.value, origin_dong: form.origin_dong.value,
       dest_sido: form.dest_sido.value, dest_sigungu: form.dest_sigungu.value, dest_dong: form.dest_dong.value,
-      // 수송단가: 등록 센터면 그 센터 단가를 먼저, 경유지가 적힌 단가는 경유지가 같을 때만
+      // 수송 단가: 등록 센터면 그 센터 단가를 먼저, 경유지가 적힌 단가는 경유지가 같을 때만
       origin_name: form.origin.value.trim(), dest_name: form.destination.value.trim(), waypoints: readVias().map(w => w.name).join('|'),
     };
     loadCarrierRates(q);

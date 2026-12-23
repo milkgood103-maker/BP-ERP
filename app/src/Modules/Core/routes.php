@@ -2,6 +2,7 @@
 use App\Modules\Core\AuthController;
 use App\Modules\Core\CenterController;
 use App\Modules\Core\SignupController;
+use App\Modules\Core\StaffController;
 use App\Modules\Core\UserController;
 
 /** @var App\Core\Router $router */
@@ -16,6 +17,12 @@ $router->add('GET', '/users', [UserController::class, 'index'], 'users.manage');
 $router->add('POST', '/users', [UserController::class, 'store'], 'users.manage');
 $router->add('PUT', '/users/{id}', [UserController::class, 'update'], 'users.manage');
 $router->add('POST', '/users/{id}/unlock', [UserController::class, 'unlock'], 'users.manage');
+
+// 직원 등록: 가입 전 직원도 등록하고 가입 승인 때 연결
+$router->add('GET', '/staff', [StaffController::class, 'index'], 'users.manage');
+$router->add('POST', '/staff', [StaffController::class, 'store'], 'users.manage');
+$router->add('PUT', '/staff/{id}', [StaffController::class, 'update'], 'users.manage');
+$router->add('DELETE', '/staff/{id}', [StaffController::class, 'destroy'], 'users.manage');
 
 // 앱 회원가입: 신청은 누구나, 승인은 사용자 관리 권한(대표·수석)
 $router->add('POST', '/signup', [SignupController::class, 'store'], 'public');

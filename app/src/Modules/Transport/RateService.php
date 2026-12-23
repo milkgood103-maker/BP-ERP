@@ -7,7 +7,7 @@ use App\Core\Db;
 use App\Core\Region;
 use App\Modules\Core\CenterController;
 
-/** 배차 조건에 맞는 수송단가 찾기 */
+/** 배차 조건에 맞는 수송 단가 찾기 */
 class RateService
 {
     /** 화면에서 온 시도("전남광주통합특별시"·"경기도" 등)를 단가표의 짧은 이름으로 맞춤 */
@@ -108,7 +108,7 @@ class RateService
         $params = ['type' => $type, 'party' => $partyId ?: 0, 'vt' => (string)($q['vehicle_type'] ?? '')];
         $score = "(r.$party IS NOT NULL) * 5000";
         if ($type === 'purchase') {
-            // 매입: 고객사가 적힌 단가(수송단가 묶음)는 그 고객사 배차에만, 같은 고객사 단가를 먼저
+            // 매입: 고객사가 적힌 단가(수송 단가 묶음)는 그 고객사 배차에만, 같은 고객사 단가를 먼저
             $where .= ' AND (r.customer_id IS NULL OR r.customer_id = :cust)';
             $params['cust'] = (int)($q['customer_id'] ?? 0);
             $score .= ' + (r.customer_id IS NOT NULL) * 3000';

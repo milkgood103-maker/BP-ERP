@@ -176,7 +176,7 @@ class PayrollController
         $work = $this->workNow($prof);
         $items = [];
         foreach ($this->users() as $u) {
-            $items[] = ['id' => (int)$u['id'], 'name' => $u['name'], 'role_label' => Auth::perm()['labels'][$u['role']] ?? '직원', 'phone' => $u['phone'], 'company' => $u['company'] ?? null, 'active' => (int)$u['active'], 'profiles' => $prof[(int)$u['id']] ?? [],
+            $items[] = ['id' => (int)$u['id'], 'name' => $u['name'], 'role_label' => Auth::perm()['labels'][$u['role']] ?? '직원', 'phone' => $u['phone'], 'company' => $u['company'] ?? null, 'emp_no' => $u['emp_no'] ?? null, 'hired_on' => $u['hired_on'] ?? null, 'no_login' => (int)($u['no_login'] ?? 0), 'active' => (int)$u['active'], 'profiles' => $prof[(int)$u['id']] ?? [],
                 'private' => $private[(int)$u['id']] ?? ['rrn' => null, 'address' => null], 'work' => $work[(int)$u['id']] ?? null];
         }
         return ['items' => $items, 'rules' => Settings::rules(), 'set' => array_intersect_key(Settings::policy(), ['month_hours' => 1, 'ordinary_all' => 1]), 'companies' => array_column(Db::all('SELECT name FROM companies ORDER BY sort, name'), 'name')];
@@ -470,7 +470,7 @@ class PayrollController
         try {
             $rows = Db::all('SELECT * FROM attendance_scans WHERE work_date BETWEEN ? AND ? AND removed_at IS NULL ORDER BY work_date, scanned_at', [$from, max(array_column($targets, 'to'))]);
         } catch (\PDOException $e) {
-            throw new HttpException(503, '근태관리 표가 아직 준비되지 않았습니다. setup.php 로 DB 업데이트(070·071)를 먼저 실행해 주세요.');
+            throw new HttpException(503, '근태 관리 표가 아직 준비되지 않았습니다. setup.php 로 DB 업데이트(070·071)를 먼저 실행해 주세요.');
         }
         foreach ($rows as $s) {
             $this->scans[$s['worker_key']][$s['work_date']][] = $s;

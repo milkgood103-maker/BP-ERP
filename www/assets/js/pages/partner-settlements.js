@@ -1,4 +1,4 @@
-// 정산관리 > 정산검증 (12-22 사용자, 엑셀 "정산관리·정산검증·정산데이터" 시트 참조)
+// 정산관리 > 정산 검증 (12-22 사용자, 엑셀 "정산관리·정산검증·정산데이터" 시트 참조)
 // 정산월·고객사·정산 카테고리를 정하고 원자료를 올림 → 고객사 청구와 1~4차 협력사 지급 금액을 계약대로 계산 → 확인할 주문 처리 → 확정.
 // 협력사가 준 파일은 원자료일 뿐이라 파일에 적힌 금액은 참고로만 보여 줌. 하불 단가가 보이므로 contract.cost 권한도 필요
 import { api, can, esc, fail, icon, modal, nameOptions, options, pad, toast, won } from '../core.js';
@@ -56,7 +56,7 @@ const moneyKpi = (label, totals, none = '', note = '') => {
 };
 
 export async function render(page, actions, rest) {
-  if (!can('contract.cost')) { page.innerHTML = '<section class="card"><div class="empty">정산검증을 보려면 "계약 하불 단가·손익 보기" 권한도 있어야 합니다. 대표에게 요청하세요.</div></section>'; return; }
+  if (!can('contract.cost')) { page.innerHTML = '<section class="card"><div class="empty">정산 검증을 보려면 "계약 하불 단가·손익 보기" 권한도 있어야 합니다. 대표에게 요청하세요.</div></section>'; return; }
   if (rest[0] === 'new' && can('settle.edit')) return upload(page, actions, rest.slice(1).map(decodeURIComponent));
   if (Number(rest[0])) return detail(page, actions, Number(rest[0]), listFind.q && rest[1] === 'find' ? { ...listFind } : null);
   return list(page, actions);

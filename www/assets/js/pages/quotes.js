@@ -260,7 +260,7 @@ async function editor(page, actions, idText) {
     const remarkPresets = (meta.presets.remark || []).filter(r => r.section === cur).map(r => r.text);
     box.innerHTML = `<section class="card"><div class="card-h"><h2>${i + 1}. ${esc(s.label)}</h2>
         ${hasCost ? `<label style="display:flex;gap:6px;align-items:center;font-size:13px"><input type="checkbox" data-showcost ${showCost ? 'checked' : ''}>원가·손익 보기</label>` : ''}
-        ${editable ? `${cur === 'transport' && can('transport.amount.sale') ? '<button type="button" class="btn sm" data-rates>수송단가에서 불러오기</button>' : ''}
+        ${editable ? `${cur === 'transport' && can('transport.amount.sale') ? '<button type="button" class="btn sm" data-rates>수송 단가에서 불러오기</button>' : ''}
         ${presets.length ? '<button type="button" class="btn sm" data-presets>기준 불러오기</button>' : ''}
         <button type="button" class="btn sm" data-prev>이전 견적 불러오기</button>
         ${hasCost && AUTO_COST.includes(cur) ? '<button type="button" class="btn sm" data-fill>빈 원가 채우기</button>' : ''}
@@ -433,9 +433,9 @@ async function editor(page, actions, idText) {
     } catch (e) { fail(e); }
   }
 
-  /** 수송단가 묶음 → 톤수마다 한 줄. 이 고객사·공통 단가는 고객사 단가, 다른 고객사 단가면 목표단가만 씀 */
+  /** 수송 단가 묶음 → 톤수마다 한 줄. 이 고객사·공통 단가는 고객사 단가, 다른 고객사 단가면 목표단가만 씀 */
   function rateSets() {
-    const m = modal('수송단가에서 불러오기', `<form class="filters" data-f><label class="field">상차지<input class="inp" name="from" placeholder="센터명 또는 지역"></label><label class="field">하차지<input class="inp" name="to" placeholder="센터명 또는 지역"></label><button class="btn primary">조회</button></form>
+    const m = modal('수송 단가에서 불러오기', `<form class="filters" data-f><label class="field">상차지<input class="inp" name="from" placeholder="센터명 또는 지역"></label><label class="field">하차지<input class="inp" name="to" placeholder="센터명 또는 지역"></label><button class="btn primary">조회</button></form>
       <div class="scroll-x" data-r style="margin-top:14px"><div class="empty">상차지나 하차지를 적고 조회하세요.</div></div>`, { wide: true, footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>넣기</button>' });
     const f = m.el.querySelector('[data-f]'), box = m.el.querySelector('[data-r]');
     let found = [];
@@ -449,7 +449,7 @@ async function editor(page, actions, idText) {
         found = (await api('/transport/rate-sets', { query: { from, to } })).items.sort((a, b) => mine(b) - mine(a)).slice(0, 100);
         box.innerHTML = found.length ? `<table class="t"><thead><tr><th></th><th>고객사</th><th>상차지</th><th>하차지</th><th>톤수별 견적 단가</th></tr></thead><tbody>${found.map((s, i) => `<tr><td><input type="checkbox" data-i="${i}" aria-label="선택"></td><td>${esc(s.customer_name || '공통')}${mine(s) ? '' : '<br><span class="sub o">목표단가 적용</span>'}</td>
           ${['o', 'd'].map(side => { const [a, b] = place(s, side); return `<td><div class="stack"><b>${esc(a || b)}</b>${a && b ? `<span class="sub">${esc(b)}</span>` : ''}</div></td>`; }).join('')}
-          <td class="wrap">${s.tons.map(t => `${esc(t.vehicle_type)} ${won(price(s, t))}`).join(' · ')}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">맞는 수송단가가 없습니다.</div>';
+          <td class="wrap">${s.tons.map(t => `${esc(t.vehicle_type)} ${won(price(s, t))}`).join(' · ')}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">맞는 수송 단가가 없습니다.</div>';
       } catch (err) { fail(err); }
     };
     const price = (s, t) => mine(s) ? t.sale ?? t.target ?? null : t.target ?? null;

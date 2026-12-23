@@ -19,7 +19,7 @@ class RateController
 
     public function index(Request $req): array
     {
-        $where = "r.rate_type <> 'target'"; // 목표단가는 수송단가 묶음에서만
+        $where = "r.rate_type <> 'target'"; // 목표단가는 수송 단가 묶음에서만
         if (!Auth::can('transport.amount.purchase')) {
             $where .= " AND r.rate_type = 'sale'";
         }

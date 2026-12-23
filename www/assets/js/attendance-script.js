@@ -1,6 +1,6 @@
 // 구글 Apps Script 에 붙여넣는 코드. 시트를 공개하지 않고 구글 쪽에서 ERP 로 보냄.
 // 시트에 붙은 스크립트는 시트 사본에 같이 복사되어 키가 새므로, 시트와 따로 만든 프로젝트에서 시트 id 로 엶
-export const sheetScript = (url, key, sheetId) => `// BP프렌즈 ERP 근태관리 연결 (이 코드는 다른 사람에게 보내지 마세요)
+export const sheetScript = (url, key, sheetId) => `// BP프렌즈 ERP 근태 관리 연결 (이 코드는 다른 사람에게 보내지 마세요)
 const BP_ERP_URL = ${JSON.stringify(url)};
 const BP_ERP_KEY = ${JSON.stringify(key)};
 const BP_SHEET_ID = ${JSON.stringify(sheetId)};

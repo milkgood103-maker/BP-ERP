@@ -5,12 +5,12 @@ import { api, bindPhone, esc, fail, formData, icon, lookups, mdhm, modal, nameOp
 
 const PERM_ROWS = [
   ['transport.dispatch.view', '배차 조회'], ['transport.dispatch.edit', '배차 등록·수정'], ['transport.dispatch.delete', '배차 삭제'],
-  ['transport.amount.sale', '매출 금액 보기'], ['transport.amount.purchase', '매입 금액 보기'], ['transport.attachment.upload', '사진·인수증 업로드'], ['transport.rate.edit', '수송단가 등록·수정'],
+  ['transport.amount.sale', '매출 금액 보기'], ['transport.amount.purchase', '매입 금액 보기'], ['transport.attachment.upload', '사진·인수증 업로드'], ['transport.rate.edit', '수송 단가 등록·수정'],
   ['transport.settlement.view', '정산 조회'], ['transport.settlement.confirm', '정산 확정'], ['transport.settlement.unconfirm', '정산 확정 해제·확정 후 금액 수정'], ['transport.settlement.close', '월 마감'],
   ['quote.view', '견적 조회'], ['quote.edit', '견적 등록·수정'], ['quote.cost', '견적 원가·손익 보기'], ['quote.delete', '견적 삭제'], ['quote.unconfirm', '견적 확정 풀기'],
   ['contract.view', '계약 조회 (고객사 단가·계약 구조)'], ['contract.cost', '계약 하불 단가·손익 보기'], ['contract.edit', '계약 등록·수정 (하불 단가 보기도 켜야 함)'], ['contract.delete', '계약 삭제'],
-  ['settle.view', '정산검증 조회 (하불 단가 보기도 켜야 함)'], ['settle.edit', '정산 원자료 올리기·주문 처리'], ['settle.confirm', '정산 확정'], ['settle.unconfirm', '정산 확정 해제'],
-  ['attendance.view', '근태관리 보기 (전 직원 출퇴근)'], ['attendance.edit', '근태 시트 연결·판정 기준·근무지 위치·출퇴근 승인'], ['payroll.manage', '급여관리 (전 직원 급여 보기·설정·확정)'],
+  ['settle.view', '정산 검증 조회 (하불 단가 보기도 켜야 함)'], ['settle.edit', '정산 원자료 올리기·주문 처리'], ['settle.confirm', '정산 확정'], ['settle.unconfirm', '정산 확정 해제'],
+  ['attendance.view', '근태 관리 보기 (전 직원 출퇴근)'], ['attendance.edit', '근태 시트 연결·판정 기준·근무지 위치·출퇴근 승인'], ['payroll.manage', '급여 관리 (전 직원 급여 보기·설정·확정)'],
   ['master.view', '기준정보 조회'], ['master.edit', '기준정보 등록·수정'], ['users.manage', '사용자 계정 관리'],
 ];
 const has = (list, p) => list.some(x => x === '*' || x === p || (x.endsWith('.*') && p.startsWith(x.slice(0, -1))));
@@ -30,6 +30,7 @@ export async function render(page, actions) {
   ${wait.items.length ? `<section class="card"><div class="card-h"><h2>앱 가입 승인 대기</h2><span class="pill orange">${wait.items.length}</span></div><div class="card-b m-list">${wait.items.map(s => `<div class="m-card" data-wait="${s.id}"><span class="m-row"><b class="m-cust">${esc(s.name)} · ${esc(s.company || '')}</b><span class="sub">${esc(mdhm(s.created_at))}</span></span>
     <span>${esc(phoneNo(s.phone))}</span>
     ${[s.account && `이미 계정이 있는 번호입니다(${s.account}). 본인이면 거절하고 비밀번호를 다시 정해 주세요.`, s.same_phone && `ERP 아이디 ${s.same_phone}의 연락처와 같은 번호입니다. 이미 아이디가 있으면 거절하세요.`, s.same_name && `같은 이름의 사용자가 있습니다(${s.same_name}).`, Number(s.repeats) && `같은 번호로 ${s.repeats}번 더 신청했습니다. 본인에게 확인해 주세요.`].filter(Boolean).map(t => `<span class="sub o">${esc(t)}</span>`).join('')}
+    ${Object.keys(s.matches || {}).length ? '<b class="sub" style="color:var(--navy)">등록해 둔 직원과 같은 번호나 이름입니다. 승인하면서 연결할 수 있습니다.</b>' : ''}
     ${s.in_sheet ? '<span class="sub">출퇴근 설문에 같은 이름의 기록이 있어 승인하면 이어집니다.</span>' : ''}
     <span class="m-row"><button type="button" class="btn" data-no="${s.id}">거절</button><button type="button" class="btn primary" data-yes="${s.id}"${s.account ? ' disabled' : ''}>승인</button></span></div>`).join('')}</div></section>` : ''}
   <section class="card"><div class="card-h"><h2>사용자</h2><span class="sub">직원 · 외부 협력사 · 고객사 계정</span></div>${isMobile() ? `<div class="card-b m-list">${r.items.map(u => `<button type="button" class="m-card" data-u="${u.id}"><span class="m-row"><b class="m-cust">${esc(u.name)}</b><span>${status(u)}</span></span><span class="sub">${esc([r.roles[u.role] || u.role, where(u), u.login_id].join(' · '))}</span></button>`).join('')}</div>` : `<div class="scroll-x">
@@ -84,13 +85,27 @@ export async function render(page, actions) {
 
   const staffRoles = roles.filter(([k]) => !['carrier', 'customer'].includes(k) && (k !== 'ceo' || state.user.role === 'ceo'));
   function approve(s) {
+    const found = Object.entries(s.matches || {}), sure = found.find(([, how]) => how === 'phone')?.[0] || '';
+    const staff = wait.staff || [], HOW = { phone: '번호 같음', name: '이름만 같음' };
     const m = modal(`${s.name} 가입 승인`, `<form class="grid" data-f>
+      ${staff.length ? `<label class="field" style="grid-column:1 / -1">등록된 직원과 연결<select class="inp" name="staff_id">${options([...staff].sort((x, y) => !!s.matches[y.id] - !!s.matches[x.id]).map(x => ({ id: x.id, name: [x.name, x.company, x.phone && phoneNo(x.phone), HOW[s.matches[x.id]]].filter(Boolean).join(' · ') })).concat({ id: 'new', name: '연결하지 않고 새 직원으로 추가' }), sure || (found.length ? '' : 'new'), found.length && !sure ? { empty: '골라 주세요' } : {})}</select></label><span class="sub" data-linked style="grid-column:1 / -1"></span>` : ''}
       <label class="field">직급<select class="inp" name="role">${options([...staffRoles].reverse().map(([id, name]) => ({ id, name })), 'worker')}</select></label>
       <span class="sub">직급은 나중에 사용자 수정에서 바꿀 수 있습니다. 매니저 이상은 처음 로그인할 때 8자 이상 비밀번호로 바꿔야 메뉴가 열립니다.</span>
       <label class="field">소속<select class="inp" name="company">${nameOptions(wait.companies, s.company, '선택')}</select></label>
-      <label class="field">근태관리 이름<input class="inp" name="attendance_name" value="${esc(s.name)}"></label>
+      <label class="field">근태 관리 이름<input class="inp" name="attendance_name"></label>
       <span class="sub">출퇴근 설문에 적는 이름과 같으면 기록이 한 사람으로 이어집니다. 같은 이름이 둘이면 "홍길동B"처럼 구분하세요.</span></form>`, { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>승인</button>' });
     const f = m.el.querySelector('[data-f]');
+    // 연결할 직원을 고르면 등록할 때 정한 직급·소속·근태 이름을 가져옴
+    const fill = () => {
+      const x = staff.find(v => String(v.id) === f.staff_id?.value);
+      f.role.value = x?.role || 'worker';
+      f.company.innerHTML = nameOptions(wait.companies, x?.company || s.company, '선택');
+      f.attendance_name.value = x ? x.attendance_name || x.name : s.name;
+      const note = m.el.querySelector('[data-linked]');
+      if (note) note.innerHTML = !x ? '' : `이 직원의 급여 설정과 근태가 가입한 계정으로 이어지고, 공개한 급여명세서를 볼 수 있게 됩니다.${s.matches[x.id] === 'phone' ? '' : ` <b class="sub o">등록된 번호와 같지 않습니다. ${esc(phoneNo(s.phone))} 번호가 본인 것인지 확인해 주세요.</b>`}`;
+    };
+    if (f.staff_id) f.staff_id.onchange = fill;
+    fill();
     m.el.querySelector('[data-ok]').onclick = async () => {
       try { await api(`/signups/${s.id}/approve`, { method: 'POST', body: formData(f) }); m.close(); toast(`${s.name} 님을 승인했습니다.`); render(page, actions); } catch (e) { showErrors(f, e); }
     };
@@ -107,7 +122,7 @@ export async function render(page, actions) {
       <label class="field" data-center>센터<select class="inp" name="center_id">${options(L.centers, u.center_id, { empty: '—' })}</select></label>
       <label class="field">연락처<input class="inp" name="phone" value="${esc(u.phone || '')}"></label>
       <label class="field">상태<select class="inp" name="active"><option value="1"${u.active == 1 ? ' selected' : ''}>사용</option><option value="0"${u.active == 1 ? '' : ' selected'}>중지 (로그인 차단)</option></select></label>
-      ${u.id && 'attendance_name' in u ? `<label class="field" data-staff>소속 (근태·급여)<select class="inp" name="company">${nameOptions(wait.companies, u.company, '선택 안 함')}</select></label><label class="field" data-staff>근태관리 이름<input class="inp" name="attendance_name" value="${esc(u.attendance_name || '')}" placeholder="비우면 ${esc(u.name)}"></label>` : ''}
+      ${u.id && 'attendance_name' in u ? `<label class="field" data-staff>소속 (근태·급여)<select class="inp" name="company">${nameOptions(wait.companies, u.company, '선택 안 함')}</select></label><label class="field" data-staff>근태 관리 이름<input class="inp" name="attendance_name" value="${esc(u.attendance_name || '')}" placeholder="비우면 ${esc(u.name)}"></label>` : ''}
     </form>${lock(u) ? '<div class="notice"><div>비밀번호를 여러 번 틀려 잠긴 계정입니다. <button type="button" class="btn sm" data-unlock>잠금 풀기</button></div></div>' : ''}${canEdit && u.id && u.role !== 'ceo' ? `<div data-up style="margin-top:14px;border-top:1px solid var(--line,#E5E7EB);padding-top:12px">
       <div style="display:flex;gap:16px;align-items:center;margin-bottom:8px"><b>권한</b>
         <label style="display:flex;gap:6px;align-items:center"><input type="radio" name="pmode" value="role"${u.custom ? '' : ' checked'}> 직급 기본 따름</label>

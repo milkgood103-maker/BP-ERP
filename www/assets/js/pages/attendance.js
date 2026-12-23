@@ -1,4 +1,4 @@
-// 근태관리: 구글 시트(출퇴근 설문 응답)에서 받은 기록을 일별·월별로 보기. 기록은 시트에서만 고침
+// 근태 관리: 구글 시트(출퇴근 설문 응답)에서 받은 기록을 일별·월별로 보기. 기록은 시트에서만 고침
 import { api, can, d, esc, fail, formData, icon, md, mdhm, modal, options, pad, showErrors, toast } from '../core.js';
 import { download, makeFormBook, readBook } from '../xlsx.js';
 import { sheetScript } from '../attendance-script.js';
@@ -246,7 +246,7 @@ export async function render(page, actions) {
         [H(['날짜', '요일', '직원', '근무지', '소속', '근무 형태', '근무조', '출근', '퇴근', '상태', '지각(분)', '추가근무(시간)', '미신청 연장(시간)', '인정 시간', '요청사항']),
           ...m.map(x => row([x.date, weekday(x.date), x.worker, x.center, x.company, x.job, shiftText(x), x.in, x.out, state(x), x.late, h(x.ot), h(x.over), h(x.work), x.note]))]),
     ]);
-    download(book, `근태관리_${ym}.xlsx`);
+    download(book, `근태 관리_${ym}.xlsx`);
   }
 
   /** 앱 출퇴근의 '센터 안·밖'을 가르는 근무지 위치 */

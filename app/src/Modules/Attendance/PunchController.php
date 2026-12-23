@@ -236,7 +236,7 @@ class PunchController
 
     // ───────── 도우미 ─────────
 
-    /** 근태관리에 쓰는 이름. 다른 직원과 겹치면 아이디 끝 네 자리를 붙여 섞이지 않게 */
+    /** 근태 관리에 쓰는 이름. 다른 직원과 겹치면 아이디 끝 네 자리를 붙여 섞이지 않게 */
     public static function workerName(array $u): string
     {
         $name = $u['attendance_name'] ?: $u['name'];

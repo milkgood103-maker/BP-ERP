@@ -1,10 +1,10 @@
-// 수송단가: 고객사 + 상차지·경유지·하차지(센터 조회) + 1차 협력사 + 수송협력사(여러 곳) + 톤수별 단가 (12-21 사용자 요청)
+// 수송 단가: 고객사 + 상차지·경유지·하차지(센터 조회) + 1차 협력사 + 수송협력사(여러 곳) + 톤수별 단가 (12-21 사용자 요청)
 // 예전 한 줄 단가(엑셀 일괄 등록)는 아래 "개별 단가"에 그대로 보임
 import { api, can, state, esc, fail, formData, icon, lookups, modal, nameOptions, options, showErrors, toast, today, won } from '../core.js';
 import { addrField, addressRow, bindAddr, bindPlace, placeList, regionLabel, searchAddress } from '../address.js';
 
 let f = { rate_type: '', customer_id: '', dest_sido: '', q: '' };
-let sf = { customer_id: '', from: '', to: '', both: 1, q: '' }; // 수송단가 묶음 조회 (구간: 상차지·하차지 주소구분)
+let sf = { customer_id: '', from: '', to: '', both: 1, q: '' }; // 수송 단가 묶음 조회 (구간: 상차지·하차지 주소구분)
 let editSetOpen = () => {}; // 점검 창에서 단가 열기
 
 export async function render(page, actions) {
@@ -43,7 +43,7 @@ export async function render(page, actions) {
   if (actions.querySelector('[data-tpl]')) actions.querySelector('[data-tpl]').onclick = async () => {
     try {
       const res = await api('/transport/rates/template', { raw: true });
-      const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(await res.blob()), download: '수송단가_양식.csv' }); a.click();
+      const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(await res.blob()), download: '수송 단가_양식.csv' }); a.click();
     } catch (e) { fail(e); }
   };
   // 같은 구간·톤수·수송협력사인데 고객사 단가마다 운임이 다른 곳
@@ -74,8 +74,8 @@ export async function render(page, actions) {
   async function load() {
     try { items = (await api('/transport/rates', { query: f })).items; } catch (e) { fail(e); return; }
     const box = page.querySelector('[data-list]');
-    items = items.filter(r => !r.set_id); // 수송단가 묶음에 딸린 줄은 위 표에서
-    // 예전 개별 단가가 하나도 없으면 이 칸은 숨김 (12-21 사용자: 수송단가 묶음으로 충분)
+    items = items.filter(r => !r.set_id); // 수송 단가 묶음에 딸린 줄은 위 표에서
+    // 예전 개별 단가가 하나도 없으면 이 칸은 숨김 (12-21 사용자: 수송 단가 묶음으로 충분)
     if (!Object.values(f).some(Boolean)) page.querySelector('[data-indiv]').hidden = !items.length;
     if (!items.length) { box.innerHTML = '<div class="empty">개별 단가가 없습니다.</div>'; return; }
     box.innerHTML = `<table class="t"><thead><tr><th>구분</th><th>고객사 / 수송사</th><th>출발</th><th>도착</th><th>톤수</th><th class="r">금액</th><th>적용 기간</th><th>메모</th></tr></thead><tbody>
@@ -141,7 +141,7 @@ export async function render(page, actions) {
     });
   }
 
-  // ── 수송단가 묶음 ──
+  // ── 수송 단가 묶음 ──
   const canBuy = can('transport.amount.purchase');
   const canTarget = can('transport.amount.sale') && state.user.internal; // 목표단가: 내부 직원만
   const places = placeList(L);
@@ -152,7 +152,7 @@ export async function render(page, actions) {
     const seq = ++setsSeq; // 빨리 입력할 때 늦게 온 이전 검색 결과가 덮어쓰지 않게
     let rows; try { rows = (await api('/transport/rate-sets', { query: sf })).items; } catch (e) { fail(e); return; }
     if (seq !== setsSeq) return;
-    if (!rows.length) { box.innerHTML = `<div class="empty">${sf.from || sf.to || sf.q || sf.customer_id ? '조건에 맞는 수송단가가 없습니다.' : '등록된 수송단가가 없습니다. 오른쪽 위 [단가 추가]로 넣어 주세요.'}</div>`; return; }
+    if (!rows.length) { box.innerHTML = `<div class="empty">${sf.from || sf.to || sf.q || sf.customer_id ? '조건에 맞는 수송 단가가 없습니다.' : '등록된 수송 단가가 없습니다. 오른쪽 위 [단가 추가]로 넣어 주세요.'}</div>`; return; }
     // 손익 금액 범위 + 손익률 범위 (받는 단가 대비)
     const pnlRange = list => { const v = list.filter(x => x.p != null && x.b); if (!v.length) return '—'; const r = v.map(x => x.p / x.b * 100); const lo = Math.min(...r).toFixed(1), hi = Math.max(...r).toFixed(1); return `${range(v, 'p')}<br><span class="sub">${lo === hi ? lo : lo + ' ~ ' + hi}%</span>`; };
     const range = (t, k) => { const v = t.map(x => x[k]).filter(x => x != null); return v.length ? (Math.min(...v) === Math.max(...v) ? won(v[0]) : `${won(Math.min(...v))} ~ ${won(Math.max(...v))}`) : '—'; };
@@ -179,7 +179,7 @@ export async function render(page, actions) {
     // 표에 보일 톤수: 기준정보 톤수 전부 (견적 없는 톤수는 톤수 버튼으로 빼기)
     const shown = new Set(tons);
     const carrierOpts = sel => options(L.carriers, sel, { empty: '선택' });
-    const m = modal(r.id ? '수송단가 수정' : '수송단가 추가', `<form data-f data-no-contact-edit>
+    const m = modal(r.id ? '수송 단가 수정' : '수송 단가 추가', `<form data-f data-no-contact-edit>
       <div class="grid" style="grid-template-columns:repeat(4, minmax(0, 1fr))">
         <label class="field">고객사 <span class="sub">비우면 모든 고객사 공통</span><select class="inp" name="customer_id">${options(L.customers, r.customer_id, { empty: '공통 (모든 고객사)' })}</select></label>
         <label class="field">계약사 <span class="sub">고객사와 계약한 곳 (있을 때만)</span><select class="inp" name="contract_partner_id">${options(L.partners || [], r.contract_partner_id, { empty: '없음' })}</select></label>
@@ -431,7 +431,7 @@ export async function render(page, actions) {
       } catch (e) { showErrors(form, e); if (e.fields?.tons) toast(e.fields.tons, true); if (e.fields?.extra_origins) toast(e.fields.extra_origins, true); }
     };
     m.el.querySelector('[data-del]')?.addEventListener('click', async () => {
-      if (!confirm((r.group_origins?.length ? '이 상차지의 단가만 삭제합니다. ' : '') + '이 수송단가를 삭제할까요? 배차에 쓰인 단가는 기록을 위해 사용 중지로 남습니다.')) return;
+      if (!confirm((r.group_origins?.length ? '이 상차지의 단가만 삭제합니다. ' : '') + '이 수송 단가를 삭제할까요? 배차에 쓰인 단가는 기록을 위해 사용 중지로 남습니다.')) return;
       try { await api(`/transport/rate-sets/${r.id}`, { method: 'DELETE' }); m.close(); toast('삭제했습니다.'); loadSets(); } catch (e) { fail(e); }
     });
   }

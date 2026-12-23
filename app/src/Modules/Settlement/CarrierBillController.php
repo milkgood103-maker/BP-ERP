@@ -19,7 +19,7 @@ use App\Modules\Quote\QuoteController;
  *  - 고객사에 청구한 정산서(매출, side sell)도 올려 같은 운행끼리 매출·매입을 이음. 매출은 비용 합계에 넣지 않음
  *  - 수송사 정산서에 배차번호가 있으면 배차와 바로 맞춤 (고객사는 배차에서 가져오고 금액을 견줌). 없으면 이름으로만 이음
  *  - 엑셀은 브라우저가 읽어 줄만 1,000줄씩 나눠 보냄. 원본 파일·전화번호·상세 주소는 저장하지 않음
- *  - 정산검증과 같게 settle.* 와 contract.cost 권한이 함께 있어야 함. 매출 정산서는 transport.amount.sale, 매입 정산서는 transport.amount.purchase
+ *  - 정산 검증과 같게 settle.* 와 contract.cost 권한이 함께 있어야 함. 매출 정산서는 transport.amount.sale, 매입 정산서는 transport.amount.purchase
  *    권한이 있는 직원에게만 존재 자체를 보임 (배차에서 매출·매입을 숨기는 규칙과 같음). 조회·수정·삭제 모두 sides() 로 거름
  */
 class CarrierBillController

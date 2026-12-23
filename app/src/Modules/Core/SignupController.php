@@ -99,7 +99,7 @@ class SignupController
         return ['items' => array_values($names)];
     }
 
-    private static function companyNames(): array
+    public static function companyNames(): array
     {
         return array_column(Db::all('SELECT name FROM companies ORDER BY sort, name'), 'name');
     }
@@ -111,10 +111,18 @@ class SignupController
             return ['items' => [], 'companies' => [], 'used' => []];
         }
         $rows = Db::all("SELECT id, phone, name, company, repeats, created_at FROM signups WHERE status = 'pending' ORDER BY id");
-        $users = Db::all('SELECT id, login_id, name, phone, attendance_name FROM users');
+        $staff = StaffController::waiting();
+        $users = Db::all('SELECT id, login_id, name, phone, attendance_name FROM users' . (StaffController::ready() ? ' WHERE no_login = 0' : ''));
         $sheet = array_flip(array_column(Db::all('SELECT DISTINCT worker_key FROM attendance_scans WHERE work_date > CURDATE() - INTERVAL 100 DAY'), 'worker_key'));
         foreach ($rows as &$r) {
             $r['account'] = $r['same_phone'] = $r['same_name'] = null;
+            $r['matches'] = []; // 등록해 둔 직원 가운데 번호나 이름이 같은 사람 {직원 id: phone·name}
+            foreach ($staff as $s) {
+                if ($m = StaffController::match($r, $s)) {
+                    $r['matches'][$s['id']] = $m;
+                }
+            }
+            $r['matches'] = (object)$r['matches'];
             $r['in_sheet'] = isset($sheet[self::nameKey($r['name'])]); // 승인하면 설문 기록과 이어짐
             foreach ($users as $u) {
                 if ($u['login_id'] === $r['phone']) {
@@ -128,10 +136,11 @@ class SignupController
             }
         }
         unset($r);
-        return ['items' => $rows, 'companies' => self::companyNames(), 'used' => array_column(Db::all("SELECT DISTINCT company FROM attendance_scans WHERE company IS NOT NULL AND work_date > CURDATE() - INTERVAL 100 DAY ORDER BY company LIMIT 100"), 'company')];
+        return ['items' => $rows, 'staff' => $staff, 'companies' => self::companyNames(), 'used' => array_column(Db::all("SELECT DISTINCT company FROM attendance_scans WHERE company IS NOT NULL AND work_date > CURDATE() - INTERVAL 100 DAY ORDER BY company LIMIT 100"), 'company')];
     }
 
-    /** 승인: 직급을 고르지 않으면 본인 출퇴근만 되는 '직원'. 직급은 나중에 사용자 수정에서 바꿈 */
+    /** 승인. staff_id 가 있으면 등록해 둔 직원에게 아이디·비밀번호를 붙이고(급여·근태가 그대로 이어짐), 'new' 면 새 직원.
+     *  직급을 고르지 않으면 본인 출퇴근만 되는 '직원'. 직급은 나중에 사용자 수정에서 바꿈 */
     public function approve(Request $req): array
     {
         $s = $this->pending($req);
@@ -147,16 +156,31 @@ class SignupController
         if (Db::value('SELECT id FROM users WHERE login_id = ?', [$s['phone']])) {
             throw new HttpException(409, '이미 계정이 있는 번호입니다. 본인이 맞으면 사용자 목록에서 비밀번호를 다시 정해 주세요.');
         }
+        $link = (string)($in['staff_id'] ?? '');
+        if ($link === '' && array_filter(StaffController::waiting(), fn($x) => StaffController::match($s, $x))) {
+            throw HttpException::validation(['staff_id' => '등록한 직원 가운데 번호나 이름이 같은 사람이 있습니다. 연결할지 골라 주세요.']);
+        }
+        $link = ctype_digit($link) ? (int)$link : 0;
         $attendance = Input::str($in, 'attendance_name', 80) ?? $s['name'];
-        self::assertName($attendance, 0);
-        $id = Db::transaction(function () use ($s, $role, $in, $attendance) {
-            $id = Db::insert('users', [
+        self::assertName($attendance, $link);
+        $id = Db::transaction(function () use ($s, $role, $in, $attendance, $link) {
+            $data = [
                 'login_id' => $s['phone'], 'password_hash' => $s['password_hash'], 'name' => $s['name'], 'role' => $role, 'phone' => $s['phone'], 'active' => 1,
                 'self_signup' => 1, 'weak_password' => $s['weak_password'], 'company' => Input::str($in, 'company', 100) ?? $s['company'],
                 'attendance_name' => $attendance, 'location_consent_at' => $s['consent_at'],
-            ]);
+            ];
+            if ($link) {
+                if (!StaffController::ready() || !Db::value('SELECT id FROM users WHERE id = ? AND no_login = 1 AND active = 1 FOR UPDATE', [$link])) {
+                    throw HttpException::validation(['staff_id' => '이미 연결됐거나 없는 직원입니다. 화면을 새로 열어 주세요.']);
+                }
+                unset($data['name']); // 이름은 회사가 등록한 것을 씀
+                Db::update('users', $data + ['no_login' => 0, 'updated_at' => date('Y-m-d H:i:s')], $link);
+                $id = $link;
+            } else {
+                $id = Db::insert('users', $data);
+            }
             Db::query("UPDATE signups SET status = 'approved', password_hash = NULL, user_id = ?, decided_by = ?, decided_at = NOW() WHERE id = ?", [$id, Auth::id(), $s['id']]);
-            Audit::log('core', 'user', $id, 'create', ['login_id' => $s['phone'], 'role' => $role, 'via' => 'signup']);
+            Audit::log('core', 'user', $id, $link ? 'link' : 'create', ['login_id' => $s['phone'], 'role' => $role, 'via' => 'signup']);
             return $id;
         });
         LoginGuard::unlock($s['phone']);
@@ -176,7 +200,7 @@ class SignupController
         return mb_strtolower(preg_replace('/\s+/u', '', $name));
     }
 
-    /** 근태관리 이름은 직원마다 달라야 함 (같으면 두 사람 기록이 합쳐짐) */
+    /** 근태 관리 이름은 직원마다 달라야 함 (같으면 두 사람 기록이 합쳐짐) */
     public static function assertName(string $name, int $userId): void
     {
         foreach (Db::all('SELECT id, name, attendance_name FROM users WHERE id <> ? AND role NOT IN ("carrier", "customer")', [$userId]) as $u) {

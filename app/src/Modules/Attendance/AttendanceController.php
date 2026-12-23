@@ -10,7 +10,7 @@ use App\Core\Input;
 use App\Core\LoginGuard;
 use App\Core\Request;
 
-/** 근태관리: 구글 시트에서 받은 출퇴근 기록 조회. 기록을 고치는 곳은 구글 시트 한 곳 */
+/** 근태 관리: 구글 시트에서 받은 출퇴근 기록 조회. 기록을 고치는 곳은 구글 시트 한 곳 */
 class AttendanceController
 {
     private const GRACE = ['late_grace' => 0, 'early_grace' => 10];
@@ -101,7 +101,7 @@ class AttendanceController
         $hash = $set['key_hash'] ?? null;
         $key = $req->get('key');
         if (!$hash || !is_string($key) || !hash_equals($hash, hash('sha256', $key))) {
-            throw new HttpException(403, '연결 키가 맞지 않습니다. ERP 근태관리의 [시트 연결]에서 새 코드를 받아 주세요.');
+            throw new HttpException(403, '연결 키가 맞지 않습니다. ERP 근태 관리의 [시트 연결]에서 새 코드를 받아 주세요.');
         }
         $source = Input::str($req->input(), 'sheet_id', 100);
         if ($source === null || $source !== ($set['sheet_id'] ?? null)) {
@@ -211,7 +211,7 @@ class AttendanceController
         try {
             Db::value('SELECT removed_at FROM attendance_scans LIMIT 1');
         } catch (\PDOException $e) {
-            throw new HttpException(503, '근태관리 표가 아직 준비되지 않았습니다. setup.php 로 DB 업데이트(070·071)를 먼저 실행해 주세요.');
+            throw new HttpException(503, '근태 관리 표가 아직 준비되지 않았습니다. setup.php 로 DB 업데이트(070·071)를 먼저 실행해 주세요.');
         }
     }
 

@@ -13,7 +13,7 @@ use App\Core\Request;
 use App\Modules\Core\CenterController;
 
 /**
- * 수송단가 (12-21 사용자 요청): 고객사 + 상차지·경유지·하차지 + 1차 협력사 + 수송협력사(여러 곳) + 톤수별 단가 한 묶음.
+ * 수송 단가 (12-21 사용자 요청): 고객사 + 상차지·경유지·하차지 + 1차 협력사 + 수송협력사(여러 곳) + 톤수별 단가 한 묶음.
  * 저장은 단가표(transport_rates)에 톤수마다 매출 줄(고객사 단가)·매입 줄(1차 협력사 단가)로 나눠 넣고,
  * 수송협력사 단가는 매입 줄에 딸린 transport_rate_subs 에 넣음 (1차가 실제 운송사에 주는 금액, 우리 매입에는 안 더함).
  * 배차 단가 찾기는 RateService 가 센터 → 읍면동 → 시군구 → 시도 순, 정방향 → 역방향 순으로 고름.
@@ -247,7 +247,7 @@ class RateSetController
         $in = $req->input();
         // 고객사 단가는 매출 권한이 있어야 볼 수 있으므로, 못 보는 금액을 덮어쓰지 않게 고치기도 매출 권한 필요
         if (!Auth::can('transport.amount.sale')) {
-            throw new HttpException(403, '매출 권한이 있어야 수송단가를 고칠 수 있습니다.');
+            throw new HttpException(403, '매출 권한이 있어야 수송 단가를 고칠 수 있습니다.');
         }
         $canBuy = Auth::can('transport.amount.purchase');
         // 상차지 여러 곳을 한 번에 넣은 묶음: 금액·하차지·협력사 등은 묶인 상차지에도 함께 (상차지는 각자 그대로)
