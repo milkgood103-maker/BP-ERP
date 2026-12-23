@@ -1,10 +1,14 @@
 // 직원 앱 언어: 한국어·우즈벡어·영어 (12-23 사용자). 직원이 쓰는 화면만: 로그인, 가입, 출퇴근, 추가 근무, 비밀번호, 설치 안내
 // 화면은 지금처럼 한국어로 만들고, 다른 언어를 고르면 화면에 붙는 순간 아래 표로 바꿈. 표에 없는 글자는 한국어 그대로 나옴
 // 표의 {0} {1} 자리에는 이름·시각·숫자가 들어감. 직원이 적은 내용(사유 등)과 센터 이름은 번역하지 않음
-const KEY = 'bp_lang';
+// 설치 안내 페이지에서 고른 말은 그 페이지에만 (12-23: 인쇄하려고 고른 우즈벡어로 PC 의 ERP 메뉴까지 바뀌었음)
+const GUIDE = /\/install(\.html)?$/.test(location.pathname);
+const KEY = GUIDE ? 'bp_lang_guide' : 'bp_lang';
+/** ERP 는 휴대폰에서만 말을 고름. PC 는 저장된 값과 상관없이 늘 한국어 */
+const CAN_PICK = GUIDE || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 export const LANGS = { ko: '한국어', uz: 'O‘zbekcha', en: 'English' };
 const saved = localStorage.getItem(KEY);
-export const lang = LANGS[saved] ? saved : /^uz/i.test(navigator.language || '') ? 'uz' : 'ko';
+export const lang = !CAN_PICK ? 'ko' : LANGS[saved] ? saved : /^uz/i.test(navigator.language || '') ? 'uz' : 'ko';
 const COL = { uz: 0, en: 1 }[lang];
 
 const HANGUL = /[가-힣]/;
@@ -138,7 +142,7 @@ const TEXT = [
   ['정산관리', 'Hisob-kitob', 'Settlement'], ['정산 검증', 'Hisobni tekshirish', 'Settlement check'], ['정산서 출력', 'Hisobni chop etish', 'Print settlement'], ['청구데이터', 'Hisob ma’lumotlari', 'Billing data'],
   ['직원 등록', 'Xodimlar ro‘yxati', 'Staff'], ['근태 관리', 'Davomat', 'Attendance'], ['급여 관리', 'Ish haqi', 'Payroll'], ['도급 관리', 'Pudrat', 'Outsourcing'], ['임시직 관리', 'Vaqtinchalik xodimlar', 'Temporary staff'],
   ['기준정보', 'Asosiy ma’lumotlar', 'Basic data'], ['거래처 관리', 'Hamkorlar', 'Partners'], ['센터 등록', 'Markazlar', 'Centers'], ['배차 기준정보', 'Reys sozlamalari', 'Dispatch settings'],
-  ['준비중', 'Tayyorlanmoqda', 'Coming soon'], ['예정', 'Tez orada', 'Soon'], ['비품관리', 'Jihozlar', 'Supplies'], ['지출관리', 'Xarajatlar', 'Expenses'], ['손익관리', 'Foyda va zarar', 'Profit and loss'], ['설정', 'Sozlamalar', 'Settings'], ['권한 관리', 'Ruxsatlar', 'Permissions'],
+  ['준비중', 'Tayyorlanmoqda', 'Coming soon'], ['예정', 'Tez orada', 'Soon'], ['비품관리', 'Jihozlar', 'Supplies'], ['지출관리', 'Xarajatlar', 'Expenses'], ['손익관리', 'Foyda va zarar', 'Profit and loss'], ['설정', 'Sozlamalar', 'Settings'], ['권한 관리', 'Ruxsatlar', 'Permissions'], ['매칭 관리', 'Moslashtirish', 'Matching'],
   ['대표', 'Direktor', 'CEO'], ['수석매니저', 'Bosh menejer', 'Lead manager'], ['선임매니저', 'Katta menejer', 'Senior manager'], ['매니저', 'Menejer', 'Manager'], ['임시직', 'Vaqtinchalik xodim', 'Temporary staff'],
   ['<b>승인할 추가 근무 {0}건</b>이 있습니다. 눌러서 확인하세요.', '<b>Tasdiqlash kerak bo‘lgan qo‘shimcha ish: {0} ta.</b> Ko‘rish uchun bosing.', '<b>{0} overtime requests to approve.</b> Tap to check.'],
   ['<b>승인할 출퇴근 {0}건</b>이 있습니다. 눌러서 근태 관리에서 확인하세요.', '<b>Tasdiqlash kerak bo‘lgan kelish-ketish: {0} ta.</b> Ko‘rish uchun bosing.', '<b>{0} clock records to approve.</b> Tap to check in Attendance.'],
@@ -249,7 +253,7 @@ if (COL !== undefined) {
 export const applyAll = () => { if (COL !== undefined) apply(document.body); };
 
 /** 언어 고르는 버튼. 누르면 저장하고 화면을 새로 엶 */
-export const langBar = () => `<div class="langs" role="group" aria-label="Language" data-no-i18n>${Object.entries(LANGS).map(([k, v]) => `<button type="button" data-lang="${k}" lang="${k}" aria-pressed="${k === lang}">${v}</button>`).join('')}</div>`;
+export const langBar = () => !CAN_PICK ? '' : `<div class="langs" role="group" aria-label="Language" data-no-i18n>${Object.entries(LANGS).map(([k, v]) => `<button type="button" data-lang="${k}" lang="${k}" aria-pressed="${k === lang}">${v}</button>`).join('')}</div>`;
 document.addEventListener('click', e => {
   const b = e.target.closest?.('[data-lang]');
   if (!b || b.dataset.lang === lang) return;
