@@ -2,6 +2,7 @@
 import { api, esc, formData, icon, modal, nameOptions, options, showErrors, today, toast, won } from '../core.js';
 import { openOnClick, searchAddress } from '../address.js';
 import { download, makeFormBook } from '../xlsx.js';
+import { comma, liveComma } from './quotes.js';
 import { once, printSlip, slipHtml, slipName, slipPdf } from '../payslip.js';
 
 const TABS = [['run', '급여 계산'], ['staff', '직원 급여 설정'], ['history', '지급내역'], ['settings', '급여 기준']];
@@ -21,6 +22,33 @@ export async function render(page, actions, [tab = 'run', ...rest]) {
   page.innerHTML = `<div class="seg" role="group" aria-label="급여 메뉴" style="align-self:flex-start">${TABS.map(([k, l]) => `<button type="button" data-tab="${k}" aria-pressed="${tab === k}">${l}</button>`).join('')}</div><div data-body style="display:flex;flex-direction:column;gap:16px;min-width:0"></div>`;
   page.querySelectorAll('[data-tab]').forEach(b => { b.onclick = () => { location.hash = `#/payroll/${b.dataset.tab}`; }; });
   await ({ staff, history, settings }[tab] || run)(page.querySelector('[data-body]'), actions, rest);
+}
+
+/* ---------- 금액 칸 (회계 서식) ---------- */
+/** 엑셀·문자에서 복사한 금액을 숫자로: ₩2,400,000 / 2,400,000원 / 2400000.00 / 앞뒤 공백. 회계 서식의 '-' 는 0. 금액이 아니면 null. minus 는 빼는 금액도 받는 칸(더 줄 금액)만 */
+function parseWon(text, minus = false) {
+  const v = String(text).normalize('NFKC').replace(/[\s\u200b"]/g, '').replace(/^[₩\\]/, '').replace(/원$/, '');
+  if (/^[-–—]$/.test(v)) return '0';
+  if (minus && /^-./.test(v)) { const x = parseWon(v.slice(1)); return x == null ? null : x === '0' ? '0' : `-${x}`; }
+  return /^(\d+|\d{1,3}(,\d{3})+)(\.\d+)?$/.test(v) ? String(Math.round(Number(v.replace(/,/g, '')))) : null;
+}
+/** 금액 칸에 쉼표를 붙이고 붙여넣기를 받음. chain 의 칸에 엑셀 여러 칸을 붙여넣으면 그 칸부터 차례로 들어감 */
+function moneyFields(form, pick, chain = []) {
+  const is = el => el.matches?.(pick), read = (el, v) => parseWon(v, !!el.closest('[data-line=adds]'));
+  form.addEventListener('input', e => { if (is(e.target) && !e.isComposing) liveComma(e.target); }, true); // 계산(sync)보다 먼저
+  form.addEventListener('change', e => { if (!is(e.target)) return; const v = read(e.target, e.target.value); if (v != null && comma(v) !== e.target.value) { e.target.value = comma(v); e.target.dispatchEvent(new Event('input', { bubbles: true })); } });
+  form.addEventListener('paste', e => {
+    if (!is(e.target)) return;
+    e.preventDefault();
+    const text = e.clipboardData.getData('text').replace(/[\r\n]+$/, '');
+    const at = chain.indexOf(e.target.name), cells = text.split(/\t|\r?\n/);
+    const to = cells.length > 1 && at >= 0 ? chain.slice(at).map(k => form[k]) : [e.target];
+    if (cells.length > 1 && at < 0) return toast('이 칸에는 금액을 하나만 붙여넣어 주세요.', true);
+    const list = cells.slice(0, to.length).map(x => x.trim() === '' ? '' : read(e.target, x));
+    if (list.includes(null) || !text.trim()) return toast('붙여넣은 내용이 금액이 아닙니다. 숫자만 복사해 주세요.', true);
+    list.forEach((v, i) => { to[i].value = comma(v); to[i].dispatchEvent(new Event('input', { bubbles: true })); });
+    if (cells.length > 1) toast(`${list.length}칸에 넣었습니다.${cells.length > list.length ? ` 남은 ${cells.length - list.length}칸은 넣지 않았습니다.` : ''}`);
+  });
 }
 
 /* ---------- 급여 계산 ---------- */
@@ -134,9 +162,9 @@ async function slip(page, actions, [user, from, to, payOn]) {
   function draw() {
     const r = s.result, e = { qty: {}, leave: [], adds: [], cuts: [], ded: {}, memo: '', ...s.edits }, done = s.status === 'confirmed';
     actions.innerHTML = `<a class="btn" href="#/payroll/run/${payOn}" style="text-decoration:none">목록</a><button type="button" class="btn" data-print>인쇄</button><button type="button" class="btn" data-pdf>${icon.down}PDF</button>${done ? `<button type="button" class="btn warn" data-release>확정 풀기</button>${s.sent_at ? '' : '<button type="button" class="btn primary" data-send>명세서 공개</button>'}` : `<button type="button" class="btn" data-hold>${s.status === 'hold' ? '보류 풀기' : '지급 보류'}</button><button type="button" class="btn primary" data-confirm${s.status === 'hold' ? ' disabled' : ''}>확정</button>`}`;
-    const money = (name, v, ph) => `<input class="inp sm num" name="${name}" value="${v ?? ''}" placeholder="${esc(String(ph))}" inputmode="numeric">`;
+    const money = (name, v, ph) => `<input class="inp sm num" name="${name}" data-won value="${comma(v)}" placeholder="${esc(String(ph))}" inputmode="numeric">`;
     const qty = (k, label, unit = '시간') => `<label class="field">${label}<span class="unit-wrap"><input class="inp sm num" name="q_${k}" value="${e.qty[k] ?? ''}" placeholder="${n(r.auto[k])}" inputmode="decimal"><i>${unit}</i></span></label>`;
-    const line = (list, x = {}) => `<div data-line="${list}" style="display:flex;gap:6px;align-items:center"><input class="inp sm" data-n value="${esc(x.name || '')}" placeholder="항목 이름" aria-label="항목 이름"><input class="inp sm num" data-a value="${x.amount ?? ''}" placeholder="금액" aria-label="금액" style="max-width:120px">${list === 'adds' ? `<label class="sub" style="white-space:nowrap"><input type="checkbox" data-free${x.free ? ' checked' : ''}> 비과세</label>` : ''}<button type="button" class="btn sm" data-del aria-label="지우기">×</button></div>`;
+    const line = (list, x = {}) => `<div data-line="${list}" style="display:flex;gap:6px;align-items:center"><input class="inp sm" data-n value="${esc(x.name || '')}" placeholder="항목 이름" aria-label="항목 이름"><input class="inp sm num" data-a data-won inputmode="numeric" value="${comma(x.amount)}" placeholder="금액" aria-label="금액" style="max-width:120px">${list === 'adds' ? `<label class="sub" style="white-space:nowrap"><input type="checkbox" data-free${x.free ? ' checked' : ''}> 비과세</label>` : ''}<button type="button" class="btn sm" data-del aria-label="지우기">×</button></div>`;
     page.innerHTML = `
       ${s.changed.length || s.redo ? `<div class="notice">${icon.clock}<div><b>확정한 뒤 ${s.changed.length ? '출퇴근이' : '급여 설정이나 기준이'} 바뀌었습니다.</b> 확정한 금액은 그대로입니다. 다시 계산하려면 확정을 푸세요.${s.changed.map(c => `<div>${md(c.date)} ${esc(c.before)} → ${esc(c.after)}</div>`).join('')}${s.redo ? `<div>지금 기준으로 다시 계산하면 지급 ${won(s.redo.gross)} · 실지급 ${won(s.redo.net)}</div>` : ''}</div></div>` : ''}
       ${!done && r.warn.length ? `<div class="notice">${icon.shield}<div><b>확인 필요</b>${r.warn.map(w => `<div>${esc(w)}</div>`).join('')}</div></div>` : ''}
@@ -164,6 +192,7 @@ async function slip(page, actions, [user, from, to, payOn]) {
       return;
     }
     const form = $('[data-f]');
+    moneyFields(form, '[data-won]');
     const read = () => {
       const v = formData(form), lines = k => [...form.querySelectorAll(`[data-line=${k}]`)].map(x => ({ name: x.querySelector('[data-n]').value, amount: x.querySelector('[data-a]').value, free: x.querySelector('[data-free]')?.checked }));
       return { qty: Object.fromEntries(Object.entries(v).filter(([k]) => k.startsWith('q_')).map(([k, x]) => [k.slice(2), x])), ded: Object.fromEntries(DED.map(([k]) => [k, v[`d_${k}`]])), leave: [...form.querySelectorAll('[data-leave]:checked')].map(x => x.value), adds: lines('adds'), cuts: lines('cuts'), memo: v.memo };
@@ -248,7 +277,7 @@ async function staff(box, actions) {
       <div style="display:grid;gap:10px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:14px 0">
         ${(() => { const box = (k, l) => `<label class="field" data-m="${k}"><span>${l} <span class="pill navy" style="padding:0 7px;line-height:1.3" data-main hidden>계산 기준</span></span><input class="inp num" name="${k}" inputmode="numeric"></label>`; return `<div class="grid pr-pay">${box('base', '기본급 (월)')}${inp('meal', '식대 (월)')}${inp('car', '차량유지비 (월)')}<label class="field">급여 합계<output class="inp num" data-total style="display:flex;align-items:center;justify-content:flex-end;background:var(--th);font-weight:700"></output></label></div>
         <div class="grid g3">${box('hourly', '시급')}${box('daily', '일급 (8시간)')}${box('annual', '연봉')}</div>`; })()}
-        <span class="sub" data-how></span></div>
+        <span class="sub" data-how></span><span class="sub">엑셀에서 복사한 금액을 그대로 붙여넣을 수 있습니다. 기본급·식대·차량유지비 세 칸을 함께 복사했으면 기본급 칸에 붙여넣으세요.</span></div>
       <div class="grid g3">${inp('weekend_daily', '주말 하루 금액 (정한 직원만)')}</div>
       <div class="grid g3"><label class="field">입사일<input class="inp" type="date" name="hired_on" value="${esc(p.hired_on || '')}"></label><label class="field">퇴사일<input class="inp" type="date" name="left_on" value="${esc(p.left_on || '')}"></label></div>
       <div class="grid g3" data-hourly>${sel('weekly_pay', '주휴수당', [['included', '일급·시급에 포함'], ['pay', '따로 지급']])}<label class="field">1주 정한 근로시간<input class="inp num" name="week_hours" value="${p.week_hours}"></label></div>
@@ -263,12 +292,15 @@ async function staff(box, actions) {
     f.employer.onchange = () => { const on = f.employer.value === NEW; fresh.style.display = on ? '' : 'none'; if (on) fresh.focus(); };
     // 시급·월급·연봉: 하나를 적으면 나머지를 채움. 채운 칸(auto)은 저장하지 않아 다음에도 계산 기준에서 다시 구함
     const MAIN = { month: 'base', day: 'daily', hour: 'hourly' };
-    const val = k => Number(f[k].value.replace(/,/g, '')) || 0;
+    const WON = ['base', 'meal', 'car', 'hourly', 'daily', 'annual', 'weekend_daily', 'pension_base', 'health_base'];
+    moneyFields(f, WON.map(k => `[name=${k}]`).join(), ['base', 'meal', 'car']);
+    const val = k => Number(parseWon(f[k].value)) || 0;
     const auto = new Set(['hourly', 'daily', 'base', 'annual'].filter(k => !p[k])), typed = new Set();
-    for (const k of ['hourly', 'daily', 'base', 'annual', 'meal', 'car', 'weekend_daily', 'pension_base', 'health_base']) f[k].value = p[k] ? won(p[k]) : '';
+    for (const k of WON) f[k].value = p[k] ? won(p[k]) : '';
     const put = (x, v) => { f[x].value = v > 0 ? won(Math.round(v)) : ''; };
     const sync = e => {
       const b = f.basis.value, main = MAIN[b], k = e?.target?.name;
+      if (WON.includes(k) && f[k].value.trim() && parseWon(f[k].value) == null) return; // 아직 다 적지 않음 (예: '원'을 치는 중)
       if (['hourly', 'daily', 'base', 'annual'].includes(k)) {
         if (val(k)) { typed.add(k); auto.delete(k); } else { typed.delete(k); auto.add(k); }
         if (k !== 'annual' && !typed.has('annual')) auto.add('annual');
