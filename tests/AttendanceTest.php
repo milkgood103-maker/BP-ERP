@@ -19,8 +19,8 @@ function check(string $name, $got, $want): void
 
 $head = ['타임스탬프', '근무자명 ( ismingiz)', '근무지 센터 선택 (markaz)', '  근무 형태를 선택 (Ish turi)', '소속 형태를 선택 (Bandlik)', '근무조 선택 (smena)', '출퇴근 선택 (kelish)', '요청사항 (izoh)', '추가 근무 선택 ', '추가 근무 선택 [행 2]'];
 $row = fn($at, $kind, $shift = '08:00 ~ 17:00', $note = '', $extra = '', $name = '홍길동') => [$at, $name, '원삼면 맹리 센터 (Vonsam)', '컨테이너 상하차 (Kont)', '없음 (yo‘q)', $shift, $kind === 'in' ? '출근 (kelish)' : '퇴근 (ketish)', $note, $extra];
-$day = function (array $rows, string $now = '2026-12-10 12:00:00') use ($head): array {
-    return Judge::day(array_values(SheetRows::parse(array_merge([$head], $rows))['rows']), ['late_grace' => 0, 'early_grace' => 10], strtotime($now));
+$day = function (array $rows, string $now = '2026-12-10 12:00:00', array $rule = []) use ($head): array {
+    return Judge::day(array_values(SheetRows::parse(array_merge([$head], $rows))['rows']), ['late_grace' => 0, 'early_grace' => 10], strtotime($now), $rule);
 };
 
 $p = SheetRows::parse([$head, $row('2026. 12. 1 오전 7:15:14', 'in', '08:00 ~ 17:00', 'No', '추가근무(Over Time), 휴일특근', ' Ali  Kim '), $row('2026. 12. 1 오후 12:05:00', 'out'), $row('', 'in'), ['', '', '']]);
@@ -76,5 +76,32 @@ check('요청사항 시각', array_map(fn($a) => Judge::noted(...$a), [['08;:00~
     [['in' => 480, 'out' => 1050], ['in' => 480, 'out' => 1140], ['out' => 1050], ['in' => 480, 'out' => 1140], [], [], ['in' => 990]]);
 $n = SheetRows::parse([$head, $row('2026-12-21 22:00:00', 'in', '22:00 ~ 06:00'), $row('2026-12-22 06:10:00', 'out', '22:00 ~ 06:00'), $row('2026-12-23 00:20:00', 'in', '22:00 ~ 06:00'), $row('2026-12-23 07:00:00', 'out', '08:00 ~ 17:00')])['rows'];
 check('밤 근무조: 06:10 퇴근·00:20 늦은 출근은 전날 근무, 낮 근무조 07:00 퇴근은 그날', array_column(array_values($n), 'work_date'), ['2026-12-21', '2026-12-21', '2026-12-22', '2026-12-23']);
+// 추가 근무 신청 (12-23). 12-01 은 화요일, 12-05 는 토요일
+$ok = fn(array $ok, bool $strict = true, bool $off = false) => ['strict' => $strict, 'off' => $off, 'ok' => $ok];
+$in = $row('2026-12-01 07:50:00', 'in');
+$late = [$in, $row('2026-12-01 20:00:00', 'out', '08:00 ~ 17:00', '08:00~20:00', '추가근무(Over Time)')];
+$x = $day($late, rule: $ok([]));
+check('승인 없으면 설문에 적어도 미승인', [$x['ot'], $x['over'], $x['work']], [0, 180, 480]);
+$x = $day($late, rule: $ok([[1020, 1140]]));
+check('승인된 만큼만, 나머지는 미승인', [$x['ot'], $x['over'], $x['work'], $x['paid']], [120, 60, 600, [[480, 1140]]]);
+$x = $day([$in, $row('2026-12-01 18:00:00', 'out')], rule: $ok([[1020, 1200]]));
+check('승인보다 일찍 퇴근하면 실제 시간만', [$x['ot'], $x['over']], [60, 0]);
+$x = $day([$in, $row('2026-12-01 18:32:00', 'out', '08:00 ~ 17:00', '08:00~18:30')], rule: $ok([[1020, 1080]], false));
+check('시작일 전: 설문과 승인이 겹치면 한 번만', [$x['ot'], $x['work']], [90, 570]);
+$x = $day([$in, $row('2026-12-01 18:00:00', 'out')], rule: $ok([[1020, 1080]], false));
+check('시작일 전: 승인만 있어도 인정', [$x['ot'], $x['over']], [60, 0]);
+$x = $day([$row('2026-12-01 05:55:00', 'in', '08:00 ~ 17:00', '6시 출근'), $row('2026-12-01 17:00:00', 'out')], rule: $ok([[360, 480]]));
+check('일찍 나온 승인 근무', [$x['ot'], $x['work'], $x['late']], [120, 600, 0]);
+$x = $day([$row('2026-12-01 05:55:00', 'in', '08:00 ~ 17:00', '6시 출근'), $row('2026-12-01 17:00:00', 'out')], rule: $ok([]));
+check('승인 없이 일찍 나옴', [$x['ot'], $x['over'], $x['work']], [0, 125, 480]);
+$x = $day([$in, $row('2026-12-01 23:59:00', 'out')], rule: $ok([[1200, 1320]]));
+check('승인 시간이 근무 끝과 떨어져 있음', [$x['ot'], $x['over'], $x['paid']], [120, 299, [[480, 1020], [1200, 1320]]]);
+$sat = [$row('2026-12-05 08:55:00', 'in', '09:00 ~ 18:00', '', '휴일특근'), $row('2026-12-05 15:00:00', 'out', '09:00 ~ 18:00', '', '휴일특근')];
+$x = $day($sat, rule: $ok([], true, true));
+check('승인 없는 토요일', [$x['work'], $x['over'], $x['paid'], $x['flags'], $x['holiday']], [0, 365, [], [], false]);
+$x = $day($sat, rule: $ok([[540, 1080]], true, true));
+check('승인된 토요일은 실제 일한 시간만', [$x['work'], $x['over'], $x['paid'], $x['holiday'], $x['ot']], [330, 0, [[540, 900]], true, 0]);
+check('시작일 전 토요일은 그대로', $day($sat, rule: $ok([], false, true)), $day($sat));
+check('시작일 전 평일은 그대로', $day($late, rule: $ok([], false)), $day($late));
 echo $fail ? "$fail 건 실패\n" : "모두 통과\n";
 exit($fail ? 1 : 0);

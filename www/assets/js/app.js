@@ -21,6 +21,7 @@ import * as payroll from './pages/payroll.js';
 import * as outsource from './pages/outsource.js';
 import * as labor from './pages/labor.js';
 import * as staff from './pages/staff.js';
+import * as overtime from './pages/overtime.js';
 import * as myPayslips from './pages/my-payslips.js';
 import * as quotePresets from './pages/quote-presets.js';
 import { mustChangeView, passwordModal, signupForm } from './account.js';
@@ -43,6 +44,7 @@ const ROUTES = {
   'settlement-docs': { page: settlementDocs, title: '정산서 출력', crumb: '정산관리', perm: 'settle.view' },
   attendance: { page: attendance, title: '근태 관리', crumb: '인사관리', perm: 'attendance.view' },
   punch: { page: punch, title: '출퇴근', crumb: '내 근태', when: u => u.can_punch && !u.partner_id },
+  overtime: { page: overtime, title: '추가 근무', crumb: '인사관리', when: u => u.can_punch && !u.partner_id },
   staff: { page: staff, title: '직원 등록', crumb: '인사관리', perm: 'users.manage' },
   payroll: { page: payroll, title: '급여 관리', crumb: '인사관리', perm: 'payroll.manage' },
   outsource: { page: outsource, title: '도급 관리', crumb: '인사관리', perm: 'payroll.manage' },
@@ -91,7 +93,7 @@ function layout(current) {
       ${navLink('quote-prices', '고객사별 단가표', icon.doc, current)}</div>
     ${canSee('contracts') ? `<div class="nav nav-group"><div class="nav-title">계약관리</div>${navLink('contract-new', '계약 등록', icon.doc, current)}${navLink('contracts', '계약 조회', icon.shield, current)}</div>` : ''}
     ${canSee('partner-settlements') ? `<div class="nav nav-group"><div class="nav-title">정산관리</div>${navLink('partner-settlements', '정산 검증', icon.wallet, current)}${navLink('settlement-docs', '정산서 출력', icon.doc, current)}${navLink('carrier-bills', '청구데이터', icon.truck, current)}</div>` : ''}` : ''}
-    <div class="nav nav-group"><div class="nav-title">인사관리</div>${navLink('staff', '직원 등록', icon.plus, current)}${navLink('attendance', '근태 관리', icon.clock, current)}${navLink('payroll', '급여 관리', icon.wallet, current)}${navLink('outsource', '도급 관리', icon.bldg, current)}${navLink('labor', '임시직 관리', icon.wallet, current)}${navLink('my-payslips', '급여명세서', icon.doc, current)}</div>
+    <div class="nav nav-group"><div class="nav-title">인사관리</div>${navLink('staff', '직원 등록', icon.plus, current)}${navLink('attendance', '근태 관리', icon.clock, current)}${navLink('overtime', '추가 근무', icon.clock, current, '<span class="badge" data-ot-badge hidden></span>')}${navLink('payroll', '급여 관리', icon.wallet, current)}${navLink('outsource', '도급 관리', icon.bldg, current)}${navLink('labor', '임시직 관리', icon.wallet, current)}${isMobile() ? '' : navLink('my-payslips', '급여명세서', icon.doc, current)}</div>
     <div class="nav nav-group"><div class="nav-title">기준정보</div>
       ${navLink('partners', '거래처 관리', icon.bldg, current)}
       ${navLink('places', '센터 등록', icon.pin, current)}
@@ -121,7 +123,7 @@ function layout(current) {
 
 async function logout() {
   try { await api('/auth/logout', { method: 'POST' }); } catch {}
-  setToken(null); state.user = null; clearDraft(); location.hash = '#/login';
+  setToken(null); state.user = null; lastOvertime = null; clearDraft(); location.hash = '#/login';
 }
 
 /** 협력사 입력 도착 알림 (1분마다 확인) */
@@ -144,6 +146,22 @@ async function pollSubmissions() {
     window.dispatchEvent(new CustomEvent('bp:submissions', { detail: r.items }));
   } catch {}
 }
+
+/** 내가 승인할 추가 근무 신청 수 (수석, 대표는 수석 본인 신청만) */
+let lastOvertime = null;
+async function pollOvertime() {
+  if (!canSee('overtime') || !['ceo', 'lead'].includes(state.user.role)) return;
+  try {
+    const { n } = await api('/attendance/overtime/count');
+    document.querySelectorAll('[data-ot-badge]').forEach(b => { b.hidden = !n; b.textContent = n; b.title = `승인할 추가 근무 ${n}건`; });
+    if (lastOvertime !== null && n > lastOvertime) {
+      if (isMobile()) toast('추가 근무 신청이 들어왔습니다.');
+      else if ('Notification' in window && Notification.permission === 'granted') new Notification('추가 근무 신청', { body: `승인을 기다리는 신청 ${n}건`, icon: 'assets/img/favicon.png' });
+    }
+    lastOvertime = n;
+  } catch {}
+}
+window.addEventListener('bp:overtime', pollOvertime);
 
 function loginView(id = '') {
   app.innerHTML = `<div class="login"><div class="login-in">
@@ -178,7 +196,7 @@ async function route() {
       state.user = me.user; state.config = cfg;
     } catch { return; }
     clearInterval(pollTimer);
-    pollTimer = setInterval(pollSubmissions, 60000);
+    pollTimer = setInterval(() => { pollSubmissions(); pollOvertime(); }, 60000);
     if ('Notification' in window && Notification.permission === 'default' && state.user.internal) {
       document.addEventListener('click', () => Notification.requestPermission(), { once: true });
     }
@@ -190,7 +208,7 @@ async function route() {
   const { page, actions } = layout(key);
   try { await ROUTES[key].page.render(page, actions, rest); }
   catch (e) { page.innerHTML = `<div class="card empty">${esc(e.message)}</div>`; }
-  pollSubmissions();
+  pollSubmissions(); pollOvertime();
 }
 
 window.addEventListener('hashchange', route);

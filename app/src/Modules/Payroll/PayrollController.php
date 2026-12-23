@@ -10,6 +10,7 @@ use App\Core\HttpException;
 use App\Core\Input;
 use App\Core\Request;
 use App\Modules\Attendance\Judge;
+use App\Modules\Attendance\Overtime;
 use App\Modules\Attendance\PunchController;
 use App\Modules\Core\Affiliation;
 
@@ -21,6 +22,7 @@ use App\Modules\Core\Affiliation;
 class PayrollController
 {
     private ?array $scans = null;
+    private ?Overtime $overtime = null;
 
     public function index(Request $req): array
     {
@@ -496,6 +498,7 @@ class PayrollController
             return;
         }
         $from = date('Y-m-d', strtotime('-7 day', strtotime(min(array_column($targets, 'from')))));
+        $this->overtime = Overtime::load($from, max(array_column($targets, 'to')));
         try {
             $rows = Db::all('SELECT * FROM attendance_scans WHERE work_date BETWEEN ? AND ? AND removed_at IS NULL ORDER BY work_date, scanned_at', [$from, max(array_column($targets, 'to'))]);
         } catch (\PDOException $e) {
@@ -513,10 +516,11 @@ class PayrollController
         }
         $out = [];
         $from = date('Y-m-d', strtotime('-7 day', strtotime($t['from'])));
-        foreach ($this->scans[PunchController::workerKey($t['user'])] ?? [] as $day => $scans) {
+        $key = PunchController::workerKey($t['user']);
+        foreach ($this->scans[$key] ?? [] as $day => $scans) {
             if ($day >= $from && $day <= $t['to']) {
                 // 봐주는 시간은 급여 기준에서 따로 봄
-                $out[] = Judge::day($scans, ['late_grace' => 0, 'early_grace' => 0], time());
+                $out[] = Judge::day($scans, ['late_grace' => 0, 'early_grace' => 0], time(), $this->overtime->rule($key, $day));
             }
         }
         return $out;
@@ -539,6 +543,10 @@ class PayrollController
         $wait = (int)Db::value("SELECT COUNT(*) FROM punch_requests WHERE user_id = ? AND status = 'wait' AND punched_at BETWEEN ? AND ?", [$t['user_id'], $t['from'], $t['to'] . ' 23:59:59']);
         if ($wait) {
             $r['warn'][] = "승인을 기다리는 출퇴근이 {$wait}건 있습니다 (승인하면 급여에 들어감)";
+        }
+        $wait = Overtime::ready() ? (int)Db::value("SELECT COUNT(*) FROM overtime_requests WHERE user_id = ? AND status = 'wait' AND work_date BETWEEN ? AND ?", [$t['user_id'], $t['from'], $t['to']]) : 0;
+        if ($wait) {
+            $r['warn'][] = "승인을 기다리는 추가 근무 신청이 {$wait}건 있습니다 (승인하면 급여에 들어감)";
         }
         $key = PunchController::workerKey($t['user']);
         foreach ($this->users() as $id => $u) {

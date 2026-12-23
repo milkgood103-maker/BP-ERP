@@ -468,7 +468,7 @@ body.m .split { gap: 14px; } body.m .split > .list { flex-basis: 100%; } body.m 
 .punch-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; } .punch-btn { height: 92px; border: 2px solid var(--navy); border-radius: 16px; background: #fff; color: var(--navy); font-size: 24px; font-weight: 700; cursor: pointer; } .punch-btn small { display: block; font-size: 13px; font-weight: 500; opacity: .75; } .punch-btn.on { background: var(--navy); color: #fff; } .punch-btn:disabled { opacity: .45; }
 .punch-sum { display: grid; grid-template-columns: repeat(4, auto); gap: 8px; } .punch-sum div { display: flex; flex-direction: column; gap: 2px; }
 .punch-list > div { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; } .punch-list > div > b { min-width: 84px; font-variant-numeric: tabular-nums; } .punch-list .o { color: var(--orange); }
-.m-card .btn { flex: 1; }
+.m-card .btn { flex: 1; } body:not(.m) .ot-acts { justify-content: flex-start; } body:not(.m) .ot-acts .btn { flex: 0 0 120px; }
 body.m .send-btns { grid-template-columns: 1fr; } body.m .dispatch-pop .ph > :first-child { flex: 1 1 auto; min-width: 0; } body.m .dispatch-pop .ph > .pill { flex: none; }
 body.m [data-draft] > span { flex-basis: 100% !important; } body.m [data-draft] .btn { flex: 1; }
 /* 급여: 옆으로 밀어도 직원 이름은 남김. 명세서는 견적서 용지(.quote-doc)를 같이 씀 */

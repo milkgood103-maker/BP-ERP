@@ -77,16 +77,20 @@ class Calc
                 $row['work'] = max(0, (int)$x['work'] - (int)$x['ot']);
                 $row['late'] = ($x['late'] > $set['late_grace'] ? $x['late'] : 0) + ($x['early'] > $set['early_grace'] ? $x['early'] : 0);
             } else {
-                $row['over'] = 0;
+                // 승인된 것만 계산하는 날(paid)은 승인되지 않은 시간을 알림
+                $row['over'] = isset($x['paid']) ? $x['over'] : 0;
+                $n['over'] += $row['over'];
             }
             if ($row['type'] !== 'day' && $a !== null && $b !== null && $b > $a) {
-                $row['work'] = self::down(self::rest($b - $a, $set), $set['ot_unit']);
+                $row['work'] = self::down(self::rest(isset($x['paid']) ? array_sum(array_map(fn($s) => $s[1] - $s[0], $x['paid'])) : $b - $a, $set), $set['ot_unit']);
                 $row[$row['type']] = $row['work'];
             }
             if ($a !== null && $b !== null) {
                 // 밤 10시~오전 6시. 신청하지 않은 연장은 뺌
                 $z = $row['type'] === 'day' ? $b - $x['over'] : $b;
-                $row['night'] = max(0, min($z, 360) - $a) + max(0, min($z, 1800) - max($a, 1320));
+                foreach ($x['paid'] ?? [[$a, $z]] as [$s, $e]) {
+                    $row['night'] += max(0, min($e, 360) - $s) + max(0, min($e, 1800) - max($s, 1320));
+                }
             }
             $n['late'] += $row['late'];
             $n['regular'] += $row['type'] === 'day' ? $row['work'] : 0;
@@ -248,7 +252,7 @@ class Calc
             $warn[] = '출퇴근 기록을 확인할 날 ' . count($check) . '일';
         }
         if ($n['over'] >= 30) {
-            $warn[] = '신청하지 않은 연장 ' . self::num(self::h($n['over'])) . '시간은 넣지 않았습니다';
+            $warn[] = '신청하거나 승인되지 않은 근무 ' . self::num(self::h($n['over'])) . '시간은 넣지 않았습니다';
         }
         if ($q['hol_over'] > 0 && $set['hol_over_rate'] < 2) {
             $warn[] = '휴일에 8시간을 넘긴 ' . self::num($q['hol_over']) . "시간을 {$set['hol_over_rate']}배로 계산했습니다 (5명 이상 사업장은 법정 2배)";

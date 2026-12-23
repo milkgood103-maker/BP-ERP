@@ -17,6 +17,7 @@ export async function render(page, actions) {
   const r = await api('/attendance/me');
   const skew = d(r.now) - Date.now(); // 휴대폰 시계가 틀려도 서버 시각을 보여 줌
   const now = () => new Date(Date.now() + skew);
+  const ot = r.overtime, strict = !!ot?.strict; // 추가 근무를 승인된 것만 계산하는 날
   const working = r.last?.kind === 'in' && now() - d(r.last.scanned_at) < 20 * 3600e3;
   const month = r.now.slice(0, 7), mine = r.days.filter(x => x.date.startsWith(month));
   const count = f => mine.filter(x => x.flags.includes(f)).length;
@@ -26,15 +27,17 @@ export async function render(page, actions) {
       <span class="sub">${working ? `${esc(md(r.last.scanned_at))} ${esc(hm(r.last.scanned_at))}에 출근했습니다` : r.last ? `마지막 기록 ${esc(md(r.last.scanned_at))} ${esc(hm(r.last.scanned_at))} ${KIND[r.last.kind]}` : '아직 찍은 기록이 없습니다'}</span></div>
       <form data-f><div class="grid g2"><label class="field">근무조<select class="inp" name="shift">${options(r.shifts.map(x => ({ id: x, name: x.replace('~', ' ~ ') })), r.last?.shift, { empty: '선택' })}</select></label>
         <label class="field">근무 형태<select class="inp" name="job">${options(r.jobs.map(x => ({ id: x, name: x })), r.last?.job, { empty: '선택 안 함' })}</select></label></div>
-        <details><summary>추가근무·요청사항</summary><div class="punch-more"><label class="ck"><input type="checkbox" value="추가근무" data-extra> 추가근무</label><label class="ck"><input type="checkbox" value="휴일특근" data-extra> 휴일특근</label>
-          <input class="inp" name="note" maxlength="300" placeholder="예: 18:00~20:00 잔업, 오전 반차" aria-label="요청사항"></div></details></form>
+        <details><summary>${strict ? '요청사항' : '추가근무·요청사항'}</summary><div class="punch-more">${strict ? '' : '<label class="ck"><input type="checkbox" value="추가근무" data-extra> 추가근무</label><label class="ck"><input type="checkbox" value="휴일특근" data-extra> 휴일특근</label>'}
+          <input class="inp" name="note" maxlength="300" placeholder="${strict ? '예: 오전 반차' : '예: 18:00~20:00 잔업, 오전 반차'}" aria-label="요청사항"></div></details></form>
       <div class="punch-btns">${button('in')}${button('out')}</div>
       <p class="sub" data-msg role="status">누르는 순간에만 위치를 확인합니다.</p></section>
+    ${ot ? `<a class="btn" href="#/overtime">${icon.plus}추가 근무 신청${ot.wait ? ` · 승인 대기 ${ot.wait}건` : ''}</a>` : ''}
+    ${ot?.to_decide ? `<a class="notice navy" href="#/overtime" style="text-decoration:none">${icon.clock}<div><b>승인할 추가 근무 ${ot.to_decide}건</b>이 있습니다. 눌러서 확인하세요.</div></a>` : ''}
     ${r.to_approve ? `<a class="notice navy" href="#/attendance" style="text-decoration:none">${icon.clock}<div><b>승인할 출퇴근 ${r.to_approve}건</b>이 있습니다. 눌러서 근태 관리에서 확인하세요.</div></a>` : ''}
     ${r.requests.length ? `<section class="card"><div class="card-h"><h2>승인 요청</h2></div><div class="card-b punch-list">${r.requests.map(x => `<div><b>${esc(md(x.punched_at))} ${esc(hm(x.punched_at))}</b><span>${KIND[x.kind]}</span><span class="pill${x.status === 'wait' ? ' navy' : ' orange'}">${x.status === 'wait' ? '승인 대기' : '인정 안 됨'}</span><span class="sub">${esc(x.reason)}</span></div>`).join('')}</div></section>` : ''}
     <section class="card"><div class="card-h"><h2>${Number(month.slice(5))}월 내 근태</h2><span class="sub">${esc(r.name)}</span></div>
       <div class="card-b"><div class="punch-sum">${[['출근', `${mine.length}일`], ['지각', `${count('late')}회`], ['추가근무', dur(mine.reduce((a, x) => a + (x.ot || 0), 0))], ['기록 빠짐', `${count('no_in') + count('no_out')}일`]].map(([l, v]) => `<div><span class="sub">${l}</span><b>${v}</b></div>`).join('')}</div>
-      ${can('attendance.view') ? `<a class="btn" href="#/attendance">${icon.clock}전 직원 근태 관리</a>` : ''}${state.hasPayslips ? `<a class="btn" href="#/my-payslips">${icon.doc}급여명세서</a>` : ''}</div></section>
+      ${can('attendance.view') ? `<a class="btn" href="#/attendance">${icon.clock}전 직원 근태 관리</a>` : ''}${state.hasPayslips && !isMobile() ? `<a class="btn" href="#/my-payslips">${icon.doc}급여명세서</a>` : ''}</div></section>
     ${r.recent.length ? `<section class="card"><div class="card-h"><h2>최근 찍은 기록</h2></div><div class="card-b punch-list">${r.recent.slice(0, 6).map(x => `<div><b>${esc(md(x.scanned_at))} ${esc(hm(x.scanned_at))}</b><span>${KIND[x.kind]}</span><span class="sub">${placeText(x)}</span></div>`).join('')}</div></section>` : ''}
     ${mine.length ? `<section class="card"><div class="card-h"><h2>날짜별 기록</h2></div><div class="card-b punch-list">${mine.map(x => `<div><b>${esc(md(x.date + ' 00:00:00'))} (${WEEK[d(x.date + ' 00:00:00').getDay()]})</b><span>${x.in || '—'} ~ ${x.out || '—'}</span>${pills({ ...x, app: [] })}</div>`).join('')}<span class="sub">잘못된 기록은 관리자에게 알려 주세요.</span></div></section>` : ''}
     <button type="button" class="btn" data-pw style="align-self:flex-start">비밀번호 바꾸기</button>`;

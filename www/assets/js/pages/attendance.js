@@ -39,7 +39,7 @@ export function pills(x) {
   if (x.holiday) list.push('<span class="pill violet">휴일특근</span>');
   return `<div style="display:flex;gap:4px;flex-wrap:wrap">${list.join('')}</div>`;
 }
-const extraText = x => x.ot ? `<b>${dur(x.ot)}</b>` : x.over ? `<span class="sub">미신청 ${dur(x.over)}</span>` : '—';
+const extraText = x => x.ot ? `<b>${dur(x.ot)}</b>${x.strict && x.over ? ` <span class="sub o">미승인 ${dur(x.over)}</span>` : ''}` : x.over ? `<span class="sub${x.strict ? ' o' : ''}">${x.strict ? '미승인' : '미신청'} ${dur(x.over)}</span>` : '—';
 const shiftText = x => x.start ? `${x.start} 출근` : (x.end ? `${x.shift.split('~')[0]}~${x.end}` : x.shift || '—').replace('~', ' ~ ');
 
 /** 사람별 한 달 합계 */
