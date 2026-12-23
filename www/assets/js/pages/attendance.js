@@ -4,6 +4,15 @@ import { download, makeFormBook, readBook } from '../xlsx.js';
 import { sheetScript } from '../attendance-script.js';
 import { isMobile } from '../mobile.js';
 import { far, position } from '../geo.js';
+import { copyText } from '../share.js';
+
+const INSTALL_URL = 'https://erp.bpfriends.co.kr/erp/install.html';
+/** 앱 설치 안내 PDF (install.html 을 인쇄한 것. 그 페이지를 고치면 www/download 의 PDF 도 다시 만들 것) */
+function installManual() {
+  const link = (file, name) => `<a class="btn" href="download/${file}.pdf" download="BP프렌즈_앱설치안내_${name}.pdf">${icon.down}${name}용</a>`;
+  modal('앱설치메뉴얼', `<p style="margin:0">받을 PDF를 고르세요. 한국어, 우즈벡어, 영어가 한 장씩 들어 있습니다.</p><div class="grid g2">${link('install-android', '안드로이드')}${link('install-iphone', '아이폰')}</div>`,
+    { footer: '<button type="button" class="btn" data-close>닫기</button>' });
+}
 
 const FLAG = {
   late: ['지각', 'orange'], early: ['조기퇴근', 'orange'], half: ['반차', 'navy'], check: ['확인 필요', 'orange'],
@@ -62,7 +71,10 @@ export async function render(page, actions) {
 
   // 휴대폰은 보기만: 엑셀 저장과 시트 연결은 PC 에서
   const sitesBtn = editable ? `<button type="button" class="btn" data-sites>${icon.pin}근무지 위치</button>` : '';
-  actions.innerHTML = isMobile() ? sitesBtn : `${sitesBtn}<button type="button" class="btn" data-xlsx>${icon.down}월간 근태 엑셀</button>${editable ? `<button type="button" class="btn" data-link>${icon.link}시트 연결</button>` : ''}`;
+  const urlBtn = `<button type="button" class="btn" data-app-url>${icon.link}앱설치주소공유</button>`;
+  actions.innerHTML = isMobile() ? urlBtn + sitesBtn : `<button type="button" class="btn" data-app-pdf>${icon.down}앱설치메뉴얼</button>${urlBtn}${sitesBtn}<button type="button" class="btn" data-xlsx>${icon.down}월간 근태 엑셀</button>${editable ? `<button type="button" class="btn" data-link>${icon.link}시트 연결</button>` : ''}`;
+  actions.querySelector('[data-app-pdf]')?.addEventListener('click', installManual);
+  actions.querySelector('[data-app-url]').onclick = async () => { await copyText(INSTALL_URL); toast('앱 설치 주소를 복사했습니다. 카톡에 붙여넣어 보내세요.'); };
   actions.querySelector('[data-xlsx]')?.addEventListener('click', excel);
   actions.querySelector('[data-link]')?.addEventListener('click', () => connect().catch(fail));
   actions.querySelector('[data-sites]')?.addEventListener('click', () => sites().catch(fail));
