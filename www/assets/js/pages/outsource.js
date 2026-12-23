@@ -6,7 +6,9 @@ import { once } from '../payslip.js';
 
 const TABS = [['bill', '월 정산'], ['rates', '단가테이블']];
 const QTY = [['absent', '결근', '일'], ['ot', '연장', '시간'], ['night', '심야', '시간'], ['holiday', '휴일', '일'], ['late', '지각·조퇴', '시간']];
-const WON = [['base', '기본급 (월)'], ['hourly', '시급'], ['holiday', '휴일근무 1일'], ['fee', '1인당 관리비 (월)']];
+const ROLES = { lead: '조장', picker: '피커' };
+const WON = [['base', '기본급 (월)'], ['lead', '조장 수당 (조장만 추가)'], ['hourly', '시급'], ['holiday', '휴일근무 1일'], ['fee', '1인당 관리비 (월)']];
+const OWN = ['base', 'hourly', 'holiday', 'fee']; // 사람마다 다르게 적을 수 있는 단가
 const PCT = [['ot_x', '연장 배수', '배'], ['night_x', '심야 배수', '배'], ['health', '건강보험', '%'], ['care', '요양보험 (건강보험의)', '%'], ['pension', '국민연금', '%'], ['accident', '산재보험', '%'], ['employ', '고용보험', '%'], ['vat', '부가세', '%']];
 const n = v => Number(v || 0).toLocaleString('ko-KR', { maximumFractionDigits: 2 });
 const w = v => won(Math.round(v || 0));
@@ -79,7 +81,7 @@ async function bill(box, actions, f, ym, go) {
         <div class="kpi${warn.length && !done ? ' warn' : ''}"><span class="l">확인 필요</span><span class="v">${warn.length}<small>명</small></span></div></div>
       <section class="card"><div class="card-h"><h2>${ymText(ym)} 도급비</h2>${r.billed != null && !done ? `<label class="sub">시간 기준 <select class="inp sm" data-use style="width:auto;display:inline-block">${options([{ id: 'scan', name: 'ERP 근태' }, { id: 'file', name: '도급사 정산서' }], r.use)}</select></label>` : `<span class="sub">시간은 ${used} 기준</span>`}${done ? '' : '<button type="button" class="btn sm primary" data-save disabled>고친 시간 저장</button>'}</div>
       <form data-f><div class="scroll-x"><table class="t os-list"><thead><tr><th>이름</th>${QTY.map(([, l, u]) => `<th class="r">${l}<br><span class="sub">${u}</span></th>`).join('')}<th class="r">기본급</th><th class="r">연장</th><th class="r">심야</th><th class="r">휴일</th><th class="r">지각·조퇴</th><th class="r">지급액</th><th class="r">보험</th><th class="r">관리비</th><th class="r">공급가액</th>${r.billed == null ? '' : '<th class="r">청구 금액</th><th class="r">차이</th>'}<th>확인할 것</th></tr></thead><tbody>
-      ${r.rows.map(x => { const p = x.pay, d = x.file ? Math.round(x.file.total) - Math.round(p.total) : null; return `<tr data-k="${esc(x.key)}"><td><div class="stack"><b>${esc(x.name)}</b><span class="sub">근무 ${p.days}/${p.month_days}일</span></div></td>
+      ${r.rows.map(x => { const p = x.pay, d = x.file ? Math.round(x.file.total) - Math.round(p.total) : null; return `<tr data-k="${esc(x.key)}"><td><div class="stack"><b>${esc(x.name)}</b><span class="sub">${x.rate.role ? `${ROLES[x.rate.role]} · ` : ''}근무 ${p.days}/${p.month_days}일</span></div></td>
         ${QTY.map(([k, l]) => `<td class="r">${done ? n(x.qty[k]) : `<input class="inp sm num" data-q="${k}" value="${esc(r.edits[x.key]?.[k] ?? '')}" placeholder="${n(x.auto[k])}" inputmode="decimal" aria-label="${esc(x.name)} ${l}" style="width:58px">`}<div>${other(x, k)}</div></td>`).join('')}
         ${['base', 'ot', 'night', 'holiday', 'late'].map(k => `<td class="r">${w(p[k])}</td>`).join('')}<td class="r"><b>${w(p.wage)}</b></td><td class="r" title="건강 ${w(p.health)} · 요양 ${w(p.care)} · 연금 ${w(p.pension)} · 산재 ${w(p.accident)} · 고용 ${w(p.employ)}">${w(p.ins)}</td><td class="r">${w(p.fee)}</td><td class="r"><b>${w(p.total)}</b></td>
         ${r.billed == null ? '' : `<td class="r">${x.file ? w(x.file.total) : '—'}</td><td class="r">${d == null ? '—' : d ? `<b class="sub o">${d > 0 ? '+' : ''}${won(d)}</b>` : '0'}</td>`}<td class="wrap" style="min-width:320px">${x.warn.map(t => `<div class="sub o">${esc(t)}</div>`).join('') || '<span class="sub">없음</span>'}</td></tr>`; }).join('')}
@@ -110,7 +112,7 @@ async function bill(box, actions, f, ym, go) {
       try {
         const v = (await api(`/outsource/${f.id}/rates`)).items.find(x => x.from_ym === r.from_ym);
         const names = [...r.only_scan.map(x => x.name), ...r.only_file];
-        await api(`/outsource/${f.id}/rates`, { method: 'PUT', body: { from_ym: v.from_ym, common: v.data.common, people: [...v.data.people, ...names.filter((x, i) => names.indexOf(x) === i).map(name => ({ name, since: ym }))] } });
+        await api(`/outsource/${f.id}/rates`, { method: 'PUT', body: { from_ym: v.from_ym, common: v.data.common, people: [...v.data.people, ...names.filter((x, i) => names.indexOf(x) === i).map(name => ({ name, role: 'picker', since: ym }))] } });
         toast('넣었습니다. 단가와 입사일이 다른 사람은 단가테이블에서 고쳐 주세요.'); go();
       } catch (e) { fail(e); }
     });
@@ -176,7 +178,7 @@ function day(v) {
 function sheet(r, ym) {
   const base = { sz: 9, bd: 'tttt', h: 'center' }, money = { ...base, f: '_-* #,##0_-;-* #,##0_-;_-* "-"_-;_-@_-' };
   const q = k => x => x.qty[k], p = k => x => x.pay[k];
-  const cols = [['번호', (x, i) => i + 1], ['성명', x => x.name], ['입사일', x => x.rate.hired_on || ''], ['퇴사일', x => x.rate.left_on || ''], ['기본급', x => x.rate.base, 1], ['직책수당', x => x.rate.allow || 0, 1], ['시급', x => x.rate.hourly, 1],
+  const cols = [['번호', (x, i) => i + 1], ['성명', x => x.name], ['구분', x => ROLES[x.rate.role] || ''], ['입사일', x => x.rate.hired_on || ''], ['퇴사일', x => x.rate.left_on || ''], ['기본급', x => x.rate.base, 1], ['조장 수당', x => x.rate.allow || 0, 1], ['시급', x => x.rate.hourly, 1],
     ['근무일', x => x.pay.days, 2], ['결근', q('absent'), 2], ['연장(시간)', q('ot'), 2], ['심야(시간)', q('night'), 2], ['휴일(일)', q('holiday'), 2], ['지각·조퇴(시간)', q('late'), 2],
     ['기본급 지급', p('base'), 1], ['연장수당', p('ot'), 1], ['심야수당', p('night'), 1], ['휴일수당', p('holiday'), 1], ['지각·조퇴 공제', p('late'), 1], ['지급액계', p('wage'), 1, ['기본급 지급', '지각·조퇴 공제']],
     ['건강보험', p('health'), 1], ['요양보험', p('care'), 1], ['국민연금', p('pension'), 1], ['산재보험', p('accident'), 1], ['고용보험', p('employ'), 1], ['간접비계', p('ins'), 1, ['건강보험', '고용보험']], ['관리비', p('fee'), 1], ['공급가액', p('total'), 1, 'total']];
@@ -185,7 +187,7 @@ function sheet(r, ym) {
   const rows = [[cell(`${ymText(ym)} 도급비 현황 (${r.firm})`, { sz: 14, b: true })], [cell(`공급가액 ${won(r.total.supply)}원 · 부가세 ${won(r.total.vat)}원 · 합계 ${won(r.total.sum)}원${r.confirmed_at ? '' : ' · 확정 전'}`, { sz: 9 })],
     cols.map(([l]) => cell(l, { ...base, b: true, bg: 'B4C6E7' })),
     ...r.rows.map((x, i) => cols.map(([, g, m, fx]) => cell(g(x, i), m === 1 ? money : base, !fx ? null : fx === 'total' ? `${L('지급액계')}${first + i}+${L('간접비계')}${first + i}+${L('관리비')}${first + i}` : `SUM(${L(fx[0])}${first + i}:${L(fx[1])}${first + i})`))),
-    cols.map(([l, g, m], i) => i === 1 ? cell('합계', { ...base, b: true }) : m && i > 6 ? cell(sum(r.rows, x => g(x)), { ...(m === 1 ? money : base), b: true }, `SUM(${colName(i)}${first}:${colName(i)}${end})`) : cell('', base))];
+    cols.map(([l, g, m], i) => i === 1 ? cell('합계', { ...base, b: true }) : m && i > 7 ? cell(sum(r.rows, x => g(x)), { ...(m === 1 ? money : base), b: true }, `SUM(${colName(i)}${first}:${colName(i)}${end})`) : cell('', base))];
   download(makeFormBook([{ name: '도급비 현황', widths: cols.map(([l], i) => i ? 11.5 : 5), heights: Array(rows.length + 1).fill(20), merges: [], landscape: true, titles: 3, cells: [null, ...rows.map(x => [null, ...x])] }]), `도급비_${r.firm}_${ym}.xlsx`.replace(/[\\/:*?"<>|]/g, ' '));
 }
 
@@ -197,23 +199,27 @@ async function rates(box, actions, f, ym, go) {
 
   function draw() {
     const c = cur.data.common;
-    const row = (p = {}) => `<tr data-p><td><input class="inp sm" data-k="name" value="${esc(p.name || '')}" maxlength="80" aria-label="이름" style="width:110px"><input type="hidden" data-k="since" value="${esc(p.since || '')}"></td>${[['hired_on', '입사일'], ['left_on', '퇴사일']].map(([k, l]) => `<td><input class="inp sm" type="date" data-k="${k}" value="${esc(p[k] || '')}" aria-label="${l}" style="width:140px"></td>`).join('')}
-      ${['base', 'allow', 'hourly', 'holiday', 'fee'].map(k => `<td><input class="inp sm num" data-k="${k}" data-won value="${k === 'allow' && !p[k] ? '' : comma(p[k])}" placeholder="${k === 'allow' ? '0' : comma(c[k])}" inputmode="numeric" aria-label="${k === 'allow' ? '직책수당' : WON.find(x => x[0] === k)[1]}" style="width:110px"></td>`).join('')}<td><button type="button" class="btn sm" data-del aria-label="${esc(p.name || '')} 지우기">×</button></td></tr>`;
+    const row = (p = {}) => `<tr data-p><td><input class="inp sm" data-k="name" value="${esc(p.name || '')}" maxlength="80" aria-label="이름" style="width:110px"><input type="hidden" data-k="since" value="${esc(p.since || '')}"></td><td><select class="inp sm" data-k="role" aria-label="구분" style="width:90px">${options(Object.entries(ROLES).map(([id, name]) => ({ id, name })), p.role || 'picker')}</select></td>${[['hired_on', '입사일'], ['left_on', '퇴사일']].map(([k, l]) => `<td><input class="inp sm" type="date" data-k="${k}" value="${esc(p[k] || '')}" aria-label="${l}" style="width:140px"></td>`).join('')}
+      ${OWN.map(k => `<td data-own><input class="inp sm num" data-k="${k}" data-won value="${comma(p[k])}" placeholder="${comma(c[k])}" inputmode="numeric" aria-label="${WON.find(x => x[0] === k)[1]}" style="width:110px"></td>`).join('')}<td><button type="button" class="btn sm" data-del aria-label="${esc(p.name || '')} 지우기">×</button></td></tr>`;
     actions.innerHTML = `<button type="button" class="btn" data-next${cur.fresh ? ' disabled' : ''}>새 적용월로 저장</button><button type="button" class="btn primary" data-save>저장</button>`;
     box.innerHTML = `${cur.fresh ? `<div class="notice navy">${icon.shield}<div>아직 단가테이블이 없습니다. 디앤비로지스 2026년 10월 정산서의 단가를 먼저 채워 두었으니 이 도급사에 맞게 고쳐 저장해 주세요.</div></div>` : ''}
       <form data-f style="display:flex;flex-direction:column;gap:16px">
-      <section class="card"><div class="card-h"><h2>공통 단가</h2><span class="sub">인원별 칸을 비우면 이 단가를 씁니다</span></div><div class="card-b">
+      <section class="card"><div class="card-h"><h2>공통 단가</h2><span class="sub">조장은 조장 수당만 더해지고 나머지는 같습니다</span></div><div class="card-b">
         <div class="filters">${r.items.length ? `<label class="field">저장한 단가<select class="inp sm" data-v style="width:190px">${options(r.items.map(x => ({ id: x.from_ym, name: `${ymText(x.from_ym)}부터` })), cur.from_ym)}</select></label>` : ''}${r.items.length > 1 ? '<button type="button" class="btn sm" data-drop style="align-self:flex-end">이 단가 지우기</button>' : ''}</div>
         <div class="grid g3">${cur.fresh ? `<label class="field">적용 시작월<input class="inp sm" type="month" name="from_ym" value="${cur.from_ym}"></label>` : ''}${WON.map(([k, l]) => `<label class="field">${l}<span class="unit-wrap"><input class="inp sm num" name="${k}" data-won value="${comma(c[k])}" inputmode="numeric"><i>원</i></span></label>`).join('')}${PCT.map(([k, l, u]) => `<label class="field">${l}<span class="unit-wrap"><input class="inp sm num" name="${k}" value="${c[k]}" inputmode="decimal"><i>${u}</i></span></label>`).join('')}</div>
-        <span class="sub">공급가액 = 지급액(기본급 + 직책수당을 근무일만큼 + 연장 + 심야 + 휴일 − 지각·조퇴) + 지급액의 보험 % + 관리비</span></div></section>
-      <section class="card"><div class="card-h"><h2>인원별 단가</h2><span class="sub">${cur.data.people.length}명 · 다른 금액만 적으면 됩니다</span><button type="button" class="btn sm" data-more>${icon.plus}인원 추가</button></div>
-        <div class="scroll-x"><table class="t"><thead><tr><th>이름 (출퇴근 설문과 같게)</th><th>입사일</th><th>퇴사일</th><th>기본급</th><th>직책수당</th><th>시급</th><th>휴일 1일</th><th>관리비</th><th></th></tr></thead><tbody data-people>${cur.data.people.map(row).join('') || row()}</tbody></table></div>
-        <div class="card-b"><span class="sub">그만둔 사람은 지우지 말고 퇴사일을 적어 주세요. 입사·퇴사한 달은 기본급을 날짜만큼만 계산합니다.</span></div></section></form>`;
+        <span class="sub">공급가액 = 지급액(기본급 + 조장 수당을 근무일만큼 + 연장 + 심야 + 휴일 − 지각·조퇴) + 지급액의 보험 % + 관리비</span></div></section>
+      <section class="card"><div class="card-h"><h2>인원</h2><span class="sub">${Object.entries(ROLES).map(([k, l]) => `${l} ${cur.data.people.filter(p => (p.role || 'picker') === k).length}명`).join(' · ')}</span><label class="sub" style="white-space:nowrap"><input type="checkbox" data-diff${cur.data.people.some(p => OWN.some(k => p[k] != null)) ? ' checked' : ''}> 사람마다 다른 단가</label><button type="button" class="btn sm" data-more>${icon.plus}인원 추가</button></div>
+        <div class="scroll-x"><table class="t"><thead><tr><th>이름 (출퇴근 설문과 같게)</th><th>구분</th><th>입사일</th><th>퇴사일</th><th data-own>기본급</th><th data-own>시급</th><th data-own>휴일 1일</th><th data-own>관리비</th><th></th></tr></thead><tbody data-people>${cur.data.people.map(row).join('') || row()}</tbody></table></div>
+        <div class="card-b"><span class="sub">그만둔 사람은 지우지 말고 퇴사일을 적어 주세요. [사람마다 다른 단가]의 칸을 비우면 공통 단가를 씁니다. 입사·퇴사한 달은 기본급을 날짜만큼만 계산합니다.</span></div></section></form>`;
     const $ = q => box.querySelector(q), form = $('[data-f]');
+    const own = () => form.querySelectorAll('[data-own]').forEach(x => { x.hidden = !$('[data-diff]').checked; });
+    // 끄면 칸만 숨기고 적은 값은 남김
+    $('[data-diff]').onchange = own;
+    own();
     form.onsubmit = e => e.preventDefault();
     form.addEventListener('input', e => { if (e.target.matches('[data-won]') && !e.isComposing) liveComma(e.target); if (WON.some(([k]) => k === e.target.name)) form.querySelectorAll(`[data-people] [data-k=${e.target.name}]`).forEach(i => { i.placeholder = e.target.value; }); });
     form.addEventListener('click', e => { if (e.target.closest('[data-del]')) e.target.closest('tr').remove(); });
-    $('[data-more]').onclick = () => { $('[data-people]').insertAdjacentHTML('beforeend', row()); $('[data-people]').lastElementChild.querySelector('input').focus(); };
+    $('[data-more]').onclick = () => { $('[data-people]').insertAdjacentHTML('beforeend', row()); own(); $('[data-people]').lastElementChild.querySelector('input').focus(); };
     $('[data-v]')?.addEventListener('change', e => { cur = r.items.find(x => x.from_ym === e.target.value); draw(); });
     $('[data-drop]')?.addEventListener('click', async () => {
       if (!confirm(`${ymText(cur.from_ym)}부터 쓰는 단가를 지울까요? 확정하지 않은 달은 그 전 단가로 다시 계산합니다.`)) return;
@@ -221,7 +227,7 @@ async function rates(box, actions, f, ym, go) {
     });
     const save = async from => {
       const v = formData(form), people = [...form.querySelectorAll('[data-p]')].map(tr => Object.fromEntries([...tr.querySelectorAll('[data-k]')].map(i => [i.dataset.k, i.value])));
-      if (people.some(p => !p.name.trim() && Object.entries(p).some(([k, x]) => k !== 'since' && x.trim()))) return toast('이름이 빈 줄이 있습니다.', true);
+      if (people.some(p => !p.name.trim() && Object.entries(p).some(([k, x]) => !['since', 'role'].includes(k) && x.trim()))) return toast('이름이 빈 줄이 있습니다.', true);
       await api(`/outsource/${f.id}/rates`, { method: 'PUT', body: { from_ym: from, common: v, people } });
       toast(`${ymText(from)}부터 쓰는 단가를 저장했습니다.`); go('rates', f.id, from);
     };

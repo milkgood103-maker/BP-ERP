@@ -12,8 +12,10 @@ namespace App\Modules\Outsource;
 class Calc
 {
     /** 새 도급사의 처음 값. 디앤비로지스 2026년 10월 정산서의 단가 */
-    public const DEFAULTS = ['base' => 3200000, 'hourly' => 10320, 'holiday' => 190000, 'fee' => 125044, 'ot_x' => 1.5, 'night_x' => 2.0,
+    public const DEFAULTS = ['base' => 3200000, 'lead' => 300000, 'hourly' => 10320, 'holiday' => 190000, 'fee' => 125044, 'ot_x' => 1.5, 'night_x' => 2.0,
         'health' => 3.595, 'care' => 13.14, 'pension' => 4.75, 'accident' => 2.0, 'employ' => 0.9, 'vat' => 10.0];
+    /** 구분 (12-23 사용자): 조장은 기본급에 조장 수당(lead)을 더하고 나머지는 피커와 같음 */
+    public const ROLES = ['lead' => '조장', 'picker' => '피커'];
     /** 사람마다 다르게 적을 수 있는 단가. 비우면 공통 단가 */
     public const OWN = ['base', 'hourly', 'holiday', 'fee'];
     public const QTY = ['absent', 'ot', 'night', 'holiday', 'late'];

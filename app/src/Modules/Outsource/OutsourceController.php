@@ -141,7 +141,7 @@ class OutsourceController
                 if (isset($have[$key])) {
                     continue;
                 }
-                $p = ['name' => $x['name'], 'hired_on' => $x['hired_on'], 'left_on' => $x['left_on'], 'allow' => $x['allow'], 'since' => $x['hired_on'] ? null : $ym];
+                $p = ['name' => $x['name'], 'hired_on' => $x['hired_on'], 'left_on' => $x['left_on'], 'role' => $x['allow'] > 0 ? 'lead' : 'picker', 'since' => $x['hired_on'] ? null : $ym];
                 foreach (['base', 'hourly', 'fee'] as $k) {
                     if ($x[$k] > 0 && $x[$k] != $v['common'][$k]) {
                         $p[$k] = $x[$k];
@@ -235,7 +235,7 @@ class OutsourceController
                 $warn[] = '급여 관리에도 있는 이름입니다. 두 번 지급되지 않는지 확인해 주세요';
             }
             if ($file && !empty($v['data'])) {
-                foreach (['base' => '기본급', 'allow' => '직책수당', 'hourly' => '시급', 'fee' => '관리비'] as $k => $label) {
+                foreach (['base' => '기본급', 'allow' => '조장 수당', 'hourly' => '시급', 'fee' => '관리비'] as $k => $label) {
                     $ours = $p[$k] ?? ($k === 'allow' ? 0 : $v['data']['common'][$k]);
                     if (abs($file[$k] - $ours) >= 1) {
                         $warn[] = "$label 정산서 " . number_format($file[$k]) . ' / 단가테이블 ' . number_format($ours);
@@ -243,7 +243,7 @@ class OutsourceController
                 }
             }
             $rows[] = ['key' => $key, 'name' => $p['name'], 'auto' => $auto, 'qty' => $q, 'scan' => $scan['qty'] ?? null, 'file' => $file, 'warn' => $warn] + ['pay' => Calc::person($v['data']['common'], $p, $ym, $q)]
-                + ['rate' => array_intersect_key($p, array_flip(['hired_on', 'left_on', 'allow'])) + array_combine(Calc::OWN, array_map(fn($k) => $p[$k] ?? $v['data']['common'][$k], Calc::OWN))];
+                + ['rate' => array_intersect_key($p, array_flip(['role', 'hired_on', 'left_on', 'allow'])) + array_combine(Calc::OWN, array_map(fn($k) => $p[$k] ?? $v['data']['common'][$k], Calc::OWN))];
         }
         $keys = array_column($people, 'key');
         return ['firm' => $f['name'], 'payer' => $f['payer'], 'from_ym' => $v['from_ym'] ?? null, 'common' => $v['data']['common'] ?? null, 'use' => $use, 'rows' => $rows,
@@ -298,7 +298,12 @@ class OutsourceController
     {
         return array_map(function ($r) {
             $d = json_decode($r['data'], true);
-            $d['people'] = array_map(fn($p) => ['key' => SignupController::nameKey($p['name'])] + $p, $d['people']);
+            $d['common'] += Calc::DEFAULTS;
+            // 조장·피커를 나누기 전(v200)에 저장한 것은 직책수당이 있으면 조장
+            $d['people'] = array_map(function ($p) use ($d) {
+                $role = $p['role'] ?? (($p['allow'] ?? 0) > 0 ? 'lead' : 'picker');
+                return ['key' => SignupController::nameKey($p['name']), 'role' => $role, 'allow' => $role === 'lead' ? $d['common']['lead'] : 0] + $p;
+            }, $d['people']);
             return ['from_ym' => $r['from_ym'], 'data' => $d];
         }, Db::all('SELECT from_ym, data FROM outsource_rates WHERE firm_id = ? ORDER BY from_ym DESC', [$firm]));
     }
@@ -333,7 +338,7 @@ class OutsourceController
     {
         $c = [];
         foreach (Calc::DEFAULTS as $k => $_) {
-            $won = in_array($k, Calc::OWN, true);
+            $won = $k === 'lead' || in_array($k, Calc::OWN, true);
             $v = $this->number($common[$k] ?? '', '공통 단가', 0, $won ? 1e8 : 100, $k);
             if ($v === null) {
                 throw HttpException::validation([$k => '숫자를 적어 주세요. 없으면 0']);
@@ -350,7 +355,7 @@ class OutsourceController
             if (isset($out[$key])) {
                 throw new HttpException(422, "$name 이름이 두 번 있습니다. 출퇴근 설문과 같게 구분해 적어 주세요 (예: {$name}B).");
             }
-            $x = ['name' => $name, 'hired_on' => $this->day($p['hired_on'] ?? null, $name), 'left_on' => $this->day($p['left_on'] ?? null, $name), 'allow' => $this->number($p['allow'] ?? '', "$name 직책수당", 0, 1e8) ?? 0];
+            $x = ['name' => $name, 'hired_on' => $this->day($p['hired_on'] ?? null, $name), 'left_on' => $this->day($p['left_on'] ?? null, $name), 'role' => ($p['role'] ?? '') === 'lead' ? 'lead' : 'picker'];
             if ($x['hired_on'] && $x['left_on'] && $x['left_on'] < $x['hired_on']) {
                 throw new HttpException(422, "$name 의 퇴사일이 입사일보다 빠릅니다.");
             }
