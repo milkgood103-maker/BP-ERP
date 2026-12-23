@@ -82,16 +82,18 @@ async function list(page, actions) {
 async function detail(page, actions, key) {
   let d, date = today(), show = { bill: true, sheet: true, detail: true, stock: true }; // 처음부터 모두 선택 (12-22 사용자)
   const load = async () => { d = await api('/settlement-docs/view', { query: key }); draw(); };
-  const base = () => `${d.party}_${ymText(d.ym)} ${d.customer} ${d.role === 'customer' ? '물류비 정산 내역' : '정산서'}`.replace(/[\\/:*?"<>|]/g, ' ');
+  // 밖으로 나가는 문서·메일·파일 이름은 상호명 (12-23 사용자: 약칭은 내부에서만)
+  const base = () => `${d.from.name}_${ymText(d.ym)} ${d.customer_info.name} ${d.role === 'customer' ? '물류비 정산 내역' : '정산서'}`.replace(/[\\/:*?"<>|]/g, ' ');
   const guardDocs = () => { if (!sheets().length) throw new Error('내보낼 문서를 하나 이상 고르세요.'); };
 
   function draw() {
     actions.innerHTML = `<a class="btn" href="#/settlement-docs/${d.ym}" style="text-decoration:none">목록</a><button type="button" class="btn" data-xlsx>${icon.down}엑셀</button><button type="button" class="btn" data-print>인쇄</button><button type="button" class="btn primary" data-mail>메일 쓰기</button>`;
     const info = [['사업자번호', 'biz_no'], ['대표자명', 'ceo_name'], ['주소', 'address'], ['업태', 'biz_type'], ['종목', 'biz_item']].filter(([, k]) => !d.from[k]).map(x => x[0]);
-    page.innerHTML = `<section class="card no-print"><div class="card-h" style="border-bottom:0"><h2>${esc(d.customer)} · ${ymText(d.ym)}</h2><span class="sub">공급자 ${esc(d.party)}${d.sources.length ? ` · 정산 ${d.sources.map(s => `<a href="#/partner-settlements/${s.id}">${esc(CATS[s.category] || s.file_name || '열기')}</a>`).join(', ')}` : ''}</span></div>
+    page.innerHTML = `<section class="card no-print"><div class="card-h" style="border-bottom:0"><h2>${esc(d.customer)} · ${ymText(d.ym)}</h2><span class="sub">${d.customer_info.name !== d.customer ? `문서에 적히는 상호명 ${esc(d.customer_info.name)} · ` : ''}공급자 ${esc(d.party)}${d.sources.length ? ` · 정산 ${d.sources.map(s => `<a href="#/partner-settlements/${s.id}">${esc(CATS[s.category] || s.file_name || '열기')}</a>`).join(', ')}` : ''}</span></div>
       <div style="padding:0 20px 16px;display:flex;flex-wrap:wrap;gap:16px;align-items:center"><label class="ck"><input type="checkbox" data-show="bill"${show.bill ? ' checked' : ''}> 거래명세서</label><label class="ck"><input type="checkbox" data-show="sheet"${show.sheet ? ' checked' : ''}> 정산서</label><label class="ck"><input type="checkbox" data-show="detail"${show.detail ? ' checked' : ''}> 세부 정산서${details().length ? ` (${esc(details().map(x => x.sheet).join(', '))})` : ''}</label><label class="ck"><input type="checkbox" data-show="stock"${show.stock && d.stock.items.length ? ' checked' : ''}${d.stock.items.length ? '' : ' disabled'}> 재고확인증${d.stock.items.length ? '' : ' <span class="sub">(재고 수량이 있는 보관비가 없음)</span>'}</label><label class="ck">작성일 <input class="inp sm" type="date" data-date value="${date}" style="width:auto"></label><span class="sub">고른 문서가 엑셀·인쇄에 들어갑니다</span></div></section>
       ${d.unknown || d.missing ? `<div class="notice no-print">${[d.unknown && `계약에서 이 공급자의 금액을 알 수 없는 주문 ${won(d.unknown)}건이 빠졌습니다.`, d.missing && `계약 단가가 없어 고객사 금액을 알 수 없는 주문 ${won(d.missing)}건이 빠졌습니다.`].filter(Boolean).join(' ')} 아래 [항목 추가]로 넣거나 정산 검증에서 확정을 풀고 계약 단가를 이어 주세요.</div>` : ''}
       ${show.bill && (!d.from.id || info.length) ? `<div class="notice no-print">거래명세서의 공급자 칸이 비어 있습니다. ${d.from.id ? `거래처 관리에서 ${esc(d.party)}의 ${info.join(', ')} 칸을 채워 주세요.` : `거래처 관리에 ${esc(d.party)}이(가) 없습니다. 등록해 주세요.`} <a href="#/partners">거래처 관리</a></div>` : ''}
+      ${d.customer_info.id ? '' : `<div class="notice no-print">거래처 관리에 ${esc(d.customer)}이(가) 없어 문서에 상호명 대신 이 이름이 나갑니다. <a href="#/partners">거래처 관리</a></div>`}
       ${show.stock && d.stock.excluded ? `<div class="notice no-print">정산에서 제외한 재고 ${won(d.stock.excluded)}건은 재고확인증에 들어 있지 않습니다.</div>` : ''}
       ${linesCard()}
       <div class="sf-view" data-docs>${paperHtml(2)}</div>
@@ -189,12 +191,12 @@ async function detail(page, actions, key) {
   /** 견적서와 같은 방식(12-22 사용자): 받는 사람·제목·본문·첨부가 든 메일 파일(.eml)을 내려받아 아웃룩에서 보냄 */
   function mail() {
     const what = [show.bill && '거래명세서', show.sheet && '정산서', show.detail && details().length && '세부 정산서', show.stock && d.stock.items.length && '재고확인증'].filter(Boolean).join('·');
-    const subject = d.role === 'customer' ? `${ymText(d.ym)} ${d.customer} 물류비 정산 내역 송부의 건` : `${ymText(d.ym)} ${d.customer} 정산서 송부의 건`;
+    const subject = d.role === 'customer' ? `${ymText(d.ym)} ${d.customer_info.name} 물류비 정산 내역 송부의 건` : `${ymText(d.ym)} ${d.customer_info.name} 정산서 송부의 건`;
     const m = modal('메일 쓰기', `<div style="display:grid;gap:12px"><div><b>받는 사람</b> <span class="sub">${esc(d.mail_name)} 담당자</span>
         ${d.contacts.length ? d.contacts.map(c => `<label class="ck" style="display:flex;gap:8px;margin-top:6px"><input type="checkbox" data-to value="${esc(c.email)}"${Number(c.recv_email) ? ' checked' : ''}> ${esc([c.name, c.duty].filter(Boolean).join(' · ') || '담당자')} <span class="sub">${esc(c.email)}</span></label>`).join('') : `<div class="notice" style="margin-top:6px">거래처 관리에 ${esc(d.mail_name)} 담당자 이메일이 없습니다. 아래에 직접 적어도 됩니다.</div>`}</div>
       <label class="field">다른 이메일 (여러 개는 쉼표로)<input class="inp" data-more></label>
       <label class="field">제목<input class="inp" data-subject value="${esc(subject)}"></label>
-      <label class="field">본문<textarea class="inp" data-text rows="12" style="height:auto">안녕하세요. ${esc(state.user.name)}입니다.\n\n${ymText(d.ym)} ${esc(d.customer)} ${what}를 첨부와 같이 보내 드립니다.\n\n- 정산월 : ${ymText(d.ym)}\n- 공급가액 : ${won(d.supply)}원 (VAT 별도)\n- 합계금액 : ${won(d.total)}원 (VAT 포함)\n\n확인하시고 문의 사항이 있으시면 회신 부탁드립니다.\n감사합니다.</textarea></label>
+      <label class="field">본문<textarea class="inp" data-text rows="12" style="height:auto">안녕하세요. ${esc(state.user.name)}입니다.\n\n${ymText(d.ym)} ${esc(d.customer_info.name)} ${what}를 첨부와 같이 보내 드립니다.\n\n- 정산월 : ${ymText(d.ym)}\n- 공급가액 : ${won(d.supply)}원 (VAT 별도)\n- 합계금액 : ${won(d.total)}원 (VAT 포함)\n\n확인하시고 문의 사항이 있으시면 회신 부탁드립니다.\n감사합니다.</textarea></label>
       ${signatureField}
       <span class="sub">[메일 만들기]를 누르면 엑셀이 첨부된 메일 파일이 내려받아집니다. 열면 아웃룩에 새 메일이 열리고, [보내기]를 눌러야 나갑니다.</span></div>`,
     { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>메일 만들기</button>' });

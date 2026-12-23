@@ -329,6 +329,7 @@ class RateSetController
         unset($s['haul_carrier_ids']);
         if (!Auth::isInternal()) {
             unset($s['contract_partner_id'], $s['contract_name']);
+            $s['customer_name'] = PartnerController::official('customer', $s['customer_id'], $s['customer_name']); // 약칭은 내부에서만
         }
         return $s;
     }

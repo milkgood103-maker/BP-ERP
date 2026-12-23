@@ -51,10 +51,11 @@ class CenterController
         // 운영사 이름(약칭 또는 상호명, 띄어쓰기 무시) → 번호
         $key = fn($v) => mb_strtolower(preg_replace('/\s+/u', '', (string)$v));
         $ops = [];
-        foreach (Db::all('SELECT id, name, short_name FROM partners WHERE is_operator = 1') as $o) {
-            foreach ([$o['short_name'], $o['name']] as $n) {
-                if ($n !== null && $n !== '') {
-                    $ops[$key($n)] ??= (int)$o['id'];
+        $list = Db::all('SELECT id, name, short_name FROM partners WHERE is_operator = 1 ORDER BY id');
+        foreach (['short_name', 'name'] as $col) { // 약칭 먼저: 상호명이 같은 거래처가 여럿일 수 있음 (12-23 거래처 복사)
+            foreach ($list as $o) {
+                if ($o[$col] !== null && $o[$col] !== '') {
+                    $ops[$key($o[$col])] ??= (int)$o['id'];
                 }
             }
         }
@@ -163,8 +164,8 @@ class CenterController
         }
         if (preg_match('/^(.+?)\s*\(([^()]+)\)$/u', $name, $m)) {
             $id = Db::value(
-                'SELECT c.id FROM centers c JOIN partners o ON o.id = c.operator_id WHERE c.name = ? AND (o.short_name = ? OR o.name = ?) ORDER BY c.active DESC LIMIT 1',
-                [trim($m[1]), trim($m[2]), trim($m[2])]
+                'SELECT c.id FROM centers c JOIN partners o ON o.id = c.operator_id WHERE c.name = ? AND (o.short_name = ? OR o.name = ?) ORDER BY c.active DESC, o.short_name <=> ? DESC LIMIT 1',
+                [trim($m[1]), trim($m[2]), trim($m[2]), trim($m[2])]
             );
             if ($id) {
                 return (int)$id;

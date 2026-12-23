@@ -30,7 +30,8 @@ class MessageController
         $sendTo = DispatchController::linkCarrierId($d);
         $ca = $sendTo ? Db::one('SELECT contact_name, contact_phone FROM carriers WHERE id = ?', [$sendTo]) : null;
         $phones = $audience === 'carrier' ? self::carrierPhones($sendTo, $ca['contact_phone'] ?? null) : [];
-        $text = MessageText::build($d, $audience);
+        // 밖으로 나가는 문구에는 약칭 대신 상호명 (12-23 사용자)
+        $text = MessageText::build(['customer_name' => PartnerController::official('customer', $d['customer_id'], $d['customer_name'])] + $d, $audience);
         // 협력사 요청서 맨 아래에 입력 링크 (차량번호·기사명·연락처·비고·안내 단가 → 이 배차에 바로 등록)
         // 협력사가 아직 안 정해진 배차는 보내기 창에서 고른 협력사(carrier_id)로 링크를 만듦. 입력이 들어오면 그 협력사로 배정됨
         $linkCarrier = $sendTo ?: (int)($req->query('carrier_id') ?? 0);

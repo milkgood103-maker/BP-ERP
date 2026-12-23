@@ -8,6 +8,7 @@ use App\Core\Db;
 use App\Core\HttpException;
 use App\Core\Input;
 use App\Core\Request;
+use App\Modules\Settlement\Calc;
 
 /**
  * 거래처 (고객사 · 운영사 · 협력사 통합)
@@ -51,7 +52,7 @@ class PartnerController
              LEFT JOIN carriers r ON r.id = p.carrier_id
              LEFT JOIN partner_contacts pc ON pc.id = (SELECT y.id FROM partner_contacts y WHERE y.partner_id = p.id ORDER BY y.is_primary DESC, y.sort, y.id LIMIT 1)
              WHERE " . implode(' AND ', $where) . "
-             ORDER BY p.status = 'active' DESC, p.name",
+             ORDER BY p.status = 'active' DESC, p.name, p.short_name, p.id",
             $params
         );
         return ['items' => $rows, 'statuses' => self::STATUSES, 'types' => self::TYPES];
@@ -164,6 +165,7 @@ class PartnerController
         if (!$data['is_customer'] && !$data['is_operator'] && !$data['is_carrier'] && !$data['is_labor']) {
             $errors['types'] = '구분(고객사·운영사·협력사·인력업체)을 하나 이상 고르세요.';
         }
+        self::checkAlias($data, $before, !empty($in['copy_of']), $errors);
         $contacts = self::validateContacts($in['contacts'] ?? [], $errors);
         if ($errors) {
             throw HttpException::validation($errors);
@@ -186,6 +188,37 @@ class PartnerController
             Audit::log('transport', 'partner', $id, $before ? 'update' : 'create', $before ? Audit::diff($before, $data) + ['contacts' => count($contacts)] : $data + ['contacts' => count($contacts)]);
             return $id;
         });
+    }
+
+    /**
+     * 한 회사를 약칭만 다르게 여러 거래처로 두고 따로 정산함 (12-23 사용자, 예: 로지스올홈케어).
+     * 견적·계약·정산은 약칭으로 거래처를 구분하므로, 같은 사업자번호끼리(또는 복사할 때) 약칭이 겹치면 한 곳으로 섞임 → 막음.
+     * 이미 겹쳐 있던 거래처는 이름을 바꾸지 않는 한 그대로 저장됨
+     */
+    private static function checkAlias(array $data, ?array $before, bool $copy, array &$errors): void
+    {
+        $show = fn(array $p) => Calc::plain(($p['short_name'] ?? '') !== '' ? $p['short_name'] : $p['name']);
+        $mine = $show($data);
+        if ($before && $show($before) === $mine && $before['biz_no'] === $data['biz_no']) {
+            return;
+        }
+        foreach (Db::all('SELECT id, name, short_name, biz_no FROM partners WHERE id <> ?', [$before['id'] ?? 0]) as $p) {
+            if ($show($p) === $mine && ($copy || ($data['biz_no'] !== null && $p['biz_no'] === $data['biz_no']))) {
+                $errors['short_name'] = '"' . ($p['short_name'] ?: $p['name']) . '"(으)로 이미 등록된 거래처가 있습니다. 정산이 섞이지 않게 약칭을 다르게 적어 주세요.';
+                return;
+            }
+        }
+    }
+
+    /**
+     * 밖으로 나가는 문구·외부 계정 화면에 쓰는 정식 상호명 (12-23 사용자: 약칭은 내부에서만).
+     * @param string $type customer | carrier, @param ?string $name 거래처가 없을 때 쓸 이름
+     */
+    public static function official(string $type, $id, ?string $name = null): ?string
+    {
+        static $all = [];
+        $all[$type] ??= array_column(Db::all("SELECT {$type}_id AS id, name FROM partners WHERE {$type}_id IS NOT NULL"), 'name', 'id');
+        return $all[$type][(int)$id] ?? $name;
     }
 
     /** 담당자 목록 검사. 이름·연락처·이메일이 모두 빈 줄은 버림. 대표가 없으면 첫 줄을 대표로 */

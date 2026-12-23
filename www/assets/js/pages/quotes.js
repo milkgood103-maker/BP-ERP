@@ -496,7 +496,7 @@ async function editor(page, actions, idText) {
     } catch (e) { toast(Object.values(e.fields || {}).join(' ') || e.message, true); } finally { busy = false; }
   }
 
-  const fileBase = () => `${q.customer_name || '견적서'}_${String(q.quote_date).replace(/-/g, '')}_견적서`.replace(/[\\/:*?"<>|]/g, ' ');
+  const fileBase = () => `${official(meta, q.customer_name) || '견적서'}_${String(q.quote_date).replace(/-/g, '')}_견적서`.replace(/[\\/:*?"<>|]/g, ' ');
   async function busyBtn(b, fn) {
     if (b.disabled) return;
     b.disabled = true;
@@ -546,7 +546,7 @@ async function editor(page, actions, idText) {
         const k = b.dataset.k, files = [];
         if (k !== 'xlsx') files.push({ name: `${fileBase()}.pdf`, type: 'application/pdf', blob: await pdfBlob() });
         if (k !== 'pdf') files.push({ name: `${fileBase()}.xlsx`, type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', blob: xlsxBlob() });
-        const subject = `${q.customer_name} ${q.title} 송부 件`.replace(/\s+/g, " ");
+        const subject = `${official(meta, q.customer_name)} ${q.title} 송부 件`.replace(/\s+/g, " ");
         const text = `안녕하세요 ${state.user.name}입니다.\n\n요청하신 내용을 기반으로 견적서를 첨부와 같이 송부드립니다.\n검토 부탁드리며 문의 사항이 있으시면 편하게 회신 부탁드립니다.\n\n감사합니다.`;
         download(await eml({ to: q.emails || [], subject, text: await signed(text), files }), `${fileBase()}_메일.eml`);
         m.close();
@@ -574,6 +574,9 @@ function layout(q, meta) {
   return { blocks, W };
 }
 
+/** 견적서·메일·파일 이름에는 약칭 대신 상호명 (12-23 사용자: 약칭은 내부에서만). 거래처가 아니면 적은 그대로 */
+const official = (meta, name) => meta.full_names?.[name] || name;
+
 /** 견적서 양식 (엑셀 "견적서" 시트) */
 export function sheet(q, meta) {
   const cell = (c, v) => empty(v) ? '' : c.type === 'pct' ? `${v}%` : c.type !== 'text' && n(v) != null ? won(v) : esc(v);
@@ -582,7 +585,7 @@ export function sheet(q, meta) {
       ${list.length ? `<table><thead><tr>${cols.map(c => `<th>${esc(head(q, k, c))}</th>`).join('')}</tr></thead><tbody>${list.map(r => `<tr>${cols.map(c => `<td class="${c.type === 'text' ? '' : 'r'}">${cell(c, r[c.key])}</td>`).join('')}</tr>`).join('')}</tbody></table>` : ''}
       ${remarks.length ? `<ul>${remarks.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}</section>`).join('');
   return `<article class="quote-doc"><h1>견 적 서</h1>
-    <dl><dt>발 신</dt><dd>${esc(q.sender_name || q.contract_name)}</dd><dt>주 소</dt><dd>${esc(q.sender_address)}</dd><dt>수 신</dt><dd>${esc(q.customer_name)}</dd><dt>제 목</dt><dd><b>${esc(q.title)}</b></dd><dt>견적일</dt><dd>${esc(q.quote_date)}${q.quote_no ? ` <small>(견적번호 ${esc(q.quote_no)})</small>` : ''}</dd></dl>
+    <dl><dt>발 신</dt><dd>${esc(official(meta, q.sender_name || q.contract_name))}</dd><dt>주 소</dt><dd>${esc(q.sender_address)}</dd><dt>수 신</dt><dd>${esc(official(meta, q.customer_name))}</dd><dt>제 목</dt><dd><b>${esc(q.title)}</b></dd><dt>견적일</dt><dd>${esc(q.quote_date)}${q.quote_no ? ` <small>(견적번호 ${esc(q.quote_no)})</small>` : ''}</dd></dl>
     <ol><li>귀사의 일익 번창하심을 기원합니다.</li><li>귀사의 제품에 대한 견적서를 첨부하오니 검토 부탁드립니다.</li></ol>
     ${html || '<p class="empty">적힌 단가가 없습니다.</p>'}</article>`;
 }
@@ -630,7 +633,7 @@ export function sheetRows(q, meta) {
   const push = (r, h = 20) => { rows.push(r); heights[rows.length] = h; return rows.length; };
   span(push(pad([{ v: '견 적 서', s: 'title' }], 'title'), 36), 0, W - 1);
   rows.push([]);
-  for (const [label, v] of [['발 신', q.sender_name || q.contract_name], ['주 소', q.sender_address], ['수 신', q.customer_name], ['제 목', q.title], ['견적일', `${q.quote_date || ''}${q.quote_no ? `  (견적번호 ${q.quote_no})` : ''}`]]) {
+  for (const [label, v] of [['발 신', official(meta, q.sender_name || q.contract_name)], ['주 소', q.sender_address], ['수 신', official(meta, q.customer_name)], ['제 목', q.title], ['견적일', `${q.quote_date || ''}${q.quote_no ? `  (견적번호 ${q.quote_no})` : ''}`]]) {
     span(push([{ v: label, s: 'bold' }, { v: v || '', s: label === '제 목' ? 'bold' : 'text' }]), 1, W - 1);
   }
   push([], 5);
