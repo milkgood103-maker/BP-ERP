@@ -74,7 +74,7 @@ async function bill(box, actions, f, ym, go) {
       ${r.rows.length ? `<div class="kpis" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">
         <div class="kpi dark"><span class="l">공급가액</span><span class="v">${won(T.supply)}<small>원</small></span><span class="sub">${esc(r.payer || '주는 회사 미정')} → ${esc(r.firm)}</span></div>
         <div class="kpi"><span class="l">부가세</span><span class="v">${won(T.vat)}<small>원</small></span><span class="sub">합계 ${won(T.sum)}원</span></div>
-        <div class="kpi"><span class="l">인원</span><span class="v">${r.rows.length}<small>명</small></span><span class="sub">단가 ${ymText(r.from_ym)}부터</span></div>
+        <div class="kpi"><span class="l">인원</span><span class="v">${r.rows.filter(x => x.pay.total > 0).length}<small>명</small></span><span class="sub">단가 ${ymText(r.from_ym)}부터</span></div>
         ${diff == null ? '' : `<div class="kpi${diff ? ' warn' : ''}"><span class="l">도급사 청구와 차이</span><span class="v">${diff > 0 ? '+' : ''}${won(diff)}<small>원</small></span><span class="sub">청구 공급가액 ${won(r.billed)}원</span></div>`}
         <div class="kpi${warn.length && !done ? ' warn' : ''}"><span class="l">확인 필요</span><span class="v">${warn.length}<small>명</small></span></div></div>
       <section class="card"><div class="card-h"><h2>${ymText(ym)} 도급비</h2>${r.billed != null && !done ? `<label class="sub">시간 기준 <select class="inp sm" data-use style="width:auto;display:inline-block">${options([{ id: 'scan', name: 'ERP 근태' }, { id: 'file', name: '도급사 정산서' }], r.use)}</select></label>` : `<span class="sub">시간은 ${used} 기준</span>`}${done ? '' : '<button type="button" class="btn sm primary" data-save disabled>고친 시간 저장</button>'}</div>
@@ -129,7 +129,7 @@ async function bill(box, actions, f, ym, go) {
     $('[data-use]')?.addEventListener('change', e => store(e.target.value).catch(fail));
     A('[data-confirm]').onclick = () => {
       if (dirty) return toast('고친 시간을 먼저 저장해 주세요.', true);
-      const m = modal('도급비 확정', `<div>${ymText(ym)} ${esc(r.firm)} ${r.rows.length}명, 공급가액 <b>${won(T.supply)}원</b>을 확정합니다. 부가세 ${won(T.vat)}원은 따로입니다. 이 화면은 돈을 이체하지 않습니다.</div>
+      const m = modal('도급비 확정', `<div>${ymText(ym)} ${esc(r.firm)} ${r.rows.filter(x => x.pay.total > 0).length}명, 공급가액 <b>${won(T.supply)}원</b>을 확정합니다. 부가세 ${won(T.vat)}원은 따로입니다. 이 화면은 돈을 이체하지 않습니다.</div>
         ${warn.length || lost.length ? `<div class="notice">${icon.shield}<div><b>확인할 것이 남아 있습니다.</b>${lost.length ? `<div>금액에서 빠진 사람: ${lost.map(esc).join(', ')}</div>` : ''}${warn.map(x => `<div>${esc(x.name)}: ${esc(x.warn.join(', '))}</div>`).join('')}</div></div>` : ''}`,
       { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>확정</button>' });
       once(m.el.querySelector('[data-ok]'), async () => { r = await api(`/outsource/${f.id}/confirm`, { method: 'POST', body: { ym, supply: T.supply } }); m.close(); draw(); toast('확정했습니다.'); });
