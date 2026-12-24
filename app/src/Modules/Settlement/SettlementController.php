@@ -23,7 +23,7 @@ use App\Modules\Quote\QuoteController;
 class SettlementController
 {
     public const SECTIONS = ['install' => '설치비', 'parcel' => '택배비', 'return' => '반품비', 'transport' => '운송비', 'storage' => '보관비', 'handling' => '입출고비', 'etc' => '기타 정산', 'labor' => '도급비'];
-    private const TEXT = ['date', 'order_no', 'order_no2', 'recipient', 'address', 'item_code', 'item', 'type', 'order_type', 'status', 'center', 'team', 'from', 'to', 'ton', 'kind', 'load', 'size', 'note'];
+    private const TEXT = ['date', 'reg_date', 'order_no', 'order_no2', 'recipient', 'address', 'item_code', 'item', 'type', 'order_type', 'status', 'center', 'team', 'from', 'to', 'ton', 'kind', 'load', 'size', 'note', 'sheet'];
     private const NUM = ['qty', 'rate', 'unit', 'amount', 'cod', 'days', 'ladder', 'lift', 'lower', 'toll', 'region_fee', 'bs', 'other', 'stock', 'per_plt', 'no_amount'];
     private const RESOLVE = ['contract', 'real', 'manual', 'exclude'];
     private const MAX_ROWS = 5000;
@@ -837,8 +837,10 @@ class SettlementController
                 $out[$k] = mb_substr($v, 0, $k === 'order_no' ? 100 : 200);
             }
         }
-        if (isset($out['date']) && !(preg_match('/^(\d{4})-(\d\d)-(\d\d)$/', $out['date'], $m) && checkdate((int)$m[2], (int)$m[3], (int)$m[1]))) {
-            throw HttpException::validation(['rows' => "{$no}번째 줄의 날짜를 읽지 못했습니다. ({$out['date']})"]);
+        foreach (['date', 'reg_date'] as $k) {
+            if (isset($out[$k]) && !(preg_match('/^(\d{4})-(\d\d)-(\d\d)$/', $out[$k], $m) && checkdate((int)$m[2], (int)$m[3], (int)$m[1]))) {
+                throw HttpException::validation(['rows' => "{$no}번째 줄의 날짜를 읽지 못했습니다. ({$out[$k]})"]);
+            }
         }
         foreach (self::NUM as $k) {
             $v = is_scalar($r[$k] ?? null) ? str_replace([',', ' '], '', (string)$r[$k]) : '';

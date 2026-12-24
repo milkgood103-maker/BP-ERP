@@ -267,6 +267,7 @@ async function upload(page, actions, [customer0, section0]) {
     if (!st.book) return;
     if (!st.cats.size) { body.innerHTML = '<section class="card"><div class="empty">위에서 정산 카테고리를 먼저 선택하세요.</div></section>'; return; }
     const { parts, rows, bad } = read(), free = st.sheets.filter(I.noAmount).map(s => s.name), supply = I.supplyOf(rows), stated = I.statementSupply(st.sheets), lack = [...st.cats].filter(k => !st.sheets.some(s => s.section === k));
+    const split = CATS.map(([k]) => [k, parts.filter(p => p.rows.some(r => r.section === k))]).filter(x => x[1].length > 1), docName = k => k === 'etc' ? '기타청구' : S.sections[k];
     const raws = [...new Set(rows.map(r => r.customer))], lost = raws.filter(c => !erpName(c));
     const missing = st.sheets.filter(s => I.FIELDS[s.section]).flatMap(s => I.FIELDS[s.section].filter(f => f[3] && s.cols[f[0]] == null && !(f[0] === 'amount' && s.cols.unit != null)).map(f => `${s.name}: ${f[1]}`));
     const openSheets = new Set([...body.querySelectorAll('details[open]')].map(d => d.dataset.sheet));
@@ -281,6 +282,7 @@ async function upload(page, actions, [customer0, section0]) {
         ${stated != null && rows.length ? (Math.abs(stated - supply) <= 1 ? `<div class="notice navy">거래명세표 공급가 ${won(stated)}원과 읽은 주문의 합계가 같습니다.</div>` : `<div class="notice">거래명세표 공급가는 ${won(stated)}원, 읽은 주문의 합계는 ${won(supply)}원으로 ${won(stated - supply)}원 다릅니다. 다른 카테고리의 금액이 명세표에 들어 있으면 괜찮습니다. 아니면 빠진 시트나 열이 없는지 확인해 주세요.</div>`) : ''}
         ${missing.length ? `<div class="notice">열을 지정해 주세요: ${esc(missing.join(', '))}</div>` : ''}
         ${!st.cats.has('return') && rows.some(r => r.section === 'return') ? `<div class="notice navy">반품으로 적힌 주문 ${won(countOrders(rows.filter(r => r.section === 'return')))}건은 택배비가 아니라 반품비 정산으로 따로 만듭니다.</div>` : ''}
+        ${raws.length === 1 ? split.map(([k, list]) => `<div class="notice navy">${esc(S.sections[k])} 시트가 ${list.length}장입니다. 정산은 한 건으로 만들고, 정산서 출력의 세부 정산서는 시트별로 나눕니다: ${list.map((p, i) => `${esc(docName(k))}${i + 1} = ${esc(p.s.name)}`).join(', ')}</div>`).join('') : ''}
         ${free.length ? `<div class="notice navy">${esc(free.join(', '))} 시트에는 금액 열이 없습니다. 정산 금액은 계약 단가로 계산하므로 그대로 진행해도 됩니다.</div>` : ''}
         ${bad.length ? `<div class="notice">읽지 못한 칸 ${bad.length}개는 비워 둡니다. ${esc(bad.slice(0, 5).join(' / '))}${bad.length > 5 ? ' …' : ''}</div>` : ''}
         ${lost.length ? `<div><b>파일의 고객사 이름을 ERP 고객사와 이어 주세요</b><div class="grid" style="margin-top:8px">${lost.map(c => `<label class="field">${esc(c || '(고객사 이름 없음)')}<select class="inp" data-map="${esc(c)}">${nameOptions(S.customers, '', '선택')}</select></label>`).join('')}</div></div>` : ''}
@@ -536,7 +538,7 @@ async function detail(page, actions, id, from) {
       const how = [x.unit == null ? '' : won(x.unit), x.rate == null || x.rate === 1 ? '' : pct(x.rate), x.qty == null || x.qty === c.qty ? '' : `${dec(x.qty)}평`].filter(Boolean).join(' × '); // 고객사와 평수가 다른 협력사는 그 평수도
       return `<td class="r">${r.resolve === 'exclude' ? '<span class="sub">제외</span>' : x.amount == null ? `<span class="tag o">${c.blank.includes(x.name) ? '단가 없음' : '모름'}</span>` : `<b>${won(Math.round(x.amount))}</b>`}${how && (c.qty ?? d.qty ?? 1) != 1 || x.rate != null && x.rate !== 1 || x.amount == null && how ? `<div class="sub">${how}</div>` : ''}</td>`;
     };
-    return `<tr${picked.has(r.id) ? ' class="sel"' : ''}>${edit ? `<td><input type="checkbox" data-pick="${r.id}" aria-label="순번 ${r.no}"${picked.has(r.id) ? ' checked' : ''}></td>` : ''}<td>${r.no}</td><td>${esc(d.date?.slice(5) || '—')}</td>${many ? `<td>${esc(r.customer)}</td>` : ''}
+    return `<tr${picked.has(r.id) ? ' class="sel"' : ''}>${edit ? `<td><input type="checkbox" data-pick="${r.id}" aria-label="순번 ${r.no}"${picked.has(r.id) ? ' checked' : ''}></td>` : ''}<td>${r.no}</td><td>${esc(d.date?.slice(5) || '—')}${d.reg_date && d.reg_date !== d.date ? `<div class="sub">등록 ${esc(d.reg_date.slice(5))}</div>` : ''}</td>${many ? `<td>${esc(r.customer)}</td>` : ''}
       <td>${esc(d.recipient || '—')}</td>
       <td class="wrap" style="min-width:130px"><span class="stack"><span>${esc(name || '—')}</span>${more ? `<span class="sub">${esc(more)}</span>` : ''}${extras ? `<span class="sub">${extras}</span>` : ''}</span></td>
       <td class="r">${qty}</td><td>${esc(d.order_no || '—')}</td>
@@ -667,9 +669,9 @@ async function detail(page, actions, id, from) {
   function exportRows() {
     const levels = [...new Set(s.rows.flatMap(r => r.calc.levels.map(l => l.level)))].sort();
     const h = v => ({ v, s: 'head' }), t = v => ({ v: v ?? '', s: 'cell' }), n = v => ({ v: v ?? '', s: 'num' });
-    const out = [[{ v: `${s.customer_list} ${ymText(s.ym)} ${catName()} 단계별 정산 내역 (내부용)`, s: 'bold' }], [], ['순번', '카테고리', '일자', '고객사', '고객명', '주문번호', '품목·구간', '수량', '계약 단가 항목', '청구율', ...levels.flatMap(l => [`${STAGES[l]}`, '금액']), '원자료 금액', '확인 내용', '처리', '메모'].map(h),
-      ...s.rows.map(r => { const d = r.data, c = r.calc, off = r.resolve === 'exclude'; return [n(r.no), t(s.sections[r.section]), t(d.date), t(r.customer), t(d.recipient), t(d.order_no), t(r.src), n(c.qty ?? d.qty), t(c.grade), t(r.section === 'install' ? pct(c.rate) : ''), ...levels.flatMap(l => { const x = c.levels.find(y => y.level === l); return [t(x?.name), n(off ? 0 : x?.amount)]; }), n(c.claim), t([...c.issues, ...c.notes].map(i => infoOf(i)?.[0] || i).join(', ')), t(RESOLVE[r.resolve]), t(r.note)]; })];
-    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(makeStyledXlsx(out, { sheet: '단계별 정산', widths: [6, 11, 12, 14, 12, 20, 34, 8, 26, 9, ...levels.flatMap(() => [14, 12]), 12, 24, 12, 24], landscape: true })), download: `${s.customer_list}_${s.ym}_${catName()}_단계별정산_내부용.xlsx` });
+    const out = [[{ v: `${s.customer_list} ${ymText(s.ym)} ${catName()} 단계별 정산 내역 (내부용)`, s: 'bold' }], [], ['순번', '카테고리', '일자', '등록일', '고객사', '고객명', '주문번호', '품목·구간', '수량', '계약 단가 항목', '청구율', ...levels.flatMap(l => [`${STAGES[l]}`, '금액']), '원자료 금액', '확인 내용', '처리', '메모'].map(h),
+      ...s.rows.map(r => { const d = r.data, c = r.calc, off = r.resolve === 'exclude'; return [n(r.no), t(s.sections[r.section]), t(d.date), t(d.reg_date), t(r.customer), t(d.recipient), t(d.order_no), t(r.src), n(c.qty ?? d.qty), t(c.grade), t(r.section === 'install' ? pct(c.rate) : ''), ...levels.flatMap(l => { const x = c.levels.find(y => y.level === l); return [t(x?.name), n(off ? 0 : x?.amount)]; }), n(c.claim), t([...c.issues, ...c.notes].map(i => infoOf(i)?.[0] || i).join(', ')), t(RESOLVE[r.resolve]), t(r.note)]; })];
+    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(makeStyledXlsx(out, { sheet: '단계별 정산', widths: [6, 11, 12, 12, 14, 12, 20, 34, 8, 26, 9, ...levels.flatMap(() => [14, 12]), 12, 24, 12, 24], landscape: true })), download: `${s.customer_list}_${s.ym}_${catName()}_단계별정산_내부용.xlsx` });
     a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
   await load();

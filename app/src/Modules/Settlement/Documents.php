@@ -23,7 +23,7 @@ class Documents
     ];
     private const EXTRA_ITEMS = ['toll' => '통행료', 'ladder' => '사다리차', 'lift' => '양중비', 'lower' => '내림서비스'];
     /** 세부 내역에 내보내는 칸. 협력사가 청구한 단가·금액과 메모는 다른 업체에 보이지 않게 넣지 않음 */
-    private const DETAIL = ['date', 'order_no', 'recipient', 'address', 'item_code', 'item', 'type', 'order_type', 'status', 'from', 'via', 'to', 'ton', 'kind', 'load', 'size', 'qty', 'stock', 'center', 'order_no2'];
+    private const DETAIL = ['date', 'reg_date', 'order_no', 'recipient', 'address', 'item_code', 'item', 'type', 'order_type', 'status', 'from', 'via', 'to', 'ton', 'kind', 'load', 'size', 'qty', 'stock', 'center', 'order_no2', 'sheet'];
 
     public static function key(string $customer, string $party, string $role): string
     {
@@ -117,7 +117,7 @@ class Documents
             'settlement_id' => $r['settlement_id'], 'own' => $last, 'group' => $group, 'amount' => $amount, 'items' => $items,
             'cod' => $group === 'install' ? (float)($data['cod'] ?? 0) : 0.0,
             'dup' => !$old || ($r['order_no'] ?? null) === null ? null : implode('|', [$section, $r['order_no'], Calc::squash(Calc::source($section, $data)), Calc::squash(($data['order_type'] ?? '') . '|' . ($data['status'] ?? ''))]),
-            'detail' => array_intersect_key($data, array_flip(self::DETAIL)) + ['form' => $items ? array_key_last($items) : null, 'items' => $items, 'carrier' => $group === 'parcel' || $group === 'return' ? ($data['carrier'] ?? null) : null,
+            'detail' => array_intersect_key($data, array_flip(self::DETAIL)) + ['settlement' => $r['settlement_id'], 'form' => $items ? array_key_last($items) : null, 'items' => $items, 'carrier' => $group === 'parcel' || $group === 'return' ? ($data['carrier'] ?? null) : null,
                 'extra_names' => implode(', ', array_intersect_key(Calc::EXTRAS, $extras)), 'plt' => $calc['pallet']['plt'] ?? null, 'per_plt' => $calc['pallet']['per_plt'] ?? null, 'qty_unit' => $calc['qty_unit'] ?? null] + [
                 'region' => $region ? Calc::REGIONS[$region] : null, 'cod' => $group === 'install' ? ($data['cod'] ?? null) : null, 'extra' => array_sum($extras) ?: null,
                 'unit' => $claimed ? ($data['unit'] ?? null) : ($level['unit'] ?? null), 'rate' => $claimed ? ($data['rate'] ?? $level['rate'] ?? null) : ($level['rate'] ?? null),

@@ -54,5 +54,7 @@ $rows = [$st('A', 3), $st('B', 0), $st('A', 4), $st('C', 9, 'exclude'), $row(['s
 $k = Documents::stock($rows, '계약택배', 'customer');
 check('재고확인증: 품목별로 더하고, 금액을 몰라도 넣고, 제외한 줄은 세어 알림', array_column($k['items'], 'qty', 'code') === ['A' => 7.0, 'B' => 0.0] && $k['excluded'] === 1);
 check('재고확인증: 보관을 맡지 않은 업체는 없음', Documents::stock($rows, '다라물류', 'partner')['items'] === [] && count(Documents::stock($rows, '가나로지스', 'partner')['items']) === 2);
+$sh = $doc(Documents::collect([$row(['settlement_id' => 7, 'data' => ['item' => '의자', 'sheet' => '배송비(가)'], 'calc' => ['v' => 2, 'settled' => 100.0, 'levels' => [$lv(0, '계약택배', 100)]]])]), '계약택배', 'customer')['rows'][0]['detail'];
+check('세부 정산서를 나눌 원래 시트와 정산 번호', $sh['sheet'] === '배송비(가)' && $sh['settlement'] === 7);
 echo $fail ? "실패 $fail\n" : "모두 통과\n";
 exit($fail ? 1 : 0);
