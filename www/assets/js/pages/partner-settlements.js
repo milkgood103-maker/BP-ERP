@@ -74,6 +74,11 @@ export async function render(page, actions, rest) {
   return list(page, actions);
 }
 
+/** 고객사와 카테고리를 채운 정산 만들기 주소 */
+const newHref = (customer, section) => `#/partner-settlements/new/${encodeURIComponent(customer)}/${section}`;
+/** 같은 고객사·카테고리에 정산이 여럿일 때 어느 파일인지 */
+const fromText = s => s.partner_name || s.file_name || '';
+
 /* ---------- 목록 ---------- */
 async function list(page, actions) {
   ym ||= lastMonth();
@@ -105,10 +110,12 @@ async function list(page, actions) {
     const map = new Map(r.plan.map(x => [x.customer, new Map(x.sections.map(k => [k, []]))]));
     for (const s of r.items) for (const c of s.customer_list.split(', ')) { if (!map.has(c)) map.set(c, new Map()); for (const k of catsOf(s)) { const m = map.get(c); if (!m.has(k)) m.set(k, []); m.get(k).push(s); } }
     if (!map.size) return '';
+    // 파일이 여러 개면(택배사마다 하나씩) 정산마다 하나씩 보이고, 뒤에 파일을 더 올리는 [+ 파일] (12-24 사용자)
     const chip = (c, k, list) => {
-      const done = list.length && list.every(s => s.status === 'confirmed'), left = list.filter(s => s.status !== 'confirmed')[0], text = !list.length ? '시작 전' : done ? '확정' : list.some(s => s.summary.pending) ? '확인 중' : '확정 대기';
-      const href = list.length ? `#/partner-settlements/${(left || list[0]).id}` : can('settle.edit') ? `#/partner-settlements/new/${encodeURIComponent(c)}/${k}` : '';
-      return `<${href ? `a href="${esc(href)}"` : 'span'} class="ps-plan ${!list.length ? '' : done ? 'done' : 'now'}">${esc(r.sections[k])} <b>${text}</b></${href ? 'a' : 'span'}>`;
+      const fresh = can('settle.edit') ? newHref(c, k) : '';
+      if (!list.length) return `<${fresh ? `a href="${esc(fresh)}"` : 'span'} class="ps-plan">${esc(r.sections[k])} <b>시작 전</b></${fresh ? 'a' : 'span'}>`;
+      return list.map(s => `<a href="#/partner-settlements/${s.id}" class="ps-plan ${s.status === 'confirmed' ? 'done' : 'now'}" title="${esc(s.file_name || '')}">${esc(r.sections[k])}${list.length > 1 && fromText(s) ? ` · ${esc(fromText(s))}` : ''} <b>${s.status === 'confirmed' ? '확정' : s.summary.pending ? '확인 중' : '확정 대기'}</b></a>`).join('')
+        + (fresh ? `<a href="${esc(fresh)}" class="ps-plan" title="${esc(c)} ${esc(r.sections[k])} 파일 더 올리기">+ 파일</a>` : '');
     };
     const rows = [...map].sort((a, b) => a[0].localeCompare(b[0], 'ko')), all = rows.flatMap(x => [...x[1].values()]), done = all.filter(l => l.length && l.every(s => s.status === 'confirmed')).length;
     return `<details class="card ps-plans"${all.length > done ? ' open' : ''}><summary class="card-h"><h2>${ymText(r.ym)} 정산 진행</h2><span class="sub">확정 ${done} / 전체 ${all.length}. 카테고리를 누르면 정산을 시작하거나 이어서 합니다</span></summary><div class="scroll-x"><table class="t"><tbody>${rows.map(([c, m]) => `<tr><td style="width:160px"><b>${esc(c)}</b></td><td class="wrap"><div class="ps-plan-list">${Object.keys(r.sections).filter(k => m.has(k)).map(k => chip(c, k, m.get(k))).join('')}</div></td></tr>`).join('')}</tbody></table></div></details>`;
@@ -126,7 +133,7 @@ async function list(page, actions) {
         ${moneyKpi('확정한 고객사 청구', items.filter(s => s.status === 'confirmed').map(s => s.summary.settled_total), '확정한 정산이 없습니다')}
       </section>
       <section class="card"><div class="scroll-x"><table class="t ps ps-list"><thead><tr><th>순번</th><th>고객사</th><th>카테고리</th><th class="r">주문건수</th>${STAGES.map(x => `<th class="r">${x}</th>`).join('')}<th class="r">고객사 청구</th><th>상태</th>${can('settle.edit') ? '<th></th>' : ''}</tr></thead><tbody>
-      ${items.map((s, i) => `<tr class="click" data-id="${s.id}" tabindex="0"><td>${i + 1}</td><td class="wrap" style="min-width:90px" title="${esc([s.file_name, s.partner_name].filter(Boolean).join(' · '))}"><b>${esc(s.customer_list)}</b></td><td class="wrap">${esc(catText(s))}</td><td class="r">${won(s.summary.orders)}건</td>
+      ${items.map((s, i) => `<tr class="click" data-id="${s.id}" tabindex="0"><td>${i + 1}</td><td class="wrap" style="min-width:90px" title="${esc([s.file_name, s.partner_name].filter(Boolean).join(' · '))}"><b>${esc(s.customer_list)}</b></td><td class="wrap">${esc(catText(s))}${fromText(s) && items.some(x => x !== s && x.customer_list === s.customer_list && catText(x) === catText(s)) ? `<div class="sub">${esc(fromText(s))}</div>` : ''}</td><td class="r">${won(s.summary.orders)}건</td>
         ${STAGES.map((_, level) => stageCell(s.summary.stages.filter(x => x.level === level))).join('')}
         <td class="r"><b>${won(s.summary.settled_total.supply)}</b><div class="sub">부가세 ${won(s.summary.settled_total.vat)}<br>합계 ${won(s.summary.settled_total.total)}</div></td><td>${statusPill(s)}<div class="sub">${esc(s.created_name || '')} ${esc(s.created_at.slice(5, 10))}</div></td>
         ${can('settle.edit') ? `<td>${s.status === 'confirmed' ? '<span class="sub" title="확정을 해제한 뒤 삭제할 수 있습니다">확정됨</span>' : `<button type="button" class="btn sm warn" data-del="${s.id}" aria-label="${esc(s.customer_list)} ${esc(catText(s))} 정산 삭제">삭제</button>`}</td>` : ''}</tr>`).join('')}</tbody></table></div>
@@ -162,7 +169,7 @@ async function upload(page, actions, [customer0, section0]) {
       <div class="field" role="group" aria-label="정산 카테고리">정산 카테고리<div class="ps-cats">${CATS.map(([k, l]) => `<button type="button" class="btn" data-pick-cat="${k}" aria-pressed="${st.cats.has(k)}">${esc(l)}</button>`).join('')}</div></div>
       <div class="grid"><label class="field">정산월<input class="inp" type="month" data-ym value="${st.ym}"></label>
       <label class="field">고객사명<select class="inp" data-customer aria-label="고객사명">${nameOptions(S.customers, st.customer, '고객사명 입력 (비우면 파일의 고객사 열을 따름)')}</select></label></div>
-      <span class="sub">고객사와 카테고리마다 정산이 한 건씩 만들어집니다. 고객사 청구 금액과 1~4차 협력사 지급 금액은 등록한 계약으로 계산합니다.</span></div></section>
+      <span class="sub">고객사와 카테고리마다 정산이 한 건씩 만들어집니다. 택배사가 여럿이면 파일마다 따로 올려 주세요. 먼저 만든 정산은 그대로 남고, 정산서 출력에서 합쳐집니다. 고객사 청구 금액과 1~4차 협력사 지급 금액은 등록한 계약으로 계산합니다.</span></div></section>
     <div data-bills></div>
     <section class="card"><div class="card-h"><h2>2. 정산서 등록</h2><span class="sub" data-or></span></div><div class="card-b"><label class="drop-box"><b>정산서 엑셀 파일을 여기에 끌어다 놓으세요</b><span class="sub">눌러서 골라도 됩니다 · .xlsx, .csv</span><input type="file" data-file accept=".xlsx,.csv" aria-label="정산서 엑셀 파일"></label><div class="grid">
       <label class="field">청구데이터 작성<select class="inp" data-partner aria-label="청구데이터 작성">${nameOptions(S.partners, '', '협력사명 입력 (모르면 비워 두기)')}</select><span class="sub" data-partner-note></span></label>
@@ -380,7 +387,7 @@ async function detail(page, actions, id, from) {
   }
   function paint() {
     const m = s.summary, done = s.status === 'confirmed', edit = editable();
-    actions.innerHTML = `<a class="btn" href="#/partner-settlements" style="text-decoration:none">목록</a><button type="button" class="btn" data-xlsx>${icon.down}단계별 내역 엑셀</button>
+    actions.innerHTML = `<a class="btn" href="#/partner-settlements" style="text-decoration:none">목록</a>${can('settle.edit') && s.category && !s.customer_list.includes(', ') ? `<a class="btn" href="${esc(newHref(s.customer_list, s.category))}" data-more-file style="text-decoration:none" title="이 고객사의 다른 택배사·협력사 파일을 정산 한 건으로 더 만듭니다. 지금 정산은 그대로 남습니다">${icon.plus}파일 더 올리기</a>` : ''}<button type="button" class="btn" data-xlsx>${icon.down}단계별 내역 엑셀</button>
       ${edit ? '<button type="button" class="btn warn" data-del>삭제</button>' : ''}
       ${done ? `<a class="btn primary" href="#/settlement-docs/${s.ym}" style="text-decoration:none;color:#fff">정산서 출력</a>` : ''}
       ${done ? (can('settle.unconfirm') ? '<button type="button" class="btn warn" data-confirm="0">확정 해제</button>' : '') : can('settle.confirm') ? `<button type="button" class="btn primary" data-confirm="1"${m.pending ? ' disabled title="확인할 주문을 모두 처리하면 확정할 수 있습니다"' : ''}>정산 확정</button>` : ''}`;
@@ -755,6 +762,7 @@ async function detail(page, actions, id, from) {
     each('[data-link]', el => { el.onchange = () => { const [kind, customer, section, src] = JSON.parse(el.dataset.link); act(() => api(`/partner-settlements/${id}/map`, { method: 'POST', body: { kind, customer, section, src, target: el.value } })); }; });
     count();
     actions.querySelector('[data-xlsx]').onclick = () => exportRows();
+    actions.querySelector('[data-more-file]')?.addEventListener('click', () => { ym = s.ym; }); // 같은 정산월로 엶
     actions.querySelector('[data-del]')?.addEventListener('click', async () => {
       if (!confirm('이 정산을 삭제할까요? 처리한 내용도 함께 지워지며 되돌릴 수 없습니다. 원자료 파일은 다시 올릴 수 있습니다.')) return;
       try { await api(`/partner-settlements/${id}`, { method: 'DELETE' }); toast('삭제했습니다.'); location.hash = '#/partner-settlements'; } catch (e) { fail(e); }
