@@ -485,7 +485,7 @@ class SettlementController
                         throw HttpException::validation(['base' => "순번 {$r['no']}: 계약에 없는 정산등급입니다. 새로 열어 다시 골라 주세요."]);
                     }
                     if ($extra && !$r['calc']['levels']) {
-                        throw HttpException::validation(['extra' => "순번 {$r['no']}: 쓸 수 있는 계약이나 일한 협력사가 정해지지 않아 단계를 알 수 없습니다. 먼저 정해 주세요."]);
+                        throw HttpException::validation(['extra' => "순번 {$r['no']}: 쓸 수 있는 계약이나 청구 협력사가 정해지지 않아 단계를 알 수 없습니다. 먼저 정해 주세요."]);
                     }
                     foreach ($extra && !$extra['none'] && !$extra['undo'] ? $r['calc']['levels'] : [] as $l) {
                         if (!isset($extra['levels'][$l['level']])) {
@@ -500,7 +500,7 @@ class SettlementController
                     }
                     if ($resolve && $r['calc']['settled'] === null) {
                         throw HttpException::validation(['resolve' => "순번 {$r['no']}: " . match (true) {
-                            in_array('worker', $r['calc']['issues'], true) => '동급 협력사 가운데 일한 곳을 먼저 골라 주세요.',
+                            in_array('worker', $r['calc']['issues'], true) => '동급 협력사 가운데 청구 협력사를 먼저 골라 주세요.',
                             $resolve === 'contract' && in_array('split', $r['calc']['issues'], true) => '세트·배송·등급구분을 먼저 정해 주세요.',
                             !$r['calc']['levels'] => '쓸 수 있는 계약이 없어 단계를 알 수 없습니다. 계약을 먼저 등록하거나 [제외]를 눌러 주세요.',
                             $resolve === 'manual' => '모든 단계의 금액을 적어 주세요.',

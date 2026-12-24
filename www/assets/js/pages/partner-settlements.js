@@ -11,7 +11,7 @@ import { bindSuggest, onePlace } from '../address.js';
 /** 처리해야 확정할 수 있는 것 */
 const ISSUES = {
   contract: ['계약 없음', '이 고객사의 계약에서 이 정산 카테고리를 찾지 못했습니다'],
-  worker: ['일한 협력사 선택', '계약의 협력사가 동급이라 실제로 일한 한 곳을 골라야 합니다'],
+  worker: ['청구 협력사 선택', '계약의 협력사가 동급이라 금액을 청구할 한 곳을 골라야 합니다'],
   item: ['단가 매칭 필요', '원자료의 품목이 계약의 어느 단가인지 매칭해 주세요'],
   split: ['구분 확인', '계약 단가가 세트·배송·등급구분으로 나뉘어 있는데, 이 주문이 어느 구분인지 알 수 없습니다. [구분 규칙]에서 찾을 말을 정하거나 [구분 선택]으로 직접 고르세요'],
   price: ['단가 없음', '계약에 단가가 비어 있는 단계가 있습니다'],
@@ -418,8 +418,8 @@ async function detail(page, actions, id, from) {
     const rows = peerRows(), names = peerNames(rows);
     if (!names.length) return '';
     const n = names.map(x => [x, countOrders(rows.filter(r => workerOf(r) === x))]).filter(x => x[1]), lost = countOrders(rows.filter(r => r.calc.issues.includes('worker')));
-    return `<div class="ps-find" style="border-bottom:1px solid var(--line)"><span><b>동급 협력사</b> <span class="sub">일한 한 곳만 금액을 받습니다. ${[...n.map(([x, c]) => `${esc(x)} ${won(c)}건`), ...(lost ? [`<b style="color:var(--orange)">선택 안 함 ${won(lost)}건</b>`] : [])].join(', ')}</span></span>
-      ${edit ? `<select class="inp sm" data-worker aria-label="일한 협력사"><option value="">일한 협력사 선택</option>${names.map(x => `<option>${esc(x)}</option>`).join('')}</select><button type="button" class="btn sm" data-worker-go></button>` : ''}</div>`;
+    return `<div class="ps-find" style="border-bottom:1px solid var(--line)"><span><b>동급 협력사</b> <span class="sub">청구 협력사로 고른 한 곳만 금액을 받습니다. ${[...n.map(([x, c]) => `${esc(x)} ${won(c)}건`), ...(lost ? [`<b style="color:var(--orange)">선택 안 함 ${won(lost)}건</b>`] : [])].join(', ')}</span></span>
+      ${edit ? `<select class="inp sm" data-worker aria-label="청구 협력사"><option value="">청구 협력사 선택</option>${names.map(x => `<option>${esc(x)}</option>`).join('')}</select><button type="button" class="btn sm" data-worker-go></button>` : ''}</div>`;
   }
   /** 엑셀처럼 품목 단가와 청구율을 따로 묶음. 못 이은 것 → 다른 것 → 맞는 것 순서 */
   function groups(kind) {
@@ -442,9 +442,9 @@ async function detail(page, actions, id, from) {
     const none = orders(r => r.calc.issues.includes('contract')), left = s.summary.pending_orders, lostWorker = orders(r => r.calc.issues.includes('worker')), item = count('item', 'item'), rate = count('rate', 'rate'), needQty = orders(needPallet), noSplit = orders(r => r.calc.issues.includes('split'));
     const steps = [
       none && ['계약 확인', none, `계약을 찾지 못한 주문이 ${none}건 있습니다. ${s.rows.find(r => r.calc.issues.includes('contract') && r.calc.why)?.calc.why || '계약 조회에서 이 고객사의 계약을 확인해 주세요'}.`, 'rows', '주문 보기'],
-      peerRows().length && ['일한 협력사 선택', lostWorker, `동급 협력사 가운데 누가 일했는지 정하지 않은 주문이 ${lostWorker}건 있습니다. 주문 목록 위에서 협력사를 골라 적용해 주세요.`, 'rows', '협력사 선택하기'],
+      peerRows().length && ['청구 협력사 선택', lostWorker, `동급 협력사 가운데 청구 협력사를 정하지 않은 주문이 ${lostWorker}건 있습니다. 주문 목록 위에서 협력사를 골라 적용해 주세요.`, 'rows', '협력사 선택하기'],
       groups('item').length && ['품목 단가 매칭', item, `계약과 매칭되지 않은 품목이 ${item}개 있습니다. 계약의 단가 항목을 골라 주세요.`, 'item', '품목 단가 매칭'],
-      s.rows.some(r => r.calc.split?.length) && ['구분 정하기', noSplit, !wrote() && hasMemo() ? `메모가 저장되지 않아 구분을 정할 수 없는 주문이 ${noSplit}건 있습니다. 이 정산을 삭제하고 배송메세지·기사메모 열이 있는 파일을 다시 올리거나, 주문을 골라 [구분 선택]으로 직접 정해 주세요.` : `어느 구분의 단가인지 모르는 주문이 ${noSplit}건 있습니다. 고객명, 배송메세지, 기사메모에서 찾을 말을 정하면 자동으로 나뉩니다.`, ...(!wrote() && hasMemo() ? ['rows', '확인할 주문 보기'] : ['words', '구분 규칙 정하기'])],
+      s.rows.some(r => r.calc.split?.length) && ['구분값 매칭', noSplit, !wrote() && hasMemo() ? `메모가 저장되지 않아 구분을 정할 수 없는 주문이 ${noSplit}건 있습니다. 이 정산을 삭제하고 배송메세지·기사메모 열이 있는 파일을 다시 올리거나, 주문을 골라 [구분 선택]으로 직접 정해 주세요.` : `어느 구분의 단가인지 모르는 주문이 ${noSplit}건 있습니다. 고객명, 배송메세지, 기사메모에서 찾을 말을 정하면 자동으로 나뉩니다.`, ...(!wrote() && hasMemo() ? ['rows', '확인할 주문 보기'] : ['words', '구분 규칙 정하기'])],
       groups('rate').length && ['청구율 매칭', rate, `계약과 매칭되지 않은 청구율이 ${rate}개 있습니다. 계약의 청구율 항목을 골라 주세요.`, 'rate', '청구율 매칭'],
       extraRows().length && [`${extraWord()} 매칭`, extraGroups().filter(g => g.lost.length).length, `계약과 매칭되지 않은 ${extraWord() === '추가비' ? '추가비가' : '기타비용이'} ${extraGroups().filter(g => g.lost.length).length}개 있습니다. 계약의 정산등급을 고르거나 금액을 직접 적어 주세요.`, 'extra', `${extraWord()} 매칭`],
       palletRows().length && ['보관 적재 기준', needQty, `센터나 적재 기준을 정하지 않은 품목이 ${needQty}개 있습니다. 센터를 선택하고 1파렛트 적재량과 파렛트당 평수를 적으면 재고로 보관료를 계산합니다.`, 'pallet', '적재 기준 적기'],
@@ -683,7 +683,7 @@ async function detail(page, actions, id, from) {
     const workerIds = () => peerRows().filter(r => !picked.size || picked.has(r.id)).map(r => r.id);
     each('[data-worker-go]', b => { b.onclick = async () => {
       const worker = page.querySelector('[data-worker]').value, ids = workerIds();
-      if (!worker) { toast('일한 협력사를 골라 주세요.', true); return; }
+      if (!worker) { toast('청구 협력사를 골라 주세요.', true); return; }
       if (!ids.length) { toast('고른 주문에는 동급 협력사가 없습니다.', true); return; }
       if (await put({ ids, worker })) { picked.clear(); draw(); }
     }; });
@@ -836,8 +836,8 @@ async function detail(page, actions, id, from) {
   /** 추가비 정하기: 계약 항목 고르기(같은 종류·금액 모두) / 금액 적기 / 추가비 없음(고른 주문만) */
   function setExtra(rows, key) {
     const first = rows[0], d = first.data, e = first.calc.extras.find(x => x.key === key), one = rows.length === 1, path = r => r.calc.levels.map(l => `${l.level}${l.name}`).join('|');
-    if (rows.some(r => !r.calc.levels.length)) { toast('계약이나 일한 협력사를 먼저 정해 주세요. 단계를 알 수 없어 추가비를 정할 수 없습니다.', true); return; }
-    if (rows.some(r => path(r) !== path(first))) { toast('일한 협력사가 다른 주문은 따로 골라 주세요.', true); return; }
+    if (rows.some(r => !r.calc.levels.length)) { toast('계약이나 청구 협력사를 먼저 정해 주세요. 단계를 알 수 없어 추가비를 정할 수 없습니다.', true); return; }
+    if (rows.some(r => path(r) !== path(first))) { toast('청구 협력사가 다른 주문은 따로 골라 주세요.', true); return; }
     const srcs = [...new Set(rows.map(r => extraKey(r, r.calc.extras.find(x => x.key === key))))], choices = srcs.length === 1 && !e.many && !e.once ? s.choices[`${first.customer}|extra`] || [] : [], fixed = rows.some(r => r.calc.extras.find(x => x.key === key).at);
     const mode0 = e.at ? (e.none ? 'none' : 'money') : choices.length ? 'grade' : 'money', now = extraNow(first.customer, e), hints = one ? [...new Set([Math.round(e.claim * 100) / 100, ...memoMoney(d)])] : srcs.length === 1 ? [Math.round(e.claim * 100) / 100] : [];
     const radio = (v, l, sub) => `<label style="display:flex;gap:8px;align-items:flex-start"><input type="radio" name="mode" value="${v}"${mode0 === v ? ' checked' : ''} style="margin-top:3px"><span><b>${l}</b><span class="sub" style="display:block">${sub}</span></span></label>`;
@@ -952,8 +952,8 @@ async function detail(page, actions, id, from) {
   function manual(rows, put) {
     const first = rows[0], path = r => r.calc.levels.map(l => `${l.level}${l.name}`).join('|');
     if (rows.some(r => !r.calc.levels.length)) { toast('계약을 찾지 못한 주문은 단계를 알 수 없어 금액을 적을 수 없습니다.', true); return; }
-    if (rows.some(r => r.calc.issues.includes('worker'))) { toast('동급 협력사 가운데 일한 곳을 먼저 골라 주세요.', true); return; }
-    if (rows.some(r => path(r) !== path(first))) { toast('일한 협력사가 다른 주문은 따로 골라 금액을 적어 주세요.', true); return; }
+    if (rows.some(r => r.calc.issues.includes('worker'))) { toast('동급 협력사 가운데 청구 협력사를 먼저 골라 주세요.', true); return; }
+    if (rows.some(r => path(r) !== path(first))) { toast('청구 협력사가 다른 주문은 따로 골라 금액을 적어 주세요.', true); return; }
     const m = modal('단계별 금액 입력', `<div class="grid" style="grid-template-columns:1fr">${first.calc.levels.map(l => `<label class="field">${STAGES[l.level]} ${esc(l.name)}${l.level ? '' : ' (고객사 청구)'}<input class="inp" data-level="${l.level}" inputmode="decimal" value="${rows.length === 1 && l.amount != null ? l.amount : ''}" placeholder="공급가"></label>`).join('')}
       <span class="sub">${rows.length > 1 ? `고른 주문 ${rows.length}개에 각각 이 금액이 들어갑니다. ` : ''}추가비까지 더한 공급가를 적습니다. 주지 않는 단계는 0을 적어 주세요.</span></div>`, { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>적용</button>' });
     m.el.querySelector('[data-ok]').onclick = async () => {
