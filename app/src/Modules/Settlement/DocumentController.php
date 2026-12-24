@@ -22,7 +22,8 @@ class DocumentController
     {
         self::guard();
         $ym = self::ym($req->query('ym', date('Y-m')));
-        ['docs' => $docs, 'missing' => $missing] = Documents::collect(self::rows($ym));
+        ['docs' => $docs, 'missing' => $missing] = Documents::collect($rows = self::rows($ym));
+        ['list' => $compares, 'hidden' => $hidden] = Documents::compare($rows, CarrierBillController::sides());
         $lines = $logs = [];
         foreach (Db::all('SELECT * FROM settlement_doc_lines WHERE ym = ? ORDER BY id', [$ym]) as $l) {
             $k = Documents::key($l['customer_name'], $l['party_name'], $l['party_role']);
@@ -39,12 +40,80 @@ class DocumentController
             $items[] = ['customer' => $d['customer'], 'party' => $d['party'], 'role' => $d['role'], 'levels' => $d['levels'], 'rows' => count($d['rows']), 'lines' => count($lines[$k] ?? []),
                 'groups' => array_column($t['groups'], 'total', 'key'), // 카테고리별 금액, 더하면 공급가액 (12-22 사용자)
                 'supply' => $t['supply'], 'vat' => $t['vat'], 'total' => $t['total'], 'unknown' => $t['unknown'],
+                'compare' => isset($compares[$k]) ? self::compareOut($compares[$k]) : null,
                 'mailed_at' => $log['created_at'] ?? null, 'mail_changed' => $log && (float)$log['supply'] !== $t['supply']];
         }
         usort($items, fn($a, $b) => [$a['customer'], $a['role'], $a['levels'][0] ?? 9, $a['party']] <=> [$b['customer'], $b['role'], $b['levels'][0] ?? 9, $b['party']]);
-        return ['ym' => $ym, 'items' => $items, 'missing' => (object)$missing,
+        $others = array_values(array_map([self::class, 'compareOut'], array_diff_key($compares, $docs))); // 계약에 없는 택배사·운송사, 매출 청구데이터, 모두 제외한 업체
+        usort($others, fn($a, $b) => [$a['customer'], $a['party']] <=> [$b['customer'], $b['party']]);
+        return ['ym' => $ym, 'items' => $items, 'others' => $others, 'hidden' => $hidden, 'missing' => (object)$missing,
             'drafts' => Db::all("SELECT id, category, partner_name, customer_list FROM partner_settlements WHERE ym = ? AND status <> 'confirmed' ORDER BY id", [$ym]),
             'months' => array_column(Db::all('SELECT DISTINCT ym FROM partner_settlements ORDER BY ym DESC LIMIT 60'), 'ym')];
+    }
+
+    /** 목록에 보일 원자료·확정·오차 (내부 확인용). 주문 내용은 오차 창에서만 */
+    private static function compareOut(array $c): array
+    {
+        return ['groups' => (object)$c['groups']] + array_diff_key($c, ['rows' => 1, 'sources' => 1]);
+    }
+
+    /** 오차 창: 어떤 주문 때문인지 ?ym&customer&party&kind (내부 확인용, 밖으로 나가는 문서에는 쓰지 않음) */
+    public function compare(Request $req): array
+    {
+        self::guard();
+        $ym = self::ym($req->query('ym'));
+        $customer = (string)$req->query('customer', '');
+        $rows = self::rows($ym, $customer);
+        $c = Documents::compare($rows, CarrierBillController::sides())['list'][Documents::key($customer, (string)$req->query('party', ''), (string)$req->query('kind', ''))] ?? null;
+        if (!$c) {
+            throw new HttpException(404, '비교할 금액이 없습니다. 새로 열어 확인해 주세요.');
+        }
+        ['reasons' => $reasons, 'orders' => $orders] = Documents::causes($c['rows']);
+        $names = []; // 청구 협력사로 고를 수 있는 업체
+        foreach ($rows as $r) {
+            foreach ($r['calc']['levels'] ?? [] as $l) {
+                $names[$r['settlement_id']][$l['level']] ??= $l;
+            }
+        }
+        $ids = array_keys($c['sources']);
+        $sources = array_map(fn($s) => ['id' => (int)$s['id'], 'guess' => $c['sources'][$s['id']], 'bill' => (bool)$s['bill'], 'levels' => array_map(fn($l) => ['level' => $l['level'], 'name' => $l['name']], array_values($names[$s['id']] ?? []))] + $s,
+            Db::all('SELECT s.id, s.category, s.partner_name, s.file_name, EXISTS(SELECT 1 FROM partner_settlement_rows r WHERE r.settlement_id = s.id AND r.bill_row_id IS NOT NULL) AS bill FROM partner_settlements s WHERE s.id IN (' . implode(',', array_fill(0, count($ids), '?')) . ') ORDER BY s.id', $ids));
+        return self::compareOut($c) + ['sources' => $sources, 'reasons' => $reasons, 'order_cnt' => count($orders), 'orders' => array_slice($orders, 0, 500)];
+    }
+
+    /** 파일을 준 협력사를 정함 {partner_name}. 비교할 단계만 바뀌고 확정한 금액은 그대로 */
+    public function sender(Request $req): array
+    {
+        self::guard();
+        $name = (string)Input::str($req->input(), 'partner_name', 100);
+        Db::transaction(function () use ($req, $name) {
+            $s = Db::one("SELECT id, partner_name FROM partner_settlements WHERE id = ? AND status = 'confirmed' FOR UPDATE", [$req->id()]);
+            if (!$s) {
+                throw new HttpException(409, '확정한 정산이 아닙니다. 새로 열어 확인해 주세요.');
+            }
+            $names = [];
+            foreach (Db::all('SELECT calc, bill_row_id FROM partner_settlement_rows WHERE settlement_id = ?', [$s['id']]) as $r) {
+                if ($r['bill_row_id'] !== null) {
+                    throw new HttpException(409, '청구데이터로 만든 정산은 청구한 업체가 정해져 있습니다.');
+                }
+                foreach (json_decode((string)$r['calc'], true)['levels'] ?? [] as $l) {
+                    $names[$l['name']] = true;
+                }
+            }
+            if (!isset($names[$name])) {
+                throw HttpException::validation(['partner_name' => '이 정산의 계약에 있는 업체를 고르세요.']);
+            }
+            Db::query('UPDATE partner_settlements SET partner_name = ? WHERE id = ?', [$name, $s['id']]);
+            Audit::log('settlement', 'partner_settlement', (int)$s['id'], 'sender', ['from' => $s['partner_name'], 'to' => $name]);
+        });
+        return ['ok' => true];
+    }
+
+    /** 청구데이터는 있는데 아직 확정하지 않은 금액 ?ym. 매입이 있는지에 따라 기준이 달라지므로 매입·매출을 모두 볼 수 있어야 함 */
+    public function pending(Request $req): array
+    {
+        self::guard();
+        return ['items' => count(CarrierBillController::sides()) === 2 ? BillSource::pending(self::ym($req->query('ym'))) : []];
     }
 
     /** 문서 하나 ?ym&customer&party&role */
