@@ -74,6 +74,40 @@ class BillSource
         return ['id' => $ids[0], 'ids' => $ids];
     }
 
+    /**
+     * 정산을 아직 만들지 않았거나(new) 만들고 확정하지 않은(draft), 고객사를 정하지 않은(unlinked) 청구데이터.
+     * 업체·카테고리마다 공급가. 고객사마다 매입이 있으면 매입만, 없으면 매출 (정산을 만들 때와 같은 기준)
+     */
+    public static function pending(string $ym): array
+    {
+        $out = [];
+        $add = function (string $state, ?string $customer, array $r, float $supply, int $cnt) use (&$out): void {
+            $section = $r['kind'] === 'transport' ? 'transport' : ($r['is_return'] ? 'return' : 'parcel');
+            $o = &$out[implode('|', [$state, $customer, $r['side'], $r['side'] === 'buy' ? $r['carrier_name'] : '', $section])];
+            $o ??= ['state' => $state, 'customer' => $customer, 'side' => $r['side'], 'carrier' => $r['side'] === 'buy' ? $r['carrier_name'] : null, 'section' => $section, 'supply' => 0.0, 'cnt' => 0];
+            $o['supply'] += $supply;
+            $o['cnt'] += $cnt;
+        };
+        $sum = 'b.kind, b.side, b.carrier_name, r.is_return, COUNT(*) AS cnt, SUM(r.amount / IF(b.vat_included = 1, 1.1, 1)) AS supply FROM carrier_bill_rows r JOIN carrier_bills b ON b.id = r.bill_id';
+        $live = "b.ym = ? AND b.status = 'ready' AND r.excluded IS NULL AND r.is_own = 0";
+        foreach (Db::all("SELECT r.customer_name, $sum JOIN partner_settlement_rows p ON p.bill_row_id = r.id JOIN partner_settlements s ON s.id = p.settlement_id WHERE $live AND r.customer_name IS NOT NULL AND s.status <> 'confirmed' GROUP BY r.customer_name, b.kind, b.side, b.carrier_name, r.is_return", [$ym]) as $r) {
+            $add('draft', $r['customer_name'], $r, (float)$r['supply'], (int)$r['cnt']);
+        }
+        foreach (Db::all("SELECT $sum WHERE $live AND r.customer_name IS NULL GROUP BY b.kind, b.side, b.carrier_name, r.is_return", [$ym]) as $r) {
+            $add('unlinked', null, $r, (float)$r['supply'], (int)$r['cnt']);
+        }
+        foreach (Db::all("SELECT DISTINCT r.customer_name, b.kind FROM carrier_bill_rows r JOIN carrier_bills b ON b.id = r.bill_id LEFT JOIN partner_settlement_rows p ON p.bill_row_id = r.id WHERE $live AND r.customer_name IS NOT NULL AND p.id IS NULL", [$ym]) as $c) {
+            foreach (self::plan($ym, $c['customer_name'], array_keys(self::KIND, $c['kind'], true)) as $p) {
+                foreach ($p['rows'] as $r) {
+                    $add('new', $c['customer_name'], $r, (float)$r['supply'], 1);
+                }
+            }
+        }
+        $out = array_map(fn($o) => ['supply' => round($o['supply'])] + $o, array_values($out));
+        usort($out, fn($a, $b) => [$a['customer'] === null, $a['customer'], $a['section'], $a['carrier']] <=> [$b['customer'] === null, $b['customer'], $b['section'], $b['carrier']]);
+        return $out;
+    }
+
     /** 정산에 가져온 줄의 원래 정산서가 그 뒤 바뀌었는지 @param array<int,array{0:int,1:string,2:string}> $rows 줄 번호 => [원래 줄 번호, 고객사, 카테고리] @return array<int,string> */
     public static function changes(array $rows): array
     {

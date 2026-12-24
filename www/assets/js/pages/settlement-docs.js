@@ -13,6 +13,7 @@ const lastMonth = () => { const x = new Date(); x.setDate(0); return `${x.getFul
 const ymText = ym => `${ym.slice(0, 4)}년 ${Number(ym.slice(5))}월`;
 const errText = e => Object.values(e.fields || {}).join(' ') || e.message;
 const LEVEL = l => l === 0 ? '계약사' : `${l}차 협력사`;
+const sign = v => `${v > 0 ? '+' : ''}${won(v)}`;
 const link = (ym, d) => `#/settlement-docs/${ym}/${d.role}/${encodeURIComponent(d.customer)}/${encodeURIComponent(d.party)}`;
 let ym = '';
 
@@ -26,35 +27,80 @@ export async function render(page, actions, rest) {
 /* ---------- 목록 ---------- */
 async function list(page, actions) {
   ym ||= lastMonth();
-  let r = await api('/settlement-docs', { query: { ym } });
+  let r = await api('/settlement-docs', { query: { ym } }), pending = [];
+  /** 청구데이터 가운데 아직 확정하지 않은 금액. 줄이 많으면 오래 걸려 표를 먼저 보이고 나중에 붙임 */
+  const loadPending = async () => { const at = ym; try { const { items } = await api('/settlement-docs/pending', { query: { ym: at } }); if (at === ym) { pending = items; if (items.length && page.isConnected && location.hash.startsWith('#/settlement-docs') && !location.hash.split('/')[3]) draw(); } } catch (e) { fail(e); } };
+  const reload = async () => { r = await api('/settlement-docs', { query: { ym } }); draw(); };
   const months = [...new Set([ym, thisMonth(), lastMonth(), ...r.months])].sort().reverse();
   actions.innerHTML = `<select class="inp" data-ym aria-label="정산월" style="width:auto">${months.map(m => `<option value="${m}"${m === ym ? ' selected' : ''}>${ymText(m)}</option>`).join('')}</select>
     ${can('settle.edit') ? `<button type="button" class="btn" data-new title="확정한 정산 없이 항목을 직접 적어 만듭니다">${icon.plus}직접 만들기</button>` : ''}`;
-  actions.querySelector('[data-ym]').onchange = async e => { ym = e.target.value; try { r = await api('/settlement-docs', { query: { ym } }); draw(); } catch (err) { fail(err); } };
+  actions.querySelector('[data-ym]').onchange = async e => { ym = e.target.value; pending = []; try { await reload(); loadPending(); } catch (err) { fail(err); } };
   actions.querySelector('[data-new]')?.addEventListener('click', create);
   /** 카테고리별 금액 표 (12-22 사용자). 칸이 많아 그 달에 금액이 없는 카테고리는 빼고 아래에 이름만 적음 */
   function table() {
-    const cats = Object.keys(CATS).filter(k => r.items.some(d => d.groups[k])), none = Object.keys(CATS).filter(k => !cats.includes(k));
-    const cell = v => `<td class="r">${v ? won(v) : '<span class="sub">—</span>'}</td>`;
+    const others = r.others.map((c, i) => ({ c, i }));
+    const cats = Object.keys(CATS).filter(k => r.items.some(d => d.groups[k]) || r.others.some(c => c.groups[k])), none = Object.keys(CATS).filter(k => !cats.includes(k) && !pending.some(x => x.section === k));
+    const dash = '<span class="sub">—</span>', off = c => c?.diff ? `<div class="sub o">오차 ${sign(c.diff)}</div>` : '';
+    const cell = (v, c) => `<td class="r">${v ? won(v) : dash}${off(c)}</td>`;
+    /** 협력사 정산(원자료) · 정산 확정 · 오차. 원자료를 준 업체의 줄에만 있음 */
+    const compare = (c, at, supply) => !c ? `<td class="r cmp">${dash}</td><td class="r">${dash}</td><td class="r">${dash}</td>`
+      : `<td class="r cmp">${won(c.claim)}<div class="sub">${c.bill ? '청구데이터' : '협력사 파일'}</div>${c.guess ? '<div class="sub o">준 업체 미지정</div>' : ''}</td><td class="r">${won(c.amount)}${supply !== undefined && supply !== c.amount ? '<div class="sub">비교한 주문만</div>' : ''}</td>
+        <td class="r"><button type="button" class="btn sm" data-cmp="${at}" aria-label="${esc(c.customer)} ${esc(c.party)} 오차 보기">${c.diff ? `<b class="o">${sign(c.diff)}</b>` : '0'}</button></td>`;
     // 고객사 청구와 단계별 지급은 서로 겹치는 돈이라 단계마다 따로 더함
     const sums = new Map();
     for (const d of r.items) {
-      const name = d.role === 'customer' ? '고객사 청구' : d.levels.map(LEVEL).join(', ') || '직접 만든 협력사 정산', t = sums.get(name) || { n: 0, order: d.role === 'customer' ? -1 : d.levels[0] ?? 9, groups: {}, supply: 0, vat: 0, total: 0 };
+      const name = d.role === 'customer' ? '고객사 청구' : d.levels.map(LEVEL).join(', ') || '직접 만든 협력사 정산', t = sums.get(name) || { n: 0, order: d.role === 'customer' ? -1 : d.levels[0] ?? 9, groups: {}, supply: 0, vat: 0, total: 0, c: null };
       t.n++; cats.forEach(k => { t.groups[k] = (t.groups[k] || 0) + d.groups[k]; }); ['supply', 'vat', 'total'].forEach(k => { t[k] += d[k]; });
+      if (d.compare) { t.c ||= { claim: 0, amount: 0, diff: 0 }; ['claim', 'amount', 'diff'].forEach(k => { t.c[k] += d.compare[k]; }); }
       sums.set(name, t);
     }
-    return `<section class="card"><div class="scroll-x"><table class="t sd-list"><thead><tr><th>순번</th><th>고객사 / 공급자</th>${cats.map(k => `<th class="r">${CATS[k]}</th>`).join('')}<th class="r">공급가액</th><th class="r">부가세</th><th class="r">합계</th><th>메일 작성</th></tr></thead><tbody>
-      ${r.items.map((d, i) => `<tr class="click" data-i="${i}" tabindex="0"><td>${i + 1}</td><td><span class="stack"><b>${esc(d.customer)}</b><span class="sub">${esc(d.party)} · ${esc(d.levels.map(LEVEL).join(', ') || '직접 만듦')}</span>${d.role === 'customer' ? '<span class="pill navy">거래명세서·정산서</span>' : '<span class="pill">협력사 거래명세서·정산서</span>'}</span></td>${cats.map(k => cell(d.groups[k])).join('')}
-        <td class="r">${won(d.supply)}${d.unknown ? `<div class="sub o">금액 모르는 ${won(d.unknown)}건 제외</div>` : ''}</td><td class="r">${won(d.vat)}</td><td class="r"><b>${won(d.total)}</b></td><td>${d.mailed_at ? `${esc(d.mailed_at.slice(5, 16))}${d.mail_changed ? '<div class="sub o">그 뒤 금액이 바뀜</div>' : ''}` : '<span class="sub">없음</span>'}</td></tr>`).join('')}</tbody>
-      <tfoot>${[...sums].sort((x, y) => x[1].order - y[1].order).map(([name, t]) => `<tr><td></td><td><span class="stack"><b>${esc(name)} 합계</b><span class="sub">문서 ${t.n}건</span></span></td>${cats.map(k => cell(t.groups[k])).join('')}<td class="r">${won(t.supply)}</td><td class="r">${won(t.vat)}</td><td class="r"><b>${won(t.total)}</b></td><td></td></tr>`).join('')}</tfoot></table></div>
+    return `<section class="card"><div class="scroll-x"><table class="t sd-list"><thead><tr><th>순번</th><th>고객사 / 공급자</th>${cats.map(k => `<th class="r">${CATS[k]}</th>`).join('')}<th class="r">공급가액</th><th class="r">부가세</th><th class="r">합계</th><th class="r cmp">협력사 정산</th><th class="r">정산 확정</th><th class="r">오차</th><th>메일 작성</th></tr></thead><tbody>
+      ${r.items.map((d, i) => `<tr class="click" data-i="${i}" tabindex="0"><td>${i + 1}</td><td><span class="stack"><b>${esc(d.customer)}</b><span class="sub">${esc(d.party)} · ${esc(d.levels.map(LEVEL).join(', ') || '직접 만듦')}</span>${d.role === 'customer' ? '<span class="pill navy">거래명세서·정산서</span>' : '<span class="pill">협력사 거래명세서·정산서</span>'}</span></td>${cats.map(k => cell(d.groups[k], d.compare?.groups[k])).join('')}
+        <td class="r">${won(d.supply)}${d.unknown ? `<div class="sub o">금액 모르는 ${won(d.unknown)}건 제외</div>` : ''}</td><td class="r">${won(d.vat)}</td><td class="r"><b>${won(d.total)}</b></td>${compare(d.compare, `d${i}`, d.supply)}<td>${d.mailed_at ? `${esc(d.mailed_at.slice(5, 16))}${d.mail_changed ? '<div class="sub o">그 뒤 금액이 바뀜</div>' : ''}` : '<span class="sub">없음</span>'}</td></tr>`).join('')}
+      ${others.map(({ c, i }) => `<tr><td></td><td><span class="stack"><b>${esc(c.customer)}</b><span class="sub">${esc(c.party)}${c.against.length ? ` · ${esc(c.against.map(l => `${LEVEL(l.level)} ${l.name}`).join(', '))} 금액과 비교` : ''}</span><span class="pill">${c.kind === 'carrier' ? '계약에 없는 업체 · 비교만' : '비교만'}</span></span></td>${cats.map(k => c.groups[k] ? `<td class="r">${dash}${off(c.groups[k])}</td>` : cell(0)).join('')}<td class="r">${dash}</td><td class="r">${dash}</td><td class="r">${dash}</td>${compare(c, `o${i}`)}<td></td></tr>`).join('')}</tbody>
+      <tfoot>${[...sums].sort((x, y) => x[1].order - y[1].order).map(([name, t]) => `<tr><td></td><td><span class="stack"><b>${esc(name)} 합계</b><span class="sub">문서 ${t.n}건</span></span></td>${cats.map(k => cell(t.groups[k])).join('')}<td class="r">${won(t.supply)}</td><td class="r">${won(t.vat)}</td><td class="r"><b>${won(t.total)}</b></td>${t.c ? `<td class="r cmp">${won(t.c.claim)}</td><td class="r">${won(t.c.amount)}</td><td class="r"><b class="${t.c.diff ? 'o' : ''}">${sign(t.c.diff)}</b></td>` : `<td class="r cmp">${dash}</td><td class="r">${dash}</td><td class="r">${dash}</td>`}<td></td></tr>`).join('')}</tfoot></table></div>
+      <div class="sub" style="padding:10px 20px 0">협력사 정산은 협력사 파일이나 청구데이터에 적힌 금액이고, 정산 확정은 같은 주문을 계약 단가로 확정한 금액입니다. 다른 업체가 청구한 주문과 직접 추가한 항목은 비교에서 빠집니다. 둘 다 착불비를 뺀 공급가액이며, 오차가 +이면 협력사가 더 청구한 것입니다. 이 세 칸은 내부 확인용이라 합계와 정산서, 엑셀, 메일에는 들어가지 않습니다.${r.hidden ? ` 보기 권한이 없는 청구데이터 ${won(r.hidden)}건은 비교에서 뺐습니다.` : ''}</div>
       ${none.length ? `<div class="sub" style="padding:10px 20px 14px">${ymText(ym)}에 금액이 없는 카테고리: ${none.map(k => CATS[k]).join(', ')}</div>` : ''}</section>`;
+  }
+  /** 정산서를 만들 수 없는(확정 전) 청구데이터 금액 */
+  function pendingCard() {
+    if (!pending.length) return '';
+    const STATE = { new: '정산 전', draft: '확정 전', unlinked: '고객사 매칭 전' };
+    const go = x => x.state === 'unlinked' ? ['#/carrier-bills', '청구데이터 열기'] : x.state === 'draft' ? ['#/partner-settlements', '정산 검증 열기'] : [`#/partner-settlements/new/${encodeURIComponent(x.customer)}/${x.section}`, '정산 만들기'];
+    return `<section class="card" data-pending><div class="card-h"><h2>아직 확정하지 않은 청구데이터</h2><span class="sub">위 표의 금액에 들어 있지 않습니다</span></div><div class="scroll-x"><table class="t"><thead><tr><th>고객사</th><th>카테고리</th><th>청구한 업체</th><th class="r">건수</th><th class="r">청구 금액 (공급가액)</th><th>상태</th><th></th></tr></thead><tbody>
+      ${pending.map(x => `<tr><td>${x.customer ? `<b>${esc(x.customer)}</b>` : '<span class="sub">정하지 않음</span>'}</td><td>${CATS[x.section]}</td><td>${x.side === 'sell' ? '매출 청구데이터' : esc(x.carrier)}</td><td class="r">${won(x.cnt)}</td><td class="r"><b>${won(x.supply)}</b></td><td><span class="pill">${STATE[x.state]}</span></td><td>${x.state !== 'new' || can('settle.edit') ? `<a href="${go(x)[0]}">${go(x)[1]}</a>` : ''}</td></tr>`).join('')}</tbody></table></div></section>`;
+  }
+  /** 오차가 어떤 주문 때문인지. 내부 확인용 */
+  async function causes(c) {
+    try {
+      const x = await api('/settlement-docs/compare', { query: { ym, customer: c.customer, party: c.party, kind: c.kind } });
+      let only = '';
+      const files = x.sources.map(s => `<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:6px"><a href="#/partner-settlements/${s.id}" data-close-go>${esc([CATS[s.category], s.file_name].filter(Boolean).join(' · ') || '정산 열기')}</a>${s.guess ? '<span class="sub o">파일을 준 업체가 비어 있어 마지막 단계로 봤습니다</span>' : ''}${!s.bill && s.levels.length && can('settle.edit') ? `<label class="sub">파일을 준 업체 <select class="inp" data-sender="${s.id}" style="width:auto">${s.guess || !s.levels.some(l => l.name === s.partner_name) ? '<option value="">선택</option>' : ''}${s.levels.map(l => `<option value="${esc(l.name)}"${!s.guess && l.name === s.partner_name ? ' selected' : ''}>${LEVEL(l.level)} ${esc(l.name)}</option>`).join('')}</select></label>` : ''}</div>`).join('');
+      const m = modal(`${c.customer} · ${c.party} 오차`, '<div data-body></div>', { wide: true });
+      m.el.classList.add('xwide');
+      const show = () => {
+        const list = x.orders.filter(o => !only || only in o.why), names = Object.fromEntries(x.reasons.map(w => [w.key, w.name]));
+        m.el.querySelector('[data-body]').innerHTML = `<div class="sub">${ymText(ym)} · 공급가액 기준${c.against.length ? ` · ${esc(c.against.map(l => `${LEVEL(l.level)} ${l.name}`).join(', '))}의 확정 금액과 비교` : ''}${x.no_claim ? ` · 원자료에 금액이 없는 ${won(x.no_claim)}건은 뺐습니다` : ''}</div>${files}
+          <table class="t" style="margin-top:12px"><thead><tr><th>카테고리</th><th class="r">협력사 정산</th><th class="r">정산 확정</th><th class="r">오차</th></tr></thead><tbody>${Object.entries(x.groups).map(([k, g]) => `<tr><td>${CATS[k]}</td><td class="r">${won(g.claim)}</td><td class="r">${won(g.amount)}</td><td class="r">${sign(g.diff)}</td></tr>`).join('')}</tbody><tfoot><tr><td><b>합계</b></td><td class="r"><b>${won(x.claim)}</b></td><td class="r"><b>${won(x.amount)}</b></td><td class="r"><b>${sign(x.diff)}</b></td></tr></tfoot></table>
+          ${x.reasons.length ? `<div class="chips" style="display:flex;flex-wrap:wrap;gap:6px;margin:14px 0 8px"><button type="button" class="btn sm${only ? '' : ' primary'}" data-why="">전체 주문 ${won(x.order_cnt)}건</button>${x.reasons.map(w => `<button type="button" class="btn sm${only === w.key ? ' primary' : ''}" data-why="${w.key}">${w.name} ${won(w.orders)}건 ${sign(w.amount)}</button>`).join('')}</div>
+          <div class="scroll-x"><table class="t"><thead><tr><th>일자</th><th>주문번호 / 고객명</th><th>품목</th><th class="r">협력사 정산</th><th class="r">정산 확정</th><th class="r">오차</th><th>까닭</th></tr></thead><tbody>${list.map(o => `<tr><td>${esc(o.date || '')}</td><td><span class="stack"><span>${esc(o.order_no || '')}</span><span class="sub">${esc(o.recipient || '')}</span></span></td><td class="wrap">${esc(o.items)}</td><td class="r">${won(o.claim)}</td><td class="r">${won(o.amount)}</td><td class="r"><b>${sign(o.diff)}</b></td><td class="wrap" style="min-width:210px">${Object.entries(o.why).map(([k, v]) => `<div>${names[k]} ${sign(v)}</div>`).join('')}</td></tr>`).join('')}</tbody></table></div>${x.order_cnt > x.orders.length ? `<div class="sub" style="margin-top:8px">오차가 큰 ${won(x.orders.length)}건만 보입니다.</div>` : ''}` : '<div class="empty">오차가 있는 주문이 없습니다.</div>'}`;
+        m.el.querySelectorAll('[data-why]').forEach(b => { b.onclick = () => { only = b.dataset.why; show(); }; });
+        m.el.querySelectorAll('[data-close-go]').forEach(a => a.addEventListener('click', () => m.close()));
+        m.el.querySelectorAll('[data-sender]').forEach(s => { s.onchange = async () => {
+          if (!s.value) return;
+          try { await api(`/settlement-docs/sender/${s.dataset.sender}`, { method: 'PUT', body: { partner_name: s.value } }); m.close(); toast('저장했습니다. 확정한 금액은 그대로이고 비교하는 업체만 바뀝니다.'); await reload(); } catch (e) { fail(e); }
+        }; });
+      };
+      show();
+    } catch (e) { fail(e); }
   }
   function draw() {
     const missing = Object.entries(r.missing);
     page.innerHTML = `${r.drafts.length ? `<div class="notice">확정하지 않은 정산 ${r.drafts.length}건은 금액에 들어 있지 않습니다: ${r.drafts.map(d => `<a href="#/partner-settlements/${d.id}">${esc(d.customer_list)}${d.category ? ` ${esc(CATS[d.category])}` : ''}</a>`).join(', ')}. 정산 검증에서 확정하면 들어갑니다.</div>` : ''}
       ${missing.length ? `<div class="notice">고객사에 청구할 금액을 알 수 없는 주문이 있어 고객사 문서에서 빠졌습니다: ${missing.map(([c, n]) => `${esc(c)} ${won(n)}건`).join(', ')}. 문서를 열어 [항목 추가]로 넣어 주세요.</div>` : ''}
-      ${r.items.length ? table()
-      : `<section class="card"><div class="empty">${ymText(ym)}에 확정한 정산이 없습니다. 정산 검증에서 정산을 확정하면 여기에 문서가 생깁니다.</div></section>`}`;
+      ${r.items.length || r.others.length ? table()
+      : `<section class="card"><div class="empty">${ymText(ym)}에 확정한 정산이 없습니다. 정산 검증에서 정산을 확정하면 여기에 문서가 생깁니다.</div></section>`}${pendingCard()}`;
+    page.querySelectorAll('[data-cmp]').forEach(b => { b.onclick = e => { e.stopPropagation(); const at = b.dataset.cmp, i = at.slice(1); causes(at[0] === 'd' ? r.items[i].compare : r.others[i]); }; b.onkeydown = e => e.stopPropagation(); });
     page.querySelectorAll('[data-i]').forEach(tr => {
       tr.onclick = () => { location.hash = link(ym, r.items[tr.dataset.i]); };
       tr.onkeydown = e => { if (e.key === 'Enter') tr.onclick(); };
@@ -75,7 +121,7 @@ async function list(page, actions) {
       };
     } catch (e) { fail(e); }
   }
-  draw();
+  draw(); loadPending();
 }
 
 /* ---------- 문서 하나 ---------- */
