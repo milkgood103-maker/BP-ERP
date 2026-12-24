@@ -38,12 +38,12 @@ export async function render(page) {
   /** 재고로 계산하는 보관비의 파렛트 적재 기준 (12-23 사용자). 정산 검증의 [보관 적재 기준]과 같은 값 */
   const PALLET = { per_plt: ['1파렛트 적재량', '개'], area: ['파렛트당 평수', '평'] };
   const palletKeys = x => !x.pallet || x.pallet.unit === '개' ? [] : x.pallet.unit === 'PLT' ? ['per_plt'] : ['per_plt', 'area'];
-  const palletInput = (x, k, attr) => `<input class="inp sm" ${attr} data-k="${k}" inputmode="decimal" value="${x.pallet[k] ?? ''}" aria-label="${esc(x.src)} ${PALLET[k][0]}" style="width:80px;text-align:right">`;
+  const palletInput = (x, k, attr) => `<input class="inp sm" ${attr} data-k="${k}" inputmode="decimal" value="${x.pallet[k] ?? ''}" placeholder="${k === 'area' ? x.pallet.contract_area ?? '' : ''}" aria-label="${esc(x.src)} ${PALLET[k][0]}" style="width:80px;text-align:right">`;
   function palletText(x, i) {
     if (!x.pallet) return '<span class="sub">—</span>';
     const keys = palletKeys(x);
     if (!keys.length) return '<span class="sub">개수로 계산해 필요 없음</span>';
-    return `<span class="stack">${keys.map(k => `<label class="sub" style="display:flex;align-items:center;gap:6px;white-space:nowrap"><span style="min-width:84px">${PALLET[k][0]}</span>${edit ? palletInput(x, k, `data-pallet="${i}"`) : `<b>${x.pallet[k] ?? '—'}</b>`}${PALLET[k][1]}</label>`).join('')}${x.pallet.missing ? '<span><span class="tag o">적재량 필요</span></span>' : ''}${x.data.center ? '' : '<span class="sub">센터를 정하지 않아 모든 센터에 적용</span>'}</span>`;
+    return `<span class="stack">${keys.map(k => `<label class="sub" style="display:flex;align-items:center;gap:6px;white-space:nowrap"><span style="min-width:84px">${PALLET[k][0]}</span>${edit ? palletInput(x, k, `data-pallet="${i}"`) : `<b>${x.pallet[k] ?? (k === 'area' ? x.pallet.contract_area : null) ?? '—'}</b>`}${PALLET[k][1]}${k === 'area' && x.pallet.area == null && x.pallet.contract_area != null ? ' (계약 반영평수)' : ''}</label>`).join('')}${x.pallet.missing ? '<span><span class="tag o">적재량 필요</span></span>' : ''}${x.data.center ? '' : '<span class="sub">센터를 정하지 않아 모든 센터에 적용</span>'}</span>`;
   }
   const savePallet = (x, values) => api('/settlement-maps/pallet', { method: 'PUT', body: { customer: x.customer, center: x.data.center, item_code: x.data.item_code, item: x.data.item, per_plt: x.pallet.per_plt, area: x.pallet.area, ...values } });
 

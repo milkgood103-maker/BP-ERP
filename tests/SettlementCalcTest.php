@@ -96,6 +96,12 @@ $only = ['items' => ['storage' => [$c2['items']['storage'][1]]]] + $c;
 check('다른 센터 단가만 있으면 쓰지 않음', $at($stock + ['qty' => 1], $only)['issues'] === ['item'] && $at(['no_amount' => 1, 'item' => '가상', 'qty' => 1], $only)['issues'] === ['center']);
 check('이름표에서 품목명 빼기', [Calc::short('install', ['settle' => '일체형', 'item' => '전자악기', 'ship' => '설치']), Calc::short('install', ['item' => '의자', 'ship' => '설치'])] === ['일체형 · 설치', '의자 · 설치']);
 check('적힌 수량보다 적재 기준이 먼저', $run($stock + ['per_plt' => 5, 'area' => 0.3, 'qty' => 4], 'storage')['qty'] === 0.9);
+$c3 = $c; // 계약 단가 줄의 반영평수 (12-24): 품목에 따로 적은 평수가 없을 때만 씀
+$c3['items']['storage'][0]['data']['area'] = 0.8;
+$r = $at($stock + ['per_plt' => 5], $c3);
+check('계약 반영평수로 청구 평수', $r['qty'] === 2.4 && $r['expected'] === 96000.0 && $r['pallet']['contract_area'] === 0.8 && !in_array('qty', $r['issues'], true));
+check('품목에 적은 평수가 먼저', $at($stock + ['per_plt' => 5, 'area' => 0.3], $c3)['qty'] === 0.9);
+check('적재량이 없으면 반영평수만으로 계산 안 함', in_array('qty', $at($stock, $c3)['issues'], true));
 check('재고가 있는데 적재 기준이 없으면 적힌 수량이 있어도 확인 필요', $run($stock + ['qty' => 4], 'storage')['issues'] === ['qty']);
 check('재고 0개는 0원', $run(['stock' => 0] + $stock, 'storage')['expected'] === 0.0);
 $r = $run($stock + ['per_plt' => 5, 'area' => 0.3], 'storage');

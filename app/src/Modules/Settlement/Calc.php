@@ -303,6 +303,7 @@ class Calc
     /**
      * 재고 수량만 있는 보관비 줄의 청구 수량 (12-22 사용자, 엑셀 "보관비(월말)"과 같음):
      *   파렛트 수 = 재고 ÷ 품목의 1파렛트 적재량(올림), 청구 평수 = 파렛트 수 × 파렛트당 평수
+     * 파렛트당 평수는 품목에 따로 적은 값이 먼저, 없으면 계약 단가 줄의 반영평수 (12-24 사용자)
      * 계약 사용기준이 PLT 면 파렛트 수, 개·박스면 재고 그대로, 그 밖은 평수로 봄.
      * 재고와 적재 기준으로 계산한 값이 먼저이고(12-22 사용자), 계산할 수 없을 때만 적혀 있는 qty 를 씀
      * @return array{qty:?float,unit:string,plt:?float,auto:bool}
@@ -314,12 +315,13 @@ class Calc
         $unit = !$area && preg_match('/plt|파렛|파레|팔레/u', $text) ? 'PLT' : (!$area && preg_match('/개(?!월)|ea|박스|box/u', $text) ? '개' : '평');
         $stock = $row['stock'] ?? null;
         $per = (float)($row['per_plt'] ?? 0);
+        $size = (float)($row['area'] ?? 0) ?: (float)($item['area'] ?? 0);
         $plt = $stock === null ? null : ((float)$stock == 0.0 ? 0.0 : ($per > 0 ? ceil(round($stock / $per, 6)) : null));
         $auto = match (true) {
             $stock !== null && (float)$stock == 0.0 => 0,
             $unit === '개' => $stock,
             $unit === 'PLT' => $plt,
-            default => $plt !== null && (float)($row['area'] ?? 0) > 0 ? round($plt * $row['area'], 3) : null,
+            default => $plt !== null && $size > 0 ? round($plt * $size, 3) : null,
         };
         $qty = $auto ?? $row['qty'] ?? null;
         return ['qty' => $qty === null ? null : (float)$qty, 'unit' => $unit, 'plt' => $plt, 'auto' => $auto !== null];
@@ -402,7 +404,7 @@ class Calc
                 $q = self::storageQty($row, $it['data']);
                 $out['qty'] = $row['qty'] = $q['qty'];
                 $out['qty_unit'] = $q['unit'];
-                $out['pallet'] = ['plt' => $q['plt'], 'per_plt' => $row['per_plt'] ?? null, 'area' => $row['area'] ?? null, 'auto' => $q['auto']];
+                $out['pallet'] = ['plt' => $q['plt'], 'per_plt' => $row['per_plt'] ?? null, 'area' => $row['area'] ?? null, 'contract_area' => $it['data']['area'] ?? null, 'auto' => $q['auto']];
                 if ($row['qty'] === null || (isset($row['stock']) && !$q['auto'])) { // 재고가 있는데 적재 기준이 없으면 적힌 수량이 있어도 확인
                     $out['issues'][] = 'qty';
                 }

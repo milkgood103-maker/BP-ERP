@@ -31,7 +31,9 @@ class ContractController
     /** 계약에만 있는 칸 (엑셀 계약단가 "정산 항목", 12-22 사용자). 견적에는 없고 계약에서 적음 */
     private const GRADE_COLS = [
         'install' => [['set', '세트구분', 'text', 'print'], ['ship', '배송구분', 'text', 'print'], ['grade', '등급구분', 'text', 'print'], ['settle', '정산등급', 'text', 'print']],
-        'storage' => [['center', '센터', 'text', 'print']], // 센터마다 보관 단가가 다르면 줄을 나눠 적음. 비우면 모든 센터 (12-22 사용자)
+        // 센터마다 보관 단가가 다르면 줄을 나눠 적음. 비우면 모든 센터 (12-22 사용자)
+        // 반영평수 = 파렛트 1개를 몇 평으로 청구할지 (12-24 사용자, 엑셀 계약단가 "반영평수"). 보관비 정산이 씀
+        'storage' => [['center', '센터', 'text', 'print'], ['area', '반영평수', 'num', 'print']],
     ];
     /** 하불 단가를 적는 칸 (견적 항목별). 택배비 청구합계는 화면에서 더해서 보여 줌 */
     public const PRICE_KEYS = [
@@ -618,6 +620,9 @@ class ContractController
         foreach (self::GRADE_COLS as $s => $cols) {
             $defs[$s]['cols'] = array_merge($cols, $defs[$s]['cols']);
         }
+        // 반영평수는 단가 바로 앞에 나란히
+        $order = array_flip(['center', 'basis', 'apply', 'area', 'price', 'note']);
+        usort($defs['storage']['cols'], fn($a, $b) => $order[$a[0]] <=> $order[$b[0]]);
         return $defs;
     }
 
@@ -631,10 +636,13 @@ class ContractController
         return Sections::clean(['cols' => $cols], $in, Sections::SECTIONS[$section]['label']) + array_diff_key($data, array_flip(array_column($cols, 0)));
     }
 
-    /** 보관비 줄의 센터는 등록된 이름으로만 저장. 다르게 적히면 정산에서 그 단가를 찾지 못함 */
+    /** 보관비 줄의 반영평수 확인. 센터는 등록된 이름으로만 저장. 다르게 적히면 정산에서 그 단가를 찾지 못함 */
     private static function center(string $section, array $data): array
     {
         $key = fn($v) => preg_replace('/\s+/u', '', mb_strtolower((string)$v));
+        if ($section === 'storage' && isset($data['area']) && ($data['area'] <= 0 || $data['area'] > 1000)) {
+            throw HttpException::validation(['items' => '보관비의 반영평수는 0보다 크고 1,000 이하인 숫자로 적어 주세요.']);
+        }
         if ($section !== 'storage' || $key($data['center'] ?? '') === '') {
             return $data;
         }

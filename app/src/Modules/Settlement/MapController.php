@@ -166,7 +166,8 @@ class MapController
         if ($section === 'storage' && $data !== null && Calc::noClaim($data)) { // 재고 수량으로 계산하는 보관비
             $p = SettlementController::withPallet($data, $pallets);
             $unit = Calc::storageQty([], $hit['data'] ?? [])['unit'];
-            $pallet = ['per_plt' => $p['per_plt'] ?? null, 'area' => $p['area'] ?? null, 'unit' => $unit, 'missing' => $unit !== '개' && (empty($p['per_plt']) || ($unit === '평' && empty($p['area'])))];
+            $area = $hit['data']['area'] ?? null; // 계약의 반영평수. 품목에 따로 적은 평수가 없을 때 씀
+            $pallet = ['per_plt' => $p['per_plt'] ?? null, 'area' => $p['area'] ?? null, 'contract_area' => $area, 'unit' => $unit, 'missing' => $unit !== '개' && (empty($p['per_plt']) || ($unit === '평' && empty($p['area']) && empty($area)))];
         }
         return ['pallet' => $pallet, 'kind' => $f['kind'], 'customer' => $f['customer'], 'section' => $f['section'], 'src' => $f['src'], 'data' => (object)array_intersect_key($data ?? [], array_flip(['item', 'item_code', 'type', 'order_type', 'status', 'center'])),
             'std' => $std, 'target' => $label, 'price' => $hit ? Calc::prices($section, $hit) : ($plain && $usable ? [['', 100.0]] : []),
