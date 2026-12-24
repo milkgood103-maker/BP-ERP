@@ -13,6 +13,7 @@ use App\Modules\Quote\PresetController;
 use App\Modules\Core\CenterController;
 use App\Modules\Quote\QuoteController;
 use App\Modules\Quote\Sections;
+use App\Modules\Transport\RateSetController;
 
 /**
  * 계약관리 (12-22 사용자, 엑셀 참조). 내부 직원만.
@@ -867,6 +868,16 @@ class ContractController
             return 'expired';
         }
         return $c['start_date'] > $today ? 'planned' : 'active';
+    }
+
+    /** 운송비 2~4차 단가를 수송 단가에서 가져오기 (12-24 사용자). 저장은 화면에서 [저장]을 눌러야 됨 */
+    public function haulPrices(Request $req): array
+    {
+        self::requireEdit();
+        Auth::require('transport.amount.purchase');
+        $in = $req->input();
+        $rows = array_filter(is_array($in['rows'] ?? null) ? array_slice($in['rows'], 0, 300) : [], 'is_array');
+        return ['rows' => RateSetController::haulPrices((string)Input::str($in, 'customer_name', 100), array_values($rows))];
     }
 
     private static function canEdit(): bool

@@ -490,7 +490,9 @@ function detail(page, actions, c) {
     const tabs = byRegion ? [...every.map(p => [p.key, head(cur, p), `${list.filter(r => !empty(r.data[p.key])).length}/${list.length}줄`]), ['all', '전체', '']].map(([k, l, cnt]) => `<button type="button" class="btn sm${k === region ? ' primary' : ''}" data-region="${k}" aria-pressed="${k === region}">${esc(l)}${cnt ? ` <small>${cnt}</small>` : ''}</button>`).join('') : '';
     // 단가 규칙은 모든 항목에 (12-22 사용자)
     const hasRule = tiers.some((_, i) => keys.some(key => list.some(r => ruleAt(cur, key, i + 1, r)))) || (USUAL[cur] && tiers.length);
-    const ruleBar = edit && cost ? `<span class="ct-rule"><button type="button" class="btn sm" data-rules>단가 규칙</button>${hasRule ? `<button type="button" class="btn sm" data-recalc>${recalcText()}</button>` : ''}</span>` : '';
+    const haul = cur === 'transport' && canEdit() && can('transport.amount.purchase') && tiers.length > 1 && list.length > 0;
+    const haulBtn = haul ? '<button type="button" class="btn sm" data-haul>수송 단가에서 가져오기</button>' : '';
+    const ruleBar = !edit && haul ? `<span class="ct-rule">${haulBtn}</span>` : edit && cost ? `<span class="ct-rule">${haulBtn}<button type="button" class="btn sm" data-rules>단가 규칙</button>${hasRule ? `<button type="button" class="btn sm" data-recalc>${recalcText()}</button>` : ''}</span>` : '';
     const regionTabs = tabs || ruleBar ? `<div class="ct-region"${tabs ? ' role="group" aria-label="지역"' : ''}>${tabs}${ruleBar}</div>` : '';
     box.innerHTML = `${regionTabs}
       ${list.length ? `<div class="scroll-x"><table class="t ct-price${wide ? ' wide' : ''}"><thead>
@@ -504,6 +506,7 @@ function detail(page, actions, c) {
         }).join('')}${open1 ? `<td>${own(r) ? `<button type="button" class="btn sm" data-rm="${y}" aria-label="${y + 1}번째 줄 삭제" title="줄 삭제">×</button>` : ''}</td>` : ''}</tr>`).join('')}</tbody></table></div>` : '<div class="empty">이 항목에는 단가 줄이 없습니다.</div>'}
       <div class="card-b">${edit && USUAL[cur] && tiers.length ? `<div><button type="button" class="btn sm" data-usual>빈 칸을 기본값으로 채우기</button></div><span class="sub">${cur === 'delivery' ? '기본값: 1차는 고객사 청구율과 같고, 2차부터 출발 후 취소와 교환회수는 50%, 설치 후 회수는 150%까지입니다. 이동 설치는 직접 적어 주세요.' : '기본값: 양중비(계단배송비), 사다리차, 내림서비스는 모든 단계가 고객사 단가와 같습니다. 통행료 등 나머지는 직접 적어 주세요.'}</span>` : ''}${edit && cur === 'storage' ? '<span class="sub">반영평수는 파렛트 1개를 몇 평으로 청구할지 정한 값입니다 (예: 0.8). 보관비 정산에서 파렛트 수 × 반영평수 × 단가로 계산합니다. 정산 검증이나 매칭 관리에서 품목에 따로 적은 평수가 있으면 그 값을 먼저 씁니다.</span>' : ''}${edit ? `<div><button type="button" class="btn sm" data-row${list.length >= 300 ? ' disabled' : ''}>+ 줄 추가</button></div>` : ''}${wide && edit && tiers.length < TIERS ? '<span class="sub">회색 칸은 협력사가 없는 단계입니다. 위 계약 구조에 협력사를 적으면 열립니다.</span>' : ''}${group ? `<span class="sub">${wide ? '손익의 금액은 한 건에 남는 돈,' : '금액 아래'} %는 손익률입니다. (주는 업체가 받는 단가 − 주는 단가) ÷ 받는 단가${edit ? ' · 엑셀에서 복사한 금액을 칸에 붙여 넣으면 여러 줄이 한 번에 들어갑니다' : ''}</span>` : edit ? `<span class="sub">위 계약 구조에 협력사를 적으면 하불 단가 칸이 생깁니다.${free ? ' 엑셀에서 복사한 표를 붙여 넣으면 여러 줄이 한 번에 들어갑니다.' : ''}</span>` : ''}</div>`;
     box.querySelectorAll('[data-region]').forEach(b => b.onclick = () => { region = b.dataset.region; drawPrices(); });
+    box.querySelector('[data-haul]')?.addEventListener('click', () => haulPrices(chosen()).catch(fail));
     if (!edit) return;
     box.querySelector('[data-usual]')?.addEventListener('click', () => {
       let done = 0;
@@ -628,6 +631,62 @@ function detail(page, actions, c) {
     }
     box.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { list.splice(Number(b.dataset.rm), 1); if (!list.length && free) list.push(newRow()); touch(); drawPrices(); });
     box.querySelector('[data-row]')?.addEventListener('click', () => { list.push(newRow()); touch(); drawPrices(); page.querySelector('[data-prices] tbody tr:last-child [data-x]').focus(); });
+  }
+
+  /** 운송비 2~4차 단가를 수송 단가의 수송협력사 운임에서 가져오기 (12-24 사용자). 하차지·톤수·업체 이름으로 찾음.
+   *  계약 줄에는 상차지가 없으므로 상차지가 여럿이면 고르게 함 */
+  async function haulPrices(rows) {
+    const k = 'transport', tiers = tiersOf(k);
+    const { rows: found } = await api('/contracts/haul-prices', { method: 'POST', body: { customer_name: c.customer_name, rows: rows.map(r => ({ dest: r.data.dest, ton: r.data.ton })) } });
+    const origins = [...new Set(found.flat().map(x => x.origin))].sort((a, b) => a.localeCompare(b, 'ko'));
+    if (!origins.length) { toast('이 하차지와 톤수로 등록된 수송협력사 단가가 없습니다. 수송 단가에서 먼저 확인해 주세요.', true); return; }
+    // 견적에서 온 비고의 "출발지 : 센터명 / 지역"과 같은 상차지가 하나면 미리 고름
+    const noted = (Array.isArray(c.remarks[k]) ? c.remarks[k] : []).map(t => /출발지\s*:\s*([^/]+)/.exec(t)?.[1].trim()).filter(Boolean), hit = origins.filter(o => noted.includes(o));
+    const first = origins.length === 1 ? origins[0] : hit.length === 1 ? hit[0] : '';
+    const once = r => /^(1회전?|편도)?$/.test(String(r.data.trip || '').replace(/\s/g, '')); // 수송 단가는 한 번 운행 금액
+    /** 고른 상차지에서 채울 칸과 못 채우는 칸 수 */
+    const plan = origin => {
+      const out = { fill: [], change: [], same: 0, none: tiers.map(() => 0), split: 0, trips: rows.filter(r => !once(r)).length };
+      rows.forEach((r, y) => once(r) && tiers.forEach((name, i) => {
+        if (i < 1 || !name) return;
+        const list = found[y].filter(x => x.origin === origin && plainName(x.carrier) === plainName(name)), old = cell(r, 'price', i + 1);
+        if (!list.length) { if (empty(old)) out.none[i]++; return; }
+        const amounts = [...new Set(list.map(x => x.amount))];
+        if (amounts.length > 1 || amounts[0] == null) out.split++;
+        else if (empty(old)) out.fill.push([r, i + 1, amounts[0]]);
+        else if (n(old) === amounts[0]) out.same++;
+        else out.change.push([r, i + 1, amounts[0]]);
+      }));
+      return out;
+    };
+    const m = modal('수송 단가에서 가져오기', `<p style="margin:0">수송 단가에 적힌 수송협력사 운임을 하차지, 톤수, 업체 이름으로 찾아 2~4차 단가에 넣습니다. 1차 단가는 바뀌지 않습니다.</p>
+      <label class="field">상차지<select class="inp" name="origin">${first ? '' : '<option value="">상차지를 선택하세요</option>'}${origins.map(o => `<option value="${esc(o)}"${o === first ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></label>
+      <div data-r></div>`, { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>넣기</button>' });
+    const sel = m.el.querySelector('[name=origin]'), box = m.el.querySelector('[data-r]'), ok = m.el.querySelector('[data-ok]');
+    const show = () => {
+      const p = sel.value ? plan(sel.value) : null;
+      ok.disabled = !p || !(p.fill.length + p.change.length);
+      if (!p) { box.innerHTML = '<p class="sub" style="margin:0">같은 하차지라도 상차지마다 운임이 다를 수 있어 먼저 골라야 합니다.</p>'; return; }
+      const count = (list, i) => list.filter(x => x[1] === i + 1).length;
+      box.innerHTML = `<table class="t"><thead><tr><th>협력사</th><th>빈칸에 넣기</th><th>적힌 단가와 다름</th><th>수송 단가에 없음</th></tr></thead><tbody>${tiers.map((t, i) => i && t ? `<tr><td>${i + 1}차 ${esc(t)}</td><td>${count(p.fill, i)}칸</td><td>${count(p.change, i)}칸</td><td>${p.none[i]}칸</td></tr>` : '').join('')}</tbody></table>
+        ${p.change.length ? `<label class="chk" style="margin-top:10px;display:flex;gap:6px"><input type="checkbox" name="over"> 이미 적힌 단가 ${p.change.length}칸도 수송 단가로 바꾸기</label>` : ''}
+        ${p.split ? `<p class="sub o" style="margin:10px 0 0">같은 구간인데 운임이 여러 가지로 적힌 ${p.split}칸은 넣지 않습니다. 수송 단가의 [협력사 운임 점검]에서 확인해 주세요.</p>` : ''}
+        ${p.trips ? `<p class="sub" style="margin:10px 0 0">회전단위가 1회전이 아닌 ${p.trips}줄은 넣지 않습니다. 직접 적어 주세요.</p>` : ''}`;
+      const over = box.querySelector('[name=over]'), sync = () => { ok.disabled = !(p.fill.length || over?.checked); };
+      over?.addEventListener('change', sync);
+      sync();
+    };
+    sel.onchange = show;
+    show();
+    ok.onclick = () => {
+      const p = plan(sel.value), next = [...p.fill, ...(box.querySelector('[name=over]')?.checked ? p.change : [])];
+      const opened = !edit;
+      if (!edit) { edit = true; syncFollow(); }
+      withRules(k, () => next.forEach(([r, t, v]) => setCell(r, 'price', t, v)));
+      touch(); m.close();
+      if (opened) { draw(); page.querySelector('[data-prices]').scrollIntoView({ block: 'start' }); } else drawPrices();
+      toast(`${next.length}칸을 넣었습니다. 확인하고 [저장]을 누르세요.`);
+    };
   }
 
   /** [단가 규칙] 창. 모든 계약의 새 단가 계산에 같이 쓰고, 이미 저장한 계약의 단가는 바뀌지 않음 */
