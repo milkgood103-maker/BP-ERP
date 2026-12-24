@@ -57,7 +57,7 @@ class LaborController
                 $x[$k] = $this->number($r[$k] ?? '', "$center 단가", 0, 1e7) ?? 0;
             }
             if (isset($rules[LaborCalc::key($x)])) {
-                throw new HttpException(422, "$center 에 인력을 보낸 곳이 같은 줄이 두 개 있습니다. 보낸 곳을 다르게 골라 주세요.");
+                throw new HttpException(422, "$center 에 인력을 보낸 곳이 같은 행이 두 개 있습니다. 보낸 곳을 다르게 골라 주세요.");
             }
             $rules[LaborCalc::key($x)] = $x;
         }
@@ -166,7 +166,7 @@ class LaborController
             $p = (array)$p;
             $amount = $this->number($p['amount'] ?? '', '지급액', 0, 1e10);
             if (!$amount) {
-                throw new HttpException(422, '지급액이 빈 줄이 있습니다.');
+                throw new HttpException(422, '지급액이 빈 행이 있습니다.');
             }
             $on = $this->day($p['paid_on'] ?? null, '지급');
             if ($on === null) {

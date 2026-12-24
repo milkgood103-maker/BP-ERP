@@ -267,7 +267,7 @@ class QuoteController
                 }
             }
             if ($to !== 'draft' && !Db::value('SELECT COUNT(*) FROM quote_items WHERE quote_id = ?', [$id])) {
-                throw HttpException::validation(['status' => '단가를 한 줄 이상 적은 뒤 바꿀 수 있습니다.']);
+                throw HttpException::validation(['status' => '단가를 한 행 이상 적은 뒤 바꿀 수 있습니다.']);
             }
             Db::update('quotes', ['status' => $to, 'version' => (int)$q['version'] + 1, 'updated_by' => Auth::id(), 'updated_at' => date('Y-m-d H:i:s')], $id);
             Audit::log('quote', 'quote', $id, 'status', ['status' => [$q['status'], $to]]);
@@ -355,11 +355,11 @@ class QuoteController
             $def = $defs[$s];
             $list = is_array($in['items'][$s] ?? null) ? array_values($in['items'][$s]) : [];
             if (count($list) > Sections::MAX_ROWS) {
-                throw HttpException::validation(['items' => "{$def['label']}: 한 항목은 " . Sections::MAX_ROWS . '줄까지 적을 수 있습니다.']);
+                throw HttpException::validation(['items' => "{$def['label']}: 한 항목은 " . Sections::MAX_ROWS . '행까지 적을 수 있습니다.']);
             }
             $rows[$s] = [];
             foreach ($list as $i => $row) {
-                $data = is_array($row) ? Sections::clean($def, $row, $def['label'] . ' ' . ($i + 1) . '번째 줄') : [];
+                $data = is_array($row) ? Sections::clean($def, $row, $def['label'] . ' ' . ($i + 1) . '번째 행') : [];
                 if ($data) {
                     $rows[$s][] = ['id' => (int)($row['id'] ?? 0), 'data' => $data];
                 }

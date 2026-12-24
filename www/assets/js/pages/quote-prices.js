@@ -23,7 +23,7 @@ export async function render(page) {
     const rows = (x.rows[d.key] || []).filter(r => inHead || Object.values(r).join(' ').toLowerCase().includes(q));
     if (!rows.length) return '';
     const cols = d.cols.filter(c => rows.some(r => !empty(r[c.key])));
-    return `<div class="qp-h">${esc(d.label)} <small>${rows.length}줄</small></div><div class="scroll-x"><table class="t qp"><thead><tr>${cols.map(c => `<th>${esc(x.labels[d.key]?.[c.key] || c.label)}</th>`).join('')}</tr></thead><tbody>
+    return `<div class="qp-h">${esc(d.label)} <small>${rows.length}행</small></div><div class="scroll-x"><table class="t qp"><thead><tr>${cols.map(c => `<th>${esc(x.labels[d.key]?.[c.key] || c.label)}</th>`).join('')}</tr></thead><tbody>
       ${rows.map(r => `<tr>${cols.map(c => `<td class="${c.type === 'text' ? 'wrap' : 'p'}">${esc(show(c, r[c.key]))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   };
   function draw() {

@@ -33,7 +33,8 @@ class ContractController
     /** 계약에만 있는 칸 (엑셀 계약단가 "정산 항목", 12-22 사용자). 견적에는 없고 계약에서 적음 */
     private const GRADE_COLS = [
         'install' => [['set', '세트구분', 'text', 'print'], ['ship', '배송구분', 'text', 'print'], ['grade', '등급구분', 'text', 'print'], ['settle', '정산등급', 'text', 'print']],
-        'parcel' => [['set', '세트구분', 'text', 'print'], ['ship', '배송구분', 'text', 'print'], ['grade', '등급구분', 'text', 'print'], ['settle', '정산등급', 'text', 'print']], // 설치비와 같음 (12-24 사용자 "택배비도 동일")
+        'parcel' => [['set', '세트구분', 'text', 'print'], ['ship', '배송구분', 'text', 'print'], ['grade', '등급구분', 'text', 'print'], ['settle', '정산등급', 'text', 'print'], // 설치비와 같음 (12-24 사용자 "택배비도 동일")
+            ['claim', '기타비용', 'num', '']], // 협력사가 청구하는 추가비 금액. 적힌 행은 화면에서 "택배비 추가비용" 표로 나눠 보임 (12-24 사용자)
         // 정산등급마다 추가비 단가가 다르면 줄을 나눠 적음. 비우면 모든 품목 (12-24 사용자 "양중비외 실비도 정산등급을 만드는게")
         'extra' => [['settle', '정산등급', 'text', 'print']],
         // 센터마다 보관 단가가 다르면 줄을 나눠 적음. 비우면 모든 센터 (12-22 사용자)
@@ -158,7 +159,11 @@ class ContractController
             $data = self::json($r['data']);
             $added = isset($data[self::ADDED]);
             unset($data[self::ADDED]);
-            $items[$r['section']][] = ['id' => (int)$r['id'], 'data' => (object)$data] + ($added ? ['added' => true] : []) + ($cost ? ['subs' => (object)self::json($r['subs'])] : []);
+            $fee = $r['section'] === 'parcel' && Calc::feeName($data) !== null;
+            if (!$cost) {
+                unset($data['claim']); // 협력사가 청구하는 금액
+            }
+            $items[$r['section']][] = ['id' => (int)$r['id'], 'data' => (object)$data] + ($fee ? ['fee' => true] : []) + ($added ? ['added' => true] : []) + ($cost ? ['subs' => (object)self::json($r['subs'])] : []);
         }
         $chains = [];
         foreach (Db::all('SELECT * FROM contract_sections WHERE contract_id = ?', [$c['id']]) as $s) {
@@ -385,10 +390,10 @@ class ContractController
         foreach ($sections as $s) {
             $list = is_array($in['added'][$s] ?? null) ? array_values($in['added'][$s]) : [];
             if (count($list) + ($quoted[$s] ?? 0) > Sections::MAX_ROWS) {
-                throw HttpException::validation(['items' => "{$defs[$s]['label']}: 한 항목은 " . Sections::MAX_ROWS . '줄까지 적을 수 있습니다.']);
+                throw HttpException::validation(['items' => "{$defs[$s]['label']}: 한 항목은 " . Sections::MAX_ROWS . '행까지 적을 수 있습니다.']);
             }
             foreach ($list as $i => $row) {
-                $data = is_array($row) ? Sections::clean($defs[$s], $row, "{$defs[$s]['label']} 추가한 " . ($i + 1) . '번째 줄') : [];
+                $data = is_array($row) ? Sections::clean($defs[$s], $row, "{$defs[$s]['label']} 추가한 " . ($i + 1) . '번째 행') : [];
                 if ($data) {
                     $out[] = [(int)($row['id'] ?? 0), $s, $data + [self::ADDED => 1]];
                 }

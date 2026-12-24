@@ -242,7 +242,7 @@ async function editor(page, actions, idText) {
   function drawChips() {
     const box = page.querySelector('[data-chips]');
     const rest = meta.sections.filter(s => !q.sections.includes(s.key));
-    box.innerHTML = q.sections.map((k, i) => `<button type="button" class="q-chip on" data-open="${k}" aria-pressed="${k === cur}"><b>${i + 1}</b>${esc(sec(k).label)}<small>${rows(k).length}줄</small></button>`).join('')
+    box.innerHTML = q.sections.map((k, i) => `<button type="button" class="q-chip on" data-open="${k}" aria-pressed="${k === cur}"><b>${i + 1}</b>${esc(sec(k).label)}<small>${rows(k).length}행</small></button>`).join('')
       + (editable ? rest.map(s => `<button type="button" class="q-chip" data-add="${s.key}">+ ${esc(s.label)}</button>`).join('') : '');
     box.querySelectorAll('[data-open]').forEach(b => b.onclick = () => { cur = b.dataset.open; drawChips(); drawSection(); });
     box.querySelectorAll('[data-add]').forEach(b => b.onclick = () => {
@@ -269,7 +269,7 @@ async function editor(page, actions, idText) {
         <button type="button" class="btn sm" data-mv="-1" ${i ? '' : 'disabled'} aria-label="견적서에서 앞으로">↑</button><button type="button" class="btn sm" data-mv="1" ${i < q.sections.length - 1 ? '' : 'disabled'} aria-label="견적서에서 뒤로">↓</button>
         <button type="button" class="btn sm" data-out>항목 빼기</button>` : ''}</div>
       <div class="scroll-x"><table class="t q-grid"><thead><tr><th></th>${cols.map(c => `<th class="${c.cost ? 'cost' : ''}" style="min-width:${width(c)}px">${editable ? `<button type="button" data-h="${c.key}" title="눌러서 이름 바꾸기">${esc(head(q, cur, c))}</button>` : esc(head(q, cur, c))}</th>`).join('')}${margins.map(([l]) => `<th class="cost">${l}</th>`).join('')}<th></th></tr></thead><tbody></tbody></table></div>
-      <div class="card-b" style="flex-direction:row;align-items:center;flex-wrap:wrap;gap:12px">${editable ? '<button type="button" class="btn sm" data-row>+ 줄 추가</button><span class="sub">엑셀에서 복사한 표를 칸에 붙여 넣으면 여러 줄이 한 번에 들어갑니다. 머리글을 누르면 이름을 바꿀 수 있습니다.</span>' : ''}${hasCost && showCost ? '<span class="sub">회색 칸(원가·손익)은 직원만 보며 견적서에 나가지 않습니다.</span>' : ''}</div></section>
+      <div class="card-b" style="flex-direction:row;align-items:center;flex-wrap:wrap;gap:12px">${editable ? '<button type="button" class="btn sm" data-row>+ 행 추가</button><span class="sub">엑셀에서 복사한 표를 칸에 붙여 넣으면 여러 행이 한 번에 들어갑니다. 머리글을 누르면 이름을 바꿀 수 있습니다.</span>' : ''}${hasCost && showCost ? '<span class="sub">회색 칸(원가·손익)은 직원만 보며 견적서에 나가지 않습니다.</span>' : ''}</div></section>
       ${cur === 'storage' ? palletTable() : ''}
       <section class="card"><div class="card-h"><h2>운영 비고</h2><span class="sub">견적서의 ${esc(s.label)} 표 아래에 나갑니다. 한 줄에 하나씩</span></div>
         <div class="card-b"><textarea class="inp" data-remark rows="${Math.max(3, (q.remarks[cur] || []).length + 1)}" ${dis} aria-label="운영 비고">${esc((q.remarks[cur] || []).join('\n'))}</textarea>
@@ -282,9 +282,9 @@ async function editor(page, actions, idText) {
     const shown = (c, v) => empty(v) ? '' : c.type !== 'text' && n(v) != null ? Number(v).toLocaleString('ko-KR', { maximumFractionDigits: 2 }) + (c.type === 'pct' ? '%' : '') : v;
     const drawRows = () => {
       tbody.innerHTML = list.map((r, y) => `<tr data-y="${y}"><td class="sub r">${y + 1}</td>${cols.map((c, x) => `<td class="${c.cost ? 'cost' : ''}"><input class="inp sm${c.type === 'text' ? '' : ' num'}" data-x="${x}" value="${esc(shown(c, r[c.key]))}" ${dis} aria-label="${esc(head(q, cur, c))}" ${lists[c.key] ? `list="${lists[c.key]}"` : ''} ${c.type === 'num' || c.type === 'pct' ? 'inputmode="numeric"' : ''} title="${esc(shown(c, r[c.key]))}"></td>`).join('')}${margins.map(([, fn], m) => `<td class="r cost m" data-m="${m}">${pctText(fn(r))}</td>`).join('')}
-        <td class="act">${editable ? `<button type="button" class="btn sm" data-dup="${y}" aria-label="${y + 1}번째 줄 복사" title="줄 복사">⧉</button> <button type="button" class="btn sm" data-rm="${y}" aria-label="${y + 1}번째 줄 삭제" title="줄 삭제">×</button>` : ''}</td></tr>`).join('');
+        <td class="act">${editable ? `<button type="button" class="btn sm" data-dup="${y}" aria-label="${y + 1}번째 행 복사" title="행 복사">⧉</button> <button type="button" class="btn sm" data-rm="${y}" aria-label="${y + 1}번째 행 삭제" title="행 삭제">×</button>` : ''}</td></tr>`).join('');
       const chip = page.querySelector(`[data-open="${cur}"] small`);
-      if (chip) chip.textContent = `${list.length}줄`;
+      if (chip) chip.textContent = `${list.length}행`;
     };
     const refresh = (y, skip) => {
       const tr = tbody.querySelector(`tr[data-y="${y}"]`);
@@ -325,7 +325,7 @@ async function editor(page, actions, idText) {
       if (!p || !/[\t\n]/.test(text)) return;
       e.preventDefault();
       const grid = text.split('\n').map(l => l.split('\t'));
-      if (p.y + grid.length > 300) { toast('한 항목은 300줄까지 적을 수 있습니다.', true); return; }
+      if (p.y + grid.length > 300) { toast('한 항목은 300행까지 적을 수 있습니다.', true); return; }
       grid.forEach((cells, dy) => {
         const y = p.y + dy;
         list[y] ||= {};
@@ -344,7 +344,7 @@ async function editor(page, actions, idText) {
     box.querySelector('[data-row]').onclick = () => { list.push({}); touch(); drawRows(); list.forEach((r, y) => refresh(y)); tbody.querySelector('tr:last-child [data-x="0"]').focus(); };
     box.querySelectorAll('[data-mv]').forEach(b => b.onclick = () => { const j = i + Number(b.dataset.mv); [q.sections[i], q.sections[j]] = [q.sections[j], q.sections[i]]; touch(); drawChips(); drawSection(); });
     box.querySelector('[data-out]').onclick = () => {
-      if (list.some(filled) && !confirm(`${s.label} ${list.filter(filled).length}줄을 견적에서 뺄까요?`)) return;
+      if (list.some(filled) && !confirm(`${s.label} ${list.filter(filled).length}행을 견적에서 뺄까요?`)) return;
       q.sections.splice(i, 1); delete q.items[cur]; delete q.remarks[cur];
       cur = q.sections[Math.min(i, q.sections.length - 1)] || ''; touch(); drawChips(); drawSection();
     };
@@ -369,7 +369,7 @@ async function editor(page, actions, idText) {
       if (!fresh.length) { toast('기준에 없는 새 비고가 없습니다.', true); return; }
       try {
         for (const text of fresh) await api('/quotes/presets', { method: 'POST', body: { kind: 'remark', section: cur, text } });
-        meta.presets = (await api('/quotes/meta')).presets; toast(`${fresh.length}줄을 기준에 저장했습니다.`); drawSection();
+        meta.presets = (await api('/quotes/meta')).presets; toast(`${fresh.length}행을 기준에 저장했습니다.`); drawSection();
       } catch (e) { fail(e); }
     };
   }
@@ -412,7 +412,7 @@ async function editor(page, actions, idText) {
   function pick(title, cols, list, done) {
     const fmt = (c, v) => empty(v) ? '' : c.type === 'pct' ? `${v}%` : c.type !== 'text' && n(v) != null ? won(v) : esc(v);
     const m = modal(title, `<div class="scroll-x"><table class="t"><thead><tr><th><input type="checkbox" data-all checked aria-label="모두 선택"></th>${cols.map(c => `<th class="${c.type === 'text' ? '' : 'r'}">${esc(c.label)}</th>`).join('')}</tr></thead><tbody>
-      ${list.map((r, i) => `<tr><td><input type="checkbox" data-i="${i}" checked aria-label="${i + 1}번째 줄"></td>${cols.map(c => `<td class="${c.type === 'text' ? '' : 'r'}">${fmt(c, r[c.key])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`,
+      ${list.map((r, i) => `<tr><td><input type="checkbox" data-i="${i}" checked aria-label="${i + 1}번째 행"></td>${cols.map(c => `<td class="${c.type === 'text' ? '' : 'r'}">${fmt(c, r[c.key])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`,
     { wide: true, footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>넣기</button>' });
     m.el.querySelector('[data-all]').onchange = e => m.el.querySelectorAll('[data-i]').forEach(c => { c.checked = e.target.checked; });
     m.el.querySelector('[data-ok]').onclick = () => { done([...m.el.querySelectorAll('[data-i]')].filter(c => c.checked).map(c => list[c.dataset.i])); m.close(); };
@@ -424,7 +424,7 @@ async function editor(page, actions, idText) {
       const { items } = await api('/quotes', { query: { section: cur } });
       const list = items.filter(x => x.id !== q.id).sort((a, b) => (b.customer_name === q.customer_name) - (a.customer_name === q.customer_name));
       if (!list.length) { toast(`${sec(cur).label}가 들어간 다른 견적이 없습니다.`, true); return; }
-      const m = modal(`이전 견적의 ${sec(cur).label} 불러오기`, `<div class="scroll-x"><table class="t"><thead><tr><th>고객사</th><th>제목</th><th>차수</th><th>견적일</th><th></th></tr></thead><tbody>${list.slice(0, 50).map(x => `<tr><td><b>${esc(x.customer_name)}</b>${x.customer_name === q.customer_name ? ' <span class="tag">같은 고객사</span>' : ''}</td><td class="wrap">${esc(x.title)}</td><td>${x.revision}차</td><td>${esc(x.quote_date)}</td><td><button type="button" class="btn sm" data-p="${x.id}">불러오기</button></td></tr>`).join('')}</tbody></table></div><p class="sub">지금 적힌 줄 아래에 더해집니다. 운영 비고도 함께 들어옵니다.</p>`, { wide: true });
+      const m = modal(`이전 견적의 ${sec(cur).label} 불러오기`, `<div class="scroll-x"><table class="t"><thead><tr><th>고객사</th><th>제목</th><th>차수</th><th>견적일</th><th></th></tr></thead><tbody>${list.slice(0, 50).map(x => `<tr><td><b>${esc(x.customer_name)}</b>${x.customer_name === q.customer_name ? ' <span class="tag">같은 고객사</span>' : ''}</td><td class="wrap">${esc(x.title)}</td><td>${x.revision}차</td><td>${esc(x.quote_date)}</td><td><button type="button" class="btn sm" data-p="${x.id}">불러오기</button></td></tr>`).join('')}</tbody></table></div><p class="sub">지금 적힌 행 아래에 더해집니다. 운영 비고도 함께 들어옵니다.</p>`, { wide: true });
       m.el.querySelectorAll('[data-p]').forEach(b => b.onclick = async () => {
         try {
           const old = await api(`/quotes/${b.dataset.p}`);

@@ -176,9 +176,13 @@ class Calc
         return self::base($section) === 'parcel' ? self::PARCEL_CATS + self::EXTRA_CATS : self::EXTRA_CATS;
     }
 
-    /** 계약 택배비 표에 적은 기타비용 줄의 이름 (정산등급이나 품목명에 "기타비용"이 든 줄). 기타비용 줄이 아니면 null */
+    /** 계약의 "택배비 추가비용" 행의 정산등급 (협력사 청구 금액 claim 이 적힌 행. v275 까지는 정산등급이나 품목명에 "기타비용"이 든 행). 아니면 null */
     public static function feeName(array $data): ?string
     {
+        if (is_numeric($data['claim'] ?? null)) {
+            $name = trim((string)(trim((string)($data['settle'] ?? '')) !== '' ? $data['settle'] : $data['item'] ?? ''));
+            return $name !== '' ? $name : '기타비용 ' . number_format((float)$data['claim']);
+        }
         foreach (['settle', 'item'] as $k) {
             if (str_contains(self::squash($data[$k] ?? ''), '기타비용')) {
                 return trim((string)(trim((string)($data['settle'] ?? '')) !== '' ? $data['settle'] : $data['item']));
@@ -189,6 +193,8 @@ class Calc
 
     /**
      * 택배비의 기타비용을 계약의 기타비용 줄과 매칭 (12-24 사용자 "이것도 정산등급을 설정해서 매칭"). 단계별 금액은 그 줄의 고객사 단가와 하불 단가.
+     * 협력사가 청구한 금액이 "기타비용" 칸과 같은 행 (12-24 사용자 "기타비용은 협력사 청구단가를 매칭"). $v 는 공급가라, 부가세를 넣어 3,000으로 적어도 2,727로 적어도 찾음.
+     * 그 칸이 같은 행이 여럿이고 정산등급이나 금액이 다르면 고르지 않음. 칸이 빈 예전 행은 아래 차례대로
      * 담당자가 골라 둔 줄 → 원자료를 준 협력사(모르면 아래 단계부터)의 금액이 같은 줄. 금액이 같은 줄이 여럿이고 단계별 금액이 다르면 고르지 않음
      * @return array{label:string,levels:array}|null
      */
@@ -203,8 +209,14 @@ class Calc
         if ($saved !== null) {
             $lines = array_values(array_filter($lines, fn($it) => self::squash(self::feeName($it['data'])) === self::squash($saved)));
         }
+        $claim = fn(array $it) => is_numeric($it['data']['claim'] ?? null) ? (float)$it['data']['claim'] : null;
+        if ($hits = array_filter($lines, fn($it) => ($c = $claim($it)) !== null && (abs($c - $v) < 1 || abs($c / 1.1 - $v) < 1))) {
+            $hits = array_map($of, array_values($hits));
+            return count(array_unique(array_map(fn($h) => json_encode($h), $hits))) === 1 ? $hits[0] : null;
+        }
+        $old = array_values(array_filter($lines, fn($it) => $claim($it) === null));
         foreach ($ref !== null ? [$ref] : array_reverse($path) as $k) {
-            if ($hits = $at($lines, $k)) {
+            if ($hits = $at($old, $k)) {
                 return $one($hits);
             }
         }

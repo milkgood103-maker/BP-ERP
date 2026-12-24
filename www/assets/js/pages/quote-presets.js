@@ -45,14 +45,14 @@ export async function render(page, actions) {
       <label class="field">수수료 제외금액<input class="inp num" name="deduct" data-t="num" inputmode="numeric"></label><button hidden></button></form><p class="sub" style="margin:0">집화수수료 = (부가합계 − 제외금액) × 수수료율</p><p class="sub" style="margin:0" data-n></p>`,
     { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>넣기</button>' });
     const f = m.el.querySelector('[data-f]'), ok = m.el.querySelector('[data-ok]');
-    const note = () => { const mine = list.filter(r => r.courier === f.elements.courier.value), had = mine.filter(r => r.rate != null).length; m.el.querySelector('[data-n]').textContent = `${mine.length}줄에 넣습니다.${had ? ` 이미 적은 ${had}줄도 바뀝니다.` : ''} 수수료율을 비우고 누르면 지웁니다.`; };
+    const note = () => { const mine = list.filter(r => r.courier === f.elements.courier.value), had = mine.filter(r => r.rate != null).length; m.el.querySelector('[data-n]').textContent = `${mine.length}행에 넣습니다.${had ? ` 이미 적은 ${had}행도 바뀝니다.` : ''} 수수료율을 비우고 누르면 지웁니다.`; };
     const pick = () => { f.elements.deduct.value = comma(list.find(r => r.courier === f.elements.courier.value).deduct); note(); };
     bindAmount(f.elements.rate); bindAmount(f.elements.deduct); f.elements.courier.onchange = pick; pick();
     f.onsubmit = e => { e.preventDefault(); ok.click(); };
     ok.onclick = async () => {
       if (ok.disabled) return;
       ok.disabled = true;
-      try { const r = await api('/quotes/parcel-rate', { method: 'PUT', body: plain(formData(f), f) }); m.close(); toast(r.rows ? `${r.rows}줄을 바꿨습니다.` : '이미 같은 수수료율입니다.'); again(); } catch (e) { toast(Object.values(e.fields || {}).join(' ') || e.message, true); ok.disabled = false; }
+      try { const r = await api('/quotes/parcel-rate', { method: 'PUT', body: plain(formData(f), f) }); m.close(); toast(r.rows ? `${r.rows}행을 바꿨습니다.` : '이미 같은 수수료율입니다.'); again(); } catch (e) { toast(Object.values(e.fields || {}).join(' ') || e.message, true); ok.disabled = false; }
     };
   });
   page.querySelectorAll('[data-e]').forEach(tr => {

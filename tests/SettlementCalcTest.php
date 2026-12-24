@@ -241,6 +241,12 @@ $ex = fn($c) => array_map(fn($l) => $l['extras']['other'] ?? null, $c['levels'])
 check('기타비용은 금액이 같은 계약 줄의 단계별 단가로', [$ex($fr(2727.27)), $ex($fr(4545.45)), $fr(2727.27)['extras'][0]['label'], $fr(2727.27)['extras'][0]['as_name']] === [[2800.0, 2750.0, 2727.0], [5000.0, 4900.0, 4545.0], '기타비용 제주', '기타비용']);
 check('계약에 없는 기타비용은 확인할 주문', in_array('extra', $fr(1300)['issues'], true) && $ex($fr(1300)) === [null, null, null]);
 check('담당자가 고른 기타비용 줄은 금액이 달라도 그 줄로', $ex($fr(1300, [], fn($k, $s, $src) => $k === 'extra' && $src === '기타비용 | 1300' ? '기타비용 제주' : null)) === [2800.0, 2750.0, 2727.0]);
+$line = fn($claim, $name, $sell, ...$subs) => ['data' => ['claim' => $claim, 'settle' => $name, 'fee' => $sell], 'subs' => ['fee' => $subs]];
+$with = fn(float $v, array ...$lines) => Calc::row('parcel', ['size' => 'A', 'qty' => 1, 'amount' => 2000, 'other' => $v], null, ['items' => ['fee' => $lines] + $fee['items']] + $fee, fn($k, $s, $src) => $k === 'item' ? 'A 80' : null);
+check('협력사 청구 금액을 부가세 넣어 적든 빼고 적든 같은 행', $ex($with(2727.27, $line(3000, '제주', 3500, 3300, 3100), $line(5000, '도서', 6000, 5500, 5200))) === [3500.0, 3300.0, 3100.0] && $ex($with(2727.27, $line(2727, '제주', 3500, 3300, 3100))) === [3500.0, 3300.0, 3100.0]);
+check('청구 금액이 같은 행이 둘이면 정산등급을 짐작하지 않음', in_array('extra', $with(2727.27, $line(3000, '제주', 3500, 3300, 3100), $line(3000, '산간', 3500, 3300, 3100))['issues'], true));
+check('청구 금액을 적은 행은 단가가 같아도 그 금액으로만', in_array('extra', $with(3500, $line(3000, '제주', 3500, 3300, 3100))['issues'], true));
+check('청구 금액만 적은 행의 이름', [Calc::feeName(['claim' => 3000, 'settle' => '제주']), Calc::feeName(['claim' => 3000])] === ['제주', '기타비용 3,000']);
 check('기타비용 줄 이름', [Calc::feeName(['settle' => '기타비용 제주']), Calc::feeName(['item' => '기타 비용']), Calc::feeName(['settle' => 'A', 'item' => '박스'])] === ['기타비용 제주', '기타 비용', null]);
 check('직접 고른 정산등급은 그 주문만, 계약에 없으면 확인', [$go(['size' => 'A', 'by_type' => true, 'base' => 'B'], $pt, 'parcel', $bt)['base'], $go(['size' => 'A', 'by_type' => true, 'base' => '없는 등급'], $pt, 'parcel', $bt)['issues']] === ['B', ['item']]);
 check('운임타입으로 매칭하는 고객사는 품목번호 없이 타입만', [Calc::source('parcel', ['item' => '100200', 'size' => 'A', 'by_type' => true]), Calc::source('return', ['item' => '100200', 'size' => 'a', 'carrier' => '한진택배', 'by_type' => true]), Calc::source('parcel', ['item' => '100200', 'size' => 'A']), Calc::source('parcel', ['item' => '100200', 'size' => '', 'by_type' => true])] === ['A', '반품 | A', '100200 | A', '100200']);
