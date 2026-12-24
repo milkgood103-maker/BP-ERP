@@ -56,5 +56,30 @@ check('재고확인증: 품목별로 더하고, 금액을 몰라도 넣고, 제�
 check('재고확인증: 보관을 맡지 않은 업체는 없음', Documents::stock($rows, '다라물류', 'partner')['items'] === [] && count(Documents::stock($rows, '가나로지스', 'partner')['items']) === 2);
 $sh = $doc(Documents::collect([$row(['settlement_id' => 7, 'data' => ['item' => '의자', 'sheet' => '배송비(가)'], 'calc' => ['v' => 2, 'settled' => 100.0, 'levels' => [$lv(0, '계약택배', 100)]]])]), '계약택배', 'customer')['rows'][0]['detail'];
 check('세부 정산서를 나눌 원래 시트와 정산 번호', $sh['sheet'] === '배송비(가)' && $sh['settlement'] === 7);
+
+// 협력사 정산(원자료)과 정산 확정의 오차
+$cmp = fn(array $rows, array $sides = ['buy', 'sell']) => Documents::compare($rows, $sides);
+$lv2 = fn(float $a, float $b, array $x = []) => ['v' => 2, 'settled' => $a, 'levels' => [$lv(0, '계약택배', $a, $x), $lv(4, '다라물류', $b, $x) + ['unit' => $b - ($x['toll'] ?? 0)]]];
+$k = Documents::key('소리악기', '다라물류', 'partner');
+$rows = [
+    $row(['order_no' => 'C1', 'data' => ['item' => '본체', 'amount' => 50000, 'unit' => 50000, 'toll' => 7000, 'cod' => 11000], 'calc' => ['claim' => 57000.0, 'extras' => [['claim' => 7000.0]]] + $lv2(70000, 55000, ['toll' => 7000])]),
+    $row(['order_no' => 'C1', 'data' => ['item' => '하체', 'amount' => 20000, 'unit' => 20000, 'toll' => 7000], 'calc' => ['claim' => 27000.0, 'extras' => [['claim' => 7000.0, 'once' => 1]]] + $lv2(30000, 20000, ['toll' => 0])]),
+    $row(['order_no' => 'C2', 'data' => ['item' => '의자', 'amount' => 9000], 'resolve_as' => 'exclude', 'calc' => ['claim' => 9000.0] + $lv2(12000, 9000)]),
+    $row(['section' => 'storage', 'data' => ['stock' => 3], 'calc' => ['claim' => null] + $lv2(500, 400)]),
+];
+$c = $cmp($rows)['list'];
+check('원자료는 준 업체의 단계와만 비교, 다른 단계는 없음', array_keys($c) === [$k]);
+check('오차 = 원자료 − 확정, 둘 다 착불비를 뺀 공급가', $c[$k]['claim'] === 83000.0 && $c[$k]['amount'] === 65000.0 && $c[$k]['diff'] === 18000.0 && $c[$k]['no_claim'] === 1);
+['reasons' => $w, 'orders' => $o] = Documents::causes($c[$k]['rows']);
+check('까닭: 제외 9,000 + 추가비 한 번 7,000 + 단가 다름 2,000 = 오차', array_column($w, 'amount', 'key') === ['exclude' => 9000.0, 'once' => 7000.0, 'unit' => 2000.0]);
+check('본체·하체는 한 주문', count($o) === 2 && array_column($o, 'diff', 'order_no')['C1'] === 9000.0);
+$c = $cmp(array_map(fn($r) => ['partner_name' => ''] + $r, $rows))['list'];
+check('청구 협력사를 비워 두면 마지막 단계로 보고 표시', $c[$k]['guess'] && $c[$k]['diff'] === 18000.0);
+$bill = fn(string $side, ?string $carrier, float $claim) => $row(['partner_name' => '가상택배, 나상택배', 'section' => 'parcel', 'data' => array_filter(['side' => $side, 'carrier' => $carrier, 'amount' => $claim]), 'calc' => ['claim' => $claim] + $lv2(4000, 3000)]);
+$rows = [$bill('buy', '가상택배', 3100), $bill('buy', '나상택배', 3000), $bill('sell', null, 4100)];
+$c = $cmp($rows)['list'];
+check('계약에 없는 택배사는 업체마다 따로, 매출은 고객사 청구와', $c[Documents::key('소리악기', '가상택배', 'carrier')]['diff'] === 100.0 && $c[Documents::key('소리악기', '나상택배', 'carrier')]['diff'] === 0.0 && $c[Documents::key('소리악기', '매출 청구데이터', 'sell')]['diff'] === 100.0 && $c[Documents::key('소리악기', '매출 청구데이터', 'sell')]['against'][0]['level'] === 0);
+$c = $cmp($rows, ['sell']);
+check('매입을 볼 수 없는 직원에게는 매입 금액이 없음', $c['hidden'] === 2 && count($c['list']) === 1 && !str_contains(json_encode($c, JSON_UNESCAPED_UNICODE), '가상택배'));
 echo $fail ? "실패 $fail\n" : "모두 통과\n";
 exit($fail ? 1 : 0);

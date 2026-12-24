@@ -405,6 +405,8 @@ label.ck { display: inline-flex; align-items: center; gap: 6px; }
 .sd-list .stack { align-items: flex-start; }
 .sd-list th:nth-child(2), .sd-list td:nth-child(2) { position: sticky; left: 0; z-index: 1; background: #fff; }
 .sd-list thead th:nth-child(2), .sd-list tfoot td, .sd-list tfoot td:nth-child(2) { background: #F4F6FA; }
+.sd-list b.o { color: var(--orange); }
+.sd-list .cmp { border-left: 1px solid #DDE3EC; }
 .sd-list tfoot tr:first-child td { border-top: 2px solid #0B2F6B; }
 
 /* ───────── 휴대폰 화면 (body.m, mobile.js 가 붙임). 안드로이드 앱·아이폰 홈 화면 앱 공용 ───────── */
