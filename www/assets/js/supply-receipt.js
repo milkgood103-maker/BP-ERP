@@ -37,7 +37,8 @@ export async function receiptModal(x) {
   const digits = p => String(p.biz_no || '').replace(/\D/g, '');
   /** 받는 고객사의 계약에서 계약사를 찾음. 한 곳이면 저절로 고르고, 여럿이거나 없으면 전에 고른 곳, 그것도 없으면 사람이 고름 */
   function findFirm() {
-    const to = partner('to'), of = p => d.contractors.filter(c => c.customer_id === p.id || called(p, c.customer) || (p === customer && plain(c.customer) === plain(me.bill)));
+    const to = partner('to'), of = p => d.contractors.filter(c => c.customer_id != null ? c.customer_id === p.id // 고객사 거래처가 적힌 계약은 그 거래처만 (상호명이 같은 다른 약칭에 붙지 않게)
+      : called(p, c.customer) || (p === customer && plain(c.customer) === plain(me.bill)));
     let mine = to ? of(to) : el.to.value === 'other' ? d.contractors.filter(c => plain(c.customer) === plain(other)) : [];
     // 같은 회사를 다른 약칭으로도 등록해 둔 경우: 사업자번호가 같은 거래처의 계약
     if (to && !mine.length && digits(to)) mine = d.partners.filter(p => p !== to && digits(p) === digits(to)).flatMap(of);
