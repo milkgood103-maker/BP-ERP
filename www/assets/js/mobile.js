@@ -19,6 +19,8 @@ export function onModeChange(redraw) {
 const home = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8v10h-6v-6H9v6H3z"/></svg>';
 const phoneIcon = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h4l2 5-2.5 1.5a11 11 0 0 0 6 6L16 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 5a2 2 0 0 1 2-2z"/></svg>';
 
+if (inAndroidApp) window.print = () => { location.href = 'bperp://print'; };
+
 /** 아래쪽 메뉴 */
 export function bottomBar(current, canSee) {
   const tab = (href, label, ico, on, extra = '') => `<a href="${href}"${on ? ' aria-current="page"' : ''}>${ico}<span>${label}</span>${extra}</a>`;
@@ -27,7 +29,9 @@ export function bottomBar(current, canSee) {
     ${canSee('dispatch') ? tab('#/dispatch', '배차', icon.truck, current === 'dispatch', '<i class="badge" data-m-badge hidden></i>') : ''}
     ${state.user.internal && can('transport.dispatch.edit') ? tab('#/dispatch/new', '배차 등록', icon.plus, false) : ''}
     ${canSee('punch') ? tab('#/punch', '출퇴근', icon.clock, current === 'punch') : ''}
-    <button type="button" data-m-menu>${icon.menu}<span>전체</span></button></nav>`;
+    ${canSee('overtime') && !canSee('dispatch') ? tab('#/overtime', '추가 근무', icon.plus, current === 'overtime') : ''}
+    ${canSee('supply-arrive') ? tab('#/supply-arrive', '비품 도착', icon.box, current === 'supply-arrive') : ''}
+    <button type="button" data-m-menu>${icon.menu}<span>전체</span><i class="badge" data-ot-badge hidden></i></button></nav>`;
 }
 
 /** 아이폰 사파리로 열었을 때만: 홈 화면에 추가하는 방법 */
@@ -62,7 +66,7 @@ export function dayTitle(from, to) {
 
 /** 목록 위 조건: 날짜 넘기기 + 검색 + [조건]. 이름(name)과 data-* 는 PC 조건 칸과 같아 같은 코드로 동작함 */
 export function filterBar(filters, { ranges, centers, customers, carriers }) {
-  const extra = [filters.center_id, filters.customer_id, filters.carrier_id].filter(Boolean).length;
+  const extra = [filters.center_q, filters.customer_q, filters.carrier_q].filter(Boolean).length;
   return `${installHint()}<div class="filters m-filters">
     <div class="m-day"><button type="button" class="btn" data-day="-1" aria-label="하루 전">‹</button><b data-day-title></b><button type="button" class="btn" data-day="1" aria-label="하루 뒤">›</button></div>
     <div class="m-find"><input class="inp" type="search" name="q" placeholder="고객사, 지명, 차량, 기사" aria-label="검색" value="${esc(filters.q)}"><button type="button" class="btn" data-more aria-expanded="false">조건${extra ? ` ${extra}` : ''}</button></div>

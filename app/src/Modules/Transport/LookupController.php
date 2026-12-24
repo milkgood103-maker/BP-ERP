@@ -56,8 +56,10 @@ class LookupController
                     OR id IN (SELECT center_id FROM dispatches WHERE customer_id = ? OR id IN (SELECT dispatch_id FROM dispatch_charges WHERE customer_id = ?))) ORDER BY name', [$pid, $pid, $pid, $pid])
                 : Db::all('SELECT id, name, address, address_detail, sido, sigungu, dong FROM centers WHERE active = 1 AND id IN (SELECT center_id FROM dispatches WHERE carrier_id = ?) ORDER BY name', [$pid]);
             $out['customers'] = $type === 'customer' ? Db::all('SELECT id, name, center_id FROM customers WHERE id = ?', [$pid]) : [];
+            $out['customers'] = array_map(fn($r) => ['name' => PartnerController::official('customer', $r['id'], $r['name'])] + $r, $out['customers']); // 약칭은 내부에서만
             $out['billing_accounts'] = [];
             $out['carriers'] = $type === 'carrier' ? Db::all('SELECT id, name, kind FROM carriers WHERE id = ?', [$pid]) : [];
+            $out['carriers'] = array_map(fn($r) => ['name' => PartnerController::official('carrier', $r['id'], $r['name'])] + $r, $out['carriers']);
             $out['vehicles'] = $type === 'carrier' ? Db::all('SELECT id, carrier_id, plate_no, vehicle_type, driver_name, driver_phone FROM vehicles WHERE carrier_id = ? AND active = 1', [$pid]) : [];
         }
         return $out;

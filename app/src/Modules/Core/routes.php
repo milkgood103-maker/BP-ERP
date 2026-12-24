@@ -7,6 +7,15 @@ use App\Modules\Core\UserController;
 
 /** @var App\Core\Router $router */
 $router->add('POST', '/auth/login', [AuthController::class, 'login'], 'public');
+// 128KB가 넘는 요청은 화면이 나눠 보냄 (Parts)
+$router->add('POST', '/parts', function (App\Core\Request $req): array {
+    // 가입만 하면 누구나 로그인되므로(임시권한) 회사 직원과 사진을 올리는 협력사만: 아무나 조각으로 서버 용량을 채우지 못하게
+    if (!App\Core\Auth::isInternal() && !App\Core\Auth::can('transport.attachment.upload')) {
+        throw new App\Core\HttpException(403, '권한이 없습니다.');
+    }
+    App\Core\Parts::put('u' . App\Core\Auth::id(), (string)$req->query('id', ''), (int)$req->query('n', -1), (string)file_get_contents('php://input'));
+    return ['ok' => true];
+});
 $router->add('POST', '/auth/logout', [AuthController::class, 'logout']);
 $router->add('GET', '/auth/me', [AuthController::class, 'me']);
 $router->add('POST', '/auth/password', [AuthController::class, 'changePassword']);
@@ -30,8 +39,10 @@ $router->add('POST', '/signup', [SignupController::class, 'store'], 'public');
 $router->add('GET', '/signup/companies', [SignupController::class, 'companies'], 'users.manage');
 $router->add('PUT', '/signup/companies', [SignupController::class, 'saveCompanies'], 'users.manage');
 $router->add('GET', '/signups', [SignupController::class, 'index'], 'users.manage');
-$router->add('POST', '/signups/{id}/approve', [SignupController::class, 'approve'], 'users.manage');
-$router->add('POST', '/signups/{id}/reject', [SignupController::class, 'reject'], 'users.manage');
+$router->add('POST', '/signups/{id}/link', [SignupController::class, 'link'], 'users.manage');
+$router->add('POST', '/signups/{id}/block', [SignupController::class, 'block'], 'users.manage');
+$router->add('POST', '/signups/{id}/allow', [SignupController::class, 'allow'], 'users.manage');
+$router->add('POST', '/signups/{id}/release', [SignupController::class, 'release'], 'users.manage');
 
 $router->add('GET', '/centers', [CenterController::class, 'index'], 'master.view');
 $router->add('POST', '/centers', [CenterController::class, 'store'], 'master.edit');

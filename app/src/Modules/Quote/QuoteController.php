@@ -34,6 +34,8 @@ class QuoteController
             'tons' => OptionController::names('ton'),
             'partners' => Db::all("SELECT id, COALESCE(NULLIF(short_name, ''), name) AS name, name AS full_name, address, is_customer, is_carrier
                                    FROM partners WHERE status = 'active' ORDER BY 2"),
+            // 약칭 → 상호명 (거래종료 포함). 견적서·메일·파일 이름에는 상호명 (12-23 사용자: 약칭은 내부에서만)
+            'full_names' => (object)array_column(Db::all("SELECT COALESCE(NULLIF(short_name, ''), name) AS name, name AS full_name FROM partners ORDER BY status = 'active', id DESC"), 'full_name', 'name'),
             'centers' => Db::all('SELECT id, name, address, address_detail FROM centers WHERE active = 1 ORDER BY name'),
         ];
     }

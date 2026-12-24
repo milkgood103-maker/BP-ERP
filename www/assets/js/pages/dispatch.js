@@ -2,9 +2,11 @@
 import { api, bindPhone, can, esc, fail, formData, icon, lookups, md, mdhm, modal, nameOptions, num, options, showErrors, state, STATUS_PILL, toast, today, toLocalInput, won } from '../core.js';
 import { openCarrierLinkModal, openSendModal, shareKakao } from '../share.js';
 import { addrField, addressRow, bindAddr, bindPlace, boxAddress, boxContact, centerContacts, findPlace, placeInfo, placeList, regionLabel, splitAddress } from '../address.js';
+import { download } from '../xlsx.js';
+import { combo } from '../combo.js';
 import { editPartner } from './partners.js';
 import { editCenter } from './places.js';
-import { arrangeDetail, bindSteps, clearDraft, dayTitle, detailSummary, dispatchCards, filterBar, isMobile, readDraft, saveDraft } from '../mobile.js';
+import { arrangeDetail, bindSteps, clearDraft, dayTitle, detailSummary, dispatchCards, filterBar, inAndroidApp, isMobile, readDraft, saveDraft } from '../mobile.js';
 
 const TABS = [['', '전체'], ['waiting', '배차 대기'], ['assigned', '상차 대기'], ['delivered', '완료'], ['delayed', '지연 우려'], ['cancelled', '취소']];
 const BASIS_FIELD = { pallet: 'pallets', weight: 'weight_kg', cbm: 'cbm' };
@@ -13,13 +15,16 @@ const BASIS_UNIT = { pallet: '파렛트', weight: 'kg', cbm: 'CBM' };
 const PALLET_URL = 'https://wpps.logisall.net/login'; // 한국파렛트풀 (거래처 관리·센터 등록의 [파레트]와 같은 곳)
 let L; // 기준정보
 const LIST_MAX = 500; // 서버가 한 번에 주는 최대 건수
-let filters = { from: today(), to: today(), center_id: '', customer_id: '', carrier_id: '', status: '', q: '' };
+// 센터명·고객사명·수송사는 적은 글자가 든 배차 (12-23 사용자: 목록에서 고르지 않고 적어서, 비우면 전체)
+let filters = { from: today(), to: today(), center_q: '', customer_q: '', carrier_q: '', status: '', q: '' };
 // 상차일 빠른 선택: 오늘 · 이번 주(월~일) · 이번 달
 const ymd = x => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
 const RANGES = [['오늘', x => [x, x]],
   ['이번 주', x => { const m = (x.getDay() + 6) % 7; return [new Date(x.getFullYear(), x.getMonth(), x.getDate() - m), new Date(x.getFullYear(), x.getMonth(), x.getDate() - m + 6)]; }],
   ['이번 달', x => [new Date(x.getFullYear(), x.getMonth(), 1), new Date(x.getFullYear(), x.getMonth() + 1, 0)]]];
 const rangeOf = i => RANGES[i][1](new Date()).map(ymd);
+// 조회 칸 글자와 이름이 꼭 같은 것이 하나면 새 배차에 미리 넣음
+const oneByName = (list, q) => { const k = s => String(s ?? '').replace(/\s+/g, '').toLowerCase(), hit = q ? list.filter(x => k(x.name) === k(q)) : []; return hit.length === 1 ? String(hit[0].id) : ''; };
 const oneDay = () => filters.from && filters.from === filters.to ? filters.from : '';
 let selectedId = null;
 let pendingSubs = [];
@@ -37,11 +42,12 @@ export async function render(page, actions, [id]) {
     actions.querySelector('[data-new]').onclick = () => openPanel(page, null);
   }
   const rangeBtns = RANGES.map(([l], i) => `<button type="button" data-rg="${i}">${l}</button>`).join('');
-  const pick = (name, label, list, empty) => `<label class="field inline">${label}<select class="inp" name="${name}">${options(list, filters[name], { empty })}</select></label>`;
+  // 적는 칸 + 이름 제안(datalist). 일부 글자만 적어도 됨
+  const pick = (name, label, list, empty) => `<label class="field inline" style="flex:0 1 190px">${label}<input class="inp" type="search" name="${name}" list="dl-${name}" placeholder="${empty}" autocomplete="off" value="${esc(filters[name])}"><datalist id="dl-${name}">${[...new Set(list.map(x => x.name))].map(n => `<option value="${esc(n)}">`).join('')}</datalist></label>`;
   page.innerHTML = isMobile() ? filterBar(filters, {
-    ranges: rangeBtns, centers: pick('center_id', '센터명', L.centers, '전체 센터'),
-    customers: L.customers.length > 1 ? pick('customer_id', '고객사명', L.customers, '전체 고객사') : '',
-    carriers: L.carriers.length > 1 ? pick('carrier_id', '수송사', L.carriers, '전체 수송사') : '',
+    ranges: rangeBtns, centers: pick('center_q', '센터명', L.centers, '전체 센터'),
+    customers: L.customers.length > 1 ? pick('customer_q', '고객사명', L.customers, '전체 고객사') : '',
+    carriers: L.carriers.length > 1 ? pick('carrier_q', '수송사', L.carriers, '전체 수송사') : '',
   }) : `
   <div class="filters">
     <div class="field inline"><span>상차일</span><div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
@@ -49,16 +55,16 @@ export async function render(page, actions, [id]) {
       <span>~</span>
       <input type="date" class="inp" name="to" value="${esc(filters.to)}" aria-label="상차일 끝" style="width:auto">
       <div class="seg" role="group" aria-label="상차일 빠른 선택" data-ranges>${rangeBtns}</div></div></div>
-    <label class="field inline">센터명<select class="inp" name="center_id">${options(L.centers, filters.center_id, { empty: '전체 센터' })}</select></label>
-    ${L.customers.length > 1 ? `<label class="field inline">고객사명<select class="inp" name="customer_id">${options(L.customers, filters.customer_id, { empty: '전체 고객사' })}</select></label>` : ''}
-    ${L.carriers.length > 1 ? `<label class="field inline">수송사<select class="inp" name="carrier_id">${options(L.carriers, filters.carrier_id, { empty: '전체 수송사' })}</select></label>` : ''}
+    ${pick('center_q', '센터명', L.centers, '전체 센터')}
+    ${L.customers.length > 1 ? pick('customer_q', '고객사명', L.customers, '전체 고객사') : ''}
+    ${L.carriers.length > 1 ? pick('carrier_q', '수송사', L.carriers, '전체 수송사') : ''}
     <label class="field inline" style="flex:0 1 320px">검색<input class="inp" name="q" placeholder="${state.user.internal ? '고객사·운영사·협력사명, 지명, 차량, 기사' : '배차번호·지명·차량·기사'}" value="${esc(filters.q)}"></label>
     <div class="spacer"></div>
     <div class="seg" role="group" aria-label="상태" data-tabs></div>
   </div>
   <section class="card scroll-x" data-list><div class="empty">불러오는 중…</div></section>`;
   page.querySelector('.filters').addEventListener('change', e => {
-    if (!e.target.name) return;
+    if (!e.target.name || filters[e.target.name] === e.target.value) return; // 적는 칸은 아래 input 에서 이미 조회함
     filters[e.target.name] = e.target.value;
     // 시작일이 종료일보다 늦어지면 다른 쪽을 같은 날로 맞춤 (연도를 치는 중간값 0002년 등은 무시)
     if (filters.from >= '2000' && filters.to >= '2000' && filters.from > filters.to) filters[e.target.name === 'from' ? 'to' : 'from'] = e.target.value;
@@ -89,7 +95,7 @@ export async function render(page, actions, [id]) {
   });
   syncRange();
   let qTimer;
-  page.querySelector('[name=q]').addEventListener('input', e => { clearTimeout(qTimer); qTimer = setTimeout(() => { filters.q = e.target.value; loadList(page); }, 300); });
+  for (const n of ['q', 'center_q', 'customer_q', 'carrier_q']) page.querySelector(`.filters [name=${n}]`)?.addEventListener('input', e => { clearTimeout(qTimer); qTimer = setTimeout(() => { if (filters[n] === e.target.value) return; filters[n] = e.target.value; loadList(page); }, 300); });
   page.querySelector('[data-tabs]').addEventListener('click', e => {
     const b = e.target.closest('[data-st]'); if (!b) return;
     filters.status = b.dataset.st; loadList(page);
@@ -240,6 +246,9 @@ async function openExtras(d, onSaved) {
 /**
  * 같은 주소로 배차가 여러 번 쌓인 일회성 장소: 센터로 등록할지 묻고, 누르면 주소·담당자를 채운 센터 등록 창을 엶 (12-21 사용자 요청)
  */
+/** 목록에서 상호명으로도 찾게: 고객사·수송사 번호 → 거래처 상호명 */
+const fullName = kind => o => { const p = (L.partners || []).find(x => String(x[kind + '_id']) === o.value); return p ? [p.full_name, p.name] : ''; };
+
 function suggestCenter(x) {
   return new Promise(resolve => {
     const m = modal('센터로 등록할까요?', `<p style="margin:0;line-height:1.6">${esc(x.side)} <b>${esc(x.address)}</b> 주소로 배차가 <b>${x.count}번</b> 있었습니다.<br>센터로 등록해 두면 다음부터 센터명으로 바로 고를 수 있습니다.</p>`,
@@ -316,7 +325,7 @@ async function openPanel(page, id, editing = false, prefill = null) {
   const editable = canEdit && (!d || editing);
   const viewing = d && canEdit && !editing; // 보기: 입력 칸은 잠그고 [수정]·[배차 취소]·[보내기] 를 보임
   const v = d || {
-    status: 'waiting', billing_type: 'customer', center_id: filters.center_id || '', customer_id: filters.customer_id || '',
+    status: 'waiting', billing_type: 'customer', center_id: oneByName(L.centers, filters.center_q), customer_id: oneByName(L.customers, filters.customer_q),
     load_at: `${oneDay() || today()} 09:00`, charges: [], attachments: [],
     handling: (L.handling_types || []).find(h => /파레트|파렛트/.test(h)) || '', // 새 배차 수작업 여부 기본 = 파레트 (12-21 사용자)
     // 자주쓰는 배차·복사: 구간·고객사·톤수 등만 채우고 운임은 단가표에서 다시 (12-22 사용자)
@@ -480,6 +489,10 @@ async function openPanel(page, id, editing = false, prefill = null) {
   </div>`;
 
   const form = panel.querySelector('[data-form]');
+  // 고객사명·협력사·수송협력사: 목록 대신 글자를 적어 찾기 (12-23 사용자). 약칭·상호명 둘 다로 찾음
+  combo(form.customer_id, { extra: fullName('customer') });
+  combo(form.carrier_id, { extra: fullName('carrier') });
+  combo(form.haul_carrier_id, { extra: fullName('carrier'), placeholder: '없음' });
   panel.scrollTop = 0;
   const steps = mobile && editable ? bindSteps(panel, form, isNew) : null;
   if (mobile && !editable) arrangeDetail(panel);
@@ -582,6 +595,8 @@ async function openPanel(page, id, editing = false, prefill = null) {
     const p = (L.partners || []).find(x => String(x.id) === String(pid));
     return { ...rest, customer_id: p?.is_customer == 1 && p.customer_id ? p.customer_id : form.customer_id.value, billing_account_id: '', bill_partner_id: pid || '' };
   }
+  const partnerFull = id => { const p = (L.partners || []).find(x => String(x.id) === String(id)); return p ? [p.full_name, p.name] : ''; };
+  const billFull = o => o.value.startsWith('p:') ? partnerFull(o.value.slice(2)) : partnerFull(L.billing_accounts.find(b => String(b.id) === o.value)?.bill_partner_id);
   const billingFor = cid => L.billing_accounts.filter(b => String(b.customer_id) === String(cid));
   // 청구처 선택: 이 고객사의 청구처 + 다른 거래처(고객사·운영사·협력사)도 바로 고를 수 있음 ("p:거래처번호", 저장할 때 청구처로 추가)
   function billingOptions(cid, sel) {
@@ -595,6 +610,7 @@ async function openPanel(page, id, editing = false, prefill = null) {
   function fillSingleBilling(sel) {
     if (!form.billing_account_id) return;
     form.billing_account_id.innerHTML = billingOptions(form.customer_id.value, sel ?? '');
+    combo(form.billing_account_id, { extra: billFull });
   }
   function syncBilling() {
     if (!showSale) return;
@@ -625,6 +641,7 @@ async function openPanel(page, id, editing = false, prefill = null) {
       <span style="min-width:90px;text-align:right;font-weight:600" data-amt>${l.amount != null ? won(l.amount) : '—'}</span>
       ${editable ? `<button type="button" class="x-btn" data-rm="${i}" aria-label="청구처 빼기" style="width:28px;height:28px">×</button>` : ''}
     </div>`).join('');
+    box.querySelectorAll('[data-lf=partner_id]').forEach(el => combo(el, { extra: o => partnerFull(o.value) }));
   }
   let previewTimer;
   async function preview() {
@@ -1079,7 +1096,7 @@ function setupFiles(panel, d) {
         thumb(a).then(url => { el.querySelector('span:not(.k)')?.replaceWith(Object.assign(document.createElement('img'), { src: url, alt: a.original_name || '첨부 이미지' })); }).catch(() => {});
       } else {
         el.style.cursor = 'pointer';
-        el.onclick = async e => { if (e.target.closest('[data-del-a]')) return; const url = await thumb(a); window.open(url, '_blank'); };
+        el.onclick = async e => { if (e.target.closest('[data-del-a]')) return; const url = await thumb(a); if (inAndroidApp) download(await (await fetch(url)).blob(), a.original_name || '첨부파일'); else window.open(url, '_blank'); };
       }
     }
   }

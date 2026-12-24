@@ -19,16 +19,62 @@ export async function api(path, { method = 'GET', body, query, raw } = {}) {
   const t = token();
   if (t) { headers.Authorization = 'Bearer ' + t; headers['X-Auth-Token'] = t; }
   let payload = body;
-  if (body && !(body instanceof FormData)) { headers['Content-Type'] = 'application/json'; payload = JSON.stringify(body); }
+  if (body instanceof FormData && [...body.values()].reduce((a, v) => a + (v.size ?? 0), 0) > PART) payload = JSON.stringify(await sendFiles(body));
+  else if (body && !(body instanceof FormData)) payload = JSON.stringify(body);
+  if (typeof payload === 'string') {
+    headers['Content-Type'] = 'application/json';
+    const bytes = payload.length * 3 > PART ? new TextEncoder().encode(payload) : [];
+    if (bytes.length > PART) { headers['X-Parts'] = await sendParts(new Blob([bytes])); payload = null; }
+  }
   const res = await fetch(url, { method, headers, body: payload });
   if (raw && res.ok) return res;
-  const data = await res.json().catch(() => ({ error: '서버 응답을 읽을 수 없습니다.' }));
+  const data = await res.json().catch(() => null);
+  if (!data && res.status !== 401) throw new ApiError(res.ok ? 0 : res.status, { error: res.ok ? '서버 응답을 읽을 수 없습니다.' : `서버가 요청을 처리하지 못했습니다. 잠시 뒤 다시 해 주세요. (${res.status})` });
   if (res.status === 401 && path !== '/auth/login') {
     setToken(null);
     location.hash = '#/login';
   }
   if (!res.ok) throw new ApiError(res.status, data);
   return data;
+}
+
+/* 카페24는 요청 본문이 128KB를 넘으면 502로 막아, 큰 것은 90KB씩 먼저 보내고 서버(Parts.php)가 합침 */
+const PART = 90000;
+/** 조각을 네 개씩 보냄 → "id:개수" */
+async function sendParts(blob) {
+  const id = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join(''), count = Math.ceil(blob.size / PART);
+  let next = 0;
+  const one = async n => {
+    for (let left = 2; ; left--) {
+      const res = await fetch(`api/parts?id=${id}&n=${n}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', Authorization: 'Bearer ' + token(), 'X-Auth-Token': token() }, body: blob.slice(n * PART, (n + 1) * PART) }).catch(e => { if (!left) throw e; });
+      if (res?.ok) return;
+      if (res && (res.status < 500 || !left)) throw new ApiError(res.status, await res.json().catch(() => ({ error: `서버가 요청을 처리하지 못했습니다. 잠시 뒤 다시 해 주세요. (${res.status})` })));
+    }
+  };
+  await one(next++); // 첫 조각에서 폴더를 만들고 오래된 조각을 지움
+  await Promise.all([1, 2, 3, 4].map(async () => { while (next < count) await one(next++); }));
+  return `${id}:${count}`;
+}
+async function sendFiles(form) {
+  const out = { _files: {} };
+  for (const [k, v] of form) {
+    if (!(v instanceof Blob)) { out[k] = v; continue; }
+    if (v.size > 15 * 1024 * 1024) throw new ApiError(422, { error: `${v.name}: 15MB 이하만 올릴 수 있습니다.` });
+    const [id, count] = (await sendParts(await smallPhoto(v))).split(':');
+    (out._files[k.replace('[]', '')] ||= []).push({ id, count: Number(count), name: v.name });
+  }
+  return out;
+}
+/** 서버도 긴 변 2000px로 줄여 저장하므로 보내기 전에 미리 줄임. 읽지 못하는 형식(HEIC)은 그대로 */
+async function smallPhoto(file) {
+  if (!['image/jpeg', 'image/png'].includes(file.type)) return file;
+  const img = await createImageBitmap(file).catch(() => null), by = img && 2000 / Math.max(img.width, img.height);
+  if (!img || by >= 1) return file;
+  const c = document.createElement('canvas');
+  c.width = Math.round(img.width * by); c.height = Math.round(img.height * by);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  const small = await new Promise(done => c.toBlob(done, file.type, 0.85));
+  return small && small.size < file.size ? small : file;
 }
 
 export function esc(v) {

@@ -8,6 +8,7 @@ use App\Core\Db;
 use App\Core\HttpException;
 use App\Core\Input;
 use App\Core\LoginGuard;
+use App\Core\Parts;
 use App\Core\Request;
 use App\Modules\Core\Affiliation;
 
@@ -37,11 +38,12 @@ class AttendanceController
             $group[$s['work_date'] . '|' . $s['worker_key']][] = $s;
         }
         $now = time();
+        $overtime = Overtime::load($from, $to);
         // 등록한 직원은 직원 등록의 소속, 아니면 설문에 적은 소속. 급여 지급처 이름은 보내지 않음
         $staff = Affiliation::byWorker();
         $company = fn(array $s) => (array_key_exists($s['worker_key'], $staff) ? $staff[$s['worker_key']] : Affiliation::shown($s['company'])) ?? '없음';
         return [
-            'items' => array_map(fn($scans) => ['company' => $company($scans[0])] + Judge::day($scans, $this->grace($set), $now) + ['app' => self::appInfo($scans, $phones)], array_values($group)),
+            'items' => array_map(fn($scans) => ['company' => $company($scans[0])] + Judge::day($scans, $this->grace($set), $now, $overtime->rule($scans[0]['worker_key'], $scans[0]['work_date'])) + ['app' => self::appInfo($scans, $phones)], array_values($group)),
             // 시트에서 사라져 계산에서 빠진 기록
             'removed' => Db::all('SELECT scanned_at, work_date, worker, kind, center, removed_at FROM attendance_scans
                 WHERE work_date BETWEEN ? AND ? AND removed_at IS NOT NULL ORDER BY removed_at DESC, scanned_at', [$from, $to]),
@@ -103,9 +105,18 @@ class AttendanceController
         $this->ready();
         $set = $this->all();
         $hash = $set['key_hash'] ?? null;
-        $key = $req->get('key');
+        $of = (int)$req->query('of', 0); // 128KB가 넘으면 시트가 나눠 보냄
+        $key = $of ? ($_SERVER['HTTP_X_ERP_KEY'] ?? null) : $req->get('key');
         if (!$hash || !is_string($key) || !hash_equals($hash, hash('sha256', $key))) {
             throw new HttpException(403, '연결 키가 맞지 않습니다. ERP 근태 관리의 [시트 연결]에서 새 코드를 받아 주세요.');
+        }
+        if ($of) {
+            $id = (string)$req->query('id', '');
+            Parts::put('sheet', $id, $n = (int)$req->query('n', -1), (string)file_get_contents('php://input'));
+            if ($n < $of - 1) {
+                return ['ok' => true];
+            }
+            $req->setInput((array)json_decode((string)file_get_contents(Parts::join('sheet', $id, $of)), true));
         }
         $source = Input::str($req->input(), 'sheet_id', 100);
         if ($source === null || $source !== ($set['sheet_id'] ?? null)) {

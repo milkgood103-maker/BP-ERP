@@ -52,6 +52,13 @@ class RateController
              WHERE $where ORDER BY r.rate_type, c.name IS NULL, c.name, ca.name, r.dest_sido, r.dest_sigungu, r.dest_dong, r.vehicle_type LIMIT 2000",
             $p
         );
+        if ($scope) { // 약칭은 내부에서만
+            foreach ($rows as &$r) {
+                $r['customer_name'] = PartnerController::official('customer', $r['customer_id'], $r['customer_name']);
+                $r['carrier_name'] = PartnerController::official('carrier', $r['carrier_id'], $r['carrier_name']);
+            }
+            unset($r);
+        }
         return ['items' => $rows];
     }
 
@@ -151,7 +158,7 @@ class RateController
     /** 엑셀(CSV) 일괄 등록. 양식은 template 참고 */
     public function import(Request $req): array
     {
-        $f = $_FILES['file'] ?? null;
+        $f = $req->files('file')[0] ?? null;
         if (!$f || $f['error'] !== UPLOAD_ERR_OK) {
             throw HttpException::validation(['file' => 'CSV 파일을 선택하세요.']);
         }

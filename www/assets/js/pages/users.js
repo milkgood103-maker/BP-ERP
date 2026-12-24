@@ -11,7 +11,9 @@ const PERM_ROWS = [
   ['quote.view', '견적 조회'], ['quote.edit', '견적 등록·수정'], ['quote.cost', '견적 원가·손익 보기'], ['quote.delete', '견적 삭제'], ['quote.unconfirm', '견적 확정 풀기'],
   ['contract.view', '계약 조회 (고객사 단가·계약 구조)'], ['contract.cost', '계약 하불 단가·손익 보기'], ['contract.edit', '계약 등록·수정 (하불 단가 보기도 켜야 함)'], ['contract.delete', '계약 삭제'],
   ['settle.view', '정산 검증 조회 (하불 단가 보기도 켜야 함)'], ['settle.edit', '정산 원자료 올리기·주문 처리'], ['settle.confirm', '정산 확정'], ['settle.unconfirm', '정산 확정 해제'],
+  ['fault.view', '귀책 관리 조회 (배상·청구 금액 포함)'], ['fault.edit', '귀책 등록·수정·삭제'],
   ['attendance.view', '근태 관리 보기 (전 직원 출퇴근)'], ['attendance.edit', '근태 시트 연결·판정 기준·근무지 위치·출퇴근 승인'], ['payroll.manage', '급여 관리·도급 관리 (전 직원 급여 보기·설정·확정)'],
+  ['supply.request', '비품 요청·도착 확인 (금액은 안 보임)'], ['supply.manage', '비품 구매 입력·비용 보기·품목 관리'], ['supply.login', '비품 쇼핑몰 아이디·패스워드 보기'],
   ['master.view', '기준정보 조회'], ['master.edit', '기준정보 등록·수정'], ['users.manage', '사용자 계정 관리'],
 ];
 const has = (list, p) => list.some(x => x === '*' || x === p || (x.endsWith('.*') && p.startsWith(x.slice(0, -1))));
@@ -28,12 +30,13 @@ export async function render(page, actions) {
   const status = u => (u.active == 1 ? '<span class="pill green">사용</span>' : '<span class="pill">중지</span>') + lock(u);
   const where = u => u.partner_name || u.company || u.center_name || '—';
   page.innerHTML = `
-  ${wait.items.length ? `<section class="card"><div class="card-h"><h2>앱 가입 승인 대기</h2><span class="pill orange">${wait.items.length}</span></div><div class="card-b m-list">${wait.items.map(s => `<div class="m-card" data-wait="${s.id}"><span class="m-row"><b class="m-cust">${esc([s.name, s.company].filter(Boolean).join(' · '))}</b><span class="sub">${esc(mdhm(s.created_at))}</span></span>
-    <span>${esc(phoneNo(s.phone))}</span>
-    ${[s.account && `이미 계정이 있는 번호입니다(${s.account}). 본인이면 거절하고 비밀번호를 다시 정해 주세요.`, s.same_phone && `ERP 아이디 ${s.same_phone}의 연락처와 같은 번호입니다. 이미 아이디가 있으면 거절하세요.`, s.same_name && `같은 이름의 사용자가 있습니다(${s.same_name}).`, Number(s.repeats) && `같은 번호로 ${s.repeats}번 더 신청했습니다. 본인에게 확인해 주세요.`].filter(Boolean).map(t => `<span class="sub o">${esc(t)}</span>`).join('')}
-    ${Object.keys(s.matches || {}).length ? '<b class="sub" style="color:var(--navy)">등록해 둔 직원과 같은 번호나 이름입니다. 승인하면서 연결할 수 있습니다.</b>' : ''}
-    ${s.in_sheet ? '<span class="sub">출퇴근 설문에 같은 이름의 기록이 있어 승인하면 이어집니다.</span>' : ''}
-    <span class="m-row"><button type="button" class="btn" data-no="${s.id}">거절</button><button type="button" class="btn primary" data-yes="${s.id}"${s.account ? ' disabled' : ''}>승인</button></span></div>`).join('')}</div></section>` : ''}
+  ${wait.items.length ? `<section class="card"><div class="card-h"><h2>새로 가입한 사람</h2><span class="pill orange">${wait.items.length}</span></div><div class="card-b"><p class="sub" style="margin:0 0 10px">지금은 본인 출퇴근과 추가 근무 신청만 할 수 있습니다. 누구인지 확인하면 그동안 찍은 출퇴근이 직원의 근태와 급여로 이어집니다.</p><div class="m-list">${wait.items.map(s => `<div class="m-card" data-wait="${s.id}"><span class="m-row"><b class="m-cust">${esc(s.name)}${Number(s.locked) ? ' <span class="pill orange">잠김</span>' : ''}</b><span class="sub">${esc(mdhm(s.created_at))} 가입</span></span>
+    <span>${esc(phoneNo(s.phone))}${Number(s.punches) ? ` <span class="sub">· 출퇴근 ${s.punches}번 찍음</span>` : ''}</span>
+    ${[s.same_phone && `ERP 아이디 ${s.same_phone}의 연락처와 같은 번호입니다. 같은 사람이면 그 아이디로 로그인하게 하고 여기서는 막아 주세요.`, s.same_name && `같은 이름의 사용자가 있습니다(${s.same_name}).`].filter(Boolean).map(t => `<span class="sub o">${esc(t)}</span>`).join('')}
+    ${Object.keys(s.matches || {}).length ? '<b class="sub" style="color:var(--navy)">등록해 둔 직원과 번호나 이름이 같습니다. 확인하고 연결해 주세요.</b>' : ''}
+    ${s.in_sheet ? '<span class="sub">출퇴근 설문에 같은 이름의 기록이 있습니다.</span>' : ''}
+    <span class="m-row" style="justify-content:flex-end;gap:8px">${Number(s.locked) ? `<button type="button" class="btn" data-open="${s.id}">잠금 풀기</button>` : ''}<button type="button" class="btn" data-no="${s.id}">사용 막기</button><button type="button" class="btn primary" data-yes="${s.id}">확인하고 연결</button></span></div>`).join('')}</div></div></section>` : ''}
+  ${wait.blocked.length ? `<details class="card" style="padding:12px 16px"><summary>사용을 막은 가입 ${wait.blocked.length}명</summary><div class="m-list" style="margin-top:10px">${wait.blocked.map((s, i) => `<div class="m-card"><span class="m-row"><span><b>${esc(s.name)}</b> ${esc(phoneNo(s.phone))}</span><button type="button" class="btn sm" data-allow="${i}">${s.kind === 'user' ? '다시 쓰게 하기' : '다시 가입할 수 있게'}</button></span></div>`).join('')}</div></details>` : ''}
   <section class="card"><div class="card-h"><h2>사용자</h2><span class="sub">직원 · 외부 협력사 · 고객사 계정</span></div>${isMobile() ? `<div class="card-b m-list">${r.items.map(u => `<button type="button" class="m-card" data-u="${u.id}"><span class="m-row"><b class="m-cust">${esc(u.name)}</b><span>${status(u)}</span></span><span class="sub">${esc([r.roles[u.role] || u.role, where(u), u.login_id].join(' · '))}</span></button>`).join('')}</div>` : `<div class="scroll-x">
   <table class="t"><thead><tr><th>이름</th><th>아이디</th><th>역할</th><th>소속</th><th>연락처</th><th>최근 로그인</th><th>상태</th></tr></thead><tbody>
   ${r.items.map(u => `<tr class="click" data-u="${u.id}"><td><b>${esc(u.name)}</b></td><td>${esc(u.login_id)}</td><td>${esc(r.roles[u.role] || u.role)}${u.custom ? ' <span class="tag">개별 권한</span>' : ''}</td><td>${esc(where(u))}</td><td>${esc(u.phone || '—')}</td><td>${esc(mdhm(u.last_login_at) || '—')}</td><td>${status(u)}</td></tr>`).join('')}
@@ -64,24 +67,26 @@ export async function render(page, actions) {
   });
   page.querySelectorAll('[data-u]').forEach(tr => tr.onclick = () => edit(r.items.find(u => String(u.id) === tr.dataset.u)));
 
-  page.querySelectorAll('[data-no]').forEach(b => { b.onclick = async () => {
+  const act = async (path, done) => { try { await api(path, { method: 'POST', body: {} }); toast(done); window.dispatchEvent(new Event('bp:overtime')); render(page, actions); } catch (e) { fail(e); } };
+  page.querySelectorAll('[data-no]').forEach(b => { b.onclick = () => {
     const s = wait.items.find(x => String(x.id) === b.dataset.no);
-    if (!confirm(`${s.name} 님의 가입 신청을 거절할까요?`)) return;
-    try { await api(`/signups/${s.id}/reject`, { method: 'POST', body: {} }); toast('거절했습니다.'); render(page, actions); } catch (e) { fail(e); }
+    if (confirm(`${s.name} 님의 사용을 막을까요?\n바로 로그아웃되고, 이 번호로 다시 가입할 수 없습니다. 나중에 다시 풀 수 있습니다.`)) act(`/signups/${s.id}/block`, '사용을 막았습니다.');
   }; });
-  page.querySelectorAll('[data-yes]').forEach(b => { b.onclick = () => approve(wait.items.find(x => String(x.id) === b.dataset.yes)); });
+  page.querySelectorAll('[data-open]').forEach(b => { b.onclick = () => act(`/users/${b.dataset.open}/unlock`, '잠금을 풀었습니다.'); });
+  page.querySelectorAll('[data-allow]').forEach(b => { b.onclick = () => { const s = wait.blocked[b.dataset.allow]; act(`/signups/${s.id}/${s.kind === 'user' ? 'allow' : 'release'}`, '풀었습니다.'); }; });
+  page.querySelectorAll('[data-yes]').forEach(b => { b.onclick = () => link(wait.items.find(x => String(x.id) === b.dataset.yes)); });
 
   const staffRoles = roles.filter(([k]) => !['carrier', 'customer'].includes(k) && (k !== 'ceo' || state.user.role === 'ceo'));
-  function approve(s) {
+  function link(s) {
     const found = Object.entries(s.matches || {}), sure = found.find(([, how]) => how === 'phone')?.[0] || '';
     const staff = wait.staff || [], HOW = { phone: '번호 같음', name: '이름만 같음' };
-    const m = modal(`${s.name} 가입 승인`, `<form class="grid" data-f>
-      ${staff.length ? `<label class="field" style="grid-column:1 / -1">등록된 직원과 연결<select class="inp" name="staff_id">${options([...staff].sort((x, y) => !!s.matches[y.id] - !!s.matches[x.id]).map(x => ({ id: x.id, name: [x.name, x.company, x.phone && phoneNo(x.phone), HOW[s.matches[x.id]]].filter(Boolean).join(' · ') })).concat({ id: 'new', name: '연결하지 않고 새 직원으로 추가' }), sure || (found.length ? '' : 'new'), found.length && !sure ? { empty: '골라 주세요' } : {})}</select></label><span class="sub" data-linked style="grid-column:1 / -1"></span>` : ''}
+    const m = modal(`${s.name} 님은 누구인가요?`, `<form class="grid" data-f>
+      ${staff.length ? `<label class="field" style="grid-column:1 / -1">등록한 직원 가운데 연결할 사람<select class="inp" name="staff_id">${options([...staff].sort((x, y) => !!s.matches[y.id] - !!s.matches[x.id]).map(x => ({ id: x.id, name: [x.name, x.company, x.phone && phoneNo(x.phone), HOW[s.matches[x.id]]].filter(Boolean).join(' · ') })).concat({ id: 'new', name: '등록한 직원이 아님 (새 직원으로 추가)' }), sure || '', sure ? {} : { empty: '골라 주세요' })}</select></label><span class="sub" data-linked style="grid-column:1 / -1"></span>` : ''}
       <label class="field">직급<select class="inp" name="role">${options([...staffRoles].reverse().map(([id, name]) => ({ id, name })), 'worker')}</select></label>
       <span class="sub">직급은 나중에 사용자 수정에서 바꿀 수 있습니다. 매니저 이상은 처음 로그인할 때 8자 이상 비밀번호로 바꿔야 메뉴가 열립니다.</span>
       <label class="field">소속<select class="inp" name="company">${nameOptions(wait.companies, '', '선택 안 함')}</select></label>
       <label class="field">근태 관리 이름<input class="inp" name="attendance_name"></label>
-      <span class="sub">출퇴근 설문에 적는 이름과 같으면 기록이 한 사람으로 이어집니다. 같은 이름이 둘이면 "홍길동B"처럼 구분하세요.</span></form>`, { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>승인</button>' });
+      <span class="sub">출퇴근 설문에 적는 이름과 같으면 기록이 한 사람으로 이어집니다. 같은 이름이 둘이면 "홍길동B"처럼 구분하세요.</span></form>`, { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>확인</button>' });
     const f = m.el.querySelector('[data-f]');
     // 연결할 직원을 고르면 등록할 때 정한 직급·소속·근태 이름을 가져옴
     const fill = () => {
@@ -90,12 +95,13 @@ export async function render(page, actions) {
       f.company.innerHTML = nameOptions(wait.companies, x?.company || s.company || (s.sheet_company === '없음' ? '' : s.sheet_company), '선택 안 함');
       f.attendance_name.value = x ? x.attendance_name || x.name : s.name;
       const note = m.el.querySelector('[data-linked]');
-      if (note) note.innerHTML = !x ? '' : `이 직원의 급여 설정과 근태가 가입한 계정으로 이어지고, 공개한 급여명세서를 볼 수 있게 됩니다.${s.matches[x.id] === 'phone' ? '' : ` <b class="sub o">등록된 번호와 같지 않습니다. ${esc(phoneNo(s.phone))} 번호가 본인 것인지 확인해 주세요.</b>`}`;
+      if (note) note.innerHTML = !x ? '' : `이 직원의 근태와 급여가 가입한 계정으로 이어지고, 공개한 급여명세서도 볼 수 있게 됩니다. <b>번호 인증이 없으니 본인이 가입했는지 확인하고 연결해 주세요.</b>${s.matches[x.id] === 'phone' ? '' : ` <b class="sub o">등록된 번호와 다릅니다(가입한 번호 ${esc(phoneNo(s.phone))}).</b>`}`;
     };
     if (f.staff_id) f.staff_id.onchange = fill;
     fill();
     m.el.querySelector('[data-ok]').onclick = async () => {
-      try { await api(`/signups/${s.id}/approve`, { method: 'POST', body: formData(f) }); m.close(); toast(`${s.name} 님을 승인했습니다.`); render(page, actions); } catch (e) { showErrors(f, e); }
+      try { if (f.staff_id && !f.staff_id.value) { showErrors(f, { fields: { staff_id: '연결할 직원을 고르거나 새 직원을 골라 주세요.' }, message: '입력값을 확인하세요.' }); return; }
+        await api(`/signups/${s.id}/link`, { method: 'POST', body: formData(f) }); m.close(); toast(`${s.name} 님을 확인했습니다.`); window.dispatchEvent(new Event('bp:overtime')); render(page, actions); } catch (e) { showErrors(f, e); }
     };
   }
 

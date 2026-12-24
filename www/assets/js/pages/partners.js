@@ -1,13 +1,13 @@
-// 거래처 관리: 고객사 · 운영사 · 협력사 통합 목록 + 등록/수정 팝업 (입력 칸 동일, 담당자 여러 명). 청구처·차량은 배차에서 다룸
+// 거래처 관리: 고객사 · 운영사 · 협력사 · 인력업체 통합 목록 + 등록/수정 팝업 (입력 칸 동일, 담당자 여러 명). 청구처·차량은 배차에서 다룸
 import { api, bindBizNo, bindPhone, bizNo, can, esc, fail, formData, icon, lookups, modal, phoneNo, showErrors, toast } from '../core.js';
 import { openOnClick, regionLabel, searchAddress } from '../address.js';
 
-const TYPES = [['customer', '고객사'], ['operator', '운영사'], ['carrier', '협력사']];
+const TYPES = [['customer', '고객사'], ['operator', '운영사'], ['carrier', '협력사'], ['labor', '인력업체']];
 const STATUS = { active: ['거래중', 'green'], hold: ['보류', 'orange'], ended: ['거래종료', ''] };
 let filter = { type: '', status: '', q: '' };
 
 // 구분마다 글자색이 다름: 고객사 네이비 · 운영사 청록 · 협력사 보라 (거래상태의 초록·주황과 겹치지 않게)
-const TYPE_PILL = { customer: 'navy', operator: 'teal', carrier: 'violet' };
+const TYPE_PILL = { customer: 'navy', operator: 'teal', carrier: 'violet', labor: '' };
 const typePills = p => TYPES.filter(([k]) => p['is_' + k] == 1).map(([k, l]) => `<span class="pill ${TYPE_PILL[k]}">${l}${k === 'carrier' && p.carrier_kind === 'own' ? '(자사)' : ''}</span>`).join(' ') || '<span class="pill orange">구분 없음</span>';
 const statusPill = s => `<span class="pill ${(STATUS[s] || STATUS.active)[1]}">${(STATUS[s] || STATUS.active)[0]}</span>`;
 
@@ -40,7 +40,7 @@ export async function render(page, actions) {
       ${items.map((p, i) => `<tr class="click" data-id="${p.id}" tabindex="0">
         <td class="r sub">${i + 1}</td>
         <td>${statusPill(p.status)}</td>
-        <td><b style="${p.status === 'active' ? '' : 'color:var(--muted)'}">${esc(p.short_name || p.name)}</b></td>
+        <td><span style="display:flex;align-items:center;justify-content:space-between;gap:10px"><b style="${p.status === 'active' ? '' : 'color:var(--muted)'}">${esc(p.short_name || p.name)}</b>${editable ? `<button type="button" class="btn sm" data-copy="${p.id}" title="약칭만 바꿔 새 거래처로 등록" aria-label="${esc(p.short_name || p.name)} 복사">복사</button>` : ''}</span></td>
         <td>${typePills(p)}</td>
         <td>${esc(p.name)}</td>
         <td>${esc(p.biz_no || '—')}</td>
@@ -50,17 +50,19 @@ export async function render(page, actions) {
         <td class="wrap" style="min-width:180px">${esc(p.address || '—')}</td></tr>`).join('')}</tbody></table>`;
     box.querySelectorAll('[data-id]').forEach(tr => {
       tr.onclick = () => open(Number(tr.dataset.id));
-      tr.onkeydown = e => { if (e.key === 'Enter') open(Number(tr.dataset.id)); };
+      tr.onkeydown = e => { if (e.key === 'Enter' && e.target === tr) open(Number(tr.dataset.id)); };
     });
+    box.querySelectorAll('[data-copy]').forEach(b => { b.onclick = e => { e.stopPropagation(); open(Number(b.dataset.copy), true); }; });
   }
 
   // 두 번 눌러도 팝업은 하나만
   let opening = false;
-  async function open(id) {
+  async function open(id, copy = false) {
     if (opening || document.querySelector('.modal-bg')) return;
     opening = true;
     try {
-      edit(id ? await api(`/transport/partners/${id}`) : newPartner());
+      const p = id ? await api(`/transport/partners/${id}`) : newPartner();
+      edit(copy ? copyPartner(p) : p);
     } catch (e) { fail(e); } finally { opening = false; }
   }
 
@@ -77,14 +79,18 @@ export async function render(page, actions) {
   await loadList().catch(fail);
 }
 
-const newPartner = () => ({ status: 'active', is_customer: 0, is_operator: 0, is_carrier: 0, contacts: [], billed_for: [], centers: [] });
+const newPartner = () => ({ status: 'active', is_customer: 0, is_operator: 0, is_carrier: 0, is_labor: 0, contacts: [], billed_for: [], centers: [] });
+
+/** 복사 (12-23 사용자): 한 회사를 약칭만 다르게 여러 거래처로 두고 따로 정산. 배차·센터·외부 계정 연결은 가져오지 않음 */
+const copyPartner = p => ({ ...newPartner(), ...Object.fromEntries(['name', 'short_name', 'biz_no', 'ceo_name', 'biz_type', 'biz_item', 'is_customer', 'is_operator', 'is_carrier', 'is_labor', 'address', 'sido', 'sigungu', 'dong', 'memo', 'bank_info', 'contacts'].map(k => [k, p[k]])),
+  short_name: p.short_name || p.name, carrier_kind: p.carrier?.kind, copy_of: p.id });
 
 /** 거래처 등록·수정 팝업. 배차 등록 팝업에서도 바로 띄움 (onSaved: 저장 뒤 할 일) */
 export function editPartner(p = newPartner(), { editable = can('master.edit'), onSaved } = {}) {
   const dis = editable ? '' : 'disabled';
   const chk = (n, v) => `<input type="checkbox" name="${n}" ${v == 1 ? 'checked' : ''} ${dis} style="width:18px;height:18px;accent-color:var(--navy)">`;
   let saved = '';
-  const m = modal(p.id ? (editable ? '거래처 수정' : '거래처 정보') : '거래처 등록', `<form data-form id="partner-form" novalidate style="display:flex;flex-direction:column;gap:16px">
+  const m = modal(p.id ? (editable ? '거래처 수정' : '거래처 정보') : p.copy_of ? '거래처 복사' : '거래처 등록', `${p.copy_of ? '<div class="notice" style="margin-bottom:14px">약칭만 바꿔서 등록하세요. 배차·견적·계약·정산은 약칭별로 나뉘고, 밖으로 나가는 문서에는 상호명이 적힙니다.</div>' : ''}<form data-form id="partner-form" novalidate style="display:flex;flex-direction:column;gap:16px">
       <div class="grid g2">
         <div class="field" data-types-field><span>구분 (필수)</span>
           <div style="display:flex;gap:18px;flex-wrap:wrap;padding:8px 0">${TYPES.map(([k, l]) => `<label style="display:flex;gap:6px;align-items:center">${chk('is_' + k, p['is_' + k])}${l}</label>`).join('')}</div>
@@ -162,7 +168,7 @@ export function editPartner(p = newPartner(), { editable = can('master.edit'), o
     } catch (e) { fail(e); }
   };
   saved = snapshot();
-  if (!p.id) form.name.focus();
+  if (p.copy_of) { form.short_name.focus(); form.short_name.select(); } else if (!p.id) form.name.focus();
 
   const ok = m.el.querySelector('[data-ok]');
   form.onsubmit = async e => {
@@ -173,6 +179,10 @@ export function editPartner(p = newPartner(), { editable = can('master.edit'), o
     for (const k of Object.keys(body)) if (k.startsWith('contacts.') || k === 'primary' || k === 'types') delete body[k];
     body.contacts = contacts;
     if (!p.id && body.is_customer) body.create_default_billing = 1;
+    if (p.copy_of) { // 화면에 없는 지급 계좌·협력사 종류도 원래 거래처와 같게
+      if (p.bank_info) body.bank_info = p.bank_info;
+      if (p.carrier_kind) body.carrier_kind = p.carrier_kind;
+    }
     ok.disabled = true;
     try {
       if (p.id) await api(`/transport/partners/${p.id}`, { method: 'PUT', body });

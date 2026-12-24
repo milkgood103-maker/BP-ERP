@@ -14,22 +14,35 @@ import * as quotePrices from './pages/quote-prices.js';
 import * as contracts from './pages/contracts.js';
 import * as partnerSettlements from './pages/partner-settlements.js';
 import * as carrierBills from './pages/carrier-bills.js';
+import * as settlementMaps from './pages/settlement-maps.js';
 import * as settlementDocs from './pages/settlement-docs.js';
+import * as faults from './pages/faults.js';
+import * as settlementExtras from './pages/settlement-extras.js';
 import * as attendance from './pages/attendance.js';
 import * as punch from './pages/punch.js';
 import * as payroll from './pages/payroll.js';
 import * as outsource from './pages/outsource.js';
+import * as labor from './pages/labor.js';
+import * as supplies from './pages/supplies.js';
+import * as supplyArrive from './pages/supply-arrive.js';
+import * as supplyStats from './pages/supply-stats.js';
 import * as staff from './pages/staff.js';
+import * as overtime from './pages/overtime.js';
 import * as myPayslips from './pages/my-payslips.js';
 import * as quotePresets from './pages/quote-presets.js';
+import { initDropFile } from './drop-file.js';
 import { mustChangeView, passwordModal, signupForm } from './account.js';
 import { deviceId } from './geo.js';
+import { langBar } from './i18n.js';
+import { forgetLogin, forgetPassword, savedId, savedPassword, saveLogin } from './remember.js';
 import { bottomBar, clearDraft, inAndroidApp, isMobile, onModeChange, syncMobile } from './mobile.js';
 
 const ROUTES = {
   dashboard: { page: dashboard, title: '대시보드', crumb: '홈' },
+  faults: { page: faults, title: '귀책 관리', crumb: '정산운영', perm: 'fault.view' },
+  'settlement-extras': { page: settlementExtras, title: '추가 정산 관리', crumb: '정산운영', perm: 'settle.view' },
   dispatch: { page: dispatch, title: '배차 관리', crumb: '수송관리', perm: 'transport.dispatch.view' },
-  settlement: { page: settlement, title: '수송 정산', crumb: '수송관리', perm: 'transport.settlement.view' },
+  settlement: { page: settlement, title: '수송 정산', crumb: '정산관리', perm: 'transport.settlement.view' },
   analytics: { page: analytics, title: '손익 분석', crumb: '수송관리', perm: 'transport.settlement.view' },
   rates: { page: rates, title: '수송 단가', crumb: '수송관리', perm: 'transport.amount.sale' },
   quotes: { page: quotes, title: '견적 등록', crumb: '견적관리', perm: 'quote.view' },
@@ -38,14 +51,20 @@ const ROUTES = {
   'contract-new': { page: contracts.create, title: '계약 등록', crumb: '계약관리', perm: 'contract.edit' },
   contracts: { page: contracts, title: '계약 조회', crumb: '계약관리', perm: 'contract.view' },
   'partner-settlements': { page: partnerSettlements, title: '정산 검증', crumb: '정산관리', perm: 'settle.view' },
+  'settlement-maps': { page: settlementMaps, title: '매칭 관리', crumb: '정산관리', perm: 'settle.view' },
   'carrier-bills': { page: carrierBills, title: '청구데이터', crumb: '정산관리', perm: 'settle.view' },
   'settlement-docs': { page: settlementDocs, title: '정산서 출력', crumb: '정산관리', perm: 'settle.view' },
   attendance: { page: attendance, title: '근태 관리', crumb: '인사관리', perm: 'attendance.view' },
   punch: { page: punch, title: '출퇴근', crumb: '내 근태', when: u => u.can_punch && !u.partner_id },
+  overtime: { page: overtime, title: '추가 근무', crumb: '인사관리', when: u => u.can_punch && !u.partner_id },
   staff: { page: staff, title: '직원 등록', crumb: '인사관리', perm: 'users.manage' },
   payroll: { page: payroll, title: '급여 관리', crumb: '인사관리', perm: 'payroll.manage' },
   outsource: { page: outsource, title: '도급 관리', crumb: '인사관리', perm: 'payroll.manage' },
+  labor: { page: labor, title: '임시직 관리', crumb: '인사관리', perm: 'payroll.manage' },
   'my-payslips': { page: myPayslips, title: '급여명세서', crumb: '인사관리', when: u => !u.partner_id && !['carrier', 'customer'].includes(u.role) }, // 직급 없는 직원(worker)도 본인 것은 봄
+  supplies: { page: supplies, title: '비품 구매', crumb: '비품관리', perm: 'supply.request' },
+  'supply-arrive': { page: supplyArrive, title: '비품 도착 등록', crumb: '비품관리', perm: 'supply.request' },
+  'supply-stats': { page: supplyStats, title: '비품 현황', crumb: '비품관리', perm: 'supply.manage' },
   places: { page: places, title: '센터 등록', crumb: '기준정보', perm: 'master.view' },
   options: { page: optionsPage, title: '배차 기준정보', crumb: '기준정보', perm: 'master.view' },
   partners: { page: partners, title: '거래처 관리', crumb: '기준정보', perm: 'master.view' },
@@ -77,9 +96,9 @@ function layout(current) {
   <nav class="side" aria-label="주 메뉴">
     <div class="brand"><img src="assets/img/symbol-reverse.svg" alt="BP프렌즈 로고"><div><b>BP프렌즈</b><small>ERP</small></div></div>
     <div class="nav nav-group">${navLink('dashboard', '대시보드', icon.dash, current)}${isMobile() || !u.internal ? navLink('punch', '출퇴근', icon.clock, current) : ''}</div>
+    ${u.internal && (canSee('faults') || canSee('settlement-extras')) ? `<div class="nav nav-group"><div class="nav-title">정산운영</div>${navLink('faults', '귀책 관리', icon.shield, current)}${navLink('settlement-extras', '추가 정산 관리', icon.wallet, current)}</div>` : ''}
     <div class="nav nav-group"><div class="nav-title">수송관리</div>
       ${navLink('dispatch', '배차 관리', icon.truck, current, '<span class="badge" data-sub-badge hidden></span>')}
-      ${navLink('settlement', '수송 정산', icon.chart, current)}
       ${navLink('analytics', '손익 분석', icon.chart, current)}
       ${navLink('rates', '수송 단가', icon.doc, current)}
     </div>
@@ -88,15 +107,16 @@ function layout(current) {
       ${navLink('quote-presets', '견적 기준', icon.wallet, current)}
       ${navLink('quote-prices', '고객사별 단가표', icon.doc, current)}</div>
     ${canSee('contracts') ? `<div class="nav nav-group"><div class="nav-title">계약관리</div>${navLink('contract-new', '계약 등록', icon.doc, current)}${navLink('contracts', '계약 조회', icon.shield, current)}</div>` : ''}
-    ${canSee('partner-settlements') ? `<div class="nav nav-group"><div class="nav-title">정산관리</div>${navLink('partner-settlements', '정산 검증', icon.wallet, current)}${navLink('settlement-docs', '정산서 출력', icon.doc, current)}${navLink('carrier-bills', '청구데이터', icon.truck, current)}</div>` : ''}` : ''}
-    <div class="nav nav-group"><div class="nav-title">인사관리</div>${navLink('staff', '직원 등록', icon.plus, current)}${navLink('attendance', '근태 관리', icon.clock, current)}${navLink('payroll', '급여 관리', icon.wallet, current)}${navLink('outsource', '도급 관리', icon.bldg, current)}${navLink('my-payslips', '급여명세서', icon.doc, current)}</div>
+    ${canSee('partner-settlements') || canSee('settlement') ? `<div class="nav nav-group"><div class="nav-title">정산관리</div>${navLink('partner-settlements', '정산 검증', icon.wallet, current)}${navLink('settlement-maps', '매칭 관리', icon.shield, current)}${navLink('settlement-docs', '정산서 출력', icon.doc, current)}${navLink('settlement', '수송 정산', icon.chart, current)}${navLink('carrier-bills', '청구데이터', icon.truck, current)}</div>` : ''}` : ''}
+    <div class="nav nav-group"><div class="nav-title">인사관리</div>${navLink('staff', '직원 등록', icon.plus, current)}${navLink('attendance', '근태 관리', icon.clock, current)}${navLink('overtime', '추가 근무', icon.clock, current, '<span class="badge" data-ot-badge hidden></span>')}${navLink('payroll', '급여 관리', icon.wallet, current)}${navLink('outsource', '도급 관리', icon.bldg, current)}${navLink('labor', '임시직 관리', icon.wallet, current)}${isMobile() ? '' : navLink('my-payslips', '급여명세서', icon.doc, current)}</div>
+    ${canSee('supplies') ? `<div class="nav nav-group"><div class="nav-title">비품관리</div>${navLink('supplies', '비품 구매', icon.box, current, '<span class="badge" data-supply-badge hidden></span>')}${isMobile() ? navLink('supply-arrive', '비품 도착 등록', icon.box, current) : ''}${navLink('supply-stats', '비품 현황', icon.chart, current)}</div>` : ''}
     <div class="nav nav-group"><div class="nav-title">기준정보</div>
       ${navLink('partners', '거래처 관리', icon.bldg, current)}
       ${navLink('places', '센터 등록', icon.pin, current)}
       ${navLink('options', '배차 기준정보', icon.truck, current)}
     </div>
-    ${u.internal ? `<div class="nav nav-group"><div class="nav-title">준비중</div>${soon('비품관리', icon.box)}${soon('지출관리', icon.wallet)}${soon('손익관리', icon.chart)}</div>` : ''}
-    ${canSee('users') ? `<div class="nav nav-group"><div class="nav-title">설정</div>${navLink('users', '권한 관리', icon.shield, current)}</div>` : ''}
+    ${u.internal ? `<div class="nav nav-group"><div class="nav-title">준비중</div>${soon('지출관리', icon.wallet)}${soon('손익관리', icon.chart)}</div>` : ''}
+    ${canSee('users') ? `<div class="nav nav-group"><div class="nav-title">설정</div>${navLink('users', '권한 관리', icon.shield, current, '<span class="badge" data-new-badge hidden></span>')}</div>` : ''}
     <div class="me"><div class="av">${esc(u.name.slice(0, 1))}</div><div><b>${esc(u.name)}</b><small>${esc(u.role_label)}</small></div><button type="button" data-password>비밀번호</button><button type="button" data-logout>로그아웃</button></div>
   </nav>
   <div class="main">
@@ -105,7 +125,7 @@ function layout(current) {
       <div class="tt"><span class="crumb">${esc(ROUTES[current].crumb)} / ${esc(ROUTES[current].title)}</span><h1>${esc(ROUTES[current].title)}</h1></div>
       <div data-actions style="display:flex;gap:8px;flex-wrap:wrap"></div>
     </header>
-    <div class="page" data-page></div>
+    <div class="page" data-page${['punch', 'overtime'].includes(current) ? ' data-i18n' : ''}></div>
   </div></div>${isMobile() ? bottomBar(current, canSee) : ''}`;
   document.body.classList.toggle('r-dispatch', current === 'dispatch');
   app.querySelector('[data-logout]').onclick = logout;
@@ -114,12 +134,37 @@ function layout(current) {
   // 휴대폰 아래 메뉴의 [전체]. 메뉴 바깥을 누르면 닫힘
   app.querySelector('[data-m-menu]')?.addEventListener('click', e => { e.stopPropagation(); app.querySelector('.side').classList.toggle('open'); });
   app.querySelector('.side').addEventListener('click', e => { if (e.target.closest('a')) e.currentTarget.classList.remove('open'); });
+  foldMenu(current);
   return { page: app.querySelector('[data-page]'), actions: app.querySelector('[data-actions]') };
+}
+
+/** 왼쪽 메뉴 묶음을 폴더처럼 접고 폄 (12-24 사용자). 묶음 이름(.nav-title)이 있으면 저절로 되고, 접은 묶음은 이 기기에 기억.
+ *  다른 메뉴로 옮기면 그 메뉴가 든 묶음은 폄. 같은 메뉴 안에서 움직일 때는 접어 둔 그대로 */
+const FOLD_KEY = 'bp_menu_closed';
+let lastMenu = null;
+function foldMenu(current) {
+  let closed = [];
+  try { const v = JSON.parse(localStorage.getItem(FOLD_KEY)); if (Array.isArray(v)) closed = v; } catch {}
+  const save = () => { try { localStorage.setItem(FOLD_KEY, JSON.stringify(closed)); } catch {} };
+  app.querySelectorAll('.side .nav-group').forEach(group => {
+    const title = group.querySelector('.nav-title');
+    if (!title) return;
+    const name = title.textContent.trim(), btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'nav-title';
+    btn.innerHTML = `<span>${esc(name)}</span><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>`;
+    title.replaceWith(btn);
+    const show = () => { const shut = closed.includes(name); group.classList.toggle('shut', shut); btn.setAttribute('aria-expanded', String(!shut)); };
+    if (current !== lastMenu && closed.includes(name) && group.querySelector('[aria-current="page"]')) { closed = closed.filter(x => x !== name); save(); }
+    btn.onclick = () => { closed = closed.includes(name) ? closed.filter(x => x !== name) : [...closed, name]; save(); show(); };
+    show();
+  });
+  lastMenu = current;
 }
 
 async function logout() {
   try { await api('/auth/logout', { method: 'POST' }); } catch {}
-  setToken(null); state.user = null; clearDraft(); location.hash = '#/login';
+  setToken(null); state.user = null; lastOvertime = lastNew = null; clearDraft(); location.hash = '#/login';
 }
 
 /** 협력사 입력 도착 알림 (1분마다 확인) */
@@ -143,27 +188,80 @@ async function pollSubmissions() {
   } catch {}
 }
 
+/** 내가 승인할 추가 근무 신청 수 (수석, 대표는 수석 본인 신청만)와 확인할 새 가입자 수 */
+let lastOvertime = null, lastNew = null;
+async function pollOvertime() {
+  if (!canSee('overtime') || !['ceo', 'lead'].includes(state.user.role)) return;
+  try {
+    const { n, newcomers = 0 } = await api('/attendance/overtime/count');
+    document.querySelectorAll('[data-new-badge]').forEach(b => { b.hidden = !newcomers; b.textContent = newcomers; b.title = `확인할 새 가입자 ${newcomers}명`; });
+    if (lastNew !== null && newcomers > lastNew) toast('앱에 새로 가입한 직원이 있습니다. 권한 관리에서 확인해 주세요.');
+    lastNew = newcomers;
+    document.querySelectorAll('[data-ot-badge]').forEach(b => { b.hidden = !n; b.textContent = n; b.title = `승인할 추가 근무 ${n}건`; });
+    if (lastOvertime !== null && n > lastOvertime) {
+      if (isMobile()) toast('추가 근무 신청이 들어왔습니다.');
+      else if ('Notification' in window && Notification.permission === 'granted') new Notification('추가 근무 신청', { body: `승인을 기다리는 신청 ${n}건`, icon: 'assets/img/favicon.png' });
+    }
+    lastOvertime = n;
+  } catch {}
+}
+window.addEventListener('bp:overtime', pollOvertime);
+
+/** 구매를 기다리는 비품 요청 수 (구매 담당) */
+async function pollSupplies() {
+  if (!can('supply.manage')) return;
+  try {
+    const { n } = await api('/supplies/count');
+    document.querySelectorAll('[data-supply-badge]').forEach(b => { b.hidden = !n; b.textContent = n; b.title = `구매대기 ${n}건`; });
+  } catch {}
+}
+window.addEventListener('bp:supplies', pollSupplies);
+
 function loginView(id = '') {
+  const saved = isMobile() ? savedId() : ''; // 저장은 휴대폰만 (사무실 PC 는 여럿이 쓸 수 있음)
+  id ||= saved;
   app.innerHTML = `<div class="login"><div class="login-in">
   <div class="slogan"><b>Best Partner Friends</b><span>최고의 파트너이자, 영원한 친구가 되겠습니다.</span></div>
+  ${langBar()}
   <form>
     <div class="logo"><img src="assets/img/symbol-navy.svg" alt=""><div><h1>BP프렌즈</h1><span class="sub">ERP</span></div></div>
     <label class="field">아이디<input class="inp" name="login_id" autocomplete="username" value="${esc(id)}" required></label>
     <label class="field">비밀번호<input class="inp" name="password" type="password" autocomplete="current-password" required></label>
+    ${isMobile() ? `<label class="ck"><input type="checkbox" name="remember"${saved ? ' checked' : ''}> 아이디·비밀번호 저장</label>` : ''}
     <button class="btn primary lg">로그인</button>
     <button type="button" class="btn lg" data-signup>직원 회원가입</button>
   </form></div></div>`;
   const f = app.querySelector('form');
   (id ? f.password : f.login_id).focus();
-  f.querySelector('[data-signup]').onclick = () => signupForm(f, loginView);
+  if (saved && id === saved) savedPassword().then(pw => { if (pw && !f.password.value && f.login_id.value === saved) { f.password.value = pw; f.password.blur(); } });
+  if (f.remember) f.remember.onchange = () => { if (!f.remember.checked) forgetLogin(); };
+  f.querySelector('[data-signup]').onclick = () => signupForm(f, loginView, login);
   f.onsubmit = async e => {
     e.preventDefault();
+    const id = f.login_id.value.trim(), password = f.password.value, keep = f.remember?.checked;
     try {
-      const r = await api('/auth/login', { method: 'POST', body: { login_id: f.login_id.value, password: f.password.value, device_id: deviceId(), device: inAndroidApp ? 'android-app' : isMobile() ? 'mobile-web' : 'web' } });
-      setToken(r.token); state.user = r.user;
-      location.hash = r.user.role === 'worker' ? '#/punch' : r.user.internal && !isMobile() ? '#/dashboard' : '#/dispatch';
-    } catch (err) { fail(err); }
+      await login(id, password);
+      if (keep) await saveLogin(id, password); else if (f.remember) forgetLogin();
+    } catch (err) { if (err.status === 401 && id === savedId()) { forgetPassword(); f.password.value = ''; } fail(err); }
   };
+}
+
+async function login(id, password) {
+  const r = await api('/auth/login', { method: 'POST', body: { login_id: id, password, device_id: deviceId(), device: inAndroidApp ? 'android-app' : isMobile() ? 'mobile-web' : 'web' } });
+  setToken(r.token); state.user = r.user;
+  const to = r.user.role === 'worker' ? '#/punch' : r.user.internal && !isMobile() ? '#/dashboard' : '#/dispatch';
+  if (location.hash === to) route(); else location.hash = to; // 주소가 같으면 hashchange 가 오지 않음
+}
+
+/** 화면을 옮겨도 왼쪽 메뉴는 보던 자리 그대로 (12-24 사용자). 처음 열었거나 고른 메뉴가 가려져 있으면 그 메뉴가 보이는 곳으로 */
+function keepMenu(top) {
+  const side = document.querySelector('.side'), on = side?.querySelector('a[aria-current="page"]');
+  if (!side) return;
+  side.scrollTop = top || 0;
+  if (!on) return;
+  const a = on.getBoundingClientRect(), b = side.getBoundingClientRect();
+  if (!a.height) return; // 접어 둔 묶음 안
+  if (a.top < b.top || a.bottom > b.bottom) side.scrollTop += a.top - b.top - (b.height - a.height) / 2;
 }
 
 async function route() {
@@ -176,7 +274,7 @@ async function route() {
       state.user = me.user; state.config = cfg;
     } catch { return; }
     clearInterval(pollTimer);
-    pollTimer = setInterval(pollSubmissions, 60000);
+    pollTimer = setInterval(() => { pollSubmissions(); pollOvertime(); pollSupplies(); }, 60000);
     if ('Notification' in window && Notification.permission === 'default' && state.user.internal) {
       document.addEventListener('click', () => Notification.requestPermission(), { once: true });
     }
@@ -185,10 +283,12 @@ async function route() {
   let key = ROUTES[name] ? name : 'dashboard';
   if (ROUTES[key].redirect) { location.replace('#/' + ROUTES[key].redirect); return; }
   if (!canSee(key)) key = canSee('dispatch') ? 'dispatch' : canSee('punch') ? 'punch' : key;
+  const menuAt = document.querySelector('.side')?.scrollTop;
   const { page, actions } = layout(key);
+  keepMenu(menuAt);
   try { await ROUTES[key].page.render(page, actions, rest); }
   catch (e) { page.innerHTML = `<div class="card empty">${esc(e.message)}</div>`; }
-  pollSubmissions();
+  pollSubmissions(); pollOvertime(); pollSupplies();
 }
 
 window.addEventListener('hashchange', route);
@@ -201,4 +301,5 @@ document.addEventListener('visibilitychange', () => {
   if (away && Date.now() - away > 60e3 && token() && location.hash.startsWith('#/punch') && !document.querySelector('.modal-bg')) { state.user = null; route(); }
 });
 onModeChange(route);
+initDropFile();
 route();

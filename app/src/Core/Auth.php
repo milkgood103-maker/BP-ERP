@@ -30,7 +30,7 @@ class Auth
         $ok = password_verify($password, $user['password_hash'] ?? self::NO_USER_HASH);
         if (!$user || !$ok) {
             LoginGuard::failed();
-            throw new HttpException(401, '아이디 또는 비밀번호가 맞지 않습니다.' . ($phone ? ' 새로 가입했다면 승인된 뒤에 로그인할 수 있습니다.' : ''));
+            throw new HttpException(401, '아이디 또는 비밀번호가 맞지 않습니다.');
         }
         LoginGuard::passed($key, $bucket, (int)$user['id'], $deviceHash);
         // 저장된 비밀번호는 암호화돼 있어 로그인할 때 입력한 값으로만 규칙에 맞는지 알 수 있음
@@ -101,8 +101,8 @@ class Auth
         'transport.settlement.view', 'transport.settlement.confirm', 'transport.settlement.unconfirm', 'transport.settlement.close',
         'quote.view', 'quote.edit', 'quote.cost', 'quote.delete', 'quote.unconfirm',
         'contract.view', 'contract.edit', 'contract.cost', 'contract.delete',
-        'settle.view', 'settle.edit', 'settle.confirm', 'settle.unconfirm',
-        'attendance.view', 'attendance.edit', 'payroll.manage',
+        'settle.view', 'settle.edit', 'settle.confirm', 'settle.unconfirm', 'fault.view', 'fault.edit',
+        'attendance.view', 'attendance.edit', 'payroll.manage', 'supply.request', 'supply.manage', 'supply.login',
         'master.view', 'master.edit', 'users.manage',
     ];
     /** 외부 계정이 받을 수 있는 권한 (그 밖은 화면에서 켜도 저장·적용 안 됨: 협력사에 매출, 고객사에 매입 금액 금지) */

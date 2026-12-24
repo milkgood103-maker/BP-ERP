@@ -13,7 +13,7 @@ use App\Core\Request;
 
 /**
  * 직원 등록 (12-23 사용자: 직원을 따로 등록하고, 추후 가입된 내용과 연결).
- * 직원도 users 한 줄. 가입 전에는 no_login = 1 이고, 가입 승인(SignupController::approve) 때 같은 줄에 아이디·비밀번호가 붙음
+ * 직원도 users 한 줄. 가입 전에는 no_login = 1 이고, 가입한 사람을 확인(SignupController::link)할 때 같은 줄에 아이디·비밀번호가 붙음
  */
 class StaffController
 {
@@ -40,6 +40,9 @@ class StaffController
         foreach (Db::all("SELECT u.*, c.name AS center_name FROM users u LEFT JOIN centers c ON c.id = u.center_id WHERE u.role NOT IN ('carrier', 'customer') ORDER BY u.active DESC, u.name, u.id") as $u) {
             $p = $profiles[(int)$u['id']] ?? null;
             $names[SignupController::nameKey($u['attendance_name'] ?: $u['name'])] = true;
+            if (!empty($u['link_pending'])) {
+                continue; // 새로 가입한 사람은 권한 관리에서 확인한 뒤에 나옴
+            }
             $items[] = [
                 'id' => (int)$u['id'], 'name' => $u['name'], 'phone' => $u['phone'], 'role' => $u['role'], 'role_label' => $labels[$u['role']] ?? '직원',
                 'company' => Affiliation::shown($u['company']), 'center_id' => $u['center_id'], 'center_name' => $u['center_name'], 'attendance_name' => $u['attendance_name'],
@@ -60,7 +63,7 @@ class StaffController
         return [
             'items' => $items, 'missing' => array_values($missing), 'companies' => SignupController::companyNames(),
             'roles' => array_diff_key($labels, ['ceo' => 1, 'carrier' => 1, 'customer' => 1]),
-            'waiting' => (int)Db::value("SELECT COUNT(*) FROM signups WHERE status = 'pending'"),
+            'waiting' => SignupController::newcomers(),
         ];
     }
 
@@ -125,7 +128,7 @@ class StaffController
         return ['ok' => true];
     }
 
-    /** 가입 신청과 이을 수 있는 직원 (등록만 하고 아직 가입 전) */
+    /** 새 가입자와 이을 수 있는 직원 (등록만 하고 아직 가입 전) */
     public static function waiting(): array
     {
         return self::ready() ? Db::all("SELECT id, name, phone, role, company, attendance_name FROM users WHERE no_login = 1 AND active = 1 ORDER BY name, id") : [];
@@ -158,7 +161,10 @@ class StaffController
             if (!$mobile) {
                 $errors['phone'] = '휴대폰 번호를 확인해 주세요. 예: 010-1234-5678';
             }
-            foreach ($mobile ? Db::all("SELECT name, phone, login_id FROM users WHERE id <> ? AND role NOT IN ('carrier', 'customer')", [$id]) : [] as $u) {
+            foreach ($mobile ? Db::all("SELECT * FROM users WHERE id <> ? AND role NOT IN ('carrier', 'customer')", [$id]) : [] as $u) {
+                if (!empty($u['link_pending'])) {
+                    continue; // 먼저 가입한 사람을 나중에 등록하고 연결할 수 있게
+                }
                 if ($u['login_id'] === $mobile || Password::mobile((string)$u['phone']) === $mobile) {
                     $errors['phone'] = "이미 {$u['name']} 직원의 번호입니다.";
                 }
@@ -200,6 +206,9 @@ class StaffController
     {
         $this->assertReady();
         $u = Db::one("SELECT * FROM users WHERE id = ? AND role NOT IN ('carrier', 'customer')", [$req->id()]) ?? throw new HttpException(404, '직원이 없습니다.');
+        if (!empty($u['link_pending'])) {
+            throw new HttpException(409, '새로 가입한 사람입니다. 권한 관리에서 먼저 확인해 주세요.');
+        }
         if ($u['role'] === 'ceo' && Auth::user()['role'] !== 'ceo') {
             throw new HttpException(403, '대표 정보는 대표만 고칠 수 있습니다.');
         }

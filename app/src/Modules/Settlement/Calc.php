@@ -21,7 +21,17 @@ class Calc
     private const BASE = ['return' => 'parcel', 'labor' => 'etc'];
     /** 정산본의 추가비 칸 => 이름. 양중비·사다리차 등은 계약의 "양중비외 실비"와 비교 */
     public const EXTRAS = ['ladder' => '사다리차', 'lift' => '양중비', 'lower' => '내림서비스', 'toll' => '통행료', 'region_fee' => '권역비', 'bs' => 'BS비용', 'other' => '기타비용'];
-    private const EXTRA_WORDS = ['ladder' => '사다리', 'lift' => '양중', 'lower' => '내림', 'toll' => '통행료', 'region_fee' => '권역', 'bs' => 'bs', 'other' => '기타'];
+    /** 정산에서 쓰는 추가비 종류 (12-24 사용자 "계단배송비 사다리차 통행료 내림서비스 카테고리로 해"). 양중비는 계단배송비. 나머지 열의 금액은 미분류로 보여 주고 이 가운데 하나로 정함 */
+    public const EXTRA_CATS = ['lift' => '계단배송비', 'ladder' => '사다리차', 'toll' => '통행료', 'lower' => '내림서비스'];
+    private const EXTRA_WORDS = ['ladder' => '사다리', 'lift' => '양중|계단', 'lower' => '내림', 'toll' => '통행료', 'region_fee' => '권역', 'bs' => 'bs', 'other' => '기타'];
+    /** 같은 단가 항목을 다시 나누는 계약 칸 (설치비·택배비). 품목이 아니라 주문마다 다르므로 품목 연결과 따로 정함 (12-24 사용자) */
+    public const SPLITS = ['set' => '세트구분', 'ship' => '배송구분', 'grade' => '등급구분'];
+    /** 구분을 적은 말을 찾아볼 원자료의 칸 */
+    public const WORD_FIELDS = ['recipient' => '고객명', 'msg' => '배송메세지', 'memo' => '기사메모', 'note' => '비고', 'item' => '품목명'];
+    /** 계약에서 "특별한 구분 없음"을 뜻하는 말. 빈칸이 먼저 */
+    private const NO_MEMO = '이 정산에 배송메세지·기사메모가 저장되어 있지 않음';
+    private const SPEC_SHIP = ['설치', '일반설치', '설치배송', '일반배송', '단순배송', '문앞배송', '택배배송'];
+    private const NORMAL = ['', '설치', '일반', '일반설치', '설치배송', '일반배송'];
     public const REGIONS = ['metro' => '수도권', 'local' => '지방권', 'jeju' => '제주권'];
     /** 엑셀 "등록구분/배송구분 표준화". 앞에서부터 먼저 맞는 것 */
     private const ORDER_STD = ['/교환.*(반품|회수)/u' => '교환회수', '/교환/u' => '교환배송', '/반품|회수/u' => '회수', '/a\/?s/iu' => 'AS', '/택배/u' => '택배', '/설치|일반|직배|지정|시공|배송|정상|신규/u' => '설치'];
@@ -144,30 +154,226 @@ class Calc
     /** 계약 단가 줄의 이름표. 계약이 새로 바뀌어도 같은 줄을 찾게 번호 대신 내용으로 기억 */
     public static function label(string $section, array $data): string
     {
-        $keys = ['install' => ['settle', 'item', 'spec', 'set', 'ship', 'grade'], 'transport' => ['dest', 'address', 'ton', 'trip'], 'handling' => ['load', 'basis'], 'storage' => ['center', 'basis', 'apply'], 'parcel' => ['item', 'size'], 'delivery' => ['kind', 'apply'], 'extra' => ['kind', 'item', 'floor']][$section] ?? [];
+        $keys = ['install' => ['settle', 'item', 'spec', 'set', 'ship', 'grade'], 'transport' => ['dest', 'address', 'ton', 'trip'], 'handling' => ['load', 'basis'], 'storage' => ['center', 'basis', 'apply'], 'parcel' => ['settle', 'item', 'size', 'set', 'ship', 'grade'], 'delivery' => ['kind', 'apply'], 'extra' => ['kind', 'settle', 'item', 'floor']][$section] ?? [];
         $out = [];
         foreach ($keys as $k) {
             $v = trim((string)($data[$k] ?? ''));
             // 정산등급은 처음에 "품목명 + 규격"으로 들어가므로 되풀이하지 않음
-            if ($v !== '' && !($section === 'install' && in_array($k, ['item', 'spec'], true) && isset($out['settle']) && str_contains(self::squash($out['settle']), self::squash($v)))) {
+            if ($v !== '' && !(self::splits($section) && in_array($k, ['item', 'spec', 'size'], true) && isset($out['settle']) && str_contains(self::squash($out['settle']), self::squash($v)))) {
                 $out[$k] = $v;
             }
         }
         return implode(' · ', $out);
     }
 
-    /** 화면에 보이는 이름표: 정산등급이 있으면 품목명·규격은 뺌 (12-22 사용자 "전자피아노는 빼") */
+    /** 화면에 보이는 이름표: 정산등급이 있으면 품목명·규격은 뺌 (12-22 사용자 "전자피아노는 빼"). 추가비도 구분·정산등급·기준층수만 (12-24 사용자) */
     public static function short(string $section, array $data): string
     {
-        return self::label($section, $section === 'install' && trim((string)($data['settle'] ?? '')) !== '' ? array_diff_key($data, ['item' => 1, 'spec' => 1]) : $data);
+        if ($section === 'extra') {
+            return self::label($section, array_diff_key($data, ['item' => 1])) ?: self::label($section, $data);
+        }
+        return self::label($section, self::splits($section) && trim((string)($data['settle'] ?? '')) !== '' ? array_diff_key($data, ['item' => 1, 'spec' => 1, 'size' => 1]) : $data);
     }
 
-    /** 이어 둔 것 → 없으면 글자가 똑같은 줄 하나. @return array|null 계약 단가 줄 */
-    public static function match(string $section, array $row, array $items, ?string $target): ?array
+    /**
+     * 품목을 이어 두는 이름표. 세트·배송·등급구분은 빼고 주문마다 pick 이 정함.
+     * 정산등급만 (12-24 사용자 "여기에는 정산등급만 나오게", "택배비도 동일"), 정산등급을 적지 않은 줄은 품목명·규격(세변합)
+     */
+    public static function baseLabel(string $section, array $data): string
     {
+        $settle = self::splits($section) ? trim((string)($data['settle'] ?? '')) : '';
+        return $settle !== '' ? $settle : self::label($section, self::splits($section) ? array_diff_key($data, self::SPLITS) : $data);
+    }
+
+    /** 전에 이어 둔 이름표: v238 까지는 구분까지, v246 까지는 품목명·규격까지 붙어 있었음 @return string[] */
+    public static function oldLabels(string $section, array $data): array
+    {
+        $out = [];
+        foreach (isset($data['_settle']) ? [$data, ['settle' => $data['_settle']] + $data] : [$data] as $d) {
+            array_push($out, self::label($section, $d), self::label($section, array_diff_key($d, self::SPLITS)));
+            if (isset($data['_settle'])) {
+                $out[] = trim((string)$d['settle']);
+            }
+        }
+        return array_values(array_unique($out));
+    }
+
+    /** 청구율 항목의 "정상 배송완료"는 "배송완료"로 부름 (12-24 사용자). 예전 견적에서 만든 계약에 다시 들어와도 같게 */
+    public static function plainRate(array $data): array
+    {
+        return array_map(fn($v) => is_string($v) ? preg_replace('/정상\s*배송\s*완료/u', '배송완료', $v) : $v, $data);
+    }
+
+    /** 구분으로 쓰는 말이면 그 구분의 열쇠 */
+    private static function splitWord(string $v): ?string
+    {
+        $v = self::squash($v);
+        return in_array($v, self::SPEC_SHIP, true) ? 'ship' : (in_array($v, ['세트', '단품'], true) ? 'set' : null);
+    }
+
+    /**
+     * 정산등급은 품목마다 고정, 세트·배송·등급구분은 주문마다 다름 (12-24 사용자). 견적에서 온 계약은 배송구분을 규격 칸에 적거나("전자피아노", "단순배송")
+     * 정산등급의 첫 값이 "품목명 규격"이라 "일체형 단순배송"처럼 붙어 있음. 구분 칸이 비어 있거나 같은 말이면 떼어서 구분으로 읽음. _settle = 떼기 전 이름(전에 이어 둔 것을 찾을 때)
+     */
+    public static function specSplit(array $data): array
+    {
+        $take = function (string $word) use (&$data): bool {
+            $key = self::splitWord($word);
+            $now = $key === null ? '' : self::squash($data[$key] ?? '');
+            if ($key === null || ($now !== '' && $now !== self::squash($word))) {
+                return false;
+            }
+            $data[$key] = trim($now === '' ? $word : (string)$data[$key]);
+            return true;
+        };
+        if ($take((string)($data['spec'] ?? ''))) {
+            unset($data['spec']);
+        }
+        while (preg_match('/^(.*\S)[\s·]+(\S+)$/u', trim((string)($data['settle'] ?? '')), $m) && self::splitWord($m[1]) === null && $take($m[2])) {
+            $data['_settle'] ??= $data['settle'];
+            $data['settle'] = rtrim($m[1], " ·");
+        }
+        return $data;
+    }
+
+    public static function splits(string $section): bool
+    {
+        return $section === 'install' || $section === 'parcel';
+    }
+
+    /** 계약 줄들에 적힌 그 구분의 값 {비교용 글자: 적힌 글자}. 두 가지 이상일 때만 정할 필요가 있음 @return array<string,string> */
+    public static function splitValues(array $items, string $key): array
+    {
+        $out = [];
+        foreach ($items as $it) {
+            $v = trim((string)($it['data'][$key] ?? ''));
+            $out[self::squash($v)] ??= $v;
+        }
+        return $out;
+    }
+
+    /**
+     * 같은 단가 항목의 줄 가운데 이 주문의 구분에 맞는 줄.
+     * 구분은 주문에 직접 고른 값 → 원자료의 구분 칸 → 고객사 규칙의 말이 적힌 것 → "적힌 말이 없을 때" 순서로 정하고, 모르면 정하지 않음
+     * @return array{item:?array,split:array<array{key:string,value:?string,from:?string,lack:bool}>,twin:bool}
+     */
+    public static function pick(string $section, array $row, array $items, array $hit, callable $target, bool $exact = true): array
+    {
+        $family = [$hit];
+        $split = [];
+        $open = false;
+        if (self::splits($section)) {
+            $base = self::baseLabel($section, $hit['data']);
+            $family = array_values(array_filter($items, fn($it) => self::baseLabel($section, $it['data']) === $base));
+        }
+        foreach (self::splits($section) ? self::SPLITS : [] as $key => $_) {
+            $all = self::splitValues($items, $key);
+            if (count($all) < 2) {
+                continue;
+            }
+            [$value, $from] = self::splitOf($section, $key, $row, $all, $target);
+            $mine = self::splitValues($family, $key);
+            if ($value === null) {
+                if (count($mine) > 1) { // 그 품목에 구분이 한 가지뿐이면(구분 없는 사은품, 등급 A 줄 하나뿐인 품목 등) 물을 필요가 없음
+                    $open = true;
+                    $split[] = ['key' => $key, 'value' => null, 'from' => $from, 'lack' => false];
+                }
+                continue;
+            }
+            $only = fn(string $v) => array_values(array_filter($family, fn($it) => self::squash($it['data'][$key] ?? '') === $v));
+            $list = $value === '-' ? [] : $only(self::squash($value));
+            $lack = !$list && $value !== '-' && !in_array(self::squash($value), self::NORMAL, true); // 계약의 이 품목에는 그 구분의 단가가 따로 없음
+            foreach ($list ? [] : self::NORMAL as $n) {
+                $list = $list ?: $only($n);
+            }
+            $split[] = ['key' => $key, 'value' => $value === '-' ? '' : $value, 'from' => $from, 'lack' => $lack || !$list];
+            if ($list) {
+                $family = $list;
+            } else {
+                $open = true;
+            }
+        }
+        if ($section === 'parcel' && ($sized = array_values(array_filter($family, fn($it) => self::squash($row['size'] ?? '') !== '' && self::squash($it['data']['size'] ?? '') === self::squash($row['size']))))) {
+            $family = $sized; // 같은 정산등급에서 세변합마다 단가가 다른 택배비
+        }
+        // 정산등급과 구분이 같은데 단가가 다른 줄: 이 품목으로 찾은 줄이 있으면 그 줄, 아니면 조용히 고르지 않음
+        $prices = fn(array $list) => count(array_unique(array_map(fn($it) => json_encode([array_intersect_key($it['data'], self::REGIONS + ['fee' => 1, 'work' => 1, 'pack' => 1]), $it['subs']]), $list)));
+        $twin = false;
+        if (!$open && $prices($family) > 1) {
+            $name = fn(array $d) => self::squash(($d['item'] ?? '') . '|' . ($d['spec'] ?? ''));
+            $same = array_values(array_filter($family, fn($it) => $exact && $name($it['data']) === $name($hit['data'])));
+            $twin = !$same || $prices($same) > 1;
+            $family = $same ?: $family;
+        }
+        return ['item' => $open || $twin ? null : $family[0], 'split' => $split, 'twin' => $twin];
+    }
+
+    /** 이 주문의 구분 하나 @return array{0:?string,1:?string} [값('-' = 일반), 근거]. 여러 구분의 말이 함께 적혀 있으면 정하지 않음 */
+    private static function splitOf(string $section, string $key, array $row, array $all, callable $target): array
+    {
+        if (isset($row['pick'][$key])) {
+            return [(string)$row['pick'][$key], '직접 선택'];
+        }
+        if (self::squash($row[$key] ?? '') !== '') {
+            $v = self::squash($row[$key]);
+            return isset($all[$v]) ? [$all[$v], '원자료의 ' . self::SPLITS[$key] . ' 칸'] : (in_array($v, self::NORMAL, true) ? ['-', '원자료의 ' . self::SPLITS[$key] . ' 칸'] : [null, "원자료의 \"{$row[$key]}\" 은(는) 계약에 없는 구분"]);
+        }
+        $found = $ruled = $in = [];
+        foreach (array_diff_key($all, ['' => 1]) as $text) {
+            $rule = json_decode((string)$target('word', $section, self::wordSource($key, $text)), true);
+            if (!empty($rule['words'])) {
+                $ruled[] = $text;
+                $in = array_merge($in, $rule['in'] ?? []);
+            }
+            foreach ($rule['in'] ?? [] as $field) {
+                foreach ($rule['words'] ?? [] as $word) {
+                    if (self::squash($word) !== '' && str_contains(self::squash($row[$field] ?? ''), self::squash($word))) {
+                        $found[$text] ??= (self::WORD_FIELDS[$field] ?? $field) . "의 \"{$word}\"";
+                    }
+                }
+            }
+        }
+        if (count($found) > 1) {
+            return [null, implode(', ', $found) . '이(가) 함께 적혀 있음'];
+        }
+        if ($found) {
+            return [(string)array_key_first($found), reset($found)];
+        }
+        $none = $target('wordnone', $section, $key);
+        if ($none === null) {
+            return [null, null];
+        }
+        if (!empty($row['no_memo']) && array_intersect($in, ['msg', 'memo'])) { // 메모 없이 올린 정산은 말이 없는 것인지 알 수 없음
+            return [null, self::NO_MEMO];
+        }
+        return self::uselessNone($none, $ruled) ? [null, '말이 있어도 없어도 같은 구분으로 정해져 있음'] : [$none, '적힌 말 없음'];
+    }
+
+    /** "단순배송"이라는 말을 찾게 해 놓고 말이 없어도 단순배송으로 정한 규칙: 모든 주문이 단순배송이 됨 (12-24 다이나톤에서 생김) */
+    public static function uselessNone(string $none, array $ruled): bool
+    {
+        return $ruled && !array_filter($ruled, fn($v) => self::squash($v) !== self::squash($none));
+    }
+
+    /** 구분 규칙의 열쇠 (settlement_maps.src, kind = word) */
+    public static function wordSource(string $key, string $value): string
+    {
+        return "$key | $value";
+    }
+
+    /** 이어 둔 것 → 없으면 글자가 똑같은 줄 하나. 설치비·택배비는 구분만 다른 줄 가운데 첫 줄을 주고, 구분은 pick 이 정함 @return array|null 계약 단가 줄 */
+    public static function match(string $section, array $row, array $items, ?string $target, ?bool &$exact = null): ?array
+    {
+        $exact = true; // 계약의 그 줄을 짚은 것인지. 정산등급으로만 찾았으면 false
         if ($target !== null) {
             foreach ($items as $it) {
-                if (self::label($section, $it['data']) === $target) {
+                if (self::baseLabel($section, $it['data']) === $target) {
+                    $exact = !self::splits($section);
+                    return $it;
+                }
+            }
+            foreach (self::splits($section) ? $items : [] as $it) {
+                if (in_array($target, self::oldLabels($section, $it['data']), true)) {
                     return $it;
                 }
             }
@@ -198,7 +404,7 @@ class Calc
                 $in = fn($v) => (bool)array_filter($words, fn($w) => $eq($w, $v));
                 $rank = $in($d['load'] ?? '') && $in($d['basis'] ?? '') ? 0 : ($in($d['basis'] ?? '') ? 1 : null);
             } elseif ($section === 'parcel') {
-                $rank = $eq($row['item'] ?? '', $d['item'] ?? '') && (!isset($d['size']) || $eq($row['size'] ?? '', $d['size'])) ? 0 : null;
+                $rank = $eq($row['item'] ?? '', $d['item'] ?? '') && (!isset($d['size']) || $eq($row['size'] ?? '', $d['size'])) ? 0 : ($eq($row['item'] ?? '', $d['settle'] ?? '') ? 1 : null);
             } elseif ($section === 'storage' && count($items) === 1) {
                 $rank = 0;
             }
@@ -208,10 +414,12 @@ class Calc
         }
         ksort($hits);
         $best = reset($hits);
-        return $best && count($best) === 1 ? $best[0] : null; // 여러 줄이 맞으면 사람이 고름
+        $names = $best ? array_unique(array_map(fn($it) => self::baseLabel($section, $it['data']), self::splits($section) ? $best : [])) : [];
+        $exact = $best && count($best) === 1;
+        return $best && (count($best) === 1 || count($names) === 1) ? $best[0] : null; // 여러 줄이 맞으면 사람이 고름
     }
 
-    private static function ton($v): string
+    public static function ton($v): string
     {
         return preg_match('/\d+(\.\d+)?/', (string)$v, $m) ? (string)(float)$m[0] : '';
     }
@@ -262,6 +470,27 @@ class Calc
         return $sum;
     }
 
+    /** 고객사 단가(청구율은 %)를 화면에 보일 모양으로. 설치비는 권역마다 @return array<array{0:string,1:float|string|null}> */
+    public static function prices(string $section, array $item): array
+    {
+        if ($section === 'install') {
+            return array_values(array_filter(array_map(fn($k, $name) => [$name, self::price($item, [$k], 0)], array_keys(self::REGIONS), self::REGIONS), fn($x) => $x[1] !== null));
+        }
+        return [['', self::price($item, $section === 'delivery' ? ['pct'] : self::UNIT[$section], 0)]];
+    }
+
+    /** 품목 단가를 찾아야 하는 줄인지. 추가비만 적힌 줄은 아님 */
+    public static function priced(array $row): bool
+    {
+        return self::noClaim($row) || (float)($row['amount'] ?? 0) != 0.0 || isset($row['unit']) || !array_filter(array_intersect_key($row, self::EXTRAS));
+    }
+
+    /** 주문유형·상태를 청구율 줄과 이을 때의 열쇠 (settlement_maps.src) */
+    public static function deliverySource(array $row): string
+    {
+        return trim(($row['order_type'] ?? '') . ' | ' . ($row['status'] ?? ''), ' |');
+    }
+
     /** 수량에 해당하는 곱: 보관은 엑셀 식대로 평수 × (추가 사용일이 있으면 일수/30, 천원 올림) */
     private static function amount(string $section, array $row, float $unit): float
     {
@@ -282,6 +511,7 @@ class Calc
     /**
      * 재고 수량만 있는 보관비 줄의 청구 수량 (12-22 사용자, 엑셀 "보관비(월말)"과 같음):
      *   파렛트 수 = 재고 ÷ 품목의 1파렛트 적재량(올림), 청구 평수 = 파렛트 수 × 파렛트당 평수
+     * 파렛트당 평수는 품목에 따로 적은 값이 먼저, 없으면 계약 단가 줄의 반영평수 (12-24 사용자)
      * 계약 사용기준이 PLT 면 파렛트 수, 개·박스면 재고 그대로, 그 밖은 평수로 봄.
      * 재고와 적재 기준으로 계산한 값이 먼저이고(12-22 사용자), 계산할 수 없을 때만 적혀 있는 qty 를 씀
      * @return array{qty:?float,unit:string,plt:?float,auto:bool}
@@ -293,12 +523,13 @@ class Calc
         $unit = !$area && preg_match('/plt|파렛|파레|팔레/u', $text) ? 'PLT' : (!$area && preg_match('/개(?!월)|ea|박스|box/u', $text) ? '개' : '평');
         $stock = $row['stock'] ?? null;
         $per = (float)($row['per_plt'] ?? 0);
+        $size = (float)($row['area'] ?? 0) ?: (float)($item['area'] ?? 0);
         $plt = $stock === null ? null : ((float)$stock == 0.0 ? 0.0 : ($per > 0 ? ceil(round($stock / $per, 6)) : null));
         $auto = match (true) {
             $stock !== null && (float)$stock == 0.0 => 0,
             $unit === '개' => $stock,
             $unit === 'PLT' => $plt,
-            default => $plt !== null && (float)($row['area'] ?? 0) > 0 ? round($plt * $row['area'], 3) : null,
+            default => $plt !== null && $size > 0 ? round($plt * $size, 3) : null,
         };
         $qty = $auto ?? $row['qty'] ?? null;
         return ['qty' => $qty === null ? null : (float)$qty, 'unit' => $unit, 'plt' => $plt, 'auto' => $auto !== null];
@@ -343,7 +574,9 @@ class Calc
         $names = self::names($contract, $section);
         $peers = self::peers(self::chain($contract, $section));
         $out['peers'] = array_map(fn($k) => ['level' => $k, 'name' => $names[$k]], $peers);
-        $path = self::route($contract, $section, $row['worker'] ?? null, $sender);
+        $trip = $row['trip'] ?? null; // 수송 정산에서 불러온 운행 (TripMatch)
+        $path = $trip ? self::route($contract, $section, $row['worker'] ?? $trip['haul_carrier'] ?? $trip['carrier'], $trip['haul_carrier'] ?? $trip['carrier'])
+            : self::route($contract, $section, $row['worker'] ?? null, $sender);
         if ($path === null) { // 동급 가운데 누가 일했는지 모르면 그 위 단계까지만 계산
             $out['issues'][] = 'worker';
             $path = range(0, $peers[0] - 1);
@@ -354,20 +587,30 @@ class Calc
             return $out;
         }
         $base = array_fill_keys($path, 0.0);
+        $qtys = []; // 단계별 청구 평수
         $units = $extras = $parts = []; // 단계별 단가·추가비·단가를 이루는 칸 (거래명세서·정산서의 내역)
         $rates = array_fill_keys($path, 1.0);
 
-        $hasBase = $noClaim || (float)($row['amount'] ?? 0) != 0.0 || isset($row['unit']);
-        if ($hasBase || !array_filter(array_intersect_key($row, self::EXTRAS))) {
+        if (self::priced($row)) {
             // 보관료는 어느 센터의 재고인지 정해야 함 (12-22 사용자). 금액이 적힌 줄은 계약 단가가 센터별일 때만
             $noCenter = $section === 'storage' && self::squash($row['center'] ?? '') === '' && ($noClaim || array_filter($items, fn($it) => self::squash($it['data']['center'] ?? '') !== ''));
             if ($noCenter) {
                 $out['issues'][] = 'center';
             }
             // 청구율과 품목 단가는 서로 기다리지 않고 따로 찾음. 한쪽을 못 찾아도 다른 쪽은 보여 줌
-            $it = self::match($section, $row, $items, $target('item', $section, self::source($raw, $row)));
+            $it = self::match($section, $row, $items, $target('item', $section, self::source($raw, $row)), $exact);
             if ($it) {
-                $out['grade'] = self::label($section, $it['data']);
+                $out['base'] = self::baseLabel($section, $it['data']);
+                ['item' => $it, 'split' => $split, 'twin' => $twin] = self::pick($section, $row, $items, $it, $target, $exact);
+                $out['grade'] = $it ? self::label($section, $it['data']) : $out['base'];
+                if ($split) {
+                    $out['split'] = $split;
+                }
+                if (!$it) {
+                    $out['issues'][] = $twin ? 'twin' : 'split';
+                } elseif (array_filter(array_column($split, 'lack'))) {
+                    $out['notes'][] = 'lacksplit';
+                }
             } elseif (!$noCenter) {
                 $out['issues'][] = 'item';
             }
@@ -382,7 +625,7 @@ class Calc
                 $q = self::storageQty($row, $it['data']);
                 $out['qty'] = $row['qty'] = $q['qty'];
                 $out['qty_unit'] = $q['unit'];
-                $out['pallet'] = ['plt' => $q['plt'], 'per_plt' => $row['per_plt'] ?? null, 'area' => $row['area'] ?? null, 'auto' => $q['auto']];
+                $out['pallet'] = ['plt' => $q['plt'], 'per_plt' => $row['per_plt'] ?? null, 'area' => $row['area'] ?? null, 'contract_area' => $it['data']['area'] ?? null, 'auto' => $q['auto']];
                 if ($row['qty'] === null || (isset($row['stock']) && !$q['auto'])) { // 재고가 있는데 적재 기준이 없으면 적힌 수량이 있어도 확인
                     $out['issues'][] = 'qty';
                 }
@@ -391,6 +634,11 @@ class Calc
             $keys = $section === 'install' ? [$out['region'] ?? ''] : self::UNIT[$section];
             $priced = $it && ($section !== 'install' || $out['region']);
             foreach ($path as $k) {
+                if (isset($q) && $q['auto'] && $q['unit'] === '평' && $q['plt'] !== null) { // 협력사에 따로 적은 반영평수 (12-24 사용자). 없으면 고객사와 같은 평수
+                    $own = $k > 0 ? (float)($it['subs']['area'][$k - 1] ?? 0) : 0.0;
+                    $row['qty'] = $own > 0 ? round($q['plt'] * $own, 3) : $q['qty'];
+                    $qtys[$k] = $row['qty'];
+                }
                 $p = $priced ? self::price($it, $keys, $k) : null;
                 $units[$k] = $p === 'real' ? null : $p;
                 if ($p === 'real') {
@@ -406,7 +654,13 @@ class Calc
                     $out['blank'][] = $names[$k];
                 }
             }
+            if ($qtys) {
+                $row['qty'] = $q['qty'];
+            }
             $out['unit'] = $units[0];
+        }
+        if ($trip) {
+            self::trip($contract, $trip, $path, $base, $units, $extras, $out);
         }
         $ref = trim((string)$sender) === '' ? null : self::level($contract, $section, $sender);
         $ref = in_array($ref, $path, true) ? $ref : null;
@@ -417,11 +671,26 @@ class Calc
             if ($v == 0.0) {
                 continue;
             }
-            $hit = self::extra($contract, $k, $v, $ref, $names, $path);
-            $out['extras'][] = ['key' => $k, 'name' => $name, 'claim' => $v, 'found' => (bool)$hit, 'label' => $hit['label'] ?? null];
+            $fix = $row['fix'][$k] ?? null; // 담당자가 정한 종류와 단계별 금액 (12-24 사용자)
+            // 본체·하체처럼 한 주문이 여러 줄이어도 추가비는 한 번 (12-24 사용자). 직접 정한 금액은 그대로 따름
+            $once = $fix ? null : $row['once'][$k] ?? null;
+            $many = $fix ? null : $row['many'][$k] ?? null;
+            $hit = $once ? ['label' => "순번 {$once}에 한 번만 넣음", 'levels' => array_fill_keys($path, 0.0)] : ($many ? null : ($fix ? ['label' => empty($fix['none']) ? '직접 정함' : '추가비 없음', 'levels' => array_replace(array_fill_keys($path, null), array_intersect_key(array_map('floatval', $fix['levels']), array_flip($path)))]
+                : self::extra($contract, $k, $v, $ref, $names, $path, $target('extra', $section, self::extraSource($k, $v)), $out['base'] ?? null)));
+            $as = $fix['as'] ?? $k;
+            if (!$fix && !$once && $hit && !isset(self::EXTRA_CATS[$k])) { // 미분류 금액을 계약 항목과 매칭했으면 그 항목의 종류로. 같은 종류가 이 주문에 이미 있으면 그대로 둠
+                foreach (['lift' => '계단|양중'] + self::EXTRA_WORDS as $c => $word) {
+                    if (isset(self::EXTRA_CATS[$c]) && preg_match("/$word/u", $hit['label']) && (float)($row[$c] ?? 0) == 0.0 && !isset($extras[$path[0]][$c])) {
+                        $as = $c;
+                        break;
+                    }
+                }
+            }
+            $out['extras'][] = ['key' => $k, 'name' => self::EXTRA_CATS[$k] ?? $name, 'as' => $as, 'as_name' => self::EXTRA_CATS[$as] ?? null, 'claim' => $v, 'src' => self::extraSource($k, $v), 'found' => (bool)$hit, 'label' => $hit['label'] ?? null]
+                + ($once ? ['once' => $once] : []) + ($many ? ['many' => $many] : []) + ($fix ? ['by' => $fix['by'] ?? null, 'at' => $fix['at'] ?? null, 'none' => !empty($fix['none'])] : []);
             foreach ($path as $l) {
                 $e = $hit ? $hit['levels'][$l] : null;
-                $extras[$l][$k] = $e;
+                $extras[$l][$as] = $e;
                 $base[$l] = $base[$l] === null || $e === null ? null : $base[$l] + $e;
                 $known[$l] = $known[$l] === null ? null : $known[$l] + ($e ?? 0);
                 if ($e === null) {
@@ -431,7 +700,7 @@ class Calc
         }
         $round = fn($v) => $v === null ? null : round($v, 2);
         $out['levels'] = array_map(fn($k) => ['level' => $k, 'name' => $names[$k], 'amount' => $round($base[$k]), 'known' => $round($known[$k]),
-            'unit' => $units[$k] ?? null, 'rate' => $section === 'install' ? $rates[$k] : null] + (isset($extras[$k]) ? ['extras' => $extras[$k]] : []) + (isset($parts[$k]) ? ['parts' => $parts[$k]] : []), $path);
+            'unit' => $units[$k] ?? null, 'rate' => $section === 'install' ? $rates[$k] : null] + (isset($extras[$k]) ? ['extras' => $extras[$k]] : []) + (isset($parts[$k]) ? ['parts' => $parts[$k]] : []) + (isset($qtys[$k]) ? ['qty' => $qtys[$k]] : []), $path);
         $out['expected'] = $round($base[0]);
         if ($ref !== null) {
             self::compare($section, $row, $ref, $names[$ref], $units[$ref] ?? null, $section === 'install' ? $rates[$ref] : null, $round($base[$ref]), $out);
@@ -439,6 +708,54 @@ class Calc
         $out['issues'] = array_values(array_unique($out['issues']));
         $out['blank'] = array_values(array_unique($out['blank']));
         return $out;
+    }
+
+    /**
+     * 수송 정산의 배차 금액이 계약 단가보다 먼저 (12-24 사용자): 고객사 운임 = 계약사, 매입 운임 = 1차 협력사, 수송 운임 = 수송협력사.
+     * 배차에 없는 단계만 계약 단가로 계산. 배차에 아직 0원이거나 계약에 없는 협력사면 조용히 넘기지 않고 확인하게 함
+     */
+    private static function trip(array $contract, array $trip, array $path, array &$base, array &$units, array &$extras, array &$out): void
+    {
+        $at = [];
+        $lost = [];
+        foreach ([['purchase', $trip['carrier'], 1], ['haul', $trip['haul_carrier'], 2]] as [$k, $name, $i]) {
+            if ($name === null) {
+                continue;
+            }
+            $l = self::level($contract, 'transport', $name);
+            if ($l !== null && in_array($l, $path, true)) {
+                $at[$l] ??= [$trip[$k], $trip['extra'][$i], $name];
+            } else {
+                $lost[] = $name;
+            }
+        }
+        $at[0] = [$trip['sale'], $trip['extra'][0], '고객사'];
+        $zero = [];
+        foreach ($at as $l => [$amount, $extra, $name]) {
+            if ((float)$amount == 0.0) {
+                $zero[] = $name;
+                continue;
+            }
+            $base[$l] = (float)$amount;
+            $units[$l] = (float)$amount - (float)$extra;
+            $extras[$l] = (float)$extra != 0.0 ? ['other' => (float)$extra] : [];
+        }
+        $names = self::names($contract, 'transport');
+        $blank = array_values(array_filter($path, fn($l) => $base[$l] === null));
+        if (!array_diff($blank, array_keys($at))) { // 배차에 없는 단계의 금액을 모두 알면 계약 단가를 찾지 못한 것은 문제가 아님
+            $out['issues'] = array_values(array_diff($out['issues'], ['item', 'split', 'twin', 'price']));
+        }
+        $out['blank'] = array_values(array_intersect($out['blank'], array_map(fn($l) => $names[$l], $blank)));
+        $out['unit'] = $units[0] ?? null;
+        $out['trip'] = array_intersect_key($trip, array_flip(['no', 'sale', 'purchase', 'haul', 'carrier', 'haul_carrier']));
+        if ($zero) {
+            $out['issues'][] = 'tripblank';
+            $out['why'] = '수송 정산에 운임이 0원입니다: ' . implode(', ', $zero);
+        }
+        if ($lost) {
+            $out['issues'][] = 'tripwho';
+            $out['why'] = '배차의 협력사가 계약의 운송비 정산구조에 없습니다: ' . implode(', ', $lost);
+        }
     }
 
     /** 원자료를 준 협력사가 계약에 있으면 파일의 단가·청구율·금액을 그 협력사의 계약 금액과 대조 (엑셀 "정산검증"의 오차). 참고일 뿐 확정을 막지 않음 */
@@ -465,7 +782,7 @@ class Calc
     private static function rates(array $contract, array $row, array $names, array $path, callable $target, array &$out): array
     {
         $std = self::delivery($row);
-        $src = trim(($row['order_type'] ?? '') . ' | ' . ($row['status'] ?? ''), ' |');
+        $src = self::deliverySource($row);
         $it = self::deliveryItem($std, $contract['items']['delivery'] ?? [], $target('delivery', 'delivery', $src));
         $out['std'] = $std;
         $out['rate_name'] = $it ? self::label('delivery', $it['data']) : null;
@@ -488,29 +805,122 @@ class Calc
         return $rates;
     }
 
-    /** 추가비가 계약의 실비 줄과 맞는지 (층당 추가비는 여러 층까지) @return array{label:string,levels:array}|null */
-    private static function extra(array $contract, string $key, float $v, ?int $ref, array $names, array $path): ?array
+    /** 추가비 항목의 고객사 금액. 'real' = 실비 */
+    public static function extraPrice(array $it): float|string|null
+    {
+        return self::price($it, ['price'], 0) ?? self::price($it, ['removal'], 0);
+    }
+
+    /**
+     * 한 주문(본체·하체 등 여러 줄)에 같은 추가비가 되풀이해 적혔을 때 (12-24 사용자 "하나의 주문건으로 봐야해").
+     * 금액이 같으면 한 줄에만 넣고(once = 넣은 순번), 다르면 확인할 주문으로 남김(many = 적힌 금액들). 한 줄에만 적힌 금액은 그대로
+     * @param array<int|string,array{order:?string,no:int,data:array}> $rows 제외하지 않은 줄. order 가 null 이면 묶지 않음
+     * @return array<int|string,array{once?:array,many?:array}>
+     */
+    public static function onceExtras(array $rows): array
+    {
+        $by = $out = [];
+        foreach ($rows as $id => $r) {
+            foreach ($r['order'] === null ? [] : array_keys(self::EXTRAS) as $k) {
+                if ((float)($r['data'][$k] ?? 0) != 0.0) {
+                    $by[$r['order']][$k][$id] = (float)$r['data'][$k];
+                }
+            }
+        }
+        foreach ($by as $kinds) {
+            foreach ($kinds as $k => $list) {
+                if (count($list) < 2) {
+                    continue;
+                }
+                $fixed = array_filter(array_keys($list), fn($id) => isset($rows[$id]['data']['fix'][$k]));
+                $first = reset($fixed) ?: array_key_first($list); // 직접 정한 줄이 있으면 그 줄이 이 주문의 추가비
+                foreach ($list as $id => $_) {
+                    if (count(array_unique($list)) > 1) {
+                        $out[$id]['many'][$k] = implode(', ', array_map(fn($i) => "순번 {$rows[$i]['no']}: " . number_format($list[$i]), array_keys($list)));
+                    } elseif ($id !== $first) {
+                        $out[$id]['once'][$k] = $rows[$first]['no'];
+                    }
+                }
+            }
+        }
+        return $out;
+    }
+
+    /** 원자료의 추가비 − 그 단계의 추가비, 종류마다. once = 같은 주문에 되풀이해 적혀 한 번만 넣은 금액 @return array<string,float> */
+    public static function extraDiff(array $calc, array $data, array $extras): array
+    {
+        $out = [];
+        $list = $calc['extras'] ?? array_map(fn($k) => ['key' => $k, 'claim' => (float)($data[$k] ?? 0)], array_keys(self::EXTRAS));
+        foreach ($list as $e) {
+            $k = empty($e['once']) ? $e['as'] ?? $e['key'] : 'once';
+            $out[$k] = ($out[$k] ?? 0.0) + (float)$e['claim'];
+        }
+        foreach ($extras as $k => $v) {
+            $out[$k] = ($out[$k] ?? 0.0) - (float)$v;
+        }
+        return array_filter(array_map(fn($v) => round($v, 2), $out));
+    }
+
+    /** 추가비를 계약의 추가비 줄과 매칭할 때의 열쇠 (settlement_maps.src, kind = extra): 종류와 금액. 금액이 다르면 계약의 다른 등급 */
+    public static function extraSource(string $key, float $v): string
+    {
+        return self::EXTRAS[$key] . ' | ' . number_format($v, floor($v) == $v ? 0 : 2, '.', '');
+    }
+
+    /** 추가비가 계약의 실비 줄과 맞는지 (층당 추가비는 여러 층까지). $saved = 담당자가 골라 둔 계약 줄 @return array{label:string,levels:array}|null */
+    private static function extra(array $contract, string $key, float $v, ?int $ref, array $names, array $path, ?string $saved = null, ?string $grade = null): ?array
     {
         $at = [];
         foreach ($path as $k) {
             $at[$k] = $k === 0 ? 0 : self::level($contract, 'extra', $names[$k]);
         }
-        // 원자료를 준 협력사의 단가와 맞는 줄. 누가 준 자료인지 모르면 아래 단계부터 같은 금액을 찾음
-        foreach ($ref !== null ? [$ref] : array_reverse($path) as $k) {
-            if ($at[$k] !== null && ($hit = self::extraAt($contract, $key, $v, $at[$k], $at, $path))) {
-                return $hit;
+        $lines = $contract['items']['extra'] ?? [];
+        $tiers = $ref !== null ? [$ref] : array_reverse($path);
+        $find = function (array $its, bool $any) use ($tiers, $key, $v, $at, $path): ?array {
+            foreach ($tiers as $k) {
+                if ($at[$k] !== null && ($hit = self::extraAt(['items' => ['extra' => $its]], $key, $v, $at[$k], $at, $path, $any))) {
+                    return $hit;
+                }
+            }
+            return null;
+        };
+        // 금액이 원자료와 달라도 고른 줄의 계약 금액으로 (원자료는 참고)
+        $of = function (array $it) use ($key, $v, $at): array {
+            $cols = $key === 'lower' && self::price($it, ['removal'], 0) !== null ? ['removal'] : ['price'];
+            return ['label' => self::label('extra', $it['data']), 'levels' => array_map(fn($l) => ($p = $l === null ? null : self::price($it, $cols, $l)) === 'real' ? $v : $p, $at)];
+        };
+        if ($saved !== null && ($mine = array_values(array_filter($lines, fn($it) => self::squash(self::label('extra', $it['data'])) === self::squash($saved))))) {
+            return $find($mine, true) ?? (count($mine) === 1 ? $of($mine[0]) : null); // 이름표가 같은 줄이 여럿이면 금액이 맞는 줄만
+        }
+        // 정산등급을 적은 줄은 그 정산등급의 품목에만 (12-24 사용자 "양중비외 실비도 정산등급을 만드는게"). 비운 줄은 모든 품목
+        $settle = fn(array $it) => self::squash((string)($it['data']['settle'] ?? ''));
+        $same = array_values(array_filter($lines, fn($it) => $settle($it) !== '' && $settle($it) === self::squash((string)$grade)
+            && (($key === 'lower' && self::price($it, ['removal'], 0) !== null) || preg_match('/' . self::EXTRA_WORDS[$key] . '/u', self::squash(($it['data']['kind'] ?? '') . ($it['data']['item'] ?? ''))))));
+        if ($same) {
+            $hit = $find($same, false);
+            if ($hit || (count($same) === 1 && !self::price($same[0], ['per_floor'], 0) && !in_array(null, ($one = $of($same[0]))['levels'], true))) {
+                return $hit ?? $one;
             }
         }
-        return null;
+        // 계약 품목의 정산등급(적지 않은 품목은 품목명·규격, $grade 와 같은 이름)에 붙인 줄은 다른 품목에 쓰지 않음
+        $goods = [];
+        foreach (['install', 'parcel'] as $sec) {
+            foreach ($contract['items'][$sec] ?? [] as $it) {
+                $goods[] = self::squash(self::baseLabel($sec, $it['data']));
+            }
+        }
+        $contract['items']['extra'] = array_values(array_filter($lines, fn($it) => $settle($it) === '' || !in_array($settle($it), $goods, true)));
+        // 원자료를 준 협력사의 단가와 맞는 줄. 누가 준 자료인지 모르면 아래 단계부터 같은 금액을 찾음
+        return $find($contract['items']['extra'], false);
     }
 
-    private static function extraAt(array $contract, string $key, float $v, int $mine, array $at, array $path): ?array
+    private static function extraAt(array $contract, string $key, float $v, int $mine, array $at, array $path, bool $any = false): ?array
     {
         $real = null;
         foreach ($contract['items']['extra'] ?? [] as $it) {
             $text = self::squash(($it['data']['kind'] ?? '') . ($it['data']['item'] ?? ''));
             $lower = $key === 'lower' && self::price($it, ['removal'], $mine) !== null; // 내림서비스는 별도 칸에 적기도 함
-            if (!$lower && !str_contains($text, self::EXTRA_WORDS[$key])) {
+            if (!$any && !$lower && !preg_match('/' . self::EXTRA_WORDS[$key] . '/u', $text)) {
                 continue;
             }
             $cols = $lower ? ['removal'] : ['price'];
@@ -556,7 +966,7 @@ class Calc
             } elseif ($resolve === 'real' && $l['known'] !== null) {
                 $l['amount'] = $l['known'];
                 foreach ($l['extras'] ?? [] as $k => $e) {
-                    if ($e === null) {
+                    if ($e === null && isset($data[$k])) {
                         $l['extras'][$k] = (float)$data[$k];
                         $l['amount'] = round($l['amount'] + (float)$data[$k], 2);
                     }

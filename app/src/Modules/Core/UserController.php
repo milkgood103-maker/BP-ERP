@@ -21,7 +21,7 @@ class UserController
                     c.name AS center_name,
                     CASE u.role WHEN "carrier" THEN (SELECT name FROM carriers WHERE id = u.partner_id)
                                 WHEN "customer" THEN (SELECT name FROM customers WHERE id = u.partner_id) END AS partner_name
-             FROM users u LEFT JOIN centers c ON c.id = u.center_id ' . (StaffController::ready() ? 'WHERE u.no_login = 0 ' : '') . '
+             FROM users u LEFT JOIN centers c ON c.id = u.center_id ' . (StaffController::ready() ? 'WHERE u.no_login = 0 ' . (SignupController::instant() ? 'AND u.link_pending = 0 ' : '') : '') . '
              ORDER BY u.active DESC, FIELD(u.role,"ceo","lead","senior","manager","temp","worker","carrier","customer"), u.name'
         );
         if (LoginGuard::ready()) {
@@ -69,6 +69,9 @@ class UserController
         }
         if (!empty($before['no_login'])) {
             throw new HttpException(409, '아직 가입하지 않은 직원입니다. [직원 등록]에서 고쳐 주세요.');
+        }
+        if (!empty($before['link_pending'])) {
+            throw new HttpException(409, '새로 가입한 사람입니다. 누구인지 먼저 확인해 주세요.');
         }
         // 대표 계정(비밀번호·역할 포함)은 대표만 고침
         if ($before['role'] === 'ceo' && Auth::user()['role'] !== 'ceo') {

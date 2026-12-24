@@ -177,11 +177,55 @@ class RateSetController
         foreach ($rows as $r) {
             $s = $byId[$r['set_id']];
             $base = ['key' => self::routeKey($s), 'set_id' => (int)$s['id'], 'customer_name' => $s['customer_name'] ?? '공통',
+                'origin' => (string)$s['origin'], 'origin_center_id' => (int)$s['origin_center_id'], 'destination' => (string)$s['destination'], 'dest_center_id' => (int)$s['dest_center_id'],
+                'has_via' => (string)$s['waypoints'] !== '', 'customer_id' => (int)$s['customer_id'],
                 'vehicle_type' => (string)$r['vehicle_type'], 'route' => trim($s['origin'] . ' → ' . ($s['waypoints'] ? str_replace('|', ' → ', $s['waypoints']) . ' → ' : '') . $s['destination'])];
             $out[] = $base + ['kind' => 'first', 'carrier_id' => (int)$r['carrier_id'], 'carrier_name' => $names[$r['carrier_id']] ?? '', 'amount' => (int)$r['amount']];
             foreach ($subs[(int)$r['id']] ?? [] as $x) {
                 $out[] = $base + ['kind' => 'haul', 'carrier_id' => (int)$x['carrier_id'], 'carrier_name' => $names[$x['carrier_id']] ?? '', 'amount' => (int)$x['amount']];
             }
+        }
+        return $out;
+    }
+
+    /**
+     * 계약 운송비의 하차지·톤수마다 수송 단가에 적힌 수송협력사 운임 (12-24 사용자: 2~4차 단가를 가져오기)
+     * 계약 줄에는 상차지가 없어 상차지별로 돌려주고 화면에서 고름. 역방향 포함, 경유지가 있는 단가는 뺌.
+     * 같은 상차지·협력사에 단가가 여럿이면 이 고객사 → 공통 → 다른 고객사 순. 그래도 금액이 갈리면 amount = null
+     * @param array $rows [{dest, ton}] @return array 줄마다 [{origin, carrier, amount}]
+     */
+    public static function haulPrices(string $customer, array $rows): array
+    {
+        $flat = fn($v) => mb_strtolower((string)preg_replace('/\s+/u', '', (string)$v));
+        $mine = array_map('intval', array_column(Db::all("SELECT customer_id FROM partners WHERE customer_id IS NOT NULL AND COALESCE(NULLIF(short_name, ''), name) = ?", [$customer]), 'customer_id'));
+        $entries = array_filter(self::carrierEntries(), fn($e) => $e['kind'] === 'haul' && !$e['has_via']);
+        $centers = $out = [];
+        foreach ($rows as $row) {
+            $dest = trim((string)($row['dest'] ?? ''));
+            $ton = $flat($row['ton'] ?? '');
+            $found = [];
+            if ($dest !== '' && $ton !== '') {
+                $centers[$dest] ??= CenterController::idByName($dest) ?? 0;
+                foreach ($entries as $e) {
+                    if ($flat($e['vehicle_type']) !== $ton) {
+                        continue;
+                    }
+                    $is = fn($end, $name) => ($centers[$dest] && $e[$end] === $centers[$dest]) || $flat($e[$name]) === $flat($dest);
+                    $from = $is('dest_center_id', 'destination') ? $e['origin'] : ($is('origin_center_id', 'origin') ? $e['destination'] : null);
+                    if ($from === null || $from === '') {
+                        continue;
+                    }
+                    $rank = in_array($e['customer_id'], $mine, true) ? 0 : ($e['customer_id'] ? 2 : 1);
+                    $found[$from . "\0" . $e['carrier_name']][$rank][] = $e['amount'];
+                }
+            }
+            $list = [];
+            foreach ($found as $k => $ranks) {
+                [$from, $carrier] = explode("\0", (string)$k);
+                $amounts = array_unique($ranks[min(array_keys($ranks))]);
+                $list[] = ['origin' => $from, 'carrier' => $carrier, 'amount' => count($amounts) === 1 ? reset($amounts) : null];
+            }
+            $out[] = $list;
         }
         return $out;
     }
@@ -329,6 +373,7 @@ class RateSetController
         unset($s['haul_carrier_ids']);
         if (!Auth::isInternal()) {
             unset($s['contract_partner_id'], $s['contract_name']);
+            $s['customer_name'] = PartnerController::official('customer', $s['customer_id'], $s['customer_name']); // 약칭은 내부에서만
         }
         return $s;
     }

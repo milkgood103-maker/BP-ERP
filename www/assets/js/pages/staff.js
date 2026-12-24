@@ -1,4 +1,4 @@
-// 직원 등록 (12-23 사용자): 가입 전에 직원을 먼저 등록하고, 가입하면 [권한 관리]의 승인에서 연결. 급여·주민번호는 급여 관리에서
+// 직원 등록 (12-23 사용자): 가입 전에 직원을 먼저 등록하고, 가입하면 [권한 관리]에서 확인하고 연결. 급여·주민번호는 급여 관리에서
 import { addCompany, companiesModal } from '../companies.js';
 import { api, bindPhone, can, esc, fail, formData, icon, lookups, modal, nameOptions, options, phoneNo, showErrors, toast, today } from '../core.js';
 
@@ -24,7 +24,7 @@ export async function render(page, actions) {
   actions.querySelector('[data-companies]').onclick = () => companiesModal(reload);
   actions.querySelector('[data-new]').onclick = () => edit({});
   const count = { on: r.items.filter(u => u.active).length, before: r.items.filter(u => u.active && u.no_login).length, off: r.items.filter(u => !u.active).length };
-  page.innerHTML = `${r.waiting ? `<a class="notice navy" href="#/users" style="text-decoration:none">${icon.shield}<div><b>가입 승인을 기다리는 신청 ${r.waiting}건</b>이 있습니다. 눌러서 등록한 직원과 연결해 주세요.</div></a>` : ''}
+  page.innerHTML = `${r.waiting ? `<a class="notice navy" href="#/users" style="text-decoration:none">${icon.shield}<div><b>새로 가입한 사람 ${r.waiting}명</b>이 있습니다. 눌러서 누구인지 확인하고 등록한 직원과 연결해 주세요.</div></a>` : ''}
   ${r.missing.length ? `<section class="card"><div class="card-h"><h2>미등록 출퇴근 이름 ${r.missing.length}명</h2><span class="sub">최근 60일 · 누르면 등록</span></div><div class="card-b"><div style="display:flex;gap:8px;flex-wrap:wrap">${r.missing.map((x, i) => `<button type="button" class="btn sm" data-miss="${i}" style="flex:none">+ ${esc(x.name)}${x.company ? ` <span class="sub">${esc(x.company)}</span>` : ''}</button>`).join('')}</div></div></section>` : ''}
   <section class="card"><div class="card-h"><h2>직원</h2><button type="button" class="btn sm" data-bulk disabled>고른 직원 소속 바꾸기</button><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><input class="inp sm" type="search" data-q placeholder="이름, 사원번호, 소속, 연락처" aria-label="직원 찾기" value="${esc(filter.q)}" style="width:230px">
     <div class="seg" role="group" aria-label="상태">${[['on', `재직 ${count.on}`], ['before', `가입 전 ${count.before}`], ['off', `퇴사 ${count.off}`]].map(([k, l]) => `<button type="button" data-s="${k}">${l}</button>`).join('')}</div></div></div>
@@ -73,7 +73,7 @@ export async function render(page, actions) {
       <label class="field">센터<select class="inp" name="center_id">${options(L.centers, u.center_id, { empty: '—' })}</select></label>
       <label class="field">근태 관리 이름<input class="inp" name="attendance_name" maxlength="80" value="${esc(u.attendance_name || '')}" placeholder="비우면 이름과 같음"></label>
       ${u.id ? `<label class="field">재직 상태<select class="inp" name="active"><option value="1">재직</option><option value="0"${u.active ? '' : ' selected'}>퇴사${joined ? ' (로그인 차단)' : ''}</option></select></label>` : ''}</div>
-      <span class="sub">근태 관리 이름은 출퇴근 설문에 적는 이름과 같아야 근무일수가 이어집니다.${u.payroll ? ' 사원번호와 입사일은 급여 관리에서 바꿉니다.' : ''}${joined ? ' 직급과 비밀번호는 권한 관리에서 바꿉니다.' : ' 직원이 나중에 앱에서 가입하면 권한 관리에서 승인하면서 이 직원과 연결합니다.'}</span></form>`,
+      <span class="sub">근태 관리 이름은 출퇴근 설문에 적는 이름과 같아야 근무일수가 이어집니다.${u.payroll ? ' 사원번호와 입사일은 급여 관리에서 바꿉니다.' : ''}${joined ? ' 직급과 비밀번호는 권한 관리에서 바꿉니다.' : ' 직원이 나중에 앱에서 가입하면 권한 관리에서 확인하고 이 직원과 연결합니다.'}</span></form>`,
     { footer: `${u.id && u.no_login && !u.payroll ? '<button type="button" class="btn" data-del style="margin-right:auto">삭제</button>' : ''}${u.id && can('payroll.manage') ? '<a class="btn" href="#/payroll/staff" data-pay>급여 설정으로</a>' : ''}<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>저장</button>` });
     const f = m.el.querySelector('[data-f]');
     bindPhone(f.phone);

@@ -1,5 +1,6 @@
 <?php
 use App\Modules\Attendance\AttendanceController;
+use App\Modules\Attendance\OvertimeController;
 use App\Modules\Attendance\PunchController;
 
 /** @var App\Core\Router $router */
@@ -23,3 +24,10 @@ $router->add('GET', '/attendance/sites', [PunchController::class, 'sites'], 'att
 $router->add('POST', '/attendance/sites', [PunchController::class, 'saveSite'], 'attendance.edit');
 $router->add('PUT', '/attendance/sites/rule', [PunchController::class, 'saveRule'], 'attendance.edit');
 $router->add('PUT', '/attendance/sites/{id}', [PunchController::class, 'saveSite'], 'attendance.edit');
+
+// 추가 근무·휴일 근무 신청: 본인 것은 누구나, 승인은 수석·대표 (컨트롤러에서 확인)
+$router->add('GET', '/attendance/overtime', [OvertimeController::class, 'index']);
+$router->add('GET', '/attendance/overtime/count', [OvertimeController::class, 'count']);
+$router->add('POST', '/attendance/overtime', [OvertimeController::class, 'create']);
+$router->add('PUT', '/attendance/overtime/start', [OvertimeController::class, 'saveStart'], 'attendance.edit');
+$router->add('POST', '/attendance/overtime/{id}', [OvertimeController::class, 'decide']);

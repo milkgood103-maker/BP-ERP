@@ -20,7 +20,7 @@ class PublicLinkController
     {
         [$link, $d] = $this->load($req->param('token'));
         return [
-            'carrier_name' => $link['carrier_name'],
+            'carrier_name' => PartnerController::official('carrier', $link['carrier_id'], $link['carrier_name']),
             'expires_at' => $link['expires_at'],
             'submitted_at' => $link['submitted_at'],
             'dispatch' => [

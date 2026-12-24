@@ -4,27 +4,34 @@
 export const SECTIONS = { install: '설치비·배송비', transport: '운송비(용차)', handling: '입출고비(상하차)', storage: '보관비(창고)', parcel: '택배비', return: '반품비', etc: '기타 정산', labor: '도급비', statement: '거래명세표(합계 확인용)' };
 
 const DATE = ['시공일', '배송일', '배송확정일', '일자', '날짜', '확정일', '등록일', '접수일'];
+/** 주문을 등록한 날 (12-24 사용자). 배송일·집하일과 따로 적고, 정산서 양식의 등록일 칸에 들어감. 계약 기간은 배송일로 봄 */
+const REG = ['reg_date', '등록일', ['주문등록일', '등록일', '주문일', '접수일']];
 const CUSTOMER = ['화주', '고객사명', '고객사', '거래처명', '거래처'];
 const NOTE = ['비고', '기사메모', '메모'];
+/** 주문에 적힌 말 (12-24 사용자: 정산 검증에서 보고, 여기에 적힌 말로 세트·배송·등급구분을 정함). 전화번호·비밀번호·동호수는 가려서 보냄 */
+const MSG = ['msg', '배송메세지', ['배송메세지', '배송메시지', '배송요청사항', '배송요청', '배송메모', '요청사항', '고객요청', '배송시메세지', '배송시메시지', '전달사항', '배송특이사항', '배송비고', '고객메모', '고객메세지', '고객메시지', '주문메모', '주문메세지', '주문메시지', '배송시요청', '메세지', '메시지']], MEMO = ['memo', '기사메모', ['기사메모', '설치메모', '시공메모', '기사비고', '기사님메모', '기사전달', '기사코멘트', '기사특이사항', '기사전달사항', '배송기사메모', '설치비고', '시공비고', '설치특이사항']];
+const REST = ['note', '비고', ['비고', '메모', '특이사항']];
+/** 원자료에 구분 칸이 따로 있을 때. "배송구분" 머리글은 주문상태로 쓰는 업체가 많아 직접 고르게 함 */
+const SPLIT = [['set', '세트구분', ['세트구분', '세트여부']], ['ship', '배송구분(단순배송 등)', ['단순배송여부', '배송방법', '배송유형']], ['grade', '등급구분', ['등급구분']]];
 /** 항목별 칸: [열쇠, 이름, 머리글 후보(앞이 먼저), 꼭 필요한지] */
 export const FIELDS = {
   install: [
-    ['date', '시공일·배송일', DATE], ['customer', '고객사', CUSTOMER], ['order_no', '주문번호', ['고객사주문번호', '주문번호', '오더번호', 'AL오더', '오더']], ['order_no2', '다른 주문번호', ['AL오더', '오더번호', '주문번호']],
+    ['date', '시공일·배송일', DATE], REG, ['customer', '고객사', CUSTOMER], ['order_no', '주문번호', ['고객사주문번호', '주문번호', '오더번호', 'AL오더', '오더']], ['order_no2', '다른 주문번호', ['AL오더', '오더번호', '주문번호']],
     ['recipient', '수취인', ['수취인', '고객명', '받는분', '수령인', '성명']], ['address', '주소', ['주소', '배송지']],
     ['item_code', '품목코드', ['상품코드', '품목코드', '모델코드', '모델명']], ['item', '품목명', ['상품명', '품목명', '품목', '제품명'], true], ['type', '유형', ['유형', '품목유형', '정산등급']], ['qty', '수량', ['수량', '출고수량']],
     ['order_type', '주문유형', ['주문유형', '등록구분', '오더구분']], ['status', '주문상태', ['주문상태', '배송구분', '배송상태', '상태']],
     ['rate', '청구율', ['업체청구', '청구율', '청구비율', '요율']], ['unit', '단가', ['배송비청구단가', '배송비단가', '설치단가', '설치비단가', '시공단가', '단가']], ['amount', '금액', ['배송비청구합', '설치합계', '설치비합계', '청구합계', '청구합', '합계금액', '금액', '합계']],
-    ['region_fee', '권역비', ['권역비']], ['ladder', '사다리차', ['사다리']], ['lift', '양중비', ['양중']], ['lower', '내림서비스', ['내림']], ['toll', '통행료', ['통행료', '도선료']], ['bs', 'BS비용', ['BS비용', 'BS']], ['other', '기타비용', ['기타비용', '추가비']],
-    ['cod', '착불비(현금수금)', ['착불비', '현금수금', '착불']], ['note', '비고', NOTE],
+    ['region_fee', '권역비', ['권역비']], ['ladder', '사다리차', ['사다리']], ['lift', '양중비', ['양중', '계단배송']], ['lower', '내림서비스', ['내림']], ['toll', '통행료', ['통행료', '도선료']], ['bs', 'BS비용', ['BS비용', 'BS']], ['other', '기타비용', ['기타비용', '추가비']],
+    ['cod', '착불비(현금수금)', ['착불비', '현금수금', '착불']], MSG, MEMO, REST, ...SPLIT,
   ],
   transport: [['date', '일자', ['상차일', ...DATE]], ['customer', '고객사', CUSTOMER], ['ton', '톤수', ['톤급', '톤수', '차량톤수', '차종', '차량']], ['from', '상차지', ['상차지', '출발지']], ['to', '하차지', ['하차지', '도착지']], ['qty', '대수', ['대수', '회전수']], ['unit', '단가', ['단가']],
     ['amount', '금액', ['운송임', '운송비', '운임', '합계금액', '금액', '합계']], ['other', '추가비', ['추가비', '경유비', '기타비용']], ['note', '비고', NOTE]],
-  handling: [['date', '일자', ['입고일자', '입고일', '출고일', ...DATE]], ['customer', '고객사', CUSTOMER], ['item', '품목', ['품목명', '품목', '상품명']], ['kind', '구분', ['구분']], ['size', '크기', ['CONT/용차크기', '용차크기', '크기', '규격', '사용기준']], ['load', '벌크·팔레트', ['벌크/팔레트', '수작업여부', '벌크', '적재기준']],
-    ['qty', '수량', ['수량']], ['unit', '단가', ['상하차비단가', '단가']], ['amount', '금액', ['합계금액', '금액', '상하차비합계', '합계', '상하차비']], ['note', '비고', NOTE]],
+  handling: [['date', '일자', ['입고일자', '입고일', '출고일', ...DATE]], REG, ['customer', '고객사', CUSTOMER], ['item', '품목', ['품목명', '품목', '상품명']], ['kind', '구분', ['구분']], ['size', '크기', ['CONT/용차크기', '용차크기', '크기', '규격', '사용기준']], ['load', '벌크·팔레트', ['벌크/팔레트', '수작업여부', '벌크', '적재기준']],
+    ['qty', '수량', ['수량']], ['unit', '단가', ['상하차비단가', '단가']], ['amount', '금액', ['합계금액', '금액', '상하차비합계', '합계', '상하차비']], MSG, MEMO, REST],
   storage: [['center', '센터', ['센터', '센터명', '보관센터', '창고명', '물류센터']], ['date', '입고일', ['입고일', '시작일', ...DATE]], ['customer', '고객사', CUSTOMER], ['days', '추가 사용일', ['추가사용일', '사용일수', '일수']], ['qty', '평수·파렛트 수', ['사용평수', '평수', 'PLT수량', 'PLT']], ['stock', '재고 수량', ['실사수량', '재고수량', '당월재고', '양품', '수량']], ['per_plt', '1파렛트 적재량', ['적재량']], ['unit', '단가', ['창고비단가', '보관비단가', '보관단가', '단가', '임대료']], ['amount', '금액', ['창고비합계', '보관비합계', '합계금액', '금액', '합계', '창고비', '보관비']], ['item_code', '품목코드', ['품목코드', '상품코드', '코드']], ['item', '구분·품목명', ['구분', '품목명', '품목', '센터', '코드명']], ['note', '비고', NOTE]],
-  parcel: [['date', '일자', ['집하일', '발송일', ...DATE]], ['customer', '고객사', CUSTOMER], ['order_no', '운송장번호', ['운송장번호', '송장번호', '주문번호']], ['recipient', '받는 분', ['수하인명', '고객명', '수취인', '받는분']], ['address', '주소', ['주소', '수하인주소']], ['item', '품목명', ['품목명', '상품명', '품목']], ['size', '세변합·운임타입', ['세변합', 'BCR합계', '운임타입']],
-    ['qty', '수량', ['박스수량', '수량']], ['rate', '청구율', ['청구율']], ['unit', '단가', ['택배단가', '기본운임', '단가']], ['amount', '금액', ['택배비합계', '운임합계', '합계금액', '금액', '합계', '운임']], ['note', '비고', NOTE]],
-  etc: [['date', '일자', DATE], ['customer', '고객사', CUSTOMER], ['item', '내용', ['품목', '항목', '내용', '적요', '구분'], true], ['qty', '수량', ['수량']], ['unit', '단가', ['단가']], ['amount', '금액', ['합계금액', '공급가', '금액', '합계'], true], ['note', '비고', NOTE]],
+  parcel: [['date', '일자', ['집하일', '발송일', ...DATE]], REG, ['customer', '고객사', CUSTOMER], ['order_no', '운송장번호', ['운송장번호', '송장번호', '주문번호']], ['recipient', '받는 분', ['수하인명', '고객명', '수취인', '받는분']], ['address', '주소', ['주소', '수하인주소']], ['item', '품목명', ['품목명', '상품명', '품목']], ['size', '세변합·운임타입', ['세변합', 'BCR합계', '운임타입']],
+    ['qty', '수량', ['박스수량', '수량']], ['rate', '청구율', ['청구율']], ['unit', '단가', ['택배단가', '기본운임', '단가']], ['amount', '금액', ['택배비합계', '운임합계', '합계금액', '금액', '합계', '운임']], MSG, MEMO, REST, ...SPLIT],
+  etc: [['date', '일자', DATE], REG, ['customer', '고객사', CUSTOMER], ['item', '내용', ['품목', '항목', '내용', '적요', '구분'], true], ['qty', '수량', ['수량']], ['unit', '단가', ['단가']], ['amount', '금액', ['합계금액', '공급가', '금액', '합계'], true], ['note', '비고', NOTE]],
 };
 // 칸이 같은 카테고리
 FIELDS.return = FIELDS.parcel;
@@ -58,8 +65,29 @@ export function cellDate(v) {
   return d.getUTCMonth() === m[2] - 1 && d.getUTCDate() === +m[3] ? d.toISOString().slice(0, 10) : '';
 }
 
+/** 메모에 섞인 전화번호, 현관 비밀번호, 동·호수 가리기 (서버 SettlementController::mask 와 같음) */
+export const mask = v => v
+  .replace(/(?<!\d)(?:\+?82[-. ]?0?|0)(?:1[016789]|2|[3-6]\d|70|50\d)[-.) ]*\d{3,4}[-. ]*\d{4}(?!\d)/g, '***')
+  .replace(/((?:비번|비밀번호|패스워드|현관|출입|공동|경비|열쇠|도어락|번호키)[^\d#*]{0,12})[\d#*][\d#* ]{2,}/g, '$1***')
+  .replace(/[#*]\s*\d{3,}[#*]?|\d{3,}\s*[#*]/g, '***')
+  .replace(/\d+\s*동\s*\d+\s*호|\d{2,}\s*호(?![가-힣])/g, '***');
+
+/** 화면에서 보는 주소: 도로명·지번의 번호까지만. 동·호수와 건물 이름은 서버로 보내지 않음 (서버 SettlementController::street 와 같음) */
+export const street = raw => {
+  const v = raw.trim().replace(/\s+/g, ' ');
+  const m = /^.*?(?:로|길|(?<=[가-힣])(?<!\s[가나다라마바사아자차])동|리|가|읍|면) ?(?:지하 ?|산 ?)?\d+(?:-\d+)?(?:번지)?(?=[ ,(]|$)/.exec(v);
+  return mask(m ? m[0] : v.split(' ').slice(0, 3).join(' '));
+};
+
+/** 주문번호 칸에 전화번호를 적는 업체가 있음. 전화번호는 저장하지 않으므로 다른 주문번호 → 고객명과 뒤 네 자리로 바꿈 (서버 SettlementController::orderNo 와 같음) */
+export const isPhone = v => (/^(\+?82[-. ]?)?0?1[016789][-. ]?\d{3,4}[-. ]?\d{4}$/.test(v) && /^(\+|0|82)|[-. ]/.test(v))
+  || /^(\+?82[-. ]?\(?0?|\(?0)(2|3[1-3]|4[1-4]|5[0-5]\d?|6[1-4]|70)\)?[-. ]?\d{3,4}[-. ]?\d{4}$/.test(v) // 유선·인터넷·안심번호
+  || /^(15(22|33|44|66|77|88|99)|16(00|11|22|33|44|55|61|66|70|88|99)|18(00|11|33|44|55|66|77|99))[-. ]\d{4}$/.test(v); // 대표번호
+const orderNo = r => !isPhone(r.order_no) ? r.order_no : r.order_no2 && !isPhone(r.order_no2) ? r.order_no2 : `${r.recipient || ''} ${r.order_no.slice(-4)}`.trim();
+
 /** 반품 줄인지: 한 칸에 반품·회송·회수라고만 적힌 줄 (12-22 사용자: 택배비와 반품비를 나눔). 머리글 없는 칸에 적는 업체도 있어 모든 칸을 봄 */
-export const isReturnRow = cells => cells.some(c => typeof c === 'string' && /^(반품|회송|회수)(비|건|택배|출고)?$/.test(c.replace(/\s+/g, '')));
+export const isReturn = c => typeof c === 'string' && /^(반품|회송|회수)(비|건|택배|출고)?$/.test(c.replace(/\s+/g, ''));
+export const isReturnRow = cells => cells.some(isReturn);
 
 /** 시트 이름으로 항목 짐작 */
 export function guessSection(name) {
@@ -87,6 +115,8 @@ export function guessCols(section, header) {
       if (i >= 0) { cols[key] = i; used.add(i); break; }
     }
   }
+  // 날짜 열이 등록일 하나뿐이면 일자와 등록일에 함께 씀
+  if (FIELDS[section].includes(REG) && cols.date != null && cols.reg_date == null && REG[2].some(w => heads[cols.date].includes(w))) cols.reg_date = cols.date;
   return cols;
 }
 
@@ -135,6 +165,11 @@ export function applyConfig(book, config) {
     const heads = headKeys(s.rows[at]);
     s.header = at;
     s.cols = Object.fromEntries(want.map(([k, t]) => [k, heads.indexOf(t)]));
+    const guess = guessCols(c.section, s.rows[at]); // 등록일·배송메세지·기사메모 칸이 생기기 전에 저장한 양식
+    for (const k of ['reg_date', 'msg', 'memo']) if (s.cols[k] == null && guess[k] != null && (k === 'reg_date' || !Object.entries(s.cols).some(([x, i]) => i === guess[k] && x !== 'note'))) {
+      s.cols[k] = guess[k];
+      if (k !== 'reg_date' && s.cols.note === guess[k]) delete s.cols.note; // 전에는 기사메모를 비고로 읽었음
+    }
     hits += want.length;
   }
   return hits ? { sheets: out, hits } : null;
@@ -148,6 +183,21 @@ export function findFormat(book, formats, partner) {
 const TOTAL = /^(총|누)?(합계|소계|총계|계)(금액)?$/;
 /** 금액 열도 단가 열도 없는 시트(재고 파일 등): 청구 금액 없이 올리고 계약 단가로 계산 (12-22 사용자) */
 export const noAmount = s => !!FIELDS[s.section] && FIELDS[s.section] !== FIELDS.etc && s.cols.amount == null && s.cols.unit == null;
+/** 주문번호로 지정한 열에 전화 번호가 들어 있는지: 적힌 칸의 절반 이상 */
+export function phoneOrders(s) {
+  if (s.section !== 'install' || s.cols.order_no == null) return false;
+  const list = s.rows.slice(s.header + 1).map(r => cellText(r[s.cols.order_no])).filter(Boolean);
+  return list.length > 0 && list.filter(isPhone).length * 2 >= list.length;
+}
+const SAYS = /단순배송|문앞|연락|부재|경비실|엘리베이터|엘베|방문|요청|부탁|주세요|해피콜|조립|회수/;
+/** 메모처럼 보이는 열: 글이 적혀 있고 배송 메모에 흔한 말이 나오는 열. 많이 나오는 것부터 */
+export function memoLike(s) {
+  const body = s.rows.slice(s.header + 1), width = Math.max(0, ...s.rows.slice(0, 30).map(r => r.length));
+  const known = new Set(['recipient', 'address', 'item', 'item_code', 'type', 'order_type', 'status', 'date', 'reg_date'].map(k => s.cols[k]));
+  return Array.from({ length: width }, (_, i) => ({ i, n: known.has(i) ? 0 : body.filter(r => SAYS.test(String(r[i] ?? ''))).length })).filter(x => x.n).sort((a, b) => b.n - a.n).map(x => x.i);
+}
+/** 그 칸으로 지정한 열에 적힌 것이 하나라도 있는지 */
+export const filled = (s, k) => s.cols[k] != null && s.rows.slice(s.header + 1).some(r => String(r[s.cols[k]] ?? '').trim());
 /** 시트 한 장 → { rows, bad }. 합계 줄·빈 줄은 뺌. bad = 읽지 못한 칸 */
 export function extract(sheet, customer = '') {
   const rows = [], bad = [];
@@ -162,10 +212,13 @@ export function extract(sheet, customer = '') {
       if (col == null) continue;
       const raw = cellText(cells[col]);
       if (raw === '') continue;
-      if (key === 'date') { const d = cellDate(raw); if (d) r.date = d; else wrong.push([label, raw]); }
+      if (key === 'date' || key === 'reg_date') { const d = cellDate(raw); if (d) r[key] = d; else wrong.push([label, raw]); }
+      else if (key === 'cod' && cellNum(raw) == null && !/\d/.test(raw)) r.cod_text = mask(raw).slice(0, 50); // 금액 없이 "착불"이라고만 적는 업체
       else if (NUM.has(key)) { const n = cellNum(raw); if (n == null) wrong.push([label, raw]); else r[key] = n; }
-      else r[key] = key === 'address' ? raw.split(/\s+/).slice(0, 3).join(' ') : raw; // 상세 주소는 서버로 보내지 않음
+      else r[key] = ['msg', 'memo', 'note'].includes(key) ? mask(raw.replace(/\s+/g, ' ')) : key === 'address' ? raw.split(/\s+/).slice(0, 3).join(' ') : raw; // 상세 주소는 서버로 보내지 않음
+      if (key === 'address') r.addr = street(raw);
     }
+    if (r.order_no && sheet.section === 'install') r.order_no = orderNo(r);
     if (r.rate > 10) r.rate /= 100; // 100 = 100%
     const money = ['amount', 'unit', 'cod', ...EXTRA_KEYS].some(k => r[k]);
     const named = { install: r.order_no || r.item || r.recipient, transport: r.date || r.from || r.to || r.ton, handling: r.date || r.item || r.kind || r.unit, storage: r.date || r.unit || r.days || (none && (r.item || r.item_code) && (r.stock ?? r.qty) != null), parcel: r.order_no || r.item, etc: r.item || r.date }[{ return: 'parcel', labor: 'etc' }[sheet.section] || sheet.section];
@@ -175,6 +228,7 @@ export function extract(sheet, customer = '') {
     for (const [label, raw] of wrong) bad.push(`${sheet.name} ${line}행 ${label}: ${raw}`);
     if (r.amount == null && r.unit != null) r.amount = Math.round(r.unit * (r.qty ?? 1) * (r.rate ?? 1) * 100) / 100;
     r.customer = r.customer || customer;
+    r.sheet = sheet.name; // 세부 정산서를 원래 시트별로 나눔 (12-24 사용자)
     rows.push(r);
   });
   return { rows, bad };

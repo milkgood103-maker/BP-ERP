@@ -401,6 +401,26 @@ class DispatchController
             $where .= ' AND (d.customer_id = ? OR EXISTS (SELECT 1 FROM dispatch_charges x WHERE x.dispatch_id = d.id AND x.customer_id = ?))';
             array_push($params, (int)$v, (int)$v);
         }
+        // 조회 칸에 적은 글자가 든 배차 (12-23 사용자: 목록에서 고르지 않고 적어서 찾기, 비우면 전체)
+        if (($v = trim((string)$req->query('center_q'))) !== '') {
+            $where .= ' AND (d.center_id IN (SELECT ce.id FROM centers ce WHERE ce.name LIKE ?) OR d.origin LIKE ? OR d.destination LIKE ? OR d.waypoints LIKE ?)';
+            array_push($params, ...array_fill(0, 4, "%$v%"));
+        }
+        // 고객사·수송사 이름(약칭·상호명). 외부 계정은 이 칸이 없고, 가려진 약칭을 알아낼 수 있어 받지 않음
+        if (Auth::isInternal()) {
+            if (($v = trim((string)$req->query('customer_q'))) !== '') {
+                $ids = 'SELECT pa.customer_id FROM partners pa WHERE pa.customer_id IS NOT NULL AND (pa.name LIKE ? OR pa.short_name LIKE ?) UNION SELECT cu.id FROM customers cu WHERE cu.name LIKE ?';
+                $where .= " AND (d.customer_id IN ($ids) OR EXISTS (SELECT 1 FROM dispatch_charges x WHERE x.dispatch_id = d.id AND x.customer_id IN ($ids)))";
+                array_push($params, ...array_fill(0, 6, "%$v%"));
+            }
+            if (($v = trim((string)$req->query('carrier_q'))) !== '') {
+                $ids = 'SELECT pa.carrier_id FROM partners pa WHERE pa.carrier_id IS NOT NULL AND (pa.name LIKE ? OR pa.short_name LIKE ?) UNION SELECT cr.id FROM carriers cr WHERE cr.name LIKE ?';
+                // 수송협력사는 볼 수 있는 직원만 (못 보는 직원이 조회로 알아내지 않게)
+                $haul = self::canHaul();
+                $where .= " AND (d.carrier_id IN ($ids)" . ($haul ? " OR d.haul_carrier_id IN ($ids)" : '') . ')';
+                array_push($params, ...array_fill(0, $haul ? 6 : 3, "%$v%"));
+            }
+        }
         if ($v = $req->query('billing_type')) {
             $where .= ' AND d.billing_type = ?';
             $params[] = $v;
@@ -563,6 +583,9 @@ class DispatchController
             unset($d['haul_carrier_id'], $d['haul_carrier_name'], $d['haul_amount']);
         }
         if (!Auth::isInternal()) {
+            // 약칭은 내부에서만 (12-23 사용자)
+            $d['customer_name'] = PartnerController::official('customer', $d['customer_id'], $d['customer_name'] ?? null);
+            $d['carrier_name'] = PartnerController::official('carrier', $d['carrier_id'], $d['carrier_name'] ?? null);
             unset($d['fault_note'], $d['vehicle_note'], $d['carrier_note'], $d['purpose'], $d['memo'], $d['created_by'], $d['updated_by']);
             if (Auth::user()['role'] === 'customer') {
                 unset($d['fault_reason'], $d['carrier_name'], $d['carrier_id']);
@@ -577,7 +600,7 @@ class DispatchController
     private function charges(int $dispatchId): array
     {
         $rows = Db::all(
-            'SELECT x.*, c.name AS customer_name, COALESCE(COALESCE(bp.short_name, bp.name), b.name) AS billing_name, b.bill_partner_id, bp.customer_id AS bill_customer_id
+            'SELECT x.*, c.name AS customer_name, COALESCE(COALESCE(bp.short_name, bp.name), b.name) AS billing_name, bp.name AS bill_name, b.bill_partner_id, bp.customer_id AS bill_customer_id
              FROM dispatch_charges x
              JOIN customers c ON c.id = x.customer_id LEFT JOIN billing_accounts b ON b.id = x.billing_account_id
              LEFT JOIN partners bp ON bp.id = b.bill_partner_id
@@ -591,7 +614,11 @@ class DispatchController
         // 매출 권한이 없는 직원(임시직 등): 합적 금액·청구처는 가림
         $hide = Auth::isInternal() && !Auth::can('transport.amount.sale');
         foreach ($rows as &$r) {
-            unset($r['bill_customer_id']);
+            if ($scope) { // 외부 계정에는 약칭 대신 상호명
+                $r['customer_name'] = PartnerController::official('customer', $r['customer_id'], $r['customer_name']);
+                $r['billing_name'] = $r['bill_name'] ?? $r['billing_name'];
+            }
+            unset($r['bill_customer_id'], $r['bill_name']);
             if ($hide) {
                 $r['amount'] = null;
                 $r['billing_name'] = $r['billing_account_id'] = $r['bill_partner_id'] = null;

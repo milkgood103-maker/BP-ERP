@@ -95,27 +95,35 @@ const PLUS = (x, k) => x.items?.[k] ?? 0;
 const one = x => x.qty ?? 1;
 const load = x => [x.kind, x.size].filter(Boolean).join(' ');
 /** 카테고리 → [양식, 첫 자료 줄, 칸, 합계 칸]. ERP 에 저장하지 않는 칸(전화번호·메모 등)은 비워 둠 */
+const REG = x => x.reg_date || x.date; // 양식의 등록일. 따로 지정한 등록일이 없으면 일자
 const DETAIL = {
-  install: ['설치비', 5, { D: 'date', E: 'recipient', H: 'address', K: 'order_no2', L: 'order_no', M: 'order_type', N: 'status', O: x => x.item || x.type, P: 'cod', Q: 'extra_names', R: 'extra', S: 'region', T: one, U: x => x.manual ? '' : x.rate ?? 1, V: 'unit', W: 'amount' }, 'PRTVW'],
-  parcel: ['택배비', 5, { B: 'date', C: 'recipient', E: 'address', F: 'carrier', G: 'order_no', H: 'item', I: one, J: 'size', K: 'extra', L: () => 1, M: x => x.manual ? '' : x.rate ?? 1, N: x => x.amount - (x.extra || 0) - PLUS(x, '작업비') - PLUS(x, '합포장비'), O: x => PLUS(x, '작업비'), P: x => PLUS(x, '합포장비'), Q: 'amount' }, 'IKLNOPQ', { H2: '합계' }],
-  return: ['반품비', 5, { B: 'date', C: 'recipient', E: 'address', F: 'carrier', G: 'order_no2', H: 'order_no', I: 'item', J: one, K: 'extra', L: () => 1, M: x => x.manual ? '' : x.rate ?? 1, O: x => x.amount - (x.extra || 0) - PLUS(x, '작업비') - PLUS(x, '합포장비'), P: x => PLUS(x, '작업비'), Q: x => PLUS(x, '합포장비'), R: 'amount' }, 'JKLNOPQR'],
+  install: ['설치비', 5, { C: 'reg_date', D: 'date', E: 'recipient', H: 'address', K: 'order_no2', L: 'order_no', M: 'order_type', N: 'status', O: x => x.item || x.type, P: 'cod', Q: 'extra_names', R: 'extra', S: 'region', T: one, U: x => x.manual ? '' : x.rate ?? 1, V: 'unit', W: 'amount' }, 'PRTVW'],
+  parcel: ['택배비', 5, { B: REG, C: 'recipient', E: 'address', F: 'carrier', G: 'order_no', H: 'item', I: one, J: 'size', K: 'extra', L: () => 1, M: x => x.manual ? '' : x.rate ?? 1, N: x => x.amount - (x.extra || 0) - PLUS(x, '작업비') - PLUS(x, '합포장비'), O: x => PLUS(x, '작업비'), P: x => PLUS(x, '합포장비'), Q: 'amount' }, 'IKLNOPQ', { H2: '합계' }],
+  return: ['반품비', 5, { B: REG, C: 'recipient', E: 'address', F: 'carrier', G: 'order_no2', H: 'order_no', I: 'item', J: one, K: 'extra', L: () => 1, M: x => x.manual ? '' : x.rate ?? 1, O: x => x.amount - (x.extra || 0) - PLUS(x, '작업비') - PLUS(x, '합포장비'), P: x => PLUS(x, '작업비'), Q: x => PLUS(x, '합포장비'), R: 'amount' }, 'JKLNOPQR'],
   transport: ['운송비', 5, { C: 'date', D: 'from', E: 'via', F: 'to', G: x => x.ton || x.item, H: x => x.amount - (x.extra || 0), I: 'extra_names', J: 'extra', K: 'amount' }, 'HJK'],
   storage: ['보관비', 5, { C: 'item_code', D: 'item', E: 'stock', G: 'per_plt', H: x => x.plt ?? (x.qty_unit === 'PLT' ? x.charge_qty : ''), I: x => !x.qty_unit || x.qty_unit === '평' ? x.charge_qty ?? x.qty : '', J: 'unit', K: 'amount' }, 'EFHIK'],
-  handling: ['입출고비', 6, { C: 'date', D: 'center', E: 'item', G: one, H: 'load', I: load, J: 'unit', K: x => x.amount - (x.extra || 0), M: 'extra_names', O: 'extra', P: 'extra', Q: 'amount' }, 'KLPQ'],
-  etc: ['기타청구', 5, { C: 'date', D: x => x.form || x.item, F: x => x.manual ? x.note : x.item, I: 'amount' }, 'I'],
+  handling: ['입출고비', 6, { C: REG, D: 'center', E: 'item', G: one, H: 'load', I: load, J: 'unit', K: x => x.amount - (x.extra || 0), M: 'extra_names', O: 'extra', P: 'extra', Q: 'amount' }, 'KLPQ'],
+  etc: ['기타청구', 5, { C: REG, D: x => x.form || x.item, F: x => x.manual ? x.note : x.item, I: 'amount' }, 'I'],
 };
 DETAIL.labor = DETAIL.etc;
 /** 줄마다 합계금액 = 다른 칸으로 계산되는 식. 값이 식과 다르면(직접 적은 금액 등) 값 그대로 둠 */
 const ROW_SUM = { install: ['W', 'T*U*V+R'], parcel: ['Q', 'K+N+O+P'], return: ['R', 'K+O+P+Q'], transport: ['K', 'H+J'], storage: ['K', 'I*J'], handling: ['Q', 'K+P'] };
 
-/** 카테고리 세부 정산서. 재고가 여러 센터면 보관비는 센터마다 한 장 (양식에 센터 칸이 없음) */
+const groupBy = (list, f) => { const by = new Map(); list.forEach(x => { const k = f(x); by.set(k, [...(by.get(k) || []), x]); }); return [...by]; };
+/**
+ * 카테고리 세부 정산서. 원자료의 시트가 여러 장이면 설치비1, 설치비2 로 나눔 (12-24 사용자). 한 장이면 번호 없음.
+ * 재고가 여러 센터면 보관비는 센터마다 한 장 (양식에 센터 칸이 없음). 직접 추가한 항목은 마지막 장에 넣음.
+ * 원래 시트 이름(source)은 협력사 이름이 들어 있을 수 있어 화면에만 보이고 문서에는 넣지 않음
+ */
 export function detailSheets(key, label, list) {
-  if (key === 'storage') {
-    const by = new Map();
-    list.forEach(x => { const c = x.center || ''; by.set(c, [...(by.get(c) || []), x]); });
-    if (by.size > 1) return [...by].map(([c, rows]) => detail(key, `${label}(${(c || '센터 없음').replace(/[\\/?*[\]:]/g, ' ')})`.slice(0, 31), rows));
-  }
-  return [detail(key, label, list)];
+  const parts = groupBy(list.filter(x => !x.manual), x => x.sheet ? `${x.settlement}|${x.sheet}` : ''), added = list.filter(x => x.manual);
+  if (!parts.length) return [detail(key, label, list)];
+  parts.at(-1)[1].push(...added);
+  const centers = key === 'storage' && new Set(list.map(x => x.center || '')).size > 1;
+  return parts.flatMap(([, rows], i) => {
+    const name = parts.length > 1 ? `${label}${i + 1}` : label, source = parts.length > 1 ? rows[0].sheet || '시트 이름 없음' : '';
+    return (centers ? groupBy(rows, x => x.center || '') : [[null, rows]]).map(([c, some]) => Object.assign(detail(key, c === null ? name : `${name}(${(c || '센터 없음').replace(/[\\/?*[\]:]/g, ' ')})`.slice(0, 31), some), { source }));
+  });
 }
 function detail(key, sheet, list) {
   const [name, first, cols, sums, fixed] = DETAIL[key], sh = start(name, sheet), base = sh.cells[first], get = (x, f) => typeof f === 'function' ? f(x) : x[f];
@@ -129,7 +137,7 @@ function detail(key, sheet, list) {
       if (v == null || v === '') continue;
       if (sums.includes(k)) v = Number(v); // 글자로 두면 엑셀 SUM 이 빼놓음
       row[c].v = v;
-      if (f === 'date') row[c].s.date = 1;
+      if (['date', 'reg_date', REG].includes(f)) row[c].s.date = 1;
       if (typeof v === 'number' && !row[c].s.f) row[c].s.f = '#,##0'; // 기타청구의 금액은 양식에 형식이 없음
       if (sums.includes(k)) total[k] = (total[k] || 0) + v;
     }

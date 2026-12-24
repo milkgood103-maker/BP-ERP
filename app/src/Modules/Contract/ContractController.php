@@ -13,6 +13,8 @@ use App\Modules\Quote\PresetController;
 use App\Modules\Core\CenterController;
 use App\Modules\Quote\QuoteController;
 use App\Modules\Quote\Sections;
+use App\Modules\Settlement\Calc;
+use App\Modules\Transport\RateSetController;
 
 /**
  * 계약관리 (12-22 사용자, 엑셀 참조). 내부 직원만.
@@ -31,13 +33,30 @@ class ContractController
     /** 계약에만 있는 칸 (엑셀 계약단가 "정산 항목", 12-22 사용자). 견적에는 없고 계약에서 적음 */
     private const GRADE_COLS = [
         'install' => [['set', '세트구분', 'text', 'print'], ['ship', '배송구분', 'text', 'print'], ['grade', '등급구분', 'text', 'print'], ['settle', '정산등급', 'text', 'print']],
-        'storage' => [['center', '센터', 'text', 'print']], // 센터마다 보관 단가가 다르면 줄을 나눠 적음. 비우면 모든 센터 (12-22 사용자)
+        'parcel' => [['set', '세트구분', 'text', 'print'], ['ship', '배송구분', 'text', 'print'], ['grade', '등급구분', 'text', 'print'], ['settle', '정산등급', 'text', 'print']], // 설치비와 같음 (12-24 사용자 "택배비도 동일")
+        // 정산등급마다 추가비 단가가 다르면 줄을 나눠 적음. 비우면 모든 품목 (12-24 사용자 "양중비외 실비도 정산등급을 만드는게")
+        'extra' => [['settle', '정산등급', 'text', 'print']],
+        // 센터마다 보관 단가가 다르면 줄을 나눠 적음. 비우면 모든 센터 (12-22 사용자)
+        // 반영평수 = 파렛트 1개를 몇 평으로 청구할지 (12-24 사용자, 엑셀 계약단가 "반영평수"). 보관비 정산이 씀
+        'storage' => [['center', '센터', 'text', 'print'], ['area', '반영평수', 'num', 'print']],
     ];
     /** 하불 단가를 적는 칸 (견적 항목별). 택배비 청구합계는 화면에서 더해서 보여 줌 */
     public const PRICE_KEYS = [
         'install' => ['metro', 'local', 'jeju'], 'parcel' => ['fee', 'work', 'pack'], 'handling' => ['price'], 'storage' => ['price'],
         'transport' => ['price'], 'delivery' => ['pct'], 'extra' => ['price', 'per_floor', 'removal'], 'as' => ['check'],
     ];
+    /**
+     * 단가 칸 대신 줄의 구분으로 나눈 단가 규칙 (12-24 사용자). 규칙 이름 => [이름, 적용되는 단가 칸(첫 번째가 기본), 줄의 구분에서 찾는 글자]
+     * 층당·내림 칸은 구분과 상관없이 그 칸의 규칙을, 청구단가는 구분에 맞는 규칙을 씀. price = 아무 구분에도 안 맞는 줄
+     */
+    private const RULE_KINDS = [
+        'extra' => [
+            'ladder' => ['사다리차', ['price'], '사다리'], 'stair' => ['계단배송비', ['price'], '계단|양중'], 'toll' => ['통행료', ['price'], '통행료'],
+            'removal' => ['내림서비스', ['removal', 'price'], '내림'], 'per_floor' => ['층당 배송비', ['per_floor', 'price'], '층당'], 'price' => ['그 밖의 실비', ['price'], ''],
+        ],
+    ];
+    /** 단가 말고 협력사마다 따로 적을 수 있는 칸. 반영평수는 협력사와 고객사가 다를 수 있음 (12-24 사용자). 비우면 고객사와 같음 */
+    private const TIER_KEYS = ['storage' => ['area']];
     /** 견적으로 만든 계약에 직접 추가한 줄의 표시 (contract_items.data 안). 견적 줄과 달리 품목·고객사 단가도 고치고 지울 수 있음 (12-22 사용자) */
     private const ADDED = '_added';
     /** 사업 구분 (12-22 사용자) => 그 구분에 드는 계약 항목. 도급운영은 항목으로 알 수 없어 직접 고름 */
@@ -72,6 +91,7 @@ class ContractController
             // 기간이 지난 계약도 [계약 종료]를 누르기 전에는 진행중에 함께 보임 (12-22 사용자: 갱신 협의 중인 계약이 있음)
             'active' => " AND NOT $ended AND c.start_date <= '$today'",
             'expired' => " AND NOT $ended AND c.end_date < '$today'",
+            'extended' => " AND NOT $ended AND c.first_end < '$today' AND c.end_date >= '$today'",
             'planned' => " AND NOT $ended AND c.start_date > '$today'",
             'ended' => " AND $ended",
         ][(string)$req->query('state', '')] ?? '';
@@ -95,10 +115,12 @@ class ContractController
                 $sections[] = ['key' => $s] + ($chains[$id][$s] ?? self::chain([]));
             }
             $items[] = ['id' => $id, 'state' => self::state($r), 'sections' => $sections, 'biz' => self::bizOf($r)]
-                + array_intersect_key($r, array_flip(['customer_name', 'contract_name', 'title', 'contract_date', 'start_date', 'end_date']));
+                + array_intersect_key($r, array_flip(['customer_name', 'contract_name', 'title', 'contract_date', 'start_date', 'end_date'])) + self::renewal($r);
         }
         return [
             'today' => $today,
+            // 종료일이나 연장이 끝나 연장할지 정해야 하는 계약 수 (검색과 상관없이)
+            'expired_count' => (int)Db::value("SELECT COUNT(*) FROM contracts c WHERE NOT $ended AND c.end_date < '$today'"),
             'items' => $items,
             'biz_types' => array_keys(self::BIZ),
             'section_labels' => array_map(fn($d) => $d['label'], Sections::SECTIONS),
@@ -113,7 +135,7 @@ class ContractController
         QuoteController::internal();
         $c = self::find($req->id());
         $id = (int)$c['id'];
-        $out = array_intersect_key($c, array_flip(['customer_name', 'contract_name', 'title', 'contract_date', 'start_date', 'end_date', 'memo']));
+        $out = array_intersect_key($c, array_flip(['customer_name', 'contract_name', 'title', 'contract_date', 'start_date', 'end_date', 'memo'])) + self::renewal($c);
         return $out + self::common() + self::content($c, Auth::can('contract.cost')) + [
             'id' => $id,
             'biz' => self::bizOf($c),
@@ -201,9 +223,9 @@ class ContractController
             $quoted[$section][self::rowKey($section, $data)] = true;
             $items[$section][] = [
                 'id' => $itemId,
-                // 정산등급의 첫 값은 품목명 + 규격. 이전 계약에 적은 값이 있으면 그대로 이어받음
+                // 정산등급의 첫 값은 품목명 + 규격(세트·설치·단순배송 같은 구분은 구분 칸으로). 이전 계약에 적은 값이 있으면 그대로 이어받음
                 'data' => (object)(($grades[$section][self::rowKey($section, $data)] ?? [])
-                    + ($section === 'install' ? array_filter(['settle' => trim(($data['item'] ?? '') . ' ' . ($data['spec'] ?? ''))], 'strlen') : []) + self::printable($section, $data)),
+                    + (Calc::splits($section) ? self::firstGrade($data) : []) + self::printable($section, $data)),
                 'subs' => (object)($prices[$section][self::rowKey($section, $data)] ?? []),
             ];
         }
@@ -211,7 +233,7 @@ class ContractController
             $n = 0;
             foreach (Db::all('SELECT section, data, subs FROM contract_items WHERE contract_id = ? ORDER BY section, sort, id', [$same['id']]) as $r) {
                 $data = self::json($r['data']);
-                if (isset($data[self::ADDED]) && in_array($r['section'], $sections, true) && (($data['center'] ?? '') !== '' || !isset($quoted[$r['section']][self::rowKey($r['section'], $data)]))) {
+                if (isset($data[self::ADDED]) && in_array($r['section'], $sections, true) && (implode('', array_intersect_key($data, ['center' => 1, 'set' => 1, 'ship' => 1, 'grade' => 1])) !== '' || !isset($quoted[$r['section']][self::rowKey($r['section'], $data)]))) {
                     unset($data[self::ADDED]);
                     $items[$r['section']][] = ['id' => --$n, 'data' => (object)$data, 'subs' => (object)self::json($r['subs']), 'added' => true];
                 }
@@ -401,6 +423,9 @@ class ContractController
             // 직접 등록한 계약의 제목은 사업 구분을 따름. 예전에 적은 제목은 그대로 둠
             $title = $c['title'] === $was ? implode('·', $biz) : $c['title'];
             $free = $c['quote_id'] === null ? self::freeContent(['title' => $title] + $in) : null; // 견적 없는 계약은 고객사 단가까지 고칠 수 있음
+            if (!array_key_exists('renewals', $in) && ($c['renewals'] ?? '') !== '') { // 업데이트 전에 열어 둔 화면: 그 화면의 종료일은 연장까지 더한 날
+                $head = array_merge($head, $head['end_date'] === $c['end_date'] ? array_intersect_key($c, array_flip(['first_end', 'renewals'])) : ['first_end' => null, 'renewals' => '']);
+            }
             $head += ['biz' => implode(',', $biz)] + ($free[0] ?? []);
             $chains = self::chains($in, self::split($head['section_order'] ?? $c['section_order']));
             $log = Audit::diff($c, $head);
@@ -481,6 +506,57 @@ class ContractController
         return ['ok' => true];
     }
 
+    /** 종료일이 지난 계약을 정한 년수만큼 연장 (12-24 사용자). 연장이 끝나면 다시 할 수 있고 차수가 올라감 */
+    public function renew(Request $req): array
+    {
+        QuoteController::internal();
+        $id = $req->id();
+        $years = self::years([$req->get('years')]);
+        if (!$years) {
+            throw HttpException::validation(['years' => '연장할 년수를 고르세요.']);
+        }
+        return Db::transaction(function () use ($id, $years) {
+            $c = self::find($id, true);
+            if (self::state($c) !== 'expired') {
+                throw new HttpException(409, '이미 연장했거나 종료한 계약입니다. 새로 열어 확인하세요.');
+            }
+            $all = array_merge(self::renewal($c)['renewals'], $years);
+            $first = $c['first_end'] ?? $c['end_date'];
+            $set = ['first_end' => $first, 'renewals' => implode(',', $all), 'end_date' => self::extend($first, $all)];
+            Db::update('contracts', $set + ['version' => (int)$c['version'] + 1, 'updated_by' => Auth::id(), 'updated_at' => date('Y-m-d H:i:s')], $id);
+            Audit::log('contract', 'contract', $id, 'update', Audit::diff($c, $set));
+            return ['ok' => true, 'count' => count($all), 'end_date' => $set['end_date']];
+        });
+    }
+
+    /** 종료일 다음 날부터 연장 년수를 차례로 더한 마지막 날 */
+    private static function extend(string $end, array $years): string
+    {
+        foreach ($years as $y) {
+            $end = date('Y-m-d', strtotime(date('Y-m-d', strtotime("$end +1 day")) . " +$y year -1 day"));
+        }
+        return $end;
+    }
+
+    /** @return int[] 1~5년만, 많아도 20번 */
+    private static function years(array $list): array
+    {
+        return array_slice(array_values(array_filter(array_map(fn($y) => is_scalar($y) ? (int)$y : 0, $list), fn($y) => $y >= 1 && $y <= 5)), 0, 20);
+    }
+
+    /** 화면용 연장 정보: 원래 종료일, 연장 년수들, 오늘이 몇 차 연장인지(0 = 아직 연장 전) */
+    private static function renewal(array $c): array
+    {
+        $years = self::years(explode(',', (string)($c['renewals'] ?? '')));
+        $no = 0;
+        if ($years && $c['first_end']) {
+            while ($no < count($years) && date('Y-m-d') > self::extend($c['first_end'], array_slice($years, 0, $no))) {
+                $no++;
+            }
+        }
+        return ['first_end' => $c['first_end'] ?? null, 'renewals' => $years, 'renew_no' => $no];
+    }
+
     public function destroy(Request $req): array
     {
         QuoteController::internal();
@@ -506,6 +582,14 @@ class ContractController
         if ($head['end_date'] && $head['end_date'] < $head['start_date']) {
             throw HttpException::validation(['end_date' => '종료일이 시작일보다 빠릅니다.']);
         }
+        if (array_key_exists('renewals', $in)) { // 화면의 종료일은 연장 전 원래 종료일
+            $years = $head['end_date'] ? self::years((array)$in['renewals']) : [];
+            $head['first_end'] = $years ? $head['end_date'] : null;
+            $head['renewals'] = implode(',', $years);
+            if ($years) {
+                $head['end_date'] = self::extend($head['end_date'], $years);
+            }
+        }
         return $head;
     }
 
@@ -522,6 +606,9 @@ class ContractController
         $last = date('Y-m-d', strtotime("$start -1 day"));
         // 시작일이 이전 계약과 같거나 빠르면 겹치는 날이 없으므로 바로 종료 처리
         $set = $last < $o['start_date'] ? ['status' => 'ended'] : ['end_date' => $o['end_date'] ? min($o['end_date'], $last) : $last];
+        if (($o['renewals'] ?? '') !== '' && isset($set['end_date']) && $set['end_date'] !== $o['end_date']) {
+            $set += ['first_end' => null, 'renewals' => '']; // 새 계약이 이어받아 연장이 도중에 끝남 (이력에는 남음)
+        }
         Db::update('contracts', $set + ['version' => (int)$o['version'] + 1, 'updated_by' => Auth::id(), 'updated_at' => date('Y-m-d H:i:s')], $id);
         Audit::log('contract', 'contract', $id, 'update', Audit::diff($o, $set));
         return $id;
@@ -575,7 +662,8 @@ class ContractController
     {
         $out = [];
         $types = array_column(Sections::SECTIONS[$section]['cols'], 2, 0);
-        foreach (self::PRICE_KEYS[$section] as $k) {
+        $tierKeys = self::TIER_KEYS[$section] ?? [];
+        foreach (array_merge(self::PRICE_KEYS[$section], $tierKeys) as $k) {
             $list = is_array($in) && is_array($in[$k] ?? null) ? $in[$k] : [];
             $row = [];
             foreach ($chain['tiers'] as $i => $name) {
@@ -584,6 +672,8 @@ class ContractController
                 $n = str_replace([',', ' '], '', $v);
                 if ($v === '') {
                     $row[] = null;
+                } elseif (in_array($k, $tierKeys, true) && !(is_numeric($n) && $n > 0 && $n <= 1000)) {
+                    throw HttpException::validation(['subs' => "보관비 $name 반영평수는 0보다 크고 1,000 이하인 숫자로 적어 주세요. ($v)"]);
                 } elseif (preg_match('/^\d{1,11}(\.\d+)?$/', $n)) {
                     $row[] = $n + 0;
                 } elseif ($types[$k] === 'any') {
@@ -618,6 +708,10 @@ class ContractController
         foreach (self::GRADE_COLS as $s => $cols) {
             $defs[$s]['cols'] = array_merge($cols, $defs[$s]['cols']);
         }
+        // 반영평수는 단가 바로 앞에 나란히
+        $order = array_flip(['center', 'basis', 'apply', 'area', 'price', 'note']);
+        usort($defs['storage']['cols'], fn($a, $b) => $order[$a[0]] <=> $order[$b[0]]);
+        usort($defs['extra']['cols'], fn($a, $b) => ($b[0] === 'kind') <=> ($a[0] === 'kind')); // 구분 다음에 정산등급
         return $defs;
     }
 
@@ -631,10 +725,13 @@ class ContractController
         return Sections::clean(['cols' => $cols], $in, Sections::SECTIONS[$section]['label']) + array_diff_key($data, array_flip(array_column($cols, 0)));
     }
 
-    /** 보관비 줄의 센터는 등록된 이름으로만 저장. 다르게 적히면 정산에서 그 단가를 찾지 못함 */
+    /** 보관비 줄의 반영평수 확인. 센터는 등록된 이름으로만 저장. 다르게 적히면 정산에서 그 단가를 찾지 못함 */
     private static function center(string $section, array $data): array
     {
         $key = fn($v) => preg_replace('/\s+/u', '', mb_strtolower((string)$v));
+        if ($section === 'storage' && isset($data['area']) && ($data['area'] <= 0 || $data['area'] > 1000)) {
+            throw HttpException::validation(['items' => '보관비의 반영평수는 0보다 크고 1,000 이하인 숫자로 적어 주세요.']);
+        }
         if ($section !== 'storage' || $key($data['center'] ?? '') === '') {
             return $data;
         }
@@ -646,7 +743,15 @@ class ContractController
         throw HttpException::validation(['items' => "보관비의 센터 \"{$data['center']}\" 은(는) 센터 등록에 없는 이름입니다. 목록에서 다시 골라 주세요."]);
     }
 
-    /** 하불 단가 계산 규칙 {항목: {단가 칸: [{target, base, base_col, rate, round}]}}. 계산은 화면이 하고 서버는 저장된 단가만 믿음 */
+    /** 이 항목의 규칙 이름 => [이름, 적용되는 단가 칸들, 구분 글자]. 따로 나누지 않은 항목은 단가 칸마다 하나 @return array<string,array> */
+    private static function ruleKinds(string $section): array
+    {
+        $labels = array_column(Sections::SECTIONS[$section]['cols'] ?? [], 1, 0);
+        $keys = self::PRICE_KEYS[$section] ?? [];
+        return self::RULE_KINDS[$section] ?? array_combine($keys, array_map(fn($k) => [$labels[$k], [$k], ''], $keys));
+    }
+
+    /** 하불 단가 계산 규칙 {항목: {단가 칸(실비는 구분, ruleKinds): [{target, base, base_col, rate, round}]}}. 계산은 화면이 하고 서버는 저장된 단가만 믿음 */
     private static function rules(): array
     {
         try {
@@ -673,23 +778,24 @@ class ContractController
         self::requireEdit();
         $in = $req->input();
         $section = (string)($in['section'] ?? '');
-        $keys = self::PRICE_KEYS[$section] ?? [];
+        $kinds = self::ruleKinds($section);
+        $keys = array_keys($kinds);
         if (!$keys || !is_array($in['rules'] ?? null) || array_diff($keys, array_keys($in['rules'])) || array_diff(array_keys($in['rules']), $keys)) {
             throw HttpException::validation(['rules' => '규칙을 다시 확인해 주세요. 화면을 새로 고친 뒤 다시 저장하세요.']);
         }
         $labels = array_column(Sections::SECTIONS[$section]['cols'], 1, 0);
         $rows = [];
         foreach ($keys as $col) {
-            array_push($rows, ...self::cleanRules($section, $col, $labels[$col], $in['rules'][$col]));
+            array_push($rows, ...self::cleanRules($section, $col, $kinds[$col][0], $in['rules'][$col]));
         }
         // 다른 지역을 기준으로 한 규칙이 돌고 돌아 자기 지역으로 오면 계산할 수 없음
         $from = [];
         foreach ($rows as $r) {
-            if (isset($r['base_col'])) {
-                $from[$r['col']][$r['base_col']] = true;
+            foreach (isset($r['base_col']) ? array_diff($kinds[$r['col']][1], [$r['base_col']]) : [] as $col) {
+                $from[$col][$r['base_col']] = true;
             }
         }
-        foreach ($keys as $col) {
+        foreach (self::PRICE_KEYS[$section] as $col) {
             $seen = [];
             $todo = array_keys($from[$col] ?? []);
             while ($todo) {
@@ -732,7 +838,7 @@ class ContractController
             $r = is_array($r) ? $r : [];
             $target = (string)Input::str($r, 'target', 100);
             $base = (string)Input::str($r, 'base', 100);
-            $baseCol = in_array($r['base_col'] ?? '', self::PRICE_KEYS[$section], true) && $r['base_col'] !== $col ? $r['base_col'] : '';
+            $baseCol = in_array($r['base_col'] ?? '', self::PRICE_KEYS[$section], true) && $r['base_col'] !== self::ruleKinds($section)[$col][1][0] ? $r['base_col'] : '';
             $rate = is_scalar($r['rate'] ?? null) ? trim((string)$r['rate']) : '';
             $where = "$label " . ($i + 1) . '번째 규칙: ';
             if ($target === '' || $base === '') {
@@ -758,11 +864,18 @@ class ContractController
         return $rows;
     }
 
+    /** 견적의 품목명·규격(택배비는 세변합)으로 처음 채우는 정산등급과 구분 */
+    private static function firstGrade(array $data): array
+    {
+        $d = Calc::specSplit(array_map(fn($k) => (string)($data[$k] ?? ''), ['item' => 'item', 'spec' => isset($data['size']) ? 'size' : 'spec']));
+        return array_filter(['settle' => trim($d['item'] . ' ' . ($d['spec'] ?? ''))] + array_intersect_key($d, Calc::SPLITS), 'strlen');
+    }
+
     /** 이미 적은 세트구분·배송구분·등급구분·정산등급 (입력 칸 추천 목록) @return array<string, string[]> */
     private static function gradeWords(): array
     {
         $out = ['set' => ['세트' => 1], 'ship' => ['설치' => 1, '단순배송' => 1], 'grade' => [], 'settle' => []];
-        foreach (Db::all("SELECT data FROM contract_items WHERE section = 'install' ORDER BY id DESC LIMIT 3000") as $r) {
+        foreach (Db::all("SELECT data FROM contract_items WHERE section IN ('install', 'parcel', 'extra') ORDER BY id DESC LIMIT 3000") as $r) {
             $data = self::json($r['data']);
             foreach ($out as $k => $_) {
                 if (($data[$k] ?? '') !== '') {
@@ -812,6 +925,8 @@ class ContractController
             'centers' => self::canEdit() ? CenterController::options() : [],
             'center_names' => CenterController::labels(true),
             'price_keys' => self::PRICE_KEYS,
+            'tier_keys' => self::TIER_KEYS,
+            'rule_kinds' => array_map(fn($kinds) => array_map(fn($k, $x) => ['key' => $k, 'label' => $x[0], 'cols' => $x[1], 'words' => $x[2]], array_keys($kinds), $kinds), self::RULE_KINDS),
             'structures' => self::STRUCTURES,
             'customers' => self::canEdit() ? array_column(Db::all("SELECT DISTINCT COALESCE(NULLIF(short_name, ''), name) AS name FROM partners WHERE status = 'active' AND is_customer = 1 ORDER BY 1"), 'name') : [],
             'all_partners' => self::canEdit() ? array_column(Db::all("SELECT DISTINCT COALESCE(NULLIF(short_name, ''), name) AS name FROM partners WHERE status = 'active' ORDER BY 1"), 'name') : [],
@@ -826,7 +941,7 @@ class ContractController
         return ['structure' => $s['structure'] ?? 'seq', 'tiers' => array_values(array_filter([$s['tier1_name'] ?? null, $s['tier2_name'] ?? null, $s['tier3_name'] ?? null, $s['tier4_name'] ?? null], fn($x) => $x !== null))];
     }
 
-    /** active 진행중 / planned 시작 전 / expired 종료일이 지났지만 아직 종료하지 않음 / ended 종료.
+    /** active 진행중 / extended 자동연장 중 / planned 시작 전 / expired 종료일이 지났지만 아직 종료하지 않음 / ended 종료.
      *  종료는 사람이 누르거나 새 계약으로 바뀌었을 때만 (12-22 사용자). $c 에 replaced 가 있어야 함 */
     private static function state(array $c): string
     {
@@ -838,7 +953,20 @@ class ContractController
         if ($past) {
             return 'expired';
         }
+        if (!empty($c['first_end']) && $c['first_end'] < $today) {
+            return 'extended';
+        }
         return $c['start_date'] > $today ? 'planned' : 'active';
+    }
+
+    /** 운송비 2~4차 단가를 수송 단가에서 가져오기 (12-24 사용자). 저장은 화면에서 [저장]을 눌러야 됨 */
+    public function haulPrices(Request $req): array
+    {
+        self::requireEdit();
+        Auth::require('transport.amount.purchase');
+        $in = $req->input();
+        $rows = array_filter(is_array($in['rows'] ?? null) ? array_slice($in['rows'], 0, 300) : [], 'is_array');
+        return ['rows' => RateSetController::haulPrices((string)Input::str($in, 'customer_name', 100), array_values($rows))];
     }
 
     private static function canEdit(): bool

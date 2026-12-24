@@ -8,6 +8,7 @@ use App\Core\Db;
 use App\Core\HttpException;
 use App\Core\Input;
 use App\Core\Request;
+use App\Modules\Settlement\Calc;
 
 /**
  * 거래처 (고객사 · 운영사 · 협력사 통합)
@@ -19,7 +20,7 @@ use App\Core\Request;
 class PartnerController
 {
     public const STATUSES = ['active' => '거래중', 'hold' => '보류', 'ended' => '거래종료'];
-    public const TYPES = ['customer' => '고객사', 'operator' => '운영사', 'carrier' => '협력사'];
+    public const TYPES = ['customer' => '고객사', 'operator' => '운영사', 'carrier' => '협력사', 'labor' => '인력업체'];
 
     public function index(Request $req): array
     {
@@ -33,7 +34,7 @@ class PartnerController
         if (isset(self::TYPES[$type])) {
             $where[] = "p.is_$type = 1";
         } elseif ($type === 'none') {
-            $where[] = 'p.is_customer = 0 AND p.is_operator = 0 AND p.is_carrier = 0';
+            $where[] = 'p.is_customer = 0 AND p.is_operator = 0 AND p.is_carrier = 0 AND p.is_labor = 0';
         }
         $status = (string)$req->query('status');
         if (isset(self::STATUSES[$status])) {
@@ -41,7 +42,7 @@ class PartnerController
             $params[] = $status;
         }
         $rows = Db::all(
-            "SELECT p.id, p.name, p.short_name, p.biz_no, p.is_customer, p.is_operator, p.is_carrier, p.customer_id, p.carrier_id, p.status, p.address,
+            "SELECT p.id, p.name, p.short_name, p.biz_no, p.is_customer, p.is_operator, p.is_carrier, p.is_labor, p.customer_id, p.carrier_id, p.status, p.address,
                     r.kind AS carrier_kind,
                     pc.name AS contact_name, pc.phone AS contact_phone, pc.email AS contact_email,
                     (SELECT COUNT(*) FROM partner_contacts x WHERE x.partner_id = p.id) AS contact_count,
@@ -51,7 +52,7 @@ class PartnerController
              LEFT JOIN carriers r ON r.id = p.carrier_id
              LEFT JOIN partner_contacts pc ON pc.id = (SELECT y.id FROM partner_contacts y WHERE y.partner_id = p.id ORDER BY y.is_primary DESC, y.sort, y.id LIMIT 1)
              WHERE " . implode(' AND ', $where) . "
-             ORDER BY p.status = 'active' DESC, p.name",
+             ORDER BY p.status = 'active' DESC, p.name, p.short_name, p.id",
             $params
         );
         return ['items' => $rows, 'statuses' => self::STATUSES, 'types' => self::TYPES];
@@ -150,6 +151,7 @@ class PartnerController
             'is_customer' => Input::bool($in, 'is_customer'),
             'is_operator' => Input::bool($in, 'is_operator'),
             'is_carrier' => Input::bool($in, 'is_carrier'),
+            'is_labor' => Input::bool($in, 'is_labor'),
             'address' => Input::str($in, 'address'),
             'memo' => Input::str($in, 'memo', 1000),
             'status' => isset(self::STATUSES[$in['status'] ?? '']) ? $in['status'] : 'active',
@@ -160,9 +162,10 @@ class PartnerController
         }
         Input::required($data, ['name' => '상호명']);
         $errors = [];
-        if (!$data['is_customer'] && !$data['is_operator'] && !$data['is_carrier']) {
-            $errors['types'] = '구분(고객사·운영사·협력사)을 하나 이상 고르세요.';
+        if (!$data['is_customer'] && !$data['is_operator'] && !$data['is_carrier'] && !$data['is_labor']) {
+            $errors['types'] = '구분(고객사·운영사·협력사·인력업체)을 하나 이상 고르세요.';
         }
+        self::checkAlias($data, $before, $errors);
         $contacts = self::validateContacts($in['contacts'] ?? [], $errors);
         if ($errors) {
             throw HttpException::validation($errors);
@@ -185,6 +188,37 @@ class PartnerController
             Audit::log('transport', 'partner', $id, $before ? 'update' : 'create', $before ? Audit::diff($before, $data) + ['contacts' => count($contacts)] : $data + ['contacts' => count($contacts)]);
             return $id;
         });
+    }
+
+    /**
+     * 한 회사를 약칭만 다르게 여러 거래처로 두고 따로 정산함 (12-23 사용자, 예: 로지스올홈케어).
+     * 견적·계약·정산은 약칭(없으면 상호명)으로 거래처를 구분하므로, 새로 등록하거나 이름을 바꿀 때 겹치면 한 곳으로 섞임 → 막음 (다른 회사끼리도).
+     * 이미 겹쳐 있던 거래처는 이름을 바꾸지 않는 한 그대로 저장됨
+     */
+    private static function checkAlias(array $data, ?array $before, array &$errors): void
+    {
+        $show = fn(array $p) => Calc::plain(($p['short_name'] ?? '') !== '' ? $p['short_name'] : $p['name']);
+        $mine = $show($data);
+        if ($before && $show($before) === $mine) {
+            return;
+        }
+        foreach (Db::all('SELECT name, short_name FROM partners WHERE id <> ?', [$before['id'] ?? 0]) as $p) {
+            if ($show($p) === $mine) {
+                $errors['short_name'] = '"' . ($p['short_name'] ?: $p['name']) . '" 이름을 쓰는 거래처가 이미 있습니다' . ($p['short_name'] && $p['short_name'] !== $p['name'] ? ' (' . $p['name'] . ')' : '') . '. 견적·계약·정산은 약칭으로 거래처를 구분해서, 약칭이 같으면 두 곳의 정산이 섞입니다. 약칭을 다르게 적어 주세요.';
+                return;
+            }
+        }
+    }
+
+    /**
+     * 밖으로 나가는 문구·외부 계정 화면에 쓰는 정식 상호명 (12-23 사용자: 약칭은 내부에서만).
+     * @param string $type customer | carrier, @param ?string $name 거래처가 없을 때 쓸 이름
+     */
+    public static function official(string $type, $id, ?string $name = null): ?string
+    {
+        static $all = [];
+        $all[$type] ??= array_column(Db::all("SELECT {$type}_id AS id, name FROM partners WHERE {$type}_id IS NOT NULL"), 'name', 'id');
+        return $all[$type][(int)$id] ?? $name;
     }
 
     /** 담당자 목록 검사. 이름·연락처·이메일이 모두 빈 줄은 버림. 대표가 없으면 첫 줄을 대표로 */

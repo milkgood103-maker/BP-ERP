@@ -3,6 +3,7 @@ import { api, can, d, esc, fail, hm, icon, md, modal, options, pad, showErrors, 
 import { deviceId, far, position } from '../geo.js';
 import { installHint, isMobile } from '../mobile.js';
 import { LOCATION, passwordModal } from '../account.js';
+import { lang, langBar, tr } from '../i18n.js';
 import { pills } from './attendance.js';
 
 const WEEK = '일월화수목금토';
@@ -17,24 +18,26 @@ export async function render(page, actions) {
   const r = await api('/attendance/me');
   const skew = d(r.now) - Date.now(); // 휴대폰 시계가 틀려도 서버 시각을 보여 줌
   const now = () => new Date(Date.now() + skew);
+  const ot = r.overtime, strict = !!ot?.strict; // 추가 근무를 승인된 것만 계산하는 날
   const working = r.last?.kind === 'in' && now() - d(r.last.scanned_at) < 20 * 3600e3;
   const month = r.now.slice(0, 7), mine = r.days.filter(x => x.date.startsWith(month));
   const count = f => mine.filter(x => x.flags.includes(f)).length;
-  const button = k => `<button type="button" class="punch-btn${(k === 'out') === working ? ' on' : ''}" data-punch="${k}">${KIND[k]}<small>${k === 'in' ? 'kelish' : 'ketish'}</small></button>`;
-  page.innerHTML = `${isMobile() ? installHint() : ''}
+  const button = k => `<button type="button" class="punch-btn${(k === 'out') === working ? ' on' : ''}" data-punch="${k}">${KIND[k]}</button>`;
+  page.innerHTML = `${langBar()}${isMobile() ? installHint() : ''}
     <section class="card punch"><div class="punch-now"><span data-date></span><b data-clock></b>
       <span class="sub">${working ? `${esc(md(r.last.scanned_at))} ${esc(hm(r.last.scanned_at))}에 출근했습니다` : r.last ? `마지막 기록 ${esc(md(r.last.scanned_at))} ${esc(hm(r.last.scanned_at))} ${KIND[r.last.kind]}` : '아직 찍은 기록이 없습니다'}</span></div>
-      <form data-f><div class="grid g2"><label class="field">근무조<select class="inp" name="shift">${options(r.shifts.map(x => ({ id: x, name: x.replace('~', ' ~ ') })), r.last?.shift, { empty: '선택' })}</select></label>
-        <label class="field">근무 형태<select class="inp" name="job">${options(r.jobs.map(x => ({ id: x, name: x })), r.last?.job, { empty: '선택 안 함' })}</select></label></div>
-        <details><summary>추가근무·요청사항</summary><div class="punch-more"><label class="ck"><input type="checkbox" value="추가근무" data-extra> 추가근무</label><label class="ck"><input type="checkbox" value="휴일특근" data-extra> 휴일특근</label>
-          <input class="inp" name="note" maxlength="300" placeholder="예: 18:00~20:00 잔업, 오전 반차" aria-label="요청사항"></div></details></form>
+      <form data-f><div class="grid"><label class="field">근무조<select class="inp" name="shift">${options(r.shifts.map(x => ({ id: x, name: x.replace('~', ' ~ ') })), r.last?.shift, { empty: '선택' })}</select></label></div>
+        <details><summary>${strict ? '요청사항' : '추가근무·요청사항'}</summary><div class="punch-more">${strict ? '' : '<label class="ck"><input type="checkbox" value="추가근무" data-extra> 추가근무</label><label class="ck"><input type="checkbox" value="휴일특근" data-extra> 휴일특근</label>'}${lang === 'ko' ? '' : '<label class="ck"><input type="checkbox" data-half> 반차</label>'}
+          <input class="inp" name="note" maxlength="300" placeholder="${strict ? '예: 오전 반차' : '예: 18:00~20:00 잔업, 오전 반차'}" aria-label="요청사항"></div></details></form>
       <div class="punch-btns">${button('in')}${button('out')}</div>
       <p class="sub" data-msg role="status">누르는 순간에만 위치를 확인합니다.</p></section>
+    ${ot ? `<a class="btn" href="#/overtime">${icon.plus}추가 근무 신청${ot.wait ? ` · 승인 대기 ${ot.wait}건` : ''}</a>` : ''}
+    ${ot?.to_decide ? `<a class="notice navy" href="#/overtime" style="text-decoration:none">${icon.clock}<div><b>승인할 추가 근무 ${ot.to_decide}건</b>이 있습니다. 눌러서 확인하세요.</div></a>` : ''}
     ${r.to_approve ? `<a class="notice navy" href="#/attendance" style="text-decoration:none">${icon.clock}<div><b>승인할 출퇴근 ${r.to_approve}건</b>이 있습니다. 눌러서 근태 관리에서 확인하세요.</div></a>` : ''}
     ${r.requests.length ? `<section class="card"><div class="card-h"><h2>승인 요청</h2></div><div class="card-b punch-list">${r.requests.map(x => `<div><b>${esc(md(x.punched_at))} ${esc(hm(x.punched_at))}</b><span>${KIND[x.kind]}</span><span class="pill${x.status === 'wait' ? ' navy' : ' orange'}">${x.status === 'wait' ? '승인 대기' : '인정 안 됨'}</span><span class="sub">${esc(x.reason)}</span></div>`).join('')}</div></section>` : ''}
     <section class="card"><div class="card-h"><h2>${Number(month.slice(5))}월 내 근태</h2><span class="sub">${esc(r.name)}</span></div>
       <div class="card-b"><div class="punch-sum">${[['출근', `${mine.length}일`], ['지각', `${count('late')}회`], ['추가근무', dur(mine.reduce((a, x) => a + (x.ot || 0), 0))], ['기록 빠짐', `${count('no_in') + count('no_out')}일`]].map(([l, v]) => `<div><span class="sub">${l}</span><b>${v}</b></div>`).join('')}</div>
-      ${can('attendance.view') ? `<a class="btn" href="#/attendance">${icon.clock}전 직원 근태 관리</a>` : ''}${state.hasPayslips ? `<a class="btn" href="#/my-payslips">${icon.doc}급여명세서</a>` : ''}</div></section>
+      ${can('attendance.view') ? `<a class="btn" href="#/attendance">${icon.clock}전 직원 근태 관리</a>` : ''}${state.hasPayslips && !isMobile() ? `<a class="btn" href="#/my-payslips">${icon.doc}급여명세서</a>` : ''}</div></section>
     ${r.recent.length ? `<section class="card"><div class="card-h"><h2>최근 찍은 기록</h2></div><div class="card-b punch-list">${r.recent.slice(0, 6).map(x => `<div><b>${esc(md(x.scanned_at))} ${esc(hm(x.scanned_at))}</b><span>${KIND[x.kind]}</span><span class="sub">${placeText(x)}</span></div>`).join('')}</div></section>` : ''}
     ${mine.length ? `<section class="card"><div class="card-h"><h2>날짜별 기록</h2></div><div class="card-b punch-list">${mine.map(x => `<div><b>${esc(md(x.date + ' 00:00:00'))} (${WEEK[d(x.date + ' 00:00:00').getDay()]})</b><span>${x.in || '—'} ~ ${x.out || '—'}</span>${pills({ ...x, app: [] })}</div>`).join('')}<span class="sub">잘못된 기록은 관리자에게 알려 주세요.</span></div></section>` : ''}
     <button type="button" class="btn" data-pw style="align-self:flex-start">비밀번호 바꾸기</button>`;
@@ -58,7 +61,7 @@ export async function render(page, actions) {
     if (!r.consent && !await askConsent()) return;
     r.consent = true;
     const recent = r.last && now() - d(r.last.scanned_at) < 3600e3 && r.last.kind === kind;
-    if (recent && !confirm(`${hm(r.last.scanned_at)}에 이미 ${KIND[kind]}을 찍었습니다. 한 번 더 찍을까요?`)) return;
+    if (recent && !confirm(tr(`${hm(r.last.scanned_at)}에 이미 ${KIND[kind]}을 찍었습니다. 한 번 더 찍을까요?`))) return;
     buttons.forEach(b => { b.disabled = true; });
     msg.textContent = '위치를 확인하는 중입니다…';
     let at = {};
@@ -73,7 +76,8 @@ export async function render(page, actions) {
     }
     try {
       msg.textContent = '저장하는 중입니다…';
-      const done = await api('/attendance/punch', { method: 'POST', body: { kind, ...at, shift: f.shift.value, job: f.job.value, note: f.note.value.trim(), extra: [...f.querySelectorAll('[data-extra]:checked')].map(x => x.value), device_id: deviceId() } });
+      const done = await api('/attendance/punch', { method: 'POST', body: { kind, ...at, shift: f.shift.value, note: [f.querySelector('[data-half]')?.checked && '반차', f.note.value.trim()].filter(Boolean).join(' '), // 근태 판정이 요청사항의 '반차'를 읽음
+        extra: [...f.querySelectorAll('[data-extra]:checked')].map(x => x.value), device_id: deviceId() } });
       if (done.request_id) {
         const sent = await askReason(done);
         await render(page, actions);

@@ -158,7 +158,7 @@ class CarrierBillController
             }
             self::link($b);
             if ($b['side'] === 'buy') {
-                self::linkDispatches($b);
+                self::linkDispatches('r.bill_id', [$b['id']]);
             }
             Db::update('carrier_bills', ['status' => 'ready'], (int)$b['id']);
             Audit::log('settlement', 'carrier_bill', (int)$b['id'], 'create', ['ym' => $b['ym'], 'side' => $b['side'], 'carrier' => $b['carrier_name'], 'file' => $b['file_name'], 'rows' => $n, 'duplicates' => $dup]);
@@ -188,6 +188,8 @@ class CarrierBillController
             'total' => (float)$b['total'],
             'groups' => array_map(fn($g) => ['raw' => $g['raw_name'], 'cnt' => (int)$g['cnt'], 'ret_cnt' => (int)$g['ret_cnt'], 'ret' => (float)$g['ret'], 'manual' => (int)$g['manual'], 'supply' => (float)$g['supply'], 'customer' => $g['customer'], 'own' => (int)$g['own']], $groups),
             'customer_names' => SettlementController::customers(),
+            // 약칭 → 상호명 (글자로 찾을 때)
+            'full_names' => (object)array_column(Db::all("SELECT COALESCE(NULLIF(short_name, ''), name) AS n, name FROM partners WHERE is_customer = 1"), 'name', 'n'),
         ];
     }
 
@@ -311,7 +313,17 @@ class CarrierBillController
         $in = $req->input();
         $b = self::find($req->id());
         $ids = array_values(array_unique(array_filter(array_map('intval', is_array($in['ids'] ?? null) ? $in['ids'] : []))));
-        if (!$ids || count($ids) > self::CHUNK) {
+        $every = (int)($in['every'] ?? 0); // 찾은 줄 모두 (화면에 보인 줄 수)
+        if ($every > 0) {
+            if (!in_array($in['action'] ?? '', ['return', 'parcel'], true) || (int)$req->query('bill', 0) !== (int)$b['id']) {
+                throw HttpException::validation(['action' => '할 일을 고르세요.']);
+            }
+            [$where, $q] = self::filter($req);
+            $ids = array_map('intval', array_column(Db::all('SELECT r.id FROM ' . self::FROM . " WHERE $where", $q), 'id'));
+            if (count($ids) !== $every) {
+                throw new HttpException(409, '그 사이 찾은 줄이 바뀌었습니다. 다시 찾아 주세요.');
+            }
+        } elseif (!$ids || count($ids) > self::CHUNK) {
             throw HttpException::validation(['ids' => '고칠 줄을 고르세요.']);
         }
         $action = (string)($in['action'] ?? '');
@@ -327,7 +339,7 @@ class CarrierBillController
         }
         Db::transaction(function () use ($b, $ids, $set, $p, $action, $in) {
             Db::query("UPDATE carrier_bill_rows SET $set WHERE bill_id = ? AND id IN (" . implode(',', $ids) . ')', array_merge($p, [$b['id']]));
-            Audit::log('settlement', 'carrier_bill', (int)$b['id'], 'rows', ['action' => $action, 'customer' => $in['customer'] ?? null, 'own' => !empty($in['own']), 'ids' => $ids]);
+            Audit::log('settlement', 'carrier_bill', (int)$b['id'], 'rows', ['action' => $action, 'customer' => $in['customer'] ?? null, 'own' => !empty($in['own'])] + ($every ? ['count' => $every, 'find' => (string)$req->query('q', '')] : ['ids' => $ids]));
         });
         return ['ok' => true];
     }
@@ -408,13 +420,16 @@ class CarrierBillController
     }
 
     /** 배차번호가 맞는 줄은 정산서의 이름 대신 배차의 고객사를 씀. 당사 귀책 배차는 당사 부담 */
-    private static function linkDispatches(array $b): void
+    public static function linkDispatches(string $col, array $ids): void
     {
+        if (!$ids) {
+            return;
+        }
         $known = [];
         foreach (SettlementController::customers() as $n) {
             $known[Calc::plain($n)] ??= $n;
         }
-        foreach (Db::all("SELECT r.id, d.billing_type, c.name FROM carrier_bill_rows r JOIN dispatches d ON d.dispatch_no = r.dispatch_no JOIN customers c ON c.id = d.customer_id WHERE r.bill_id = ? AND d.status <> 'cancelled'", [$b['id']]) as $r) {
+        foreach (Db::all("SELECT r.id, d.billing_type, c.name FROM carrier_bill_rows r JOIN carrier_bills b ON b.id = r.bill_id JOIN dispatches d ON d.dispatch_no = r.dispatch_no JOIN customers c ON c.id = d.customer_id WHERE $col IN (" . implode(',', array_map('intval', $ids)) . ") AND d.status <> 'cancelled'") as $r) {
             $own = $r['billing_type'] === 'company_fault';
             $name = $known[Calc::plain($r['name'])] ?? null;
             if ($own || $name !== null) {
@@ -490,7 +505,7 @@ class CarrierBillController
         }
         if (($q = trim((string)$req->query('q', ''))) !== '') {
             $like = '%' . addcslashes($q, '%_\\') . '%';
-            $or = ['r.order_no LIKE ?', 'r.dispatch_no LIKE ?', 'r.recipient LIKE ?', 'r.item LIKE ?', 'r.raw_name LIKE ?', 'r.from_place LIKE ?', 'r.via_place LIKE ?', 'r.to_place LIKE ?', 'r.note LIKE ?'];
+            $or = ['r.order_no LIKE ?', 'r.dispatch_no LIKE ?', 'r.recipient LIKE ?', 'r.item LIKE ?', 'r.size LIKE ?', 'r.raw_name LIKE ?', 'r.from_place LIKE ?', 'r.via_place LIKE ?', 'r.to_place LIKE ?', 'r.note LIKE ?'];
             array_push($p, ...array_fill(0, count($or), $like));
             if (($ref = self::ref($q)) !== null) {
                 $or[] = 'r.ref_no LIKE ?';
@@ -631,6 +646,7 @@ class CarrierBillController
         }
         try { // 업로드 뒤 setup.php(060·061) 전: 서버 오류 대신 안내
             Db::value('SELECT side FROM carrier_bills LIMIT 1');
+            Db::value('SELECT trip_mark FROM carrier_bill_rows LIMIT 1'); // 116
         } catch (\PDOException $e) {
             if (in_array($e->getCode(), ['42S02', '42S22'], true)) {
                 throw new HttpException(409, '프로그램 업데이트(setup.php)를 마친 뒤 쓸 수 있습니다.');

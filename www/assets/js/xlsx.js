@@ -136,6 +136,13 @@ export function makeXlsx(rows, { sheet = 'Sheet1', widths = [] } = {}) {
 }
 
 export function download(blob, filename) {
+  // 안드로이드 앱(android/)은 blob 주소를 못 받으므로 내용을 넘겨 다운로드 폴더에 저장
+  if (/BPERP-Android/.test(navigator.userAgent)) {
+    const r = new FileReader();
+    r.onload = () => { window.bpFile = { name: filename, type: blob.type.split(';')[0], data: r.result.slice(r.result.indexOf(',') + 1) }; location.href = 'bperp://file'; };
+    r.readAsDataURL(blob);
+    return;
+  }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = filename;
   document.body.appendChild(a); a.click(); a.remove();
