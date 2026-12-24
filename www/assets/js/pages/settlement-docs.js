@@ -2,7 +2,7 @@
 // 확정한 정산 → 고객사용(계약사 이름) 거래명세서·정산서, 협력사용 정산서. 양식은 사용자 엑셀의 "거래명세서"·"정산서" 시트
 import { api, can, esc, fail, icon, modal, nameOptions, pad, state, toast, today, won } from '../core.js';
 import { download, makeFormBook } from '../xlsx.js';
-import { billSheet, detailSheets, forExcel, pages, settleSheet, stockSheet, withVat } from '../settlement-sheets.js';
+import { billSheet, detailSheets, forExcel, pages, settleSheet, splitItems, splitParts, stockSheet, withVat } from '../settlement-sheets.js';
 import { bindSignature, signatureField } from '../signature.js';
 import { eml } from './quotes.js';
 
@@ -156,7 +156,7 @@ async function detail(page, actions, key) {
   const centers = () => [...new Set((d.details.storage || []).map(x => x.center).filter(Boolean))].join(', ');
   const billRows = () => {
     const g = k => d.groups.find(x => x.key === k);
-    const list = ['install', 'parcel', 'return', 'transport', 'storage', 'handling', 'etc'].map(k => { const v = g(k).total + (k === 'etc' ? g('labor').total : 0); return [g(k).label, v, withVat(v), k === 'storage' ? centers() : '']; });
+    const list = ['install', 'parcel', 'return', 'transport', 'storage', 'handling', 'etc'].map(k => { const v = g(k).total + (k === 'etc' ? g('labor').total : 0); return [g(k).label, v, withVat(v), k === 'storage' ? centers() : couriers(k).map(x => x.carrier).filter((x, i, a) => a.indexOf(x) === i).join(', ')]; });
     // 줄마다 반올림한 합계의 합이 맨 아래 합계와 같도록, 1원 차이는 금액이 가장 큰 줄에서 맞춤
     const big = list.reduce((a, x) => Math.abs(x[1]) > Math.abs(a[1]) ? x : a);
     big[2] += d.total - list.reduce((a, x) => a + x[2], 0);
@@ -165,14 +165,17 @@ async function detail(page, actions, key) {
   /** 화면·인쇄·엑셀이 함께 쓰는 시트 목록 */
   const sheets = () => [
     ...(show.bill ? [billSheet({ from: d.from, to: toName(), ym: d.ym, date, supply: d.supply, vat: d.vat, total: d.total, rows: billRows(), linked: show.sheet })] : []),
-    ...(show.sheet ? [settleSheet({ customer: d.customer_info.name, from: d.from.name, ym: d.ym, groups: d.groups, cod: d.cod, supply: d.supply, vat: d.vat, total: d.total, notes: notes() })] : []),
+    ...(show.sheet ? [settleSheet({ customer: d.customer_info.name, from: d.from.name, ym: d.ym, groups: d.groups.map(g => ({ ...g, items: splitItems(g.key, g.items, detailList(g.key)) })), cod: d.cod, supply: d.supply, vat: d.vat, total: d.total, notes: notes() })] : []),
     ...(show.detail ? details() : []),
     ...(show.stock && d.stock.items.length ? [stockSheet({ from: d.from, ym: d.ym, items: d.stock.items })] : []),
   ];
+  const detailList = k => [...(d.details[k] || []), ...d.lines.filter(l => l.section === k).map(l => ({ manual: 1, form: l.item, item: l.item, note: l.note, amount: l.amount, items: { [l.item]: l.amount } }))];
+  /** 택배사가 둘 이상일 때 [{ name: 택배비1, carrier, sum }] */
+  const couriers = k => splitParts(k, detailList(k)).map((p, i) => ({ name: `${d.form[k].label}${i + 1}`, carrier: p.carrier, sum: p.rows.reduce((a, x) => a + x.amount, 0) })).filter(x => x.carrier);
   /** 카테고리별 세부 정산서. 직접 추가한 항목도 넣어 정산서의 소계와 맞음 */
   function details() {
     return Object.keys(d.form).flatMap(k => {
-      const list = [...(d.details[k] || []), ...d.lines.filter(l => l.section === k).map(l => ({ manual: 1, form: l.item, item: l.item, note: l.note, amount: l.amount, items: { [l.item]: l.amount } }))];
+      const list = detailList(k);
       return list.length ? detailSheets(k, k === 'etc' ? '기타청구' : d.form[k].label, list) : [];
     });
   }
@@ -188,7 +191,7 @@ async function detail(page, actions, key) {
     const by = {};
     for (const x of d.details.storage || []) if (x.center) by[x.center] = (by[x.center] || 0) + x.amount;
     const list = Object.entries(by);
-    return [...list.map(([c, v]) => list.length > 1 ? `보관료 ${c}: ${won(v)}원` : `보관 센터: ${c}`), ...d.lines.filter(l => l.note).map(l => `${l.item}: ${l.note}`)];
+    return [...['parcel', 'return'].flatMap(couriers).map(x => `${x.name} ${x.carrier}: ${won(Math.round(x.sum))}원`), ...list.map(([c, v]) => list.length > 1 ? `보관료 ${c}: ${won(v)}원` : `보관 센터: ${c}`), ...d.lines.filter(l => l.note).map(l => `${l.item}: ${l.note}`)];
   };
 
   function linesCard() {

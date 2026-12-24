@@ -270,6 +270,21 @@ class Documents
         return ['reasons' => $reasons, 'orders' => $orders, 'rounding' => $total - array_sum(array_column($orders, 'diff'))];
     }
 
+    /** 택배사가 직접 준 파일이면 그 택배사 (세부 시트를 택배사마다 나누는 데 씀). 문서에 나가는 이름이라 계약 단계에 있는 업체나 택배사가 아닌 협력사는 적지 않음 */
+    private static function courier(array $r): ?string
+    {
+        $name = trim((string)$r['partner_name']);
+        if (isset($r['data']['side']) || !preg_match('/택배|통운|로젠|우체국|우편|한진|경동/u', $name)) {
+            return null;
+        }
+        foreach ($r['calc']['levels'] ?? [] as $l) {
+            if (Calc::plain((string)$l['name']) === Calc::plain($name)) {
+                return null;
+            }
+        }
+        return $name;
+    }
+
     /** 한 줄에서 이 공급자가 받는 금액과 내역별 나눔 */
     private static function line(array $r, array $level, bool $last, bool $old): array
     {
@@ -309,7 +324,7 @@ class Documents
             'settlement_id' => $r['settlement_id'], 'own' => $last, 'claimed' => $claimed, 'group' => $group, 'amount' => $amount, 'items' => $items,
             'cod' => $group === 'install' ? (float)($data['cod'] ?? 0) : 0.0,
             'dup' => !$old || ($r['order_no'] ?? null) === null ? null : implode('|', [$section, $r['order_no'], Calc::squash(Calc::source($section, $data, true)), Calc::squash(($data['order_type'] ?? '') . '|' . ($data['status'] ?? ''))]),
-            'detail' => (($type = $section === 'parcel' || $section === 'return' ? Calc::parcelType($data['carrier'] ?? null, $data['size'] ?? null)['type'] ?? null : null) !== null ? ['size' => $type] : []) + array_intersect_key($data, array_flip(self::DETAIL)) + ['settlement' => $r['settlement_id'], 'form' => $items ? array_key_last($items) : null, 'items' => $items, 'carrier' => $group === 'parcel' || $group === 'return' ? ($data['carrier'] ?? null) : null,
+            'detail' => (($type = $section === 'parcel' || $section === 'return' ? Calc::parcelType($data['carrier'] ?? null, $data['size'] ?? null)['type'] ?? null : null) !== null ? ['size' => $type] : []) + array_intersect_key($data, array_flip(self::DETAIL)) + ['settlement' => $r['settlement_id'], 'form' => $items ? array_key_last($items) : null, 'items' => $items, 'carrier' => $group === 'parcel' || $group === 'return' ? ($data['carrier'] ?? self::courier($r)) : null,
                 'extra_names' => implode(', ', array_intersect_key(Calc::EXTRAS, $extras)), 'plt' => $calc['pallet']['plt'] ?? null, 'per_plt' => $calc['pallet']['per_plt'] ?? null, 'qty_unit' => $calc['qty_unit'] ?? null] + [
                 'region' => $region ? Calc::REGIONS[$region] : null, 'cod' => $group === 'install' ? ($data['cod'] ?? null) : null, 'extra' => array_sum($extras) ?: null,
                 'unit' => $claimed ? ($data['unit'] ?? null) : ($level['unit'] ?? null), 'rate' => $claimed ? ($data['rate'] ?? $level['rate'] ?? null) : ($level['rate'] ?? null),

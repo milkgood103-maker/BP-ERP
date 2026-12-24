@@ -110,22 +110,47 @@ DETAIL.labor = DETAIL.etc;
 const ROW_SUM = { install: ['W', 'T*U*V+R'], parcel: ['Q', 'K+N+O+P'], return: ['R', 'K+O+P+Q'], transport: ['K', 'H+J'], storage: ['K', 'I*J'], handling: ['Q', 'K+P'] };
 
 const groupBy = (list, f) => { const by = new Map(); list.forEach(x => { const k = f(x); by.set(k, [...(by.get(k) || []), x]); }); return [...by]; };
+/** 택배사의 번호 순서. 달마다 바뀌지 않게 정해 둠. 여기 없는 택배사는 그 뒤에 이름순 */
+const COURIERS = [/한진/, /롯데/, /대한통운|cj/i, /로젠/, /경동/, /우체국|우편/];
+const courierNo = n => { const i = COURIERS.findIndex(x => x.test(n)); return i < 0 ? COURIERS.length : i; };
+/**
+ * 세부 시트로 나눌 묶음 [{ rows, carrier, source }]. 택배비·반품비는 택배사마다 (12-24 사용자: 한진·롯데면 택배비1·택배비2), 그 안에서 원자료의 시트마다.
+ * 택배사를 모르는 줄은 그 뒤에, 직접 추가한 항목은 마지막 묶음에 넣음. carrier 는 택배사가 둘 이상일 때만 적음
+ */
+export function splitParts(key, list) {
+  const named = ['parcel', 'return'].includes(key) ? x => x.carrier || '' : () => '', auto = list.filter(x => !x.manual), added = list.filter(x => x.manual);
+  const many = new Set(auto.map(named).filter(Boolean)).size > 1;
+  const parts = groupBy(auto, x => JSON.stringify([many ? named(x) : '', x.sheet ? `${x.settlement}|${x.sheet}` : ''])).map(([, rows]) => ({ rows, carrier: many ? named(rows[0]) : '', source: rows[0].sheet || '' }));
+  if (many) parts.sort((a, b) => !a.carrier - !b.carrier || courierNo(a.carrier) - courierNo(b.carrier) || a.carrier.localeCompare(b.carrier, 'ko'));
+  if (!parts.length) return [{ rows: added, carrier: '', source: '' }];
+  parts.at(-1).rows = [...parts.at(-1).rows, ...added];
+  return parts;
+}
+/** 택배사가 둘 이상이면 정산서의 내역도 택배비1·택배비2 로 나눔. 번호는 세부 시트와 같고 더하면 전과 같은 금액 */
+export function splitItems(key, items, list) {
+  const parts = splitParts(key, list);
+  if (!parts.some(p => p.carrier)) return items;
+  return items.flatMap(it => {
+    const v = parts.map(p => Math.round(p.rows.reduce((a, x) => a + (x.items?.[it.name] || 0), 0)));
+    if (!v.some(Boolean)) return [it];
+    v[v.reduce((b, x, i) => Math.abs(x) > Math.abs(v[b]) ? i : b, 0)] += it.amount - v.reduce((a, x) => a + x, 0); // 원 단위 반올림
+    return v.map((amount, i) => ({ name: `${it.name}${i + 1}`, amount })).filter(x => x.amount);
+  });
+}
 /**
  * 카테고리 세부 정산서. 원자료의 시트가 여러 장이면 설치비1, 설치비2 로 나눔 (12-24 사용자). 한 장이면 번호 없음.
  * 재고가 여러 센터면 보관비는 센터마다 한 장 (양식에 센터 칸이 없음). 직접 추가한 항목은 마지막 장에 넣음.
  * 원래 시트 이름(source)은 협력사 이름이 들어 있을 수 있어 화면에만 보이고 문서에는 넣지 않음
  */
 export function detailSheets(key, label, list) {
-  const parts = groupBy(list.filter(x => !x.manual), x => x.sheet ? `${x.settlement}|${x.sheet}` : ''), added = list.filter(x => x.manual);
-  if (!parts.length) return [detail(key, label, list)];
-  parts.at(-1)[1].push(...added);
+  const parts = splitParts(key, list);
   const centers = key === 'storage' && new Set(list.map(x => x.center || '')).size > 1;
-  return parts.flatMap(([, rows], i) => {
-    const name = parts.length > 1 ? `${label}${i + 1}` : label, source = parts.length > 1 ? rows[0].sheet || '시트 이름 없음' : '';
-    return (centers ? groupBy(rows, x => x.center || '') : [[null, rows]]).map(([c, some]) => Object.assign(detail(key, c === null ? name : `${name}(${(c || '센터 없음').replace(/[\\/?*[\]:]/g, ' ')})`.slice(0, 31), some), { source }));
+  return parts.flatMap(({ rows, carrier, source: from }, i) => {
+    const name = parts.length > 1 ? `${label}${i + 1}` : label, source = parts.length > 1 && !(carrier && !from) ? from || '시트 이름 없음' : '';
+    return (centers ? groupBy(rows, x => x.center || '') : [[null, rows]]).map(([c, some]) => Object.assign(detail(key, c === null ? name : `${name}(${(c || '센터 없음').replace(/[\\/?*[\]:]/g, ' ')})`.slice(0, 31), some, carrier), { source }));
   });
 }
-function detail(key, sheet, list) {
+function detail(key, sheet, list, carrier = '') {
   const [name, first, cols, sums, fixed] = DETAIL[key], sh = start(name, sheet), base = sh.cells[first], get = (x, f) => typeof f === 'function' ? f(x) : x[f];
   const no = name === '택배비' || name === '반품비' ? 1 : 2, total = {}, col = k => ref(`${k}1`)[1], [to, terms] = ROW_SUM[key] || [];
   list.forEach((x, i) => {
@@ -150,6 +175,7 @@ function detail(key, sheet, list) {
   });
   for (const k of sums) calc(sh, `${k}2`, `SUM(${k}${first}:${k}${first + Math.max(list.length, 1) - 1})`, total[k] || 0, { fit: 1 });
   for (const [a, v] of Object.entries(fixed || {})) put(sh, a, v);
+  if (carrier) put(sh, 'B2', `${sheet} (${carrier})`, { b: 1, sz: 12 }); // 어느 택배사의 시트인지
   return Object.assign(sh, { landscape: true, head: first - 1 });
 }
 

@@ -95,5 +95,7 @@ $c = $cmp($rows)['list'];
 check('계약에 없는 택배사는 업체마다 따로, 매출은 고객사 청구와', $c[Documents::key('소리악기', '가상택배', 'carrier')]['diff'] === 100.0 && $c[Documents::key('소리악기', '나상택배', 'carrier')]['diff'] === 0.0 && $c[Documents::key('소리악기', '매출 청구데이터', 'sell')]['diff'] === 100.0 && $c[Documents::key('소리악기', '매출 청구데이터', 'sell')]['against'][0]['level'] === 0);
 $c = $cmp($rows, ['sell']);
 check('매입을 볼 수 없는 직원에게는 매입 금액이 없음', $c['hidden'] === 2 && count($c['list']) === 1 && !str_contains(json_encode($c, JSON_UNESCAPED_UNICODE), '가상택배'));
+$cr = fn(string $partner, array $data = []) => $doc(Documents::collect([$row(['partner_name' => $partner, 'section' => 'parcel', 'data' => $data, 'calc' => ['v' => 2, 'settled' => 100.0, 'levels' => [$lv(0, '천일택배', 100)]]])]), '천일택배', 'customer')['rows'][0]['detail']['carrier'];
+check('택배사가 준 파일은 그 택배사, 계약 단계의 업체·협력사 이름은 문서에 적지 않음', $cr('한진택배') === '한진택배' && $cr('천일택배') === null && $cr('유안로지스틱스') === null && $cr('한진택배, 롯데택배', ['side' => 'buy', 'carrier' => '롯데택배']) === '롯데택배' && $cr('한진택배, 롯데택배', ['side' => 'sell']) === null);
 echo $fail ? "실패 $fail\n" : "모두 통과\n";
 exit($fail ? 1 : 0);
