@@ -166,9 +166,12 @@ class Calc
         return implode(' · ', $out);
     }
 
-    /** 화면에 보이는 이름표: 정산등급이 있으면 품목명·규격은 뺌 (12-22 사용자 "전자피아노는 빼") */
+    /** 화면에 보이는 이름표: 정산등급이 있으면 품목명·규격은 뺌 (12-22 사용자 "전자피아노는 빼"). 추가비도 구분·정산등급·기준층수만 (12-24 사용자) */
     public static function short(string $section, array $data): string
     {
+        if ($section === 'extra') {
+            return self::label($section, array_diff_key($data, ['item' => 1])) ?: self::label($section, $data);
+        }
         return self::label($section, self::splits($section) && trim((string)($data['settle'] ?? '')) !== '' ? array_diff_key($data, ['item' => 1, 'spec' => 1, 'size' => 1]) : $data);
     }
 
@@ -664,10 +667,13 @@ class Calc
                 continue;
             }
             $fix = $row['fix'][$k] ?? null; // 담당자가 정한 종류와 단계별 금액 (12-24 사용자)
-            $hit = $fix ? ['label' => empty($fix['none']) ? '직접 정함' : '추가비 없음', 'levels' => array_replace(array_fill_keys($path, null), array_intersect_key(array_map('floatval', $fix['levels']), array_flip($path)))]
-                : self::extra($contract, $k, $v, $ref, $names, $path, $target('extra', $section, self::extraSource($k, $v)), $out['base'] ?? null);
+            // 본체·하체처럼 한 주문이 여러 줄이어도 추가비는 한 번 (12-24 사용자). 직접 정한 금액은 그대로 따름
+            $once = $fix ? null : $row['once'][$k] ?? null;
+            $many = $fix ? null : $row['many'][$k] ?? null;
+            $hit = $once ? ['label' => "순번 {$once}에 한 번만 넣음", 'levels' => array_fill_keys($path, 0.0)] : ($many ? null : ($fix ? ['label' => empty($fix['none']) ? '직접 정함' : '추가비 없음', 'levels' => array_replace(array_fill_keys($path, null), array_intersect_key(array_map('floatval', $fix['levels']), array_flip($path)))]
+                : self::extra($contract, $k, $v, $ref, $names, $path, $target('extra', $section, self::extraSource($k, $v)), $out['base'] ?? null)));
             $as = $fix['as'] ?? $k;
-            if (!$fix && $hit && !isset(self::EXTRA_CATS[$k])) { // 미분류 금액을 계약 항목과 매칭했으면 그 항목의 종류로. 같은 종류가 이 주문에 이미 있으면 그대로 둠
+            if (!$fix && !$once && $hit && !isset(self::EXTRA_CATS[$k])) { // 미분류 금액을 계약 항목과 매칭했으면 그 항목의 종류로. 같은 종류가 이 주문에 이미 있으면 그대로 둠
                 foreach (['lift' => '계단|양중'] + self::EXTRA_WORDS as $c => $word) {
                     if (isset(self::EXTRA_CATS[$c]) && preg_match("/$word/u", $hit['label']) && (float)($row[$c] ?? 0) == 0.0 && !isset($extras[$path[0]][$c])) {
                         $as = $c;
@@ -676,7 +682,7 @@ class Calc
                 }
             }
             $out['extras'][] = ['key' => $k, 'name' => self::EXTRA_CATS[$k] ?? $name, 'as' => $as, 'as_name' => self::EXTRA_CATS[$as] ?? null, 'claim' => $v, 'src' => self::extraSource($k, $v), 'found' => (bool)$hit, 'label' => $hit['label'] ?? null]
-                + ($fix ? ['by' => $fix['by'] ?? null, 'at' => $fix['at'] ?? null, 'none' => !empty($fix['none'])] : []);
+                + ($once ? ['once' => $once] : []) + ($many ? ['many' => $many] : []) + ($fix ? ['by' => $fix['by'] ?? null, 'at' => $fix['at'] ?? null, 'none' => !empty($fix['none'])] : []);
             foreach ($path as $l) {
                 $e = $hit ? $hit['levels'][$l] : null;
                 $extras[$l][$as] = $e;
@@ -750,6 +756,41 @@ class Calc
     public static function extraPrice(array $it): float|string|null
     {
         return self::price($it, ['price'], 0) ?? self::price($it, ['removal'], 0);
+    }
+
+    /**
+     * 한 주문(본체·하체 등 여러 줄)에 같은 추가비가 되풀이해 적혔을 때 (12-24 사용자 "하나의 주문건으로 봐야해").
+     * 금액이 같으면 한 줄에만 넣고(once = 넣은 순번), 다르면 확인할 주문으로 남김(many = 적힌 금액들). 한 줄에만 적힌 금액은 그대로
+     * @param array<int|string,array{order:?string,no:int,data:array}> $rows 제외하지 않은 줄. order 가 null 이면 묶지 않음
+     * @return array<int|string,array{once?:array,many?:array}>
+     */
+    public static function onceExtras(array $rows): array
+    {
+        $by = $out = [];
+        foreach ($rows as $id => $r) {
+            foreach ($r['order'] === null ? [] : array_keys(self::EXTRAS) as $k) {
+                if ((float)($r['data'][$k] ?? 0) != 0.0) {
+                    $by[$r['order']][$k][$id] = (float)$r['data'][$k];
+                }
+            }
+        }
+        foreach ($by as $kinds) {
+            foreach ($kinds as $k => $list) {
+                if (count($list) < 2) {
+                    continue;
+                }
+                $fixed = array_filter(array_keys($list), fn($id) => isset($rows[$id]['data']['fix'][$k]));
+                $first = reset($fixed) ?: array_key_first($list); // 직접 정한 줄이 있으면 그 줄이 이 주문의 추가비
+                foreach ($list as $id => $_) {
+                    if (count(array_unique($list)) > 1) {
+                        $out[$id]['many'][$k] = implode(', ', array_map(fn($i) => "순번 {$rows[$i]['no']}: " . number_format($list[$i]), array_keys($list)));
+                    } elseif ($id !== $first) {
+                        $out[$id]['once'][$k] = $rows[$first]['no'];
+                    }
+                }
+            }
+        }
+        return $out;
     }
 
     /** 추가비를 계약의 추가비 줄과 매칭할 때의 열쇠 (settlement_maps.src, kind = extra): 종류와 금액. 금액이 다르면 계약의 다른 등급 */

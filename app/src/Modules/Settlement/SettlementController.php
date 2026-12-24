@@ -263,7 +263,7 @@ class SettlementController
         }
         unset($x);
         $r = self::hideSides($r);
-        $short = $rates = $extras = [];
+        $short = $rates = $extras = $extraShort = [];
         foreach ($contracts = self::contracts(array_values(array_unique(array_column($r['rows'], 'customer')))) as $list) {
             foreach (['install', 'parcel'] as $sec) {
                 foreach (array_merge(...array_map(fn($c) => $c['items'][$sec] ?? [], $list)) as $it) {
@@ -282,10 +282,11 @@ class SettlementController
         foreach ($contracts as $customer => $list) { // 추가비 매칭에서 고를 항목의 고객사 금액. 숫자가 아니면 실비
             foreach (array_merge(...array_map(fn($c) => $c['items']['extra'] ?? [], $list)) as $it) {
                 $extras[$customer][Calc::label('extra', $it['data'])] ??= Calc::extraPrice($it);
+                $extraShort[Calc::label('extra', $it['data'])] = Calc::short('extra', $it['data']);
             }
         }
         $storage = in_array('storage', array_column($r['rows'], 'section'), true);
-        return self::head($s) + $r + ['short' => (object)$short, 'rates' => (object)$rates, 'extra_prices' => (object)$extras, 'extra_kinds' => Calc::EXTRA_CATS, 'centers' => $storage ? CenterController::options() : [], 'sections' => self::SECTIONS, 'regions' => Calc::REGIONS];
+        return self::head($s) + $r + ['short' => (object)$short, 'rates' => (object)$rates, 'extra_prices' => (object)$extras, 'extra_short' => (object)$extraShort, 'extra_kinds' => Calc::EXTRA_CATS, 'centers' => $storage ? CenterController::options() : [], 'sections' => self::SECTIONS, 'regions' => Calc::REGIONS];
     }
 
     /**
@@ -711,6 +712,14 @@ class SettlementController
             $d = self::json($r['data']);
             $memo[$r['section']] = ($memo[$r['section']] ?? false) || isset($d['msg']) || isset($d['memo']);
         }
+        $visits = [];
+        foreach ($rows as $r) { // 추가비는 주문마다 한 번. 같은 주문번호라도 다른 날 다시 간 것은 따로
+            if ($r['section'] === 'install' && $r['resolve_as'] !== 'exclude') {
+                $key = self::orderKey($r, $d = self::json($r['data']));
+                $visits[$r['id']] = ['order' => $key === null ? null : $key . '|' . ($d['date'] ?? ''), 'no' => (int)$r['sort'] + 1, 'data' => $d];
+            }
+        }
+        $once = Calc::onceExtras($visits);
         foreach ($rows as $r) {
             $data = self::json($r['data']);
             if ($r['section'] === 'storage' && !isset($centers[$data['center'] ?? ''])) { // 센터 등록에서 이름이 바뀌었으면 다시 고르게
@@ -733,7 +742,7 @@ class SettlementController
                     }
                 }
             }
-            $calc = Calc::row($raw, $data + ['no_memo' => !$memo[$raw]], $data['carrier'] ?? $sender, $contract, $target);
+            $calc = Calc::row($raw, $data + ['no_memo' => !$memo[$raw]] + ($once[$r['id']] ?? []), $data['carrier'] ?? $sender, $contract, $target);
             if (($dup = $dups[$r['id']] ?? null) && ($data['dup_ok']['of'] ?? null) !== self::dupScope($dup)) { // [중복 아님]으로 정한 주문은 다시 묻지 않음
                 $calc['issues'][] = 'dup';
                 $calc['dup'] = $dup;
@@ -867,10 +876,10 @@ class SettlementController
         return array_map(fn($s) => ['level' => $s['level'], 'name' => $s['name'], 'orders' => count($s['orders']), 'gain' => $s['gain'] === null ? null : round($s['gain'])] + Calc::totals($s['sum'], $s['cod']), $out);
     }
 
-    /** 주문건수를 셀 때의 열쇠: 주문번호가 같은 줄은 한 건, 주문번호가 없는 줄은 줄마다 한 건 */
+    /** 주문건수를 셀 때의 열쇠: 같은 주문의 줄(본체·하체 등)은 한 건, 어느 주문인지 모르는 줄은 줄마다 한 건 */
     private static function order(array $r): string
     {
-        return $r['customer'] . '|' . ($r['data']->order_no ?? '#' . $r['id']);
+        return $r['order'] ?? $r['customer'] . '|#' . $r['id'];
     }
 
     private static function summary(array $rows): array
@@ -925,7 +934,7 @@ class SettlementController
 
     private static function duplicates(array $s, array $rows): array
     {
-        $key = fn($r) => implode('|', [$r['customer_name'], $r['section'], $r['order_no'], Calc::squash(Calc::source($r['section'], $d = self::json($r['data']))), implode('|', array_map(fn($std, $raw) => $std ?? Calc::squash($raw), Calc::delivery($d), [$d['order_type'] ?? '', $d['status'] ?? '']))]);
+        $key = fn($r) => implode('|', [$r['customer_name'], $r['section'], $r['order_no'], Calc::squash(Calc::source($r['section'], $d = self::json($r['data']))), self::realNo($d) ? '' : $d['date'] ?? '', implode('|', array_map(fn($std, $raw) => $std ?? Calc::squash($raw), Calc::delivery($d), [$d['order_type'] ?? '', $d['status'] ?? '']))]);
         $seen = $out = [];
         foreach (Db::all('SELECT r.section, r.customer_name, r.order_no, r.data, s.ym FROM partner_settlement_rows r JOIN partner_settlements s ON s.id = r.settlement_id
             WHERE s.id <> ? AND COALESCE(r.resolve_as, \'\') <> \'exclude\' AND r.order_no IN (SELECT m.order_no FROM partner_settlement_rows m WHERE m.settlement_id = ? AND m.order_no IS NOT NULL)', [$s['id'], $s['id']]) as $r) {
@@ -1017,16 +1026,40 @@ class SettlementController
         return $out;
     }
 
+    private static function isPhone(string $v): bool
+    {
+        return (preg_match('/^(\+?82[-. ]?)?0?1[016789][-. ]?\d{3,4}[-. ]?\d{4}$/', $v) && preg_match('/^(\+|0|82)|[-. ]/', $v))
+            || preg_match('/^(\+?82[-. ]?\(?0?|\(?0)(2|3[1-3]|4[1-4]|5[0-5]\d?|6[1-4]|70)\)?[-. ]?\d{3,4}[-. ]?\d{4}$/', $v) // 유선·인터넷·안심번호
+            || preg_match('/^(15(22|33|44|66|77|88|99)|16(00|11|22|33|44|55|61|66|70|88|99)|18(00|11|33|44|55|66|77|99))[-. ]\d{4}$/', $v); // 대표번호
+    }
+
+    /** 주문번호로 주문을 가릴 수 있는지. 전화번호나 그것을 바꾼 "고객명 1234"는 여러 번 주문한 고객을 가리지 못함 */
+    private static function realNo(array $d): bool
+    {
+        $no = (string)($d['order_no'] ?? '');
+        return $no !== '' && !self::isPhone($no) && !(isset($d['recipient']) && preg_match('/^' . preg_quote($d['recipient'], '/') . ' \d{4}$/u', $no));
+    }
+
+    /** 한 주문을 묶는 열쇠. 주문번호가 없거나 전화번호면 고객명·주소·배송일로. [중복 아님]으로 정한 것은 다른 주문. null = 알 수 없음 */
+    private static function orderKey(array $r, array $d): ?string
+    {
+        $dup = isset($d['dup_ok']) ? '|중복 아님' : '';
+        if (self::realNo($d)) {
+            return "{$r['customer_name']}|{$d['order_no']}$dup";
+        }
+        if ($r['section'] === 'install' && isset($d['recipient'], $d['date'])) {
+            return implode('|', [$r['customer_name'], $d['recipient'], $d['order_no'] ?? '', $d['date'], Calc::squash($d['addr'] ?? $d['address'] ?? '')]) . $dup;
+        }
+        return isset($d['order_no']) ? "{$r['customer_name']}|{$d['order_no']}$dup" : null;
+    }
+
     /** 주문번호 칸에 전화번호를 적는 고객사가 있음. 전화번호는 저장하지 않으므로 다른 주문번호 → 고객명과 뒤 네 자리로 바꿈 (settle-import.js orderNo 와 같음) */
     private static function orderNo(array $d): string
     {
-        $phone = fn(string $v) => (preg_match('/^(\+?82[-. ]?)?0?1[016789][-. ]?\d{3,4}[-. ]?\d{4}$/', $v) && preg_match('/^(\+|0|82)|[-. ]/', $v))
-            || preg_match('/^(\+?82[-. ]?\(?0?|\(?0)(2|3[1-3]|4[1-4]|5[0-5]\d?|6[1-4]|70)\)?[-. ]?\d{3,4}[-. ]?\d{4}$/', $v) // 유선·인터넷·안심번호
-            || preg_match('/^(15(22|33|44|66|77|88|99)|16(00|11|22|33|44|55|61|66|70|88|99)|18(00|11|33|44|55|66|77|99))[-. ]\d{4}$/', $v); // 대표번호
-        if (!$phone($d['order_no'])) {
+        if (!self::isPhone($d['order_no'])) {
             return $d['order_no'];
         }
-        return isset($d['order_no2']) && !$phone($d['order_no2']) ? $d['order_no2'] : trim(($d['recipient'] ?? '') . ' ' . substr($d['order_no'], -4));
+        return isset($d['order_no2']) && !self::isPhone($d['order_no2']) ? $d['order_no2'] : trim(($d['recipient'] ?? '') . ' ' . substr($d['order_no'], -4));
     }
 
     /** 배송메세지·기사메모에 섞여 있는 전화번호, 현관 비밀번호, 동·호수를 가림. 화면(settle-import.js mask)에서도 보내기 전에 가림 */
@@ -1096,7 +1129,7 @@ class SettlementController
     private static function rowOut(array $r, array $calc): array
     {
         $data = self::json($r['data']);
-        return ['id' => (int)$r['id'], 'no' => (int)$r['sort'] + 1, 'section' => $r['section'], 'customer' => $r['customer_name'], 'data' => (object)$data,
+        return ['id' => (int)$r['id'], 'no' => (int)$r['sort'] + 1, 'order' => self::orderKey($r, $data), 'section' => $r['section'], 'customer' => $r['customer_name'], 'data' => (object)$data,
             'src' => Calc::source($r['section'], $data), 'delivery_src' => Calc::deliverySource($data),
             'bill_row' => $r['bill_row_id'] === null ? null : (int)$r['bill_row_id'], 'resolve' => $r['resolve_as'], 'note' => $r['note'], 'calc' => $calc];
     }

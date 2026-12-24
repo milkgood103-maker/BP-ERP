@@ -234,7 +234,17 @@ check('정산등급을 적지 않은 품목(품목명이 정산등급)도 다른
 check('정산등급을 비운 줄은 지금처럼', [($r = $xr(['toll' => 3000, 'ladder' => 80000]))['issues'], $top($r) - $plain] === [[], 93000.0]);
 $xb = $xc; $xb['items']['install'][] = ['data' => ['metro' => 1000], 'subs' => []];
 check('품목명도 정산등급도 없는 설치비 줄이 있어도 정산등급을 비운 추가비 줄은 그대로', $go(['item' => '본체', 'amount' => 100000, 'toll' => 3000], $rules(['wordnone|install|ship' => '-']), 'install', $xb)['issues'] === []);
+check('추가비 항목 이름에서 품목명은 뺌', [Calc::short('extra', ['kind' => '통행료', 'item' => '전자피아노', 'floor' => '영종도']), Calc::short('extra', ['item' => '전자피아노']), Calc::label('extra', ['kind' => '통행료', 'item' => '전자피아노', 'floor' => '영종도'])] === ['통행료 · 영종도', '전자피아노', '통행료 · 전자피아노 · 영종도']);
 check('양중비는 계단배송비', $xr(['lift' => 5000])['extras'][0]['as_name'] === '계단배송비');
+// 본체·하체로 나뉜 한 주문의 추가비는 한 번 (12-24 사용자 "하나의 주문건으로 봐야해")
+$ox = fn(array $l) => Calc::onceExtras(array_map(fn($r, $i) => ['order' => $r[0], 'no' => $i + 1, 'data' => $r[1]], $l, array_keys($l)));
+check('한 주문의 두 줄에 같은 금액이면 첫 줄에만', $ox([['A', ['toll' => 7000]], ['A', ['toll' => 7000]]]) === [1 => ['once' => ['toll' => 1]]]);
+check('다른 주문의 같은 금액은 각각', $ox([['A', ['toll' => 7000]], ['B', ['toll' => 7000]]]) === []);
+check('한 줄에만 적힌 금액과 종류가 다른 금액은 그대로', $ox([['A', ['toll' => 7000]], ['A', []], ['A', ['ladder' => 80000]]]) === []);
+check('한 주문에 금액이 다르면 두 줄 모두 확인', array_map(fn($x) => array_keys($x), $ox([['A', ['toll' => 7000]], ['A', ['toll' => 5000]]])) === [['many'], ['many']]);
+check('어느 주문인지 모르는 줄은 묶지 않음', $ox([[null, ['toll' => 7000]], [null, ['toll' => 7000]]]) === []);
+check('직접 정한 줄이 있으면 그 줄이 그 주문의 추가비', $ox([['A', ['toll' => 7000]], ['A', ['toll' => 7000, 'fix' => ['toll' => ['as' => 'toll']]]]]) === [0 => ['once' => ['toll' => 2]]]);
+check('한 번만 넣는 줄은 0원, 금액이 다른 줄은 확인', [($r = $xr(['toll' => 3000, 'once' => ['toll' => 1]]))['issues'], $top($r) - $plain, $xr(['toll' => 3000, 'many' => ['toll' => '순번 1 3,000']])['issues']] === [[], 0.0, ['extra']]);
 
 echo $fail ? "실패 $fail\n" : "모두 통과\n";
 exit($fail ? 1 : 0);
