@@ -531,7 +531,7 @@ function detail(page, actions, c) {
     const grades = c.grade_keys[cur] || [];
     // 설치비(엑셀 계약단가 모양, 12-22 사용자): 지역마다 1~5단계 단가 뒤에 손익 1~4. 수정 중에는 협력사가 없는 단계도 잠근 칸으로 보여 줌
     const wide = cur === 'install', slots = wide && edit && cost ? TIERS : tiers.length;
-    const used = col => (wide && edit ? grades.includes(col.key) || (open1 && !['item', 'spec'].includes(col.key)) : open1 || (edit && grades.includes(col.key))) || list.some(r => !empty(r.data[col.key]));
+    const used = col => (wide && edit ? grades.includes(col.key) || (open1 && !['item', 'spec'].includes(col.key)) : open1 || (edit && grades.includes(col.key))) || list.some(r => !empty(r.data[col.key === SUPPLY ? 'claim' : col.key])); // 공급가액은 저장하지 않으므로 부가합계로 봄
     // 협력사마다 따로 적는 칸 (반영평수, 12-24 사용자). 비우면 고객사와 같음
     const tierKeys = c.tier_keys[cur] || [], perTier = def(cur).cols.filter(x => tierKeys.includes(x.key) && (used(x) || (cost && list.some(r => r.subs?.[x.key]?.some(v => !empty(v))))));
     const info = def(cur).cols.filter(x => !keys.includes(x.key) && !tierKeys.includes(x.key) && x.key !== 'note' && x.key !== 'total' && used(x));
