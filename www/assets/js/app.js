@@ -27,6 +27,7 @@ import * as staff from './pages/staff.js';
 import * as overtime from './pages/overtime.js';
 import * as myPayslips from './pages/my-payslips.js';
 import * as quotePresets from './pages/quote-presets.js';
+import { initDropFile } from './drop-file.js';
 import { mustChangeView, passwordModal, signupForm } from './account.js';
 import { deviceId } from './geo.js';
 import { langBar } from './i18n.js';
@@ -256,4 +257,5 @@ document.addEventListener('visibilitychange', () => {
   if (away && Date.now() - away > 60e3 && token() && location.hash.startsWith('#/punch') && !document.querySelector('.modal-bg')) { state.user = null; route(); }
 });
 onModeChange(route);
+initDropFile();
 route();

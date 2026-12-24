@@ -103,6 +103,8 @@ class SettlementController
         return [
             'partners' => self::names(array_merge($tiers, array_column(Db::all("SELECT DISTINCT $short AS n FROM partners WHERE status = 'active' AND (is_carrier = 1 OR is_operator = 1)"), 'n'))),
             'customers' => self::customers(),
+            // 상호명으로 적어도 찾게: 약칭 → 상호명
+            'full_names' => (object)array_column(Db::all("SELECT $short AS n, name FROM partners WHERE status = 'active'"), 'name', 'n'),
             'sections' => self::SECTIONS,
             'formats' => array_map(fn($f) => ['id' => (int)$f['id'], 'name' => $f['name'], 'partner_name' => $f['partner_name'], 'config' => (object)self::json($f['config'])],
                 Db::all('SELECT * FROM settlement_formats ORDER BY updated_at DESC, id DESC')),
@@ -148,7 +150,7 @@ class SettlementController
         self::guard();
         $in = $req->input();
         $ym = self::ym($in['ym'] ?? '');
-        $partner = (string)Input::str($in, 'partner_name', 100); // 원자료를 준 협력사. 몰라도 됨
+        $partner = (string)Input::str($in, 'partner_name', 100); // 청구 협력사 = 원자료를 준 업체. 계약에 없어도 되고 비워도 됨
         $list = is_array($in['rows'] ?? null) ? array_values($in['rows']) : [];
         if (!$list) {
             throw HttpException::validation(['rows' => '파일에서 읽은 줄이 없습니다. 시트와 열 지정을 확인해 주세요.']);

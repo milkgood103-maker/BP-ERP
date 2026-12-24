@@ -6,14 +6,17 @@ import { esc } from './core.js';
  * - 약칭·상호명 어느 쪽으로 적어도 찾음 (extra: 옵션 → 함께 찾을 글자. 배열이면 첫째만 목록에 작게 보이고 나머지는 찾기에만 씀)
  * - 화살표·Enter 로 고르고 Esc 로 닫음. 목록에 없는 글자는 칸을 떠나면 고른 값으로 되돌림
  * - 코드가 select.value 를 바꾸거나 옵션을 새로 채우면 칸 글자도 따라감
+ * - free: 목록에 없는 이름도 적은 그대로 씀 (12-24 사용자: 정산의 청구 협력사)
+ * - miss: 목록에 없는 이름이라 되돌릴 때 그 글자로 부름
  */
-export function combo(sel, { extra = () => '', placeholder = '이름을 적어 찾기' } = {}) {
+export function combo(sel, { extra = () => '', placeholder = '이름을 적어 찾기', free = false, miss = () => {} } = {}) {
   if (!sel || sel.dataset.combo) return;
   sel.dataset.combo = '1';
   const text = document.createElement('input');
   text.className = sel.className;
   text.autocomplete = 'off';
   text.placeholder = placeholder;
+  if (free) text.maxLength = 100;
   text.setAttribute('role', 'combobox');
   text.setAttribute('aria-autocomplete', 'list');
   if (sel.getAttribute('aria-label')) text.setAttribute('aria-label', sel.getAttribute('aria-label'));
@@ -52,14 +55,19 @@ export function combo(sel, { extra = () => '', placeholder = '이름을 적어 �
     items = opts().filter(x => !q || key(x.label + '|' + x.hay + '|' + x.group).includes(q));
     // 이름이 앞에서부터 맞는 것 먼저
     if (q) items.sort((a, b) => (key(a.label).startsWith(q) ? 0 : 1) - (key(b.label).startsWith(q) ? 0 : 1));
+    const typed = text.value.trim();
+    if (free && q && !items.some(x => key(x.label) === q)) items.push({ value: typed, label: typed, group: '', more: '목록에 없는 이름 그대로 쓰기', hay: '', add: true });
     list.innerHTML = items.length ? items.map((x, i) => `<div class="pl-opt" data-i="${i}"><b>${esc(x.value ? x.label : x.label || '비움')}</b>${x.group ? `<span class="pl-op">${esc(x.group)}</span>` : ''}${x.more && key(x.more) !== key(x.label) ? `<span class="pl-ad">${esc(x.more)}</span>` : ''}</div>`).join('')
       : '<div class="pl-opt" style="cursor:default"><span class="pl-ad">맞는 이름이 없습니다</span></div>';
     list.hidden = false; text.setAttribute('aria-expanded', 'true');
     mark(q && items.length ? 0 : -1);
   };
+  /** 적은 이름을 목록에 넣음. 다시 적으면 앞서 넣은 것은 지움 */
+  const addOption = name => { sel.querySelector('[data-typed]')?.remove(); const o = new Option(name, name); o.dataset.typed = '1'; sel.add(o); };
   const pick = x => {
     close();
     if (!x) { show(); return; }
+    if (x.add) addOption(x.value);
     const was = native.get.call(sel);
     native.set.call(sel, x.value);
     show();
@@ -72,7 +80,10 @@ export function combo(sel, { extra = () => '', placeholder = '이름을 적어 �
     const cur = current();
     if (cur && key(cur.textContent) === q) return show();
     const same = all.filter(x => x.value && (key(x.label) === q || x.hay.split('|').some(w => key(w) === q)));
-    pick(same.length === 1 ? same[0] : null);
+    if (same.length === 1) return pick(same[0]);
+    if (free) return pick({ value: text.value.trim(), add: true });
+    miss(text.value.trim());
+    pick(null);
   };
   text.addEventListener('input', open);
   text.addEventListener('focus', () => { text.select(); open(); });

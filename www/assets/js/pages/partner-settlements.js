@@ -1,6 +1,7 @@
 // 정산관리 > 정산 검증 (12-22 사용자, 엑셀 "정산관리·정산검증·정산데이터" 시트 참조)
 // 정산월·고객사·정산 카테고리를 정하고 원자료를 올림 → 고객사 청구와 1~4차 협력사 지급 금액을 계약대로 계산 → 확인할 주문 처리 → 확정.
 // 협력사가 준 파일은 원자료일 뿐이라 파일에 적힌 금액은 참고로만 보여 줌. 하불 단가가 보이므로 contract.cost 권한도 필요
+import { combo } from '../combo.js';
 import { api, can, esc, fail, icon, modal, nameOptions, options, pad, toast, won } from '../core.js';
 import { colName, makeStyledXlsx, readBook } from '../xlsx.js';
 import * as I from '../settle-import.js';
@@ -149,12 +150,12 @@ async function upload(page, actions, [customer0, section0]) {
   page.innerHTML = `<section class="card"><div class="card-h"><h2>1. 무엇을 정산할지 정하기</h2></div><div class="card-b">
       <div class="field" role="group" aria-label="정산 카테고리">정산 카테고리 (필수, 여러 개 선택 가능)<div class="ps-cats">${CATS.map(([k, l]) => `<button type="button" class="btn" data-pick-cat="${k}" aria-pressed="${st.cats.has(k)}">${esc(l)}</button>`).join('')}</div></div>
       <div class="grid"><label class="field">정산월<input class="inp" type="month" data-ym value="${st.ym}"></label>
-      <label class="field">고객사<select class="inp" data-customer>${nameOptions(S.customers, st.customer, '파일의 고객사 열을 따름')}</select></label></div>
+      <label class="field">고객사명<select class="inp" data-customer aria-label="고객사명">${nameOptions(S.customers, st.customer, '고객사명 입력 (비우면 파일의 고객사 열을 따름)')}</select></label></div>
       <span class="sub">고객사와 카테고리마다 정산이 한 건씩 만들어집니다. 고객사 청구 금액과 1~4차 협력사 지급 금액은 등록한 계약으로 계산합니다.</span></div></section>
     <div data-bills></div>
     <section class="card"><div class="card-h"><h2>2. 원자료 올리기</h2><span class="sub" data-or></span></div><div class="card-b"><div class="grid">
-      <label class="field">엑셀 파일<input class="inp" type="file" data-file accept=".xlsx,.csv" style="padding:7px"></label>
-      <label class="field">원자료를 준 업체 (선택)<select class="inp" data-partner>${nameOptions(S.partners, '', '선택 안 함')}</select><span class="sub">계약에 없는 업체여도 됩니다. 파일에 적힌 금액은 참고로만 대조합니다</span></label>
+      <label class="field">엑셀 파일<input class="inp" type="file" data-file accept=".xlsx,.csv" style="padding:7px"><span class="sub">탐색기에서 이 화면으로 끌어다 놓아도 됩니다</span></label>
+      <label class="field">청구 협력사<select class="inp" data-partner aria-label="청구 협력사">${nameOptions(S.partners, '', '협력사명 입력 (모르면 비워 두기)')}</select><span class="sub" data-partner-note></span></label>
     </div><span class="sub">원본 파일은 저장하지 않습니다. 전화번호와 상세 주소도 저장하지 않고, 권역을 정하는 데 필요한 주소 앞부분만 남깁니다.</span></div></section>
     <div data-body class="stack-cards"></div>`;
   const $ = q => page.querySelector(q), body = $('[data-body]');
@@ -195,7 +196,13 @@ async function upload(page, actions, [customer0, section0]) {
     location.hash = r.ids.length > 1 ? '#/partner-settlements' : `#/partner-settlements/${r.id}`;
   }
   $('[data-ym]').onchange = e => { st.ym = e.target.value; bills(); };
-  $('[data-partner]').onchange = e => { st.partner = e.target.value; if (st.book && !st.touched) useBest(); draw(); };
+  // 두 칸 모두 이름을 직접 적음 (12-24 사용자). 고객사명은 계약을 찾는 기준이라 등록된 이름만, 청구 협력사는 없는 이름도 그대로
+  const full = o => S.full_names[o.value] || '';
+  const partnerNote = () => { $('[data-partner-note]').textContent = st.partner && !S.partners.includes(st.partner) ? '등록되지 않은 협력사입니다. 적은 이름 그대로 저장합니다' : '계약에 없는 업체도 적을 수 있습니다. 파일에 적힌 금액은 참고로만 대조합니다'; };
+  combo($('[data-customer]'), { extra: full, miss: t => toast(`"${t}"은(는) 등록된 고객사명이 아닙니다. 거래처 관리의 약칭으로 적어 주세요.`, true) });
+  combo($('[data-partner]'), { extra: full, free: true });
+  partnerNote();
+  $('[data-partner]').onchange = e => { st.partner = e.target.value; partnerNote(); if (st.book && !st.touched) useBest(); draw(); };
   $('[data-customer]').onchange = e => { st.customer = e.target.value; if (st.book && !st.touched) useBest(); draw(); bills(); };
   page.querySelectorAll('[data-pick-cat]').forEach(b => { b.onclick = () => {
     const k = b.dataset.pickCat;
@@ -213,10 +220,10 @@ async function upload(page, actions, [customer0, section0]) {
       if (!/\.(xlsx|csv)$/i.test(f.name)) throw new Error('엑셀 통합 문서(.xlsx)로 저장한 파일만 올릴 수 있습니다. 엑셀에서 [다른 이름으로 저장] 후 다시 골라 주세요.');
       st.book = (await readBook(f)).filter(s => s.rows.some(r => r.some(c => String(c).trim())));
       st.file = f.name; st.touched = false;
-      // 파일 이름과 명세표에서 원자료를 준 업체·고객사·정산월 짐작
+      // 파일 이름과 명세표에서 청구 협력사·고객사명·정산월 짐작
       const texts = [f.name, ...I.guessBook(st.book).filter(s => s.section === 'statement').flatMap(s => s.rows.flat())];
       const partner = I.findName(S.partners, texts), customer = I.findName(S.customers.filter(c => I.plain(c) !== I.plain(partner)), [f.name]);
-      if (partner && !st.partner) $('[data-partner]').value = st.partner = partner;
+      if (partner && !st.partner) { $('[data-partner]').value = st.partner = partner; partnerNote(); }
       if (customer && !st.customer) $('[data-customer]').value = st.customer = customer;
       const m = /(?:20)?(\d\d)\s*년\s*(\d{1,2})\s*월/.exec(f.name), only = m ? null : /(?<!\d)(1[0-2]|0?[1-9])\s*월/.exec(f.name);
       if (m && m[2] >= 1 && m[2] <= 12) $('[data-ym]').value = st.ym = `20${m[1]}-${pad(m[2])}`;
@@ -345,7 +352,7 @@ async function detail(page, actions, id, from) {
       ${done ? `<a class="btn primary" href="#/settlement-docs/${s.ym}" style="text-decoration:none;color:#fff">정산서 출력</a>` : ''}
       ${done ? (can('settle.unconfirm') ? '<button type="button" class="btn warn" data-confirm="0">확정 해제</button>' : '') : can('settle.confirm') ? `<button type="button" class="btn primary" data-confirm="1"${m.pending ? ' disabled title="확인할 주문을 모두 처리하면 확정할 수 있습니다"' : ''}>정산 확정</button>` : ''}`;
     const top = m.stages.filter(x => x.level === 0), gain = top.reduce((a, x) => a + (x.gain ?? x.supply), 0), bill = m.settled_total.supply, wait = m.pending && !done ? `확인할 주문 ${won(m.pending_orders)}건 제외` : '';
-    page.innerHTML = `<section class="card"><div class="card-h" style="border-bottom:0"><h2>${esc(s.customer_list)} · ${ymText(s.ym)} ${esc(catName())}</h2>${statusPill(s)}${done ? `<span class="sub">${esc(s.confirmed_name || '')} ${esc((s.confirmed_at || '').slice(0, 16))}</span>` : ''}<span class="sub">원자료 ${esc(s.file_name || '이름 없음')}${s.partner_name ? ` · ${esc(s.partner_name)} 제공` : ''}</span></div></section>
+    page.innerHTML = `<section class="card"><div class="card-h" style="border-bottom:0"><h2>${esc(s.customer_list)} · ${ymText(s.ym)} ${esc(catName())}</h2>${statusPill(s)}${done ? `<span class="sub">${esc(s.confirmed_name || '')} ${esc((s.confirmed_at || '').slice(0, 16))}</span>` : ''}<span class="sub">원자료 ${esc(s.file_name || '이름 없음')}${s.partner_name ? ` · 청구 협력사 ${esc(s.partner_name)}` : ''}</span></div></section>
     <section class="kpis" aria-label="정산 요약">
       ${moneyKpi('고객사 청구 금액', [m.settled_total], '', [wait, m.cod ? `현금수금 ${won(m.cod)}원 뺌` : ''].filter(Boolean).join(' · '))}
       <div class="kpi"><span class="l">계약사 손익</span><span class="v">${won(gain)}<small> 원</small></span><span class="sub">고객사 청구에서 바로 아래 협력사 지급액을 뺀 금액${bill ? ` · ${(gain / bill * 100).toFixed(1)}%` : ''}</span></div>
