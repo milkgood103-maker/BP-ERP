@@ -10,6 +10,8 @@ use App\Core\HttpException;
 use App\Core\Input;
 use App\Core\Request;
 use App\Modules\Payroll\StaffPrivate;
+use App\Modules\Settlement\Calc;
+use App\Modules\Settlement\SettlementController;
 
 /**
  * 비품관리 (12-23 사용자: 구글 시트 "비품 구매 요청 리스트" 참조. 12-19: 구매·구매 리드타임·비용)
@@ -227,20 +229,30 @@ class SupplyController
             'items' => array_map(fn($x) => $this->view($x, true) + ['buy_photos' => $photos[(int)$x['id']] ?? []], $rows),
             'partners' => array_map(fn($p) => ['id' => (int)$p['id'], 'customer_id' => $p['customer_id'] === null ? null : (int)$p['customer_id']] + $p,
                 Db::all("SELECT id, name, COALESCE(short_name, name) AS short, customer_id, biz_no, ceo_name, address, biz_type, biz_item FROM partners ORDER BY status = 'active' DESC, name")),
-            'from_id' => (int)Db::value('SELECT from_partner_id FROM supply_mail WHERE id = 1') ?: null,
+            'contractors' => self::contractors($r['bought_on'] ?? date('Y-m-d')),
         ];
     }
 
-    /** 영수증의 공급자(당사)로 쓸 거래처를 기억 */
-    public function saveReceiptFrom(Request $req): array
+    /**
+     * 영수증의 공급자 = 그 고객사 계약의 계약사 (12-24 사용자). 구매일에 쓸 수 있는 계약을 정산과 같은 규칙으로 고름
+     * @return array<array{customer_id:?int,customer:string,partner_id:?int,name:string}> 고객사·계약사 쌍. 계약사가 여럿인 고객사는 여러 줄
+     */
+    private static function contractors(string $date): array
     {
-        $id = (int)$req->get('partner_id', 0);
-        if (!Db::value('SELECT id FROM partners WHERE id = ?', [$id])) {
-            throw new HttpException(422, '거래처를 골라 주세요.');
+        $by = [];
+        foreach (Db::all('SELECT c.*, EXISTS (SELECT 1 FROM contracts n WHERE n.prev_contract_id = c.id) AS replaced FROM contracts c ORDER BY c.start_date DESC, c.id DESC') as $c) {
+            $by[Calc::plain($c['customer_name'])][] = $c;
         }
-        Db::query("INSERT INTO supply_mail (id, mail_to, from_partner_id) VALUES (1, '', ?) ON DUPLICATE KEY UPDATE from_partner_id = VALUES(from_partner_id)", [$id]);
-        Audit::log('supply', 'receipt_from', 1, 'update', ['partner_id' => $id]);
-        return ['from_id' => $id];
+        $out = [];
+        foreach ($by as $list) {
+            foreach (SettlementController::usable($list, 'etc', $date) as $c) { // etc: 계약 항목을 가리지 않음
+                $out[Calc::plain($c['customer_name']) . '|' . Calc::plain($c['contract_name'])] ??= [
+                    'customer_id' => $c['customer_partner_id'] === null ? null : (int)$c['customer_partner_id'], 'customer' => $c['customer_name'],
+                    'partner_id' => $c['contract_partner_id'] === null ? null : (int)$c['contract_partner_id'], 'name' => $c['contract_name'],
+                ];
+            }
+        }
+        return array_values($out);
     }
 
     /** 같은 상자로 올 수 있는 다른 줄: 주문번호가 같거나(same), 같은 날 같은 쇼핑몰에서 산, 아직 도착 전인 줄 */

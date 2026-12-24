@@ -1,5 +1,5 @@
 // 고객사 제출용 간이 영수증 (12-24 사용자): 주문번호가 같은 구매를 묶고 구매 사진을 옆에 붙여, 화면에서 캡처하거나 그림으로 복사해 보냄.
-// 크기는 A4 의 6분의 1(105 x 99mm)이고 인쇄·PDF 는 쓰지 않음. 공급자는 당사이고 쇼핑몰은 구매처로만 적음
+// 크기는 A4 의 6분의 1(105 x 99mm)이고 인쇄·PDF 는 쓰지 않음. 공급자는 그 고객사 계약의 계약사이고(12-24 사용자) 쇼핑몰은 구매처로만 적음
 import { api, esc, fail, modal, num, options, toast, today, won } from './core.js';
 import { combo } from './combo.js';
 import { isMobile } from './mobile.js';
@@ -7,14 +7,13 @@ import { loadHtml2pdf } from './pages/quotes.js';
 import { photoUrl } from './supply-parts.js';
 import { download } from './xlsx.js';
 
-const OWN = 'BP프렌즈';
 const plain = s => String(s || '').replace(/\(주\)|㈜|주식회사|\s/g, '').toLowerCase();
 const dots = s => s ? s.replace(/-/g, '.') : '';
 
 export async function receiptModal(x) {
   let d;
   try { d = await api(`/supplies/${x.id}/receipt`); } catch (e) { fail(e); return; }
-  const me = d.items.find(i => i.id === x.id), own = d.partners.find(p => p.id === d.from_id) || d.partners.find(p => [p.short, p.name].some(n => plain(n) === plain(OWN)));
+  const me = d.items.find(i => i.id === x.id);
   const same = i => i.price != null && i.customer_id === me.customer_id && i.bill_name === me.bill_name; // 다른 고객사 것은 처음에 빼 둠
   const shots = d.items.flatMap(i => i.buy_photos.map(p => ({ ...p, row: i.id })));
   const customer = d.partners.find(p => p.customer_id && p.customer_id === me.customer_id);
@@ -23,7 +22,7 @@ export async function receiptModal(x) {
   const other = !customer && !me.own_bill ? me.bill : ''; // 거래처에 없는 고객사 이름
   const m = modal('고객사 제출용 간이 영수증', `<div class="rc-wrap"><div class="rc" data-paper></div></div>
     <form class="rc-opt"><div class="grid g2"><label class="field">받는 고객사<select class="inp" name="to"><option value="">선택</option>${other ? `<option value="other" selected>${esc(other)} (거래처에 없음)</option>` : ''}${options(names, customer?.id)}</select></label>
-      <label class="field">공급자 (당사)<select class="inp" name="from">${options(names, own?.id, { empty: '선택' })}</select></label></div>
+      <label class="field">공급자 (계약사)<select class="inp" name="from">${options(names, '', { empty: '선택' })}</select></label></div>
       <div data-warn></div>
       ${d.items.length > 1 ? `<div class="field"><span>같은 주문번호의 품목</span>${d.items.map(i => `<label class="m-row" style="font-weight:400"><input type="checkbox" data-row="${i.id}"${same(i) || i.id === x.id ? ' checked' : ''}${i.price == null ? ' disabled' : ''}><span class="m-grow">${esc(i.item)} ${num(i.buy_qty)}개 <span class="sub">${esc(i.center)} · ${esc(i.bill)}${i.price == null ? ' · 금액 없음' : ''}</span></span></label>`).join('')}</div>` : ''}
       ${shots.length > 1 ? `<div class="field"><span>넣을 구매 사진</span><div class="m-row" style="flex-wrap:wrap">${shots.map((p, n) => `<label class="m-row" style="font-weight:400;flex:none"><input type="checkbox" data-shot="${p.id}"${same(d.items.find(i => i.id === p.row)) ? ' checked' : ''}>사진 ${n + 1}</label>`).join('')}</div></div>` : ''}
@@ -33,7 +32,18 @@ export async function receiptModal(x) {
   const $ = q => m.el.querySelector(q), paper = $('[data-paper]'), el = $('form').elements;
   const chosen = (key, list) => { const boxes = [...m.el.querySelectorAll(`[data-${key}]`)]; return boxes.length ? list.filter(v => boxes.some(b => b.checked && Number(b.dataset[key]) === v.id)) : list; };
   const partner = k => d.partners.find(p => p.id === Number(el[k].value));
-  let ready = Promise.resolve();
+  const called = (p, name) => [p.short, p.name].some(n => plain(n) === plain(name));
+  let ready = Promise.resolve(), firms = [];
+  /** 받는 고객사의 계약에서 계약사를 찾음. 한 곳이면 저절로 고르고, 없거나 여럿이면 사람이 고름 */
+  function findFirm() {
+    const to = partner('to'), mine = d.contractors.filter(c => el.to.value === 'other' ? plain(c.customer) === plain(other) : to && (c.customer_id === to.id || called(to, c.customer)));
+    firms = mine.map(c => ({ name: c.name, id: (d.partners.find(p => p.id === c.partner_id) || d.partners.find(p => plain(p.short) === plain(c.name)) || d.partners.find(p => called(p, c.name)))?.id }));
+    firms = firms.filter((f, n) => firms.findIndex(o => o.id ? o.id === f.id : plain(o.name) === plain(f.name)) === n);
+    el.from.value = firms.length === 1 && firms[0].id ? firms[0].id : '';
+  }
+  const askFirm = () => !el.to.value ? '' : !firms.length ? '구매일에 쓸 수 있는 이 고객사의 계약이 없습니다. 공급자(계약사)를 직접 고르거나 <a href="#/contract-new">계약 등록</a>을 먼저 해 주세요.'
+    : firms.length > 1 ? `이 고객사와 계약한 계약사가 여럿입니다. 공급자를 골라 주세요. ${firms.map(f => f.id ? `<button type="button" class="btn sm" data-firm="${f.id}">${esc(f.name)}</button>` : esc(`${f.name}(거래처에 없음)`)).join(' ')}`
+      : `계약사 ${esc(firms[0].name)}이(가) 거래처 관리에 없습니다. <a href="#/partners">거래처 관리</a>에 등록하거나 공급자를 직접 골라 주세요.`;
 
   function draw() {
     const from = partner('from') || {}, to = el.to.value === 'other' ? other : partner('to')?.name || '', rows = chosen('row', d.items), pics = chosen('shot', shots).slice(0, 4);
@@ -61,7 +71,7 @@ export async function receiptModal(x) {
     }));
     ready.catch(() => toast('구매 사진을 열지 못했습니다.', true));
     const miss = [['사업자번호', 'biz_no'], ['대표자명', 'ceo_name'], ['주소', 'address'], ['업태', 'biz_type'], ['종목', 'biz_item']].filter(([, k]) => !from[k]).map(k => k[0]);
-    const warn = [!el.from.value ? '공급자(당사)를 골라 주세요. 한 번 고르면 다음부터 그대로 나옵니다. 목록에 없으면 <a href="#/partners">거래처 관리</a>에 당사를 등록해 주세요.' : miss.length ? `거래처 관리에서 ${esc(from.name)}의 ${miss.join(', ')}을(를) 채우면 영수증에 나옵니다.` : '',
+    const warn = [!el.from.value ? askFirm() : miss.length ? `거래처 관리에서 ${esc(from.name)}의 ${miss.join(', ')}을(를) 채우면 영수증에 나옵니다.` : '',
       !el.to.value && '받는 고객사를 골라 주세요.', !me.order_no && '주문번호가 없습니다. [구매 내역 고치기]에서 적으면 영수증에 나오고, 같은 주문의 품목이 함께 묶입니다.',
       !shots.length && '구매 사진이 없습니다. [구매 내역 고치기]에서 캡처한 화면을 붙여넣어 주세요.', !rows.length && '영수증에 넣을 품목을 골라 주세요.'].filter(Boolean);
     $('[data-warn]').innerHTML = warn.length ? `<div class="notice" style="display:block">${warn.join('<br>')}</div>` : '';
@@ -87,12 +97,16 @@ export async function receiptModal(x) {
   $('[data-copy]').onclick = run($('[data-copy]'), copy);
   if ($('[data-save]')) $('[data-save]').onclick = run($('[data-save]'), save);
   $('form').onsubmit = e => e.preventDefault();
-  $('form').addEventListener('change', async e => {
+  $('form').addEventListener('change', e => {
     if (e.target.dataset.shot && chosen('shot', shots).length > 4) { e.target.checked = false; toast('사진은 4장까지 넣을 수 있습니다.', true); }
+    if (e.target === el.to) findFirm();
     draw();
-    if (e.target === el.from && el.from.value) try { await api('/supplies/receipt-from', { method: 'POST', body: { partner_id: el.from.value } }); } catch (err) { fail(err); }
   });
-  $('[data-warn]').addEventListener('click', e => { if (e.target.closest('a')) m.close(); });
+  $('[data-warn]').addEventListener('click', e => { if (e.target.closest('a')) m.close();
+    const firm = e.target.closest('[data-firm]');
+    if (firm) { el.from.value = firm.dataset.firm; draw(); }
+  });
+  findFirm();
   draw();
   for (const k of ['to', 'from']) combo(el[k], { placeholder: '이름을 적어 찾기' });
 }
