@@ -800,7 +800,7 @@ class Calc
                 $goods[] = self::squash(self::baseLabel($sec, $it['data']));
             }
         }
-        $contract['items']['extra'] = array_values(array_filter($lines, fn($it) => !in_array($settle($it), $goods, true)));
+        $contract['items']['extra'] = array_values(array_filter($lines, fn($it) => $settle($it) === '' || !in_array($settle($it), $goods, true)));
         // 원자료를 준 협력사의 단가와 맞는 줄. 누가 준 자료인지 모르면 아래 단계부터 같은 금액을 찾음
         return $find($contract['items']['extra'], false);
     }

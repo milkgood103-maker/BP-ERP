@@ -232,6 +232,8 @@ $xd = $xc; $xd['items']['install'] = [['data' => ['item' => '침대', 'metro' =>
 $xd['items']['extra'] = [$xi('통행료', '실비청구', '실비'), ['data' => ['kind' => '계단배송비', 'settle' => '소파', 'price' => 30000], 'subs' => ['price' => array_fill(0, $xl, 25000)]]];
 check('정산등급을 적지 않은 품목(품목명이 정산등급)도 다른 품목의 줄을 금액만 같다고 쓰지 않음', [($r = $go(['item' => '침대', 'amount' => 80000, 'lift' => 25000], $rules(['wordnone|install|ship' => '-']), 'install', $xd))['issues'], $r['extras'][0]['label'], $go(['item' => '소파', 'amount' => 180000, 'lift' => 25000], $rules(['wordnone|install|ship' => '-']), 'install', $xd)['extras'][0]['label']] === [['extra'], null, '계단배송비 · 소파']);
 check('정산등급을 비운 줄은 지금처럼', [($r = $xr(['toll' => 3000, 'ladder' => 80000]))['issues'], $top($r) - $plain] === [[], 93000.0]);
+$xb = $xc; $xb['items']['install'][] = ['data' => ['metro' => 1000], 'subs' => []];
+check('품목명도 정산등급도 없는 설치비 줄이 있어도 정산등급을 비운 추가비 줄은 그대로', $go(['item' => '본체', 'amount' => 100000, 'toll' => 3000], $rules(['wordnone|install|ship' => '-']), 'install', $xb)['issues'] === []);
 check('양중비는 계단배송비', $xr(['lift' => 5000])['extras'][0]['as_name'] === '계단배송비');
 
 echo $fail ? "실패 $fail\n" : "모두 통과\n";
