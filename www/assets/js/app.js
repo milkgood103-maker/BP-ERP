@@ -207,12 +207,14 @@ async function pollOvertime() {
 }
 window.addEventListener('bp:overtime', pollOvertime);
 
-/** 구매를 기다리는 비품 요청 수 (구매 담당) */
+/** 구매를 기다리는 비품 요청 수 (구매 담당)와 도착대기 수 (휴대폰) */
 async function pollSupplies() {
-  if (!can('supply.manage')) return;
+  if (!can('supply.manage') && !(isMobile() && can('supply.request'))) return;
   try {
-    const { n } = await api('/supplies/count');
+    const { n, ordered, shipping } = await api('/supplies/count');
     document.querySelectorAll('[data-supply-badge]').forEach(b => { b.hidden = !n; b.textContent = n; b.title = `구매대기 ${n}건`; });
+    document.querySelectorAll('[data-arrive-badge]').forEach(b => { b.hidden = !shipping; b.textContent = shipping; b.title = `도착대기 ${shipping}건`; });
+    document.querySelectorAll('[data-arrive-text]').forEach(b => { b.textContent = `도착대기 ${shipping}건 · 구매확정 ${ordered}건`; });
   } catch {}
 }
 window.addEventListener('bp:supplies', pollSupplies);
@@ -265,6 +267,8 @@ function keepMenu(top) {
 }
 
 async function route() {
+  if (isMobile() && await staleReload()) return;
+  touched = false;
   syncMobile();
   const [, name = 'dashboard', ...rest] = (location.hash || (isMobile() ? '#/dispatch' : '#/dashboard')).slice(1).split('/');
   if (name === 'login' || !token()) { loginView(); return; }
@@ -294,6 +298,26 @@ async function route() {
 window.addEventListener('hashchange', route);
 window.addEventListener('bp:toast', e => toast(e.detail, true));
 document.addEventListener('click', e => { if (isMobile() && !e.target.closest('.side')) document.querySelector('.side.open')?.classList.remove('open'); });
+// 휴대폰 어플은 닫지 않으면 처음 불러온 화면을 며칠씩 계속 씀(12-24 새 메뉴가 안 보임). 다시 열거나 화면을 옮길 때 새 버전이 올라왔는지 보고 새로 불러옴
+const VERSION = new URL(import.meta.url).searchParams.get('v');
+let touched = false, checked = Date.now();
+async function staleReload() {
+  if (!VERSION || Date.now() - checked < 60e3) return false;
+  checked = Date.now();
+  try {
+    const html = await (await fetch('index.html', { cache: 'no-store', signal: AbortSignal.timeout(1500) })).text();
+    const now = html.match(/app\.js\?v=(\d+)/)?.[1];
+    // 같은 버전으로는 한 번만 (휴대폰이 옛 파일을 계속 주더라도 되풀이하지 않게)
+    if (!now || now === VERSION || sessionStorage.getItem('bp_reload') === now) return false;
+    sessionStorage.setItem('bp_reload', now);
+    location.reload();
+    return true;
+  } catch { return false; }
+}
+document.addEventListener('input', () => { touched = true; });
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && isMobile() && !touched && !document.querySelector('.modal-bg')) staleReload(); // 적던 것이 있으면 화면을 옮길 때
+});
 // 출퇴근 화면을 켜 둔 채 한참 뒤에 다시 열면 새로 읽음 (승인된 직급·오늘 기록)
 let away = 0;
 document.addEventListener('visibilitychange', () => {

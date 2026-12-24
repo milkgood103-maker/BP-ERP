@@ -99,7 +99,8 @@ class SupplyController
 
     public function count(Request $req): array
     {
-        return ['n' => (int)Db::value("SELECT COUNT(*) FROM supply_requests WHERE status = 'wait'")];
+        // n 구매대기, ordered 구매확정, shipping 도착대기
+        return array_map('intval', Db::one("SELECT COALESCE(SUM(status = 'wait'), 0) AS n, COALESCE(SUM(status = 'bought' AND carrier IS NULL), 0) AS ordered, COALESCE(SUM(status = 'bought' AND carrier IS NOT NULL), 0) AS shipping FROM supply_requests"));
     }
 
     /** 센터·신청자·청구처는 한 번만 고르고 품목은 여러 줄 */

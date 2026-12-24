@@ -1,5 +1,5 @@
 import { api, can, esc, mdhm, today, won } from '../core.js';
-import { installHint, isMobile } from '../mobile.js';
+import { arriveShortcut, installHint, isMobile } from '../mobile.js';
 
 const ISSUE = { stuck: ['orange', '완료 처리 필요 · 상차 대기 30분 경과'], no_car: ['orange', '지연 우려 · 차량 정보 없음'], unassigned: ['orange', '미배정'], late: ['orange', '도착 지연 우려'], no_pod: ['orange', '인수증 누락'] };
 
@@ -11,7 +11,7 @@ export async function render(page, actions) {
     const [r, subs] = await Promise.all([api('/transport/dashboard', { query: { date } }), can('transport.dispatch.edit') ? api('/transport/submissions').catch(() => ({ items: [] })) : { items: [] }]);
     const c = r.counts, m = r.month;
     const total = c.waiting + c.assigned + (c.in_transit || 0) + c.delivered;
-    page.innerHTML = `${isMobile() ? installHint() : ''}
+    page.innerHTML = `${isMobile() ? installHint() + arriveShortcut() : ''}
     <section class="kpis" aria-label="오늘의 배차">
       <a class="kpi" href="#/dispatch"><span class="l">오늘 배차</span><span class="v">${total}<small> 건</small></span><span class="sub">${esc(date)} 상차 기준</span></a>
       <a class="kpi${c.waiting ? ' warn' : ''}" href="#/dispatch"><span class="l">배차 대기 (미배정)</span><span class="v">${c.waiting}<small> 건</small></span><span class="sub">수송사 배정 필요</span></a>

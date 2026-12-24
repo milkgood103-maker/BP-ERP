@@ -4,7 +4,7 @@ use App\Modules\Supply\SupplyController;
 /** @var App\Core\Router $router */
 $router->add('GET', '/supplies', [SupplyController::class, 'index'], 'supply.request');
 $router->add('GET', '/supplies/meta', [SupplyController::class, 'meta'], 'supply.request');
-$router->add('GET', '/supplies/count', [SupplyController::class, 'count'], 'supply.manage');
+$router->add('GET', '/supplies/count', [SupplyController::class, 'count'], 'supply.request');
 $router->add('GET', '/supplies/stats', [SupplyController::class, 'stats'], 'supply.manage');
 $router->add('POST', '/supplies', [SupplyController::class, 'store'], 'supply.request');
 $router->add('POST', '/supplies/options', [SupplyController::class, 'saveOption'], 'supply.manage');

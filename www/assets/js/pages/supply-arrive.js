@@ -11,7 +11,7 @@ export async function render(page) {
       <label class="field inline">찾기<input type="search" class="inp sm" name="q" placeholder="품목, 신청자, 운송장" value="${esc(f.q)}"></label></div></div><div class="m-list" data-list></div>`;
   page.querySelectorAll('[name]').forEach(el => el.addEventListener('input', () => { f[el.name] = el.value; draw(); }));
   f.center = page.querySelector('[name=center]').value;
-  const reload = async () => { r = await api('/supplies', { query: { status: 'bought' } }); draw(); };
+  const reload = async () => { r = await api('/supplies', { query: { status: 'bought' } }); draw(); window.dispatchEvent(new Event('bp:supplies')); };
 
   function draw() {
     const word = f.q.replace(/[\s-]/g, '').toLowerCase();

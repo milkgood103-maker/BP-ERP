@@ -434,6 +434,7 @@ body.m .m-tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; dis
 .m-tabs a, .m-tabs button { position: relative; flex: 1 1 0; height: 61px; border: 0; background: none; padding: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-size: 12px; font-weight: 600; color: var(--muted); text-decoration: none; }
 .m-tabs svg { width: 23px; height: 23px; } .m-tabs [aria-current="page"] { color: var(--navy); }
 .m-tabs .badge { position: absolute; top: 6px; left: calc(50% + 8px); min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--orange); color: #fff; font: 700 11px/18px Inter, sans-serif; text-align: center; }
+.m-go { display: flex; align-items: center; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: #fff; color: var(--text); text-decoration: none; } .m-go svg { width: 26px; height: 26px; color: var(--navy); flex: none; } .m-go span { flex: 1; display: flex; flex-direction: column; gap: 3px; } .m-go b { font-size: 15.5px; } .m-go small { font-size: 13px; color: var(--muted); } .m-go i { font-style: normal; font-size: 22px; color: var(--muted); }
 body.m .toast { bottom: calc(78px + env(safe-area-inset-bottom)); width: max-content; }
 body.m .kpis { grid-template-columns: 1fr 1fr; gap: 10px; } body.m .kpi { padding: 14px; } body.m .kpi .v { font-size: 19px; }
 /* 목록 */

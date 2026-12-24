@@ -30,8 +30,13 @@ export function bottomBar(current, canSee) {
     ${state.user.internal && can('transport.dispatch.edit') ? tab('#/dispatch/new', '배차 등록', icon.plus, false) : ''}
     ${canSee('punch') ? tab('#/punch', '출퇴근', icon.clock, current === 'punch') : ''}
     ${canSee('overtime') && !canSee('dispatch') ? tab('#/overtime', '추가 근무', icon.plus, current === 'overtime') : ''}
-    ${canSee('supply-arrive') ? tab('#/supply-arrive', '비품 도착', icon.box, current === 'supply-arrive') : ''}
+    ${canSee('supply-arrive') ? tab('#/supply-arrive', '비품 도착', icon.box, current === 'supply-arrive', '<i class="badge" data-arrive-badge hidden></i>') : ''}
     <button type="button" data-m-menu>${icon.menu}<span>전체</span><i class="badge" data-ot-badge hidden></i></button></nav>`;
+}
+
+/** 홈 맨 위의 비품 도착 바로가기 (12-24 사용자가 메뉴를 찾지 못함). 건수는 app.js 가 채움 */
+export function arriveShortcut() {
+  return can('supply.request') ? `<a class="m-go" href="#/supply-arrive">${icon.box}<span><b>비품 도착 등록</b><small data-arrive-text>받은 비품을 사진과 함께 등록</small></span><i aria-hidden="true">›</i></a>` : '';
 }
 
 /** 아이폰 사파리로 열었을 때만: 홈 화면에 추가하는 방법 */
