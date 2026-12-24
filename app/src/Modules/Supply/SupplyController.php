@@ -448,10 +448,10 @@ class SupplyController
         return ['prev_on' => $prev, 'cycle_days' => $prev === null ? null : Lead::days($prev, $r['bought_on'] ?? date('Y-m-d'))];
     }
 
-    /** 배송비까지 넣은 개당 단가 */
-    private function unit(array $r): ?float
+    /** 배송비까지 넣은 개당 단가. 원 아래는 올림 (12-24 사용자). 보여 주기만 하고 총금액 계산에는 쓰지 않음 */
+    private function unit(array $r): ?int
     {
-        return $r['buy_qty'] ? round(($r['price'] + $r['shipping']) / $r['buy_qty'], 1) : null;
+        return $r['buy_qty'] ? (int)ceil(($r['price'] + $r['shipping']) / $r['buy_qty']) : null;
     }
 
     /** 요청일·센터·신청자·청구처. $old: 고치는 줄 (안 바뀐 값은 목록에서 빠졌어도 그대로 둠) */

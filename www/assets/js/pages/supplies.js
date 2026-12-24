@@ -273,7 +273,7 @@ export async function render(page, actions) {
       <datalist id="sup-shops">${names(meta, 'shop').map(s => `<option value="${esc(s)}">`).join('')}</datalist></form>`, { footer: FOOT() }), form = m.el.querySelector('form');
     const val = k => Number(form.elements[k].value.replace(/\D/g, '')) || 0;
     const sum = () => {
-      const total = val('price') + val('shipping'), unit = val('buy_qty') ? total / val('buy_qty') : 0, was = x.status === 'wait' ? last?.unit : null, diff = unit && was ? Math.round((unit / was - 1) * 100) : 0;
+      const total = val('price') + val('shipping'), unit = val('buy_qty') ? Math.ceil(total / val('buy_qty')) : 0, was = x.status === 'wait' ? last?.unit : null, diff = unit && was ? Math.round((unit / was - 1) * 100) : 0;
       m.el.querySelector('[data-sum]').innerHTML = `<b>${won(total)}원</b>${unit ? ` <span class="sub">개당 ${num(unit)}원</span>` : ''}${was ? `<br><span class="sub${diff >= 10 ? ' o' : ''}">지난번 개당 ${num(was)}원${diff ? ` (${diff > 0 ? '+' : ''}${diff}%)` : ''}</span>` : ''}`;
     };
     const shop = () => shopInfo(m.el.querySelector('[data-shop]'), form.elements.shop.value.trim());
