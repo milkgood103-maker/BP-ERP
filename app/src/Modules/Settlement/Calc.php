@@ -106,6 +106,19 @@ class Calc
         return count($list) > 1 ? $list : [];
     }
 
+    /** 택배 운송장번호 1234-5678-9012 → 123456789012 (12-24 사용자: 롯데택배는 하이픈을 빼고). 전에 올린 줄도 같은 번호로 보고 하이픈 없이 보여 줌. 050 안심번호는 그대로 */
+    public static function waybill(string $section, ?string $no): ?string
+    {
+        return $no !== null && self::base($section) === 'parcel' && preg_match('/^(?!050)\d{4}([- ])\d{4}\1\d{4}$/', $no) ? preg_replace('/\D/', '', $no) : $no;
+    }
+
+    /** 저장된 모양이 다를 수 있는 같은 운송장번호 [하이픈 없이, 하이픈 넣어] */
+    public static function waybillForms(string $no): array
+    {
+        $plain = self::waybill('parcel', $no);
+        return preg_match('/^(\d{4})(\d{4})(\d{4})$/', $plain, $m) ? [$plain, "$m[1]-$m[2]-$m[3]"] : [$no];
+    }
+
     /**
      * 이 주문의 돈이 내려가는 단계. 동급이면 일한 업체를 정해야 함: 사람이 고른 업체 → 원자료를 준 업체로 앎 → 모르면 null
      * 예) 1-2차 동급에 3차가 있으면 2차가 일할 때만 3차까지 내려감

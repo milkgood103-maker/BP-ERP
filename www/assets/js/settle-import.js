@@ -219,6 +219,7 @@ export function extract(sheet, customer = '') {
       if (key === 'address') r.addr = street(raw);
     }
     if (r.order_no && sheet.section === 'install') r.order_no = orderNo(r);
+    if (r.order_no && FIELDS[sheet.section] === FIELDS.parcel && /^(?!050)\d{4}([- ])\d{4}\1\d{4}$/.test(r.order_no)) r.order_no = r.order_no.replace(/\D/g, ''); // 롯데택배 운송장번호 (Calc::waybill 과 같음)
     if (r.rate > 10) r.rate /= 100; // 100 = 100%
     if (FIELDS[sheet.section] === FIELDS.parcel && r.other != null) { // 금액에는 추가 운임이 들어 있으므로 나눔. 롯데의 사회적합의금은 모든 줄에 있어 정산단가에 둠
       r.other = Math.round((r.other - (r.levy || 0)) * 100) / 100;

@@ -254,7 +254,9 @@ class BillSource
             $by = [];
             foreach ($part as $id => $r) {
                 if (($no = self::number($section, $r)) !== null) {
-                    $by[$no][] = $id;
+                    foreach ($section === 'transport' ? [$no] : Calc::waybillForms($no) as $form) { // 전에 하이픈을 넣어 저장한 정산과도 같은 번호
+                        $by[$form][] = $id;
+                    }
                 }
             }
             if ($by) {
@@ -283,7 +285,7 @@ class BillSource
             if (!isset($known[(int)$r['bill_row_id']])) {
                 $d = json_decode($r['data'], true);
                 $no = $d['order_no'] ?? null;
-                $old[(int)$r['id']] = ['dispatch_no' => $section === 'transport' ? $no : null, 'ref_no' => $section === 'transport' ? null : $no, 'work_date' => $d['date'] ?? null,
+                $old[(int)$r['id']] = ['dispatch_no' => $section === 'transport' ? $no : null, 'ref_no' => $section === 'transport' ? null : Calc::waybill($section, $no), 'work_date' => $d['date'] ?? null,
                     'from_place' => $d['from'] ?? null, 'to_place' => $d['to'] ?? null, 'size' => $d['ton'] ?? $d['size'] ?? null];
             }
         }

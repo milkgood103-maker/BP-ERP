@@ -217,6 +217,9 @@ class DocumentController
             if ((int)$r['vat_in'] === 1 && Calc::base($r['section']) === 'parcel' && ($r['bill_row_id'] === null || (isset($calc['claim']) && abs(Calc::claim($data) - $calc['claim']) > 1))) { // 부가세를 빼고 확정한 원자료
                 $data = Calc::withoutVat($data);
             }
+            if (isset($data['order_no'])) {
+                $r['order_no'] = $data['order_no'] = Calc::waybill($r['section'], (string)$data['order_no']);
+            }
             if ($trip = $calc['trip'] ?? null) { // 수송 정산에서 불러온 줄: 확정한 때 청구한 업체. 청구가 없었으면 배차의 운송사
                 $data['carrier'] = $trip['billed_by'] ?? $trip['haul_carrier'] ?? $trip['carrier'];
             }

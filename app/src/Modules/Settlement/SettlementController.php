@@ -65,24 +65,25 @@ class SettlementController
         if (!$words) {
             return ['items' => [], 'more' => false];
         }
+        $words = array_map(fn($w) => Calc::waybillForms($w), $words); // 운송장번호는 하이픈이 있든 없든 같이 찾음
         // DB 에서는 줄 JSON 전체로 넓게 거르고, 어느 칸에 있는지는 아래에서 확인
-        $like = array_map(fn($w) => '%' . addcslashes(substr((string)json_encode($w, JSON_UNESCAPED_UNICODE), 1, -1), '\\%_') . '%', $words);
+        $like = array_map(fn($w) => '%' . addcslashes(substr((string)json_encode($w, JSON_UNESCAPED_UNICODE), 1, -1), '\\%_') . '%', array_merge(...$words));
         $items = [];
         $max = 200;
         for ($offset = 0, $size = 1000; count($items) <= $max; $offset += $size) {
-            $rows = Db::all('SELECT r.settlement_id, r.customer_name, r.data, s.ym, s.status FROM partner_settlement_rows r JOIN partner_settlements s ON s.id = r.settlement_id
-                WHERE ' . implode(' AND ', array_fill(0, count($like), 'r.data LIKE ?')) . " ORDER BY s.ym DESC, s.id DESC, r.sort LIMIT $size OFFSET $offset", $like);
+            $rows = Db::all('SELECT r.settlement_id, r.section, r.customer_name, r.data, s.ym, s.status FROM partner_settlement_rows r JOIN partner_settlements s ON s.id = r.settlement_id
+                WHERE ' . implode(' AND ', array_map(fn($forms) => '(' . implode(' OR ', array_fill(0, count($forms), 'r.data LIKE ?')) . ')', $words)) . " ORDER BY s.ym DESC, s.id DESC, r.sort LIMIT $size OFFSET $offset", $like);
             foreach ($rows as $r) {
                 $d = self::json($r['data']);
                 $text = implode(' ', array_map(fn($k) => (string)($d[$k] ?? ''), $keys));
-                foreach ($words as $w) {
-                    if (mb_stripos($text, $w) === false) {
+                foreach ($words as $forms) {
+                    if (!array_filter($forms, fn($w) => mb_stripos($text, $w) !== false)) {
                         continue 2;
                     }
                 }
                 $route = implode(' → ', array_filter([$d['from'] ?? '', $d['via'] ?? '', $d['to'] ?? '']));
                 $items[] = ['settlement_id' => (int)$r['settlement_id'], 'ym' => $r['ym'], 'status' => $r['status'], 'customer' => $r['customer_name'], 'date' => $d['date'] ?? null,
-                    'recipient' => $d['recipient'] ?? null, 'item' => $d['item'] ?? $d['type'] ?? ($route ?: null), 'qty' => $d['stock'] ?? $d['qty'] ?? null, 'order_no' => $d['order_no'] ?? null];
+                    'recipient' => $d['recipient'] ?? null, 'item' => $d['item'] ?? $d['type'] ?? ($route ?: null), 'qty' => $d['stock'] ?? $d['qty'] ?? null, 'order_no' => Calc::waybill($r['section'], $d['order_no'] ?? null)];
             }
             if (count($rows) < $size) {
                 break;
@@ -1098,11 +1099,14 @@ class SettlementController
 
     private static function duplicates(array $s, array $rows): array
     {
-        $key = fn($r) => implode('|', [$r['customer_name'], $r['section'], $r['order_no'], Calc::squash(Calc::source($r['section'], $d = self::json($r['data']), true)), self::realNo($d) ? '' : $d['date'] ?? '', implode('|', array_map(fn($std, $raw) => $std ?? Calc::squash($raw), Calc::delivery($d), [$d['order_type'] ?? '', $d['status'] ?? '']))]);
+        $key = fn($r) => implode('|', [$r['customer_name'], $r['section'], Calc::waybill($r['section'], $r['order_no']), Calc::squash(Calc::source($r['section'], $d = self::json($r['data']), true)), self::realNo($d) ? '' : $d['date'] ?? '', implode('|', array_map(fn($std, $raw) => $std ?? Calc::squash($raw), Calc::delivery($d), [$d['order_type'] ?? '', $d['status'] ?? '']))]);
         $seen = $out = [];
-        foreach (Db::all('SELECT r.section, r.customer_name, r.order_no, r.data, s.ym FROM partner_settlement_rows r JOIN partner_settlements s ON s.id = r.settlement_id
-            WHERE s.id <> ? AND COALESCE(r.resolve_as, \'\') <> \'exclude\' AND r.order_no IN (SELECT m.order_no FROM partner_settlement_rows m WHERE m.settlement_id = ? AND m.order_no IS NOT NULL)', [$s['id'], $s['id']]) as $r) {
-            $seen[$key($r)] = str_replace('-', '년 ', $r['ym']) . '월 정산';
+        $nos = array_unique(array_merge([], ...array_map(fn($r) => $r['order_no'] === null ? [] : (Calc::base($r['section']) === 'parcel' ? Calc::waybillForms($r['order_no']) : [$r['order_no']]), $rows)));
+        foreach (array_chunk($nos, 5000) as $part) {
+            foreach (Db::all('SELECT r.section, r.customer_name, r.order_no, r.data, s.ym FROM partner_settlement_rows r JOIN partner_settlements s ON s.id = r.settlement_id
+                WHERE s.id <> ? AND COALESCE(r.resolve_as, \'\') <> \'exclude\' AND r.order_no IN (' . implode(',', array_fill(0, count($part), '?')) . ')', array_merge([$s['id']], $part)) as $r) {
+                $seen[$key($r)] = str_replace('-', '년 ', $r['ym']) . '월 정산';
+            }
         }
         foreach ($rows as $r) {
             if ($r['order_no'] === null) {
@@ -1173,6 +1177,8 @@ class SettlementController
         }
         if (isset($out['order_no']) && ($r['section'] ?? '') === 'install') {
             $out['order_no'] = self::orderNo($out);
+        } elseif (isset($out['order_no'])) {
+            $out['order_no'] = Calc::waybill((string)($r['section'] ?? ''), $out['order_no']);
         }
         foreach (['date', 'reg_date'] as $k) {
             if (isset($out[$k]) && !(preg_match('/^(\d{4})-(\d\d)-(\d\d)$/', $out[$k], $m) && checkdate((int)$m[2], (int)$m[3], (int)$m[1]))) {
@@ -1211,7 +1217,7 @@ class SettlementController
     {
         $dup = isset($d['dup_ok']) ? '|중복 아님' : '';
         if (self::realNo($d)) {
-            return "{$r['customer_name']}|{$d['order_no']}$dup";
+            return "{$r['customer_name']}|" . Calc::waybill($r['section'], (string)$d['order_no']) . $dup;
         }
         if ($r['section'] === 'install' && isset($d['recipient'], $d['date'])) {
             return implode('|', [$r['customer_name'], $d['recipient'], $d['order_no'] ?? '', $d['date'], Calc::squash($d['addr'] ?? $d['address'] ?? '')]) . $dup;
@@ -1295,6 +1301,9 @@ class SettlementController
     private static function rowOut(array $r, array $calc, bool $byType = false): array
     {
         $data = self::json($r['data']);
+        if (isset($data['order_no'])) {
+            $data['order_no'] = Calc::waybill($r['section'], (string)$data['order_no']);
+        }
         // 세변합과 운임타입 (12-24 사용자). 롯데는 크기로 타입을 정하고, 다른 택배사는 파일에 적힌 그대로. need = 타입이 있어야 단가를 찾는데 없음
         $type = null;
         if (Calc::base($r['section']) === 'parcel') {
