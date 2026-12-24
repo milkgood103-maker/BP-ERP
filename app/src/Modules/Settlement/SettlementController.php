@@ -1181,7 +1181,7 @@ class SettlementController
             ON DUPLICATE KEY UPDATE target = VALUES(target), updated_by = VALUES(updated_by), updated_at = NOW()', [$kind, $customer, $section, self::hash($src), $src, $target, Auth::id()]);
     }
 
-    private static function maps(): array
+    public static function maps(): array
     {
         $out = [];
         foreach (Db::all("SELECT kind, customer_name, section, src_hash, target FROM settlement_maps WHERE kind <> 'customer'") as $m) {

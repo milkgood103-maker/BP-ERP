@@ -288,7 +288,7 @@ class TripMatch
                         $done[$k] += $part[$k];
                     }
                     $extra = round($t['extra'][0] * $ratio);
-                    $t['shares'][] = ['name' => $contracts[Calc::plain($x['bill_name'])] ?? $contracts[Calc::plain($x['customer'])] ?? $x['bill_name'], 'customer' => $x['customer'], 'ratio' => $ratio,
+                    $t['shares'][] = ['name' => $contracts[Calc::plain($x['bill_name'])] ?? $contracts[Calc::plain($x['customer'])] ?? $x['bill_name'], 'customer' => $x['customer'], 'bill' => $x['bill_name'], 'ratio' => $ratio,
                         'sale' => (float)$x['amount'] + $extra, 'purchase' => $part[0], 'haul' => $part[1], 'extra' => [$extra, $part[2], $part[3]]];
                 }
                 unset($t);

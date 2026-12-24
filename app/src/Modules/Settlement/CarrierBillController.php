@@ -28,7 +28,9 @@ class CarrierBillController
     private const PARTS = ['parcel' => '택배비', 'return' => '반품비', 'transport' => '운송비'];
     private const SIDES = ['buy' => '매입', 'sell' => '매출'];
     private const OWN = '당사 부담';
-    private const TEXT = ['order_no' => 100, 'dispatch_no' => 40, 'recipient' => 100, 'address' => 100, 'item' => 200, 'size' => 20, 'from_place' => 100, 'via_place' => 100, 'to_place' => 100, 'note' => 200];
+    /** 청구처가 당사인 것 (배차의 당사 귀책과 같음). bill_to·bill_raw 에 이 글자로 적고 is_own 도 함께 맞춤 */
+    private const FAULT = '당사 귀책';
+    private const TEXT = ['bill_raw' => 100, 'reason' => 100, 'order_no' => 100, 'dispatch_no' => 40, 'recipient' => 100, 'address' => 100, 'item' => 200, 'size' => 20, 'from_place' => 100, 'via_place' => 100, 'to_place' => 100, 'note' => 200];
     private const CHUNK = 1000;
     private const MAX_ROWS = 100000;
     private const PAGE = 100;
@@ -57,12 +59,12 @@ class CarrierBillController
         self::guard();
         $ym = self::ym($req->query('ym', date('Y-m')));
         $bills = Db::all('SELECT b.*, u.name AS created_name, ' . self::SUPPLY . ' AS supply, ' . self::RETURNS . ", SUM(r.excluded IS NULL) AS cnt, SUM(r.excluded IS NOT NULL) AS excluded_cnt,
-                SUM(r.excluded IS NULL AND r.customer_name IS NULL AND r.is_own = 0) AS unlinked, COUNT(DISTINCT IF(r.excluded IS NULL, r.customer_name, NULL)) AS customer_cnt
+                SUM(r.excluded IS NULL AND r.customer_name IS NULL AND r.is_own = 0) AS unlinked, COUNT(DISTINCT IF(r.excluded IS NULL AND r.is_own = 0, r.customer_name, NULL)) AS customer_cnt
             FROM carrier_bills b LEFT JOIN carrier_bill_rows r ON r.bill_id = b.id LEFT JOIN users u ON u.id = b.created_by
             WHERE b.ym = ? AND b.status = 'ready' AND " . self::seen('b.side') . " GROUP BY b.id, u.name ORDER BY b.side DESC, b.kind, b.carrier_name, b.id", [$ym]);
-        $split = Db::all('SELECT r.customer_name, r.is_own, b.carrier_name, b.kind, b.side, COUNT(*) AS cnt, ' . self::SUPPLY . ' AS supply, ' . self::RETURNS . "
+        $split = Db::all('SELECT IF(r.is_own = 1, NULL, r.customer_name) AS customer_name, r.is_own, b.carrier_name, b.kind, b.side, COUNT(*) AS cnt, ' . self::SUPPLY . ' AS supply, ' . self::RETURNS . "
             FROM carrier_bill_rows r JOIN carrier_bills b ON b.id = r.bill_id WHERE b.ym = ? AND b.status = 'ready' AND " . self::seen('b.side') . " AND r.excluded IS NULL
-            GROUP BY r.customer_name, r.is_own, b.carrier_name, b.kind, b.side", [$ym]);
+            GROUP BY 1, r.is_own, b.carrier_name, b.kind, b.side", [$ym]);
         return [
             'ym' => $ym,
             'sides' => self::sides(),
@@ -160,6 +162,7 @@ class CarrierBillController
             if ($b['side'] === 'buy') {
                 self::linkDispatches('r.bill_id', [$b['id']]);
             }
+            self::payers((int)$b['id']);
             Db::update('carrier_bills', ['status' => 'ready'], (int)$b['id']);
             Audit::log('settlement', 'carrier_bill', (int)$b['id'], 'create', ['ym' => $b['ym'], 'side' => $b['side'], 'carrier' => $b['carrier_name'], 'file' => $b['file_name'], 'rows' => $n, 'duplicates' => $dup]);
             return ['id' => (int)$b['id'], 'duplicates' => $dup];
@@ -172,7 +175,7 @@ class CarrierBillController
         self::guard();
         $id = $req->id();
         $b = Db::one('SELECT b.*, u.name AS created_name, ' . self::SUPPLY . ' AS supply, ' . self::RETURNS . ", SUM(r.excluded IS NULL) AS cnt, SUM(r.excluded IS NOT NULL) AS excluded_cnt,
-                SUM(r.excluded IS NULL AND r.customer_name IS NULL AND r.is_own = 0) AS unlinked, COUNT(DISTINCT IF(r.excluded IS NULL, r.customer_name, NULL)) AS customer_cnt,
+                SUM(r.excluded IS NULL AND r.customer_name IS NULL AND r.is_own = 0) AS unlinked, COUNT(DISTINCT IF(r.excluded IS NULL AND r.is_own = 0, r.customer_name, NULL)) AS customer_cnt,
                 ROUND(SUM(IF(r.excluded IS NULL, r.amount, 0))) AS total
             FROM carrier_bills b LEFT JOIN carrier_bill_rows r ON r.bill_id = b.id LEFT JOIN users u ON u.id = b.created_by WHERE b.id = ? AND b.status = 'ready' AND " . self::seen('b.side') . " GROUP BY b.id, u.name", [$id]);
         if (!$b) {
@@ -180,7 +183,7 @@ class CarrierBillController
         }
         // 이름별로 이은 고객사가 하나로 정해지면 그 값, 줄마다 따로 정한 것은 manual 로 셈
         $groups = Db::all('SELECT r.raw_name, COUNT(*) AS cnt, SUM(r.is_manual > 0) AS manual, ' . self::SUPPLY . ' AS supply, ' . self::RETURNS . ',
-                MAX(IF(r.is_manual = 0, r.customer_name, NULL)) AS customer, MAX(IF(r.is_manual = 0, r.is_own, 0)) AS own
+                MAX(IF(r.is_manual = 0, r.customer_name, NULL)) AS customer, MAX(IF(r.is_manual = 0 AND COALESCE(r.bill_to, r.bill_raw) IS NULL, r.is_own, 0)) AS own
             FROM carrier_bill_rows r JOIN carrier_bills b ON b.id = r.bill_id WHERE r.bill_id = ? AND r.excluded IS NULL GROUP BY r.raw_name ORDER BY supply DESC, r.raw_name', [$id]);
         $check = array_column(Db::all('SELECT ' . self::CHECK . ' AS state, COUNT(*) AS cnt FROM ' . self::FROM . ' WHERE r.bill_id = ? AND r.excluded IS NULL AND r.dispatch_no IS NOT NULL GROUP BY state', [$id]), 'cnt', 'state');
         return self::head($b) + [
@@ -188,8 +191,9 @@ class CarrierBillController
             'total' => (float)$b['total'],
             'groups' => array_map(fn($g) => ['raw' => $g['raw_name'], 'cnt' => (int)$g['cnt'], 'ret_cnt' => (int)$g['ret_cnt'], 'ret' => (float)$g['ret'], 'manual' => (int)$g['manual'], 'supply' => (float)$g['supply'], 'customer' => $g['customer'], 'own' => (int)$g['own']], $groups),
             'customer_names' => SettlementController::customers(),
+            'payer_names' => $b['kind'] === 'transport' ? self::partners() : [],
             // 약칭 → 상호명 (글자로 찾을 때)
-            'full_names' => (object)array_column(Db::all("SELECT COALESCE(NULLIF(short_name, ''), name) AS n, name FROM partners WHERE is_customer = 1"), 'name', 'n'),
+            'full_names' => (object)array_column(Db::all("SELECT COALESCE(NULLIF(short_name, ''), name) AS n, name FROM partners WHERE is_customer = 1 OR " . (int)($b['kind'] === 'transport')), 'name', 'n'),
         ];
     }
 
@@ -201,7 +205,7 @@ class CarrierBillController
         $page = max(1, (int)$req->query('page', 1));
         $sum = Db::one('SELECT COUNT(*) AS cnt, ' . str_replace('IF(r.excluded IS NULL, r.amount / IF(b.vat_included = 1, 1.1, 1), 0)', 'r.amount / IF(b.vat_included = 1, 1.1, 1)', self::SUPPLY) . ' AS supply FROM ' . self::FROM . " WHERE $where", $p);
         $rows = Db::all(self::select() . " WHERE $where " . self::ORDER . ' LIMIT ' . self::PAGE . ' OFFSET ' . (($page - 1) * self::PAGE), $p);
-        return ['total' => (int)$sum['cnt'], 'supply' => (float)$sum['supply'], 'page' => $page, 'size' => self::PAGE, 'rows' => array_map([self::class, 'rowOut'], $rows)];
+        return ['total' => (int)$sum['cnt'], 'supply' => (float)$sum['supply'], 'page' => $page, 'size' => self::PAGE, 'rows' => self::withPrices(array_map([self::class, 'rowOut'], $rows))];
     }
 
     /**
@@ -215,7 +219,7 @@ class CarrierBillController
         self::requireSide('buy');
         $list = ['sell' => [], 'buy' => []];
         foreach (Db::all("SELECT r.id, r.work_date, r.dispatch_no, r.ref_no, r.from_place, r.via_place, r.to_place, r.size, r.amount / IF(b.vat_included = 1, 1.1, 1) AS supply, b.side, b.kind, b.carrier_name
-            FROM carrier_bill_rows r JOIN carrier_bills b ON b.id = r.bill_id WHERE b.ym = ? AND r.customer_name = ? AND b.status = 'ready' AND r.excluded IS NULL ORDER BY r.work_date, r.id", [self::ym($req->query('ym', '')), (string)$req->query('customer', '')]) as $r) {
+            FROM carrier_bill_rows r JOIN carrier_bills b ON b.id = r.bill_id WHERE b.ym = ? AND r.customer_name = ? AND r.is_own = 0 AND b.status = 'ready' AND r.excluded IS NULL ORDER BY r.work_date, r.id", [self::ym($req->query('ym', '')), (string)$req->query('customer', '')]) as $r) {
             $list[$r['side']][(int)$r['id']] = $r;
         }
         // 고객사 정산서가 수송뿐이면 택배 매입은 짝이 없는 것이 당연하므로 뺌
@@ -274,12 +278,24 @@ class CarrierBillController
     {
         self::guard();
         [$where, $p] = self::filter($req);
-        $rows = array_map([self::class, 'rowOut'], Db::all(self::select() . " WHERE $where " . self::ORDER . ' LIMIT ' . self::MAX_ROWS, $p));
+        $rows = self::withPrices(array_map([self::class, 'rowOut'], Db::all(self::select() . " WHERE $where " . self::ORDER . ' LIMIT ' . self::MAX_ROWS, $p)));
+        // 단가는 쓰는 단계만, 볼 수 있는 쪽만 (없는 단계는 열을 만들지 않음)
+        $stages = array_unique(array_merge([], ...array_map(fn($r) => array_keys((array)($r['prices'] ?? [])), $rows)));
+        sort($stages);
+        $price = function (array $r) use ($stages): array {
+            $out = [];
+            foreach ($stages as $k) {
+                $x = ((array)($r['prices'] ?? []))[$k] ?? null;
+                array_push($out, ...($k ? [self::safe($x['name'] ?? null)] : []), ...[$x ? ($x['price'] === 'real' ? '실비' : $x['price'] ?? '단가 없음') : '', $x && $x['from'] ? TripPrice::FROM[$x['from']] : '']);
+            }
+            return $out;
+        };
+        $heads = array_merge([], ...array_map(fn($k) => $k ? ["{$k}차 협력사", "{$k}차 단가", "{$k}차 단가 기준"] : ['고객사 단가', '고객사 단가 기준'], $stages));
         // 긴 번호는 엑셀이 숫자로 바꾸지 않게 ="…" 로, 수식으로 읽힐 글자는 앞에 ' 를 붙임
         $no = fn($v) => $v === null ? '' : (ctype_alnum($v) ? '="' . $v . '"' : self::safe($v));
-        $out = array_map(fn($r) => [$r['ym'], self::SIDES[$r['side']], self::safe($r['carrier']), self::PARTS[$r['kind'] === 'parcel' && $r['is_return'] ? 'return' : $r['kind']], $r['customer'] !== null ? self::safe($r['customer']) : ($r['own'] ? self::OWN : '미지정'), self::safe($r['raw']), $r['is_return'] ? '반품' : '',
-            $r['date'], $no($r['ref_no']), $no($r['order_no']), self::safe($r['dispatch_no']), $r['dispatch'] ? self::CHECK_TEXT[$r['dispatch']['state']] : '', self::safe($r['recipient']), self::safe($r['address']), self::safe($r['item']), self::safe($r['from']), self::safe($r['via']), self::safe($r['to']), self::safe($r['size']), $r['qty'], $r['supply'], $r['extra'], self::safe($r['note']), self::safe($r['excluded'])], $rows);
-        Response::csv('택배수송정산서_' . date('Ymd') . '.csv', ['정산월', '매출·매입', '업체', '구분', '고객사', '정산서의 고객사 이름', '반품', '일자', '운송장번호', '주문번호', '배차번호', '배차 맞춤', '받는 분', '주소', '품목', '상차지', '경유지', '하차지', '타입·톤수', '수량', '공급가', '그중 추가비(공급가)', '비고', '뺀 이유'], $out);
+        $out = array_map(fn($r) => array_merge([$r['ym'], self::SIDES[$r['side']], self::safe($r['carrier']), self::PARTS[$r['kind'] === 'parcel' && $r['is_return'] ? 'return' : $r['kind']], $r['customer'] !== null ? self::safe($r['customer']) : ($r['own'] ? self::OWN : '미지정'), self::safe($r['raw']), $r['kind'] === 'transport' ? ($r['payer']['own'] ? self::FAULT : self::safe($r['payer']['name'])) : '', $r['is_return'] ? '반품' : '',
+            $r['date'], $no($r['ref_no']), $no($r['order_no']), self::safe($r['dispatch_no']), $r['dispatch'] ? self::CHECK_TEXT[$r['dispatch']['state']] : '', self::safe($r['recipient']), self::safe($r['address']), self::safe($r['item']), self::safe($r['from']), self::safe($r['via']), self::safe($r['to']), self::safe($r['size']), $r['qty'], round($r['supply'] - (float)$r['extra'], 2), $r['extra'], $r['supply'], self::safe($r['reason']), self::safe($r['note'])], $price($r), [self::safe($r['excluded'])]), $rows);
+        Response::csv('택배수송정산서_' . date('Ymd') . '.csv', array_merge(['정산월', '매출·매입', '업체', '구분', '고객사', '정산서의 고객사 이름', '청구처', '반품', '일자', '운송장번호', '주문번호', '배차번호', '배차 맞춤', '받는 분', '주소', '품목', '상차지', '경유지', '하차지', '타입·톤수', '수량', '운송비', '추가비', '청구합계', '사유', '비고'], $heads, ['뺀 이유']), $out);
     }
 
     /** 정산서의 고객사 이름을 ERP 고객사와 이음. 같은 업체의 다음 달 정산서에도 그대로 씀 {raw, customer, own} */
@@ -300,13 +316,13 @@ class CarrierBillController
                         ON DUPLICATE KEY UPDATE target = VALUES(target), updated_by = VALUES(updated_by), updated_at = NOW()', array_merge($key, [$raw, $own ? self::OWN : $name, Auth::id()]));
                 }
             }
-            Db::query('UPDATE carrier_bill_rows SET customer_name = ?, is_own = ? WHERE bill_id = ? AND raw_name = ? AND is_manual = 0', [$name, $own, $b['id'], $raw]);
+            Db::query('UPDATE carrier_bill_rows SET customer_name = ?, is_own = ' . self::OWNED . ' WHERE bill_id = ? AND raw_name = ? AND is_manual = 0', [$name, $own, $b['id'], $raw]);
             Audit::log('settlement', 'carrier_bill', (int)$b['id'], 'map', ['raw' => $raw, 'customer' => $own ? self::OWN : $name]);
         });
         return ['ok' => true];
     }
 
-    /** 고른 줄만 고치기 {ids, action: customer|exclude|include|return|parcel, customer?, own?}. return·parcel = 반품비·택배비로 바꾸기 (정산서에 반품 표시가 없는 업체) */
+    /** 고른 줄만 고치기 {ids, action: customer|payer|exclude|include|return|parcel, customer?, own?}. payer = 청구처 {payer: 거래처 이름, own: 당사 귀책, 둘 다 없으면 처음으로}. return·parcel = 반품비·택배비로 바꾸기 (정산서에 반품 표시가 없는 업체) */
     public function updateRows(Request $req): array
     {
         self::guard();
@@ -329,7 +345,20 @@ class CarrierBillController
         $action = (string)($in['action'] ?? '');
         if ($action === 'customer') {
             [$name, $own] = self::target($in);
-            [$set, $p] = ['customer_name = ?, is_own = ?, is_manual = 1', [$name, $own]];
+            // 청구처를 정한 줄에서 당사 부담을 고르면 청구처도 당사로 (두 칸이 서로 다른 말을 하지 않게)
+            [$set, $p] = $own ? ['customer_name = NULL, bill_to = IF(COALESCE(bill_to, bill_raw) IS NULL, NULL, ?), is_own = 1, is_manual = 1', [self::FAULT]]
+                : ['customer_name = ?, is_own = ' . self::OWNED . ', is_manual = 1', [$name, 0]];
+        } elseif ($action === 'payer' && $b['kind'] === 'transport') {
+            $name = Input::str($in, 'payer', 100);
+            if (!empty($in['own'])) {
+                [$set, $p] = ['bill_to = ?, is_own = 1', [self::FAULT]];
+            } elseif ($name === null) { // 파일의 청구처 → 이은 배차 → 고객사로 되돌림
+                [$set, $p] = ["bill_to = NULL, is_own = IF(bill_raw IS NOT NULL, bill_raw = ?, EXISTS (SELECT 1 FROM dispatches d WHERE d.dispatch_no = carrier_bill_rows.dispatch_no AND d.status <> 'cancelled' AND d.billing_type = 'company_fault'))", [self::FAULT]];
+            } elseif (in_array($name, self::partners(), true)) {
+                [$set, $p] = ['bill_to = ?, is_own = 0', [$name]];
+            } else {
+                throw HttpException::validation(['payer' => '거래처 관리에 등록한 청구처를 고르세요.']);
+            }
         } elseif ($action === 'exclude' || $action === 'include') {
             [$set, $p] = ['excluded = ?', [$action === 'exclude' ? '직접 뺌' : null]];
         } elseif (($action === 'return' || $action === 'parcel') && $b['kind'] === 'parcel') {
@@ -337,9 +366,9 @@ class CarrierBillController
         } else {
             throw HttpException::validation(['action' => '할 일을 고르세요.']);
         }
-        Db::transaction(function () use ($b, $ids, $set, $p, $action, $in) {
+        Db::transaction(function () use ($b, $ids, $set, $p, $action, $in, $every) {
             Db::query("UPDATE carrier_bill_rows SET $set WHERE bill_id = ? AND id IN (" . implode(',', $ids) . ')', array_merge($p, [$b['id']]));
-            Audit::log('settlement', 'carrier_bill', (int)$b['id'], 'rows', ['action' => $action, 'customer' => $in['customer'] ?? null, 'own' => !empty($in['own'])] + ($every ? ['count' => $every, 'find' => (string)$req->query('q', '')] : ['ids' => $ids]));
+            Audit::log('settlement', 'carrier_bill', (int)$b['id'], 'rows', ['action' => $action, 'customer' => $in['customer'] ?? $in['payer'] ?? null, 'own' => !empty($in['own'])] + ($every ? ['count' => $every, 'find' => (string)$req->query('q', '')] : ['ids' => $ids]));
         });
         return ['ok' => true];
     }
@@ -433,7 +462,8 @@ class CarrierBillController
             $own = $r['billing_type'] === 'company_fault';
             $name = $known[Calc::plain($r['name'])] ?? null;
             if ($own || $name !== null) {
-                Db::query('UPDATE carrier_bill_rows SET customer_name = ?, is_own = ?, is_manual = 2 WHERE id = ?', [$own ? null : $name, (int)$own, $r['id']]);
+                // 청구처를 따로 정한 줄은 그대로 두고, 화면에서 배차와 다르다고 알려 줌
+                Db::query('UPDATE carrier_bill_rows SET customer_name = IF(COALESCE(bill_to, bill_raw) IS NULL, ?, COALESCE(?, customer_name)), is_own = ' . self::OWNED . ', is_manual = 2 WHERE id = ?', [$own ? null : $name, $name, (int)$own, $r['id']]);
             }
         }
     }
@@ -458,6 +488,28 @@ class CarrierBillController
                 Db::query('UPDATE carrier_bill_rows SET customer_name = ?, is_own = ? WHERE bill_id = ? AND raw_name = ?', [$name, (int)$own, $b['id'], $r['raw_name']]);
             }
         }
+    }
+
+    /** 고객사를 바꿀 때의 is_own: 청구처를 정한 줄은 청구처를 따르고, 아니면 받은 값 (? 하나) */
+    private const OWNED = "IF(COALESCE(bill_to, bill_raw) IS NULL, ?, COALESCE(bill_to, bill_raw) = '" . self::FAULT . "')";
+
+    /** 파일에 적힌 청구처를 등록된 이름으로 맞춤. 당사라고 적혀 있으면 당사 귀책 */
+    private static function payers(int $bill): void
+    {
+        $known = [];
+        foreach (self::partners() as $n) {
+            $known[Calc::plain($n)] ??= $n;
+        }
+        foreach (Db::all('SELECT DISTINCT bill_raw FROM carrier_bill_rows WHERE bill_id = ? AND bill_raw IS NOT NULL', [$bill]) as $r) {
+            $own = in_array(Calc::squash($r['bill_raw']), ['당사', '당사귀책', '당사부담'], true);
+            Db::query('UPDATE carrier_bill_rows SET is_own = ?, bill_raw = ? WHERE bill_id = ? AND bill_raw = ?', [(int)$own, $own ? self::FAULT : ($known[Calc::plain($r['bill_raw'])] ?? $r['bill_raw']), $bill, $r['bill_raw']]);
+        }
+    }
+
+    /** 청구처로 고를 수 있는 이름: 배차의 청구처처럼 모든 거래처 (고객사·운영사·협력사) */
+    private static function partners(): array
+    {
+        return SettlementController::names(array_merge(SettlementController::customers(), array_column(Db::all("SELECT DISTINCT COALESCE(NULLIF(short_name, ''), name) AS n FROM partners WHERE status = 'active'"), 'n')));
     }
 
     /** 화면에서 고른 고객사 {customer, own} → [이름|null, 당사 부담 0|1] */
@@ -499,13 +551,13 @@ class CarrierBillController
         }
         foreach (['customer' => 'r.customer_name', 'carrier' => 'b.carrier_name', 'side' => 'b.side'] as $k => $col) {
             if (($v = (string)$req->query($k, '')) !== '') {
-                $w[] = "$col = ?";
+                $w[] = "$col = ?" . ($k === 'customer' ? ' AND r.is_own = 0' : '');
                 $p[] = $v;
             }
         }
         if (($q = trim((string)$req->query('q', ''))) !== '') {
             $like = '%' . addcslashes($q, '%_\\') . '%';
-            $or = ['r.order_no LIKE ?', 'r.dispatch_no LIKE ?', 'r.recipient LIKE ?', 'r.item LIKE ?', 'r.size LIKE ?', 'r.raw_name LIKE ?', 'r.from_place LIKE ?', 'r.via_place LIKE ?', 'r.to_place LIKE ?', 'r.note LIKE ?'];
+            $or = ['r.order_no LIKE ?', 'r.dispatch_no LIKE ?', 'r.recipient LIKE ?', 'r.item LIKE ?', 'r.size LIKE ?', 'r.raw_name LIKE ?', 'r.from_place LIKE ?', 'r.via_place LIKE ?', 'r.to_place LIKE ?', 'r.note LIKE ?', 'r.reason LIKE ?', 'r.bill_to LIKE ?', 'r.bill_raw LIKE ?'];
             array_push($p, ...array_fill(0, count($or), $like));
             if (($ref = self::ref($q)) !== null) {
                 $or[] = 'r.ref_no LIKE ?';
@@ -520,7 +572,7 @@ class CarrierBillController
 
     private static function select(): string
     {
-        return 'SELECT r.*, b.ym, b.carrier_name, b.kind, b.side, b.vat_included, d.id AS dispatch_id, ' . self::DUE . ' AS due, ' . self::BILLED . ' AS billed, ' . self::CHECK . ' AS state FROM ' . self::FROM;
+        return 'SELECT r.*, b.ym, b.carrier_name, b.kind, b.side, b.vat_included, d.id AS dispatch_id, ' . self::DUE . ' AS due, ' . self::BILLED . ' AS billed, ' . self::CHECK . ' AS state, ' . BillSource::PAYER . ' AS settle_to FROM ' . self::FROM;
     }
 
     private static function rowOut(array $r): array
@@ -532,7 +584,35 @@ class CarrierBillController
         }
         return ['id' => (int)$r['id'], 'no' => (int)$r['sort'] + 1, 'ym' => $r['ym'], 'carrier' => $r['carrier_name'], 'kind' => $r['kind'], 'side' => $r['side'], 'is_return' => (int)$r['is_return'], 'raw' => $r['raw_name'], 'customer' => $r['customer_name'], 'own' => (int)$r['is_own'], 'manual' => (int)$r['is_manual'],
             'excluded' => $r['excluded'], 'date' => $r['work_date'], 'ref_no' => $r['ref_no'], 'order_no' => $r['order_no'], 'dispatch_no' => $r['dispatch_no'], 'dispatch' => $match, 'recipient' => $r['recipient'], 'address' => $r['address'], 'item' => $r['item'], 'size' => $r['size'], 'qty' => $r['qty'] === null ? null : (float)$r['qty'],
-            'from' => $r['from_place'], 'via' => $r['via_place'], 'to' => $r['to_place'], 'supply' => round((float)$r['amount'] / $div, 2), 'extra' => $r['extra'] === null ? null : round((float)$r['extra'] / $div, 2), 'note' => $r['note']];
+            'from' => $r['from_place'], 'via' => $r['via_place'], 'to' => $r['to_place'], 'supply' => round((float)$r['amount'] / $div, 2), 'extra' => $r['extra'] === null ? null : round((float)$r['extra'] / $div, 2), 'reason' => $r['reason'], 'note' => $r['note']]
+            + ($r['kind'] === 'transport' ? ['payer' => self::payer($r)] : []);
+    }
+
+    /**
+     * 운송비 줄의 청구처. from = hand 직원이 정함 | file 파일 | dispatch 이은 배차 | customer 고객사
+     *   dispatch = 정한 청구처와 다른 배차의 청구처 (정산은 배차를 따름). settle = 청구처 이름의 계약이 없어 대신 정산할 고객사
+     */
+    private static function payer(array $r): array
+    {
+        $m = TripMatch::match($r['ym']);
+        $t = $m['trips'][$m['state'][(int)$r['id']]['dispatch'] ?? 0] ?? null;
+        $t = $t && $t['status'] !== 'cancelled' ? $t : null;
+        $there = !$t ? null : ($t['fault'] ? self::FAULT : implode(', ', array_unique(array_column($t['shares'], 'bill'))));
+        $set = $r['bill_to'] ?? $r['bill_raw'];
+        [$name, $from] = $set !== null ? [$set, $r['bill_to'] !== null ? 'hand' : 'file'] : ($there ? [$there, 'dispatch'] : [(int)$r['is_own'] ? self::FAULT : $r['customer_name'], 'customer']);
+        $own = $name === self::FAULT;
+        $differs = $set !== null && $there && Calc::plain($there) !== Calc::plain($set) ? $there : null;
+        $trip = $t && !$t['fault'] ? implode(', ', array_unique(array_column($t['shares'], 'name'))) : null;
+        $to = $t ? $trip : ($own ? null : $r['settle_to']);
+        return ['name' => $own ? null : $name, 'own' => (int)$own, 'from' => $from, 'dispatch' => $differs, 'settle' => !$own && !$differs && $to !== null && Calc::plain($to) !== Calc::plain($name) ? $to : null, 'to' => $to];
+    }
+
+    /** 운송비 줄에 고객사·1~4차 협력사 단가를 붙임 (볼 수 있는 쪽만) */
+    private static function withPrices(array $rows): array
+    {
+        $trips = array_filter($rows, fn($r) => $r['kind'] === 'transport');
+        $prices = $trips ? TripPrice::of(array_map(fn($r) => ['customer' => $r['payer']['to'] ?? $r['customer'], 'base' => $r['supply'] - (float)$r['extra']] + $r, $trips), self::sides()) : [];
+        return array_map(fn($r) => $r['kind'] === 'transport' ? $r + ['prices' => (object)($prices[$r['id']] ?? [])] : $r, $rows);
     }
 
     private static function head(array $b): array
@@ -646,7 +726,7 @@ class CarrierBillController
         }
         try { // 업로드 뒤 setup.php(060·061) 전: 서버 오류 대신 안내
             Db::value('SELECT side FROM carrier_bills LIMIT 1');
-            Db::value('SELECT trip_mark FROM carrier_bill_rows LIMIT 1'); // 116
+            Db::value('SELECT bill_to FROM carrier_bill_rows LIMIT 1'); // 117
         } catch (\PDOException $e) {
             if (in_array($e->getCode(), ['42S02', '42S22'], true)) {
                 throw new HttpException(409, '프로그램 업데이트(setup.php)를 마친 뒤 쓸 수 있습니다.');

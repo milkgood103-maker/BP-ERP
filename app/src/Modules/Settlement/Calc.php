@@ -470,6 +470,22 @@ class Calc
         return $sum;
     }
 
+    /**
+     * 운송비의 단계별 계약 단가 (청구데이터에 참고로 보임). 동급은 누가 일했는지와 상관없이 모두
+     * @return array<int,array{0:string,1:float|string|null}> 단계 => [이름, 단가 | 'real' 실비 | null 단가 없음]
+     */
+    public static function tripPrices(array $contract, array $row, callable $target): array
+    {
+        $items = $contract['items']['transport'] ?? [];
+        $it = self::match('transport', $row, $items, $target('item', 'transport', self::source('transport', $row)), $exact);
+        $it = $it ? self::pick('transport', $row, $items, $it, $target, $exact)['item'] : null;
+        $out = [];
+        foreach (self::names($contract, 'transport') as $k => $name) {
+            $out[$k] = [$name, $it ? self::price($it, self::UNIT['transport'], $k) : null];
+        }
+        return $out;
+    }
+
     /** 고객사 단가(청구율은 %)를 화면에 보일 모양으로. 설치비는 권역마다 @return array<array{0:string,1:float|string|null}> */
     public static function prices(string $section, array $item): array
     {

@@ -119,6 +119,10 @@ textarea.inp { height: auto; min-height: 70px; padding: 10px 12px; resize: verti
 .stack { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; }
 .sub { color: var(--muted); font-size: 12px; }
 .sub.o { color: var(--orange); } .sub.g { color: var(--green); }
+.t.tight th, .t.tight td { padding-left: 8px; padding-right: 8px; } .t.tight th:first-child, .t.tight td:first-child { padding-left: 18px; }
+.o-text { color: var(--orange); font-weight: 700; }
+.cell-edit { font: inherit; color: inherit; text-align: left; background: none; border: 0; border-bottom: 1px dashed var(--muted); padding: 1px 0; cursor: pointer; align-self: flex-start; }
+.cell-edit:hover { color: var(--navy); border-bottom-color: currentColor; }
 .empty { padding: 40px 20px; text-align: center; color: var(--muted); }
 .pill { display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 99px; font-size: 12px; font-weight: 600; background: #F2F4F7; color: var(--muted-2); white-space: nowrap; }
 .pill.navy { background: var(--navy-l); color: var(--navy); }

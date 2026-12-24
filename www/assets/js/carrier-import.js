@@ -15,6 +15,7 @@ export const FIELDS = {
   ],
   transport: [
     ['date', '상차일', ['상차일', '상차일자', '배차일', '배차일자', '운행일', '일자', '날짜'], true], ['customer', '고객사', ['고객사', '고객사명', '계약처', '거래처', '거래처명'], true],
+    ['bill_raw', '청구처 (없으면 비워 둠)', ['청구처', '청구처명', '청구거래처', '청구업체']],
     ['dispatch_no', '배차번호 (없으면 비워 둠)', ['배차번호', '배차no', '배차no.', '배차관리번호']], ['from_place', '상차지', ['상차지', '상차지명', '출발지']], ['via_place', '경유지', ['경유지', '경유', '경유1', '경유지명']], ['to_place', '하차지', ['하차지', '하차지명', '도착지']],
     ['size', '톤수', ['톤급', '톤수', '차량단위', '차량톤수', '차종']], ['amount', '금액 (추가비 포함, 부가세 제외)', ['매출합계', '공급가액', '공급가', '청구합계', '합계금액', '합계', '운송비', '운반비', '운임', '금액'], true],
     ['extra', '그중 추가비', ['추가비합계', '추가비용', '추가비', '금액', '경유비']], ['reason', '추가비 사유', ['사유', '추가비항목', '추가비구분']], ['note', '비고', ['비고', '특이사항', '메모']],
@@ -159,7 +160,7 @@ export function extract(sheets, kind) {
       const p = s.part, r = { is_return: kind === 'parcel' && (p.mode === 'return' || (p.mode === 'col' && p.vals.includes(squash(cells[p.col + (p.col >= c.ref_no ? shift : 0)])))) ? 1 : 0 };
       for (const [k, label] of FIELDS[kind]) {
         const v = get(k);
-        if (v === '' || k === 'reason') continue;
+        if (v === '') continue;
         if (k === 'date') { const d = cellDate(v); if (d) r.date = d; else bad.push(`${s.name} ${line}행 ${label}: ${v}`); }
         else if (['amount', 'extra', 'qty'].includes(k)) { const n = cellNum(v); if (n == null) bad.push(`${s.name} ${line}행 ${label}: ${v}`); else r[k] = n; }
         else if (k === 'address') r.address = v.split(/\s+/).slice(0, 3).join(' '); // 상세 주소는 서버로 보내지 않음
@@ -172,8 +173,6 @@ export function extract(sheets, kind) {
         if (!r.size && boxes.length) r.size = boxes.filter(([, j]) => cellNum(cells[j + (j >= c.ref_no ? shift : 0)])).map(x => x[0]).join('+');
       } else {
         if (!r.amount && !r.from_place && !r.to_place) return;
-        const why = get('reason');
-        if (r.extra && why && why !== '0') r.note = [why, r.note].filter(Boolean).join(' · ');
       }
       if (!r.extra) delete r.extra;
       rows.push(r);
@@ -218,10 +217,10 @@ export function applyConfig(book, config) {
     if (same?.use && !fit) return null;
     if (fit && !b.hidden) {
       s.use = true;
-      // 지난번에는 없던 배차번호 열이 새로 생기면 바로 읽음
-      const no = s.cols.dispatch_no, part = fit.part;
+      // 지난번에는 없던 배차번호·청구처 열이 새로 생기면 바로 읽음
+      const now = s.cols, part = fit.part;
       s.cols = Object.fromEntries(Object.entries(fit.cols).map(([k, h]) => [k, keys.indexOf(h)]));
-      if (no != null && s.cols.dispatch_no == null && !Object.values(s.cols).includes(no)) s.cols.dispatch_no = no;
+      for (const k of ['dispatch_no', 'bill_raw']) if (now[k] != null && s.cols[k] == null && !Object.values(s.cols).includes(now[k])) s.cols[k] = now[k];
       if (part?.mode === 'col') { const at = part.head ? keys.indexOf(part.head) : part.col; if (at >= 0) s.part = { ...partByCol(s, at, part), set: 1 }; }
       else if (part && (same || like(fit))) s.part = { mode: part.mode, set: 1 };
     }

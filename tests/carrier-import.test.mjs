@@ -37,12 +37,15 @@ const T = [['NO.', '상차일', '고객사', '상차지', '경유', '하차지�
 g = C.guessBook(book({ 상세: T })); e = C.extract(g.sheets, g.kind);
 check('수송으로 짐작', g.kind, 'transport');
 check('수송 줄·합계', [e.rows.length, C.sumOf(e.rows), e.stated, e.rows[0].date], [2, 200000, 200000, '2026-11-02']);
-check('추가비 사유는 비고로', [e.rows[0].extra, e.rows[0].note, e.rows[1].via_place], [20000, '경유비', undefined]);
+check('추가비 사유는 따로', [e.rows[0].extra, e.rows[0].reason, e.rows[0].note, e.rows[1].via_place], [20000, '경유비', undefined, undefined]);
 
 // 배차번호: 없던 열이 다음 달에 생겨도 저장한 지정과 함께 읽고, 빈칸이면 그냥 올라감
 const D = T.map((r, i) => [...r, i === 0 ? '배차번호' : i === 2 ? 'TR-261102-001' : '']);
 const next = C.applyConfig(book({ 상세: D }), C.toConfig(g.kind, g.sheets, false)); e = C.extract(next.sheets, next.kind);
 check('배차번호 새 열 읽기', [e.rows.length, e.rows[0].dispatch_no, e.rows[1].dispatch_no, C.sumOf(e.rows)], [2, 'TR-261102-001', undefined, 200000]);
+const P = T.map((r, i) => [...r, i === 0 ? '청구처' : i === 2 ? '그린마트' : '']);
+const paid = C.applyConfig(book({ 상세: P }), C.toConfig(g.kind, g.sheets, false)), pr = C.extract(paid.sheets, paid.kind).rows;
+check('청구처 새 열 읽기', [pr[0].bill_raw, pr[0].customer, pr[1].bill_raw], ['그린마트', '한빛식품', undefined]);
 // 고객사 한 곳뿐인 수송 정산서는 매출로 짐작. 다른 협력사 이름이 파일에 있거나 고객사가 섞이면 매입
 const one = [{ customer: '한빛식품' }, { customer: '한빛식품' }];
 check('매출 정산서 짐작', [C.guessSell(one, 'transport', ''), C.guessSell(one, 'transport', '한빛 식품'), C.guessSell(one, 'transport', '새길운수'), C.guessSell(one, 'parcel', ''), C.guessSell(e.rows, 'transport', '')], ['한빛식품', '한빛식품', '', '', '']);
