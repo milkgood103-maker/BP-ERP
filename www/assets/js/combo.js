@@ -7,6 +7,7 @@ import { esc } from './core.js';
  * - 화살표·Enter 로 고르고 Esc 로 닫음. 목록에 없는 글자는 칸을 떠나면 고른 값으로 되돌림
  * - 코드가 select.value 를 바꾸거나 옵션을 새로 채우면 칸 글자도 따라감
  * - free: 목록에 없는 이름도 적은 그대로 씀 (12-24 사용자: 정산의 청구 협력사)
+ * - 옆으로 미는 표(.scroll-x) 안에서는 목록이 표에 잘리지 않게 화면에 띄우고, 아래가 좁으면 위로 폄
  * - miss: 목록에 없는 이름이라 되돌릴 때 그 글자로 부름
  */
 export function combo(sel, { extra = () => '', placeholder = '이름을 적어 찾기', free = false, miss = () => {} } = {}) {
@@ -46,8 +47,15 @@ export function combo(sel, { extra = () => '', placeholder = '이름을 적어 �
   Object.defineProperty(sel, 'value', { configurable: true, get() { return native.get.call(this); }, set(v) { native.set.call(this, v); show(); } });
   new MutationObserver(sync).observe(sel, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled'] });
 
+  const place = () => {
+    const r = text.getBoundingClientRect(), below = innerHeight - r.bottom - 12, up = below < 200 && r.top > below;
+    list.style.cssText = `position:fixed;left:${r.left}px;right:auto;width:${Math.max(r.width, 240)}px;max-height:${Math.min(300, up ? r.top - 12 : below)}px;${up ? `top:auto;bottom:${innerHeight - r.top + 4}px` : `top:${r.bottom + 4}px`}`;
+  };
+  const moved = e => { if (e.target !== list) place(); };
+  const float = go => { if (go && !holder.closest('.scroll-x')) return; for (const [t, k] of [['scroll', true], ['resize', false]]) window[go ? 'addEventListener' : 'removeEventListener'](t, moved, k); if (go) place(); };
+
   let items = [], on = -1;
-  const close = () => { list.hidden = true; on = -1; text.setAttribute('aria-expanded', 'false'); };
+  const close = () => { float(false); list.hidden = true; on = -1; text.setAttribute('aria-expanded', 'false'); };
   const mark = i => { on = i; list.querySelectorAll('[data-i]').forEach((el, k) => el.classList.toggle('on', k === on)); list.querySelector('.on')?.scrollIntoView({ block: 'nearest' }); };
   const open = () => {
     if (text.disabled) return;
@@ -60,6 +68,7 @@ export function combo(sel, { extra = () => '', placeholder = '이름을 적어 �
     list.innerHTML = items.length ? items.map((x, i) => `<div class="pl-opt" data-i="${i}"><b>${esc(x.value ? x.label : x.label || '비움')}</b>${x.group ? `<span class="pl-op">${esc(x.group)}</span>` : ''}${x.more && key(x.more) !== key(x.label) ? `<span class="pl-ad">${esc(x.more)}</span>` : ''}</div>`).join('')
       : '<div class="pl-opt" style="cursor:default"><span class="pl-ad">맞는 이름이 없습니다</span></div>';
     list.hidden = false; text.setAttribute('aria-expanded', 'true');
+    float(true);
     mark(q && items.length ? 0 : -1);
   };
   /** 적은 이름을 목록에 넣음. 다시 적으면 앞서 넣은 것은 지움 */
@@ -90,6 +99,7 @@ export function combo(sel, { extra = () => '', placeholder = '이름을 적어 �
   text.addEventListener('click', () => { if (list.hidden) open(); });
   text.addEventListener('blur', () => { if (!list.hidden || text.value !== (current()?.value ? current().textContent.trim() : '')) settle(); close(); });
   text.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && e.isComposing) return; // 한글을 조합하는 중의 Enter 는 글자를 끝내는 것. 바로 뒤에 Enter 가 한 번 더 옴
     if (e.key === 'ArrowDown') { if (list.hidden) open(); else mark(Math.min(on + 1, items.length - 1)); e.preventDefault(); }
     else if (e.key === 'ArrowUp') { if (!list.hidden) mark(Math.max(on - 1, 0)); e.preventDefault(); }
     else if (e.key === 'Enter') { e.preventDefault(); if (!list.hidden && on >= 0) pick(items[on]); else settle(); }

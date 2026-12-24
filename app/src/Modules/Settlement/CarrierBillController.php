@@ -188,6 +188,8 @@ class CarrierBillController
             'total' => (float)$b['total'],
             'groups' => array_map(fn($g) => ['raw' => $g['raw_name'], 'cnt' => (int)$g['cnt'], 'ret_cnt' => (int)$g['ret_cnt'], 'ret' => (float)$g['ret'], 'manual' => (int)$g['manual'], 'supply' => (float)$g['supply'], 'customer' => $g['customer'], 'own' => (int)$g['own']], $groups),
             'customer_names' => SettlementController::customers(),
+            // 약칭 → 상호명 (글자로 찾을 때)
+            'full_names' => (object)array_column(Db::all("SELECT COALESCE(NULLIF(short_name, ''), name) AS n, name FROM partners WHERE is_customer = 1"), 'name', 'n'),
         ];
     }
 
