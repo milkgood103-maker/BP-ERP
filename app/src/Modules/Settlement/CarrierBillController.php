@@ -131,7 +131,7 @@ class CarrierBillController
         if (!is_array($list) || !$list || count($list) > self::CHUNK || $start + count($list) > self::MAX_ROWS) {
             throw HttpException::validation(['rows' => '한 번에 보낼 수 있는 줄 수를 넘었거나 줄이 없습니다. 다시 올려 주세요.']);
         }
-        $cols = array_merge(['bill_id', 'sort', 'is_return', 'raw_name', 'work_date', 'ref_no', 'qty', 'amount', 'extra'], array_keys(self::TEXT));
+        $cols = array_merge(['bill_id', 'sort', 'is_return', 'raw_name', 'work_date', 'ref_no', 'qty', 'amount', 'extra', 'size_cm'], array_keys(self::TEXT));
         $rows = [];
         foreach (array_values($list) as $i => $r) {
             $rows[] = array_merge([(int)$b['id'], $start + $i], self::clean(is_array($r) ? $r : [], $start + $i + 1));
@@ -294,8 +294,8 @@ class CarrierBillController
         // 긴 번호는 엑셀이 숫자로 바꾸지 않게 ="…" 로, 수식으로 읽힐 글자는 앞에 ' 를 붙임
         $no = fn($v) => $v === null ? '' : (ctype_alnum($v) ? '="' . $v . '"' : self::safe($v));
         $out = array_map(fn($r) => array_merge([$r['ym'], self::SIDES[$r['side']], self::safe($r['carrier']), self::PARTS[$r['kind'] === 'parcel' && $r['is_return'] ? 'return' : $r['kind']], $r['customer'] !== null ? self::safe($r['customer']) : ($r['own'] ? self::OWN : '미지정'), self::safe($r['raw']), $r['kind'] === 'transport' ? ($r['payer']['own'] ? self::FAULT : self::safe($r['payer']['name'])) : '', $r['is_return'] ? '반품' : '',
-            $r['date'], $no($r['ref_no']), $no($r['order_no']), self::safe($r['dispatch_no']), $r['dispatch'] ? self::CHECK_TEXT[$r['dispatch']['state']] : '', self::safe($r['recipient']), self::safe($r['address']), self::safe($r['item']), self::safe($r['from']), self::safe($r['via']), self::safe($r['to']), ...($r['ptype'] ? [$r['ptype']['type'] === null ? '타입 확인' : self::safe($r['ptype']['type']), $r['ptype']['cm']] : [self::safe($r['size']), '']), $r['qty'], round($r['supply'] - (float)$r['extra'], 2), $r['extra'], $r['supply'], self::safe($r['reason']), self::safe($r['note'])], $price($r), [self::safe($r['excluded'])]), $rows);
-        Response::csv('택배수송정산서_' . date('Ymd') . '.csv', array_merge(['정산월', '매출·매입', '업체', '구분', '고객사', '정산서의 고객사 이름', '청구처', '반품', '일자', '운송장번호', '주문번호', '배차번호', '배차 맞춤', '받는 분', '주소', '품목', '상차지', '경유지', '하차지', '타입·톤수', '크기(cm)', '수량', '운송비', '추가비', '청구합계', '사유', '비고'], $heads, ['뺀 이유']), $out);
+            $r['date'], $no($r['ref_no']), $no($r['order_no']), self::safe($r['dispatch_no']), $r['dispatch'] ? self::CHECK_TEXT[$r['dispatch']['state']] : '', self::safe($r['recipient']), self::safe($r['address']), self::safe($r['item']), self::safe($r['from']), self::safe($r['via']), self::safe($r['to']), $r['cm'], $r['ptype'] ? ($r['ptype']['type'] === null ? '타입 확인' : self::safe($r['ptype']['type'])) : ($r['kind'] === 'parcel' && is_numeric($r['size']) ? '' : self::safe($r['size'])), $r['qty'], round($r['supply'] - (float)$r['extra'], 2), $r['extra'], $r['supply'], self::safe($r['reason']), self::safe($r['note'])], $price($r), [self::safe($r['excluded'])]), $rows);
+        Response::csv('택배수송정산서_' . date('Ymd') . '.csv', array_merge(['정산월', '매출·매입', '업체', '구분', '고객사', '정산서의 고객사 이름', '청구처', '반품', '일자', '운송장번호', '주문번호', '배차번호', '배차 맞춤', '받는 분', '주소', '품목', '상차지', '경유지', '하차지', '세변합(cm)', '운임타입·톤수', '수량', '운송비', '추가비', '청구합계', '사유', '비고'], $heads, ['뺀 이유']), $out);
     }
 
     /** 정산서의 고객사 이름을 ERP 고객사와 이음. 같은 업체의 다음 달 정산서에도 그대로 씀 {raw, customer, own} */
@@ -582,8 +582,12 @@ class CarrierBillController
         if ($r['dispatch_no'] !== null) {
             $match = ['state' => $r['state'], 'id' => $r['dispatch_id'] === null ? null : (int)$r['dispatch_id'], 'due' => $r['due'] !== null ? (float)$r['due'] : null, 'billed' => round((float)$r['billed'])];
         }
+        // 세변합: 파일의 세변합 열, 없으면 타입 칸에 적힌 숫자
+        $parcel = $r['kind'] === 'parcel';
+        $cm = !$parcel ? null : ($r['size_cm'] !== null ? (float)$r['size_cm'] : (is_numeric($r['size']) && (float)$r['size'] > 0 ? (float)$r['size'] : null));
+        $type = $parcel ? Calc::parcelType($r['carrier_name'], $r['size'], $cm) : null;
         return ['id' => (int)$r['id'], 'no' => (int)$r['sort'] + 1, 'ym' => $r['ym'], 'carrier' => $r['carrier_name'], 'kind' => $r['kind'], 'side' => $r['side'], 'is_return' => (int)$r['is_return'], 'raw' => $r['raw_name'], 'customer' => $r['customer_name'], 'own' => (int)$r['is_own'], 'manual' => (int)$r['is_manual'],
-            'excluded' => $r['excluded'], 'date' => $r['work_date'], 'ref_no' => $r['ref_no'], 'order_no' => $r['order_no'], 'dispatch_no' => $r['dispatch_no'], 'dispatch' => $match, 'recipient' => $r['recipient'], 'address' => $r['address'], 'item' => $r['item'], 'size' => $r['size'], 'ptype' => $r['kind'] === 'parcel' ? Calc::parcelType($r['carrier_name'], $r['size']) : null, 'qty' => $r['qty'] === null ? null : (float)$r['qty'],
+            'excluded' => $r['excluded'], 'date' => $r['work_date'], 'ref_no' => $r['ref_no'], 'order_no' => $r['order_no'], 'dispatch_no' => $r['dispatch_no'], 'dispatch' => $match, 'recipient' => $r['recipient'], 'address' => $r['address'], 'item' => $r['item'], 'size' => $r['size'], 'cm' => $type['cm'] ?? $cm, 'ptype' => $type, 'qty' => $r['qty'] === null ? null : (float)$r['qty'],
             'from' => $r['from_place'], 'via' => $r['via_place'], 'to' => $r['to_place'], 'supply' => round((float)$r['amount'] / $div, 2), 'extra' => $r['extra'] === null ? null : round((float)$r['extra'] / $div, 2), 'reason' => $r['reason'], 'note' => $r['note']]
             + ($r['kind'] === 'transport' ? ['payer' => self::payer($r)] : []);
     }
@@ -648,7 +652,7 @@ class CarrierBillController
         if ($date !== null && !(preg_match('/^(\d{4})-(\d\d)-(\d\d)$/', $date, $m) && checkdate((int)$m[2], (int)$m[3], (int)$m[1]))) {
             throw HttpException::validation(['rows' => "{$no}번째 줄의 날짜를 읽지 못했습니다. ({$date})"]);
         }
-        $out = [empty($r['is_return']) ? 0 : 1, (string)$text('customer', 100), $date, self::ref((string)$text('ref_no', 60)), $num('qty'), $num('amount') ?? 0, $num('extra')];
+        $out = [empty($r['is_return']) ? 0 : 1, (string)$text('customer', 100), $date, self::ref((string)$text('ref_no', 60)), $num('qty'), $num('amount') ?? 0, $num('extra'), ($cm = $num('cm')) > 0 && $cm < 10000 ? $cm : null];
         foreach (self::TEXT as $k => $max) {
             $out[] = $text($k, $max);
         }
@@ -726,7 +730,7 @@ class CarrierBillController
         }
         try { // 업로드 뒤 setup.php(060·061) 전: 서버 오류 대신 안내
             Db::value('SELECT side FROM carrier_bills LIMIT 1');
-            Db::value('SELECT bill_to FROM carrier_bill_rows LIMIT 1'); // 117
+            Db::value('SELECT size_cm FROM carrier_bill_rows LIMIT 1'); // 118
         } catch (\PDOException $e) {
             if (in_array($e->getCode(), ['42S02', '42S22'], true)) {
                 throw new HttpException(409, '프로그램 업데이트(setup.php)를 마친 뒤 쓸 수 있습니다.');

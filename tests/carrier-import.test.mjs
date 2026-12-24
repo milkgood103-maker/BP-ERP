@@ -14,6 +14,13 @@ let g = C.guessBook(parcel), e = C.extract(g.sheets, g.kind);
 check('택배로 짐작', [g.kind, C.guessCarrier(parcel, g.sheets, '마감.xlsx', []), C.guessVat(g.sheets)], ['parcel', '롯데택배', true]);
 check('줄 수·합계·밀린 줄', [e.rows.length, C.sumOf(e.rows), e.moved, e.bad.length], [4, 8800, 1, 0]);
 check('밀린 줄 바로잡기', [e.rows[2].ref_no, e.rows[2].customer, e.rows[2].amount, e.rows[2].size], ['111122223335', '한빛식품', 2200, 'B']);
+{ // 세변합 열 (12-24 사용자): 타입은 수량_A타입 열에서, 세변합은 따로. 세변합만 있으면 크기로 씀
+  const at = 7, add = (r, v) => [...r.slice(0, at), v, ...r.slice(at)], rows = [add(H, '박스합계'), add(R('1111-2222-3341', '한빛식품', 2200), '76'), add(R('1111-2222-3342', '한빛식품', 2200), ':')];
+  const x = C.guessBook(book({ 출고: rows })), y = C.extract(x.sheets, x.kind);
+  check('타입과 세변합을 따로 읽음', [y.rows.map(r => [r.size, r.cm ?? null]), y.bad], [[['B', 76], ['B', null]], []]);
+  const only = C.guessBook(book({ 발송: [['운송장번호', '고객사', '집하일', '세변합', '금액'], ['111122223351', '한빛식품', '2026-11-02', '76', '2200'], ['111122223352', '한빛식품', '2026-11-02', '120', '3300']] })), z = C.extract(only.sheets, only.kind);
+  check('세변합만 있는 파일', z.rows.map(r => [r.size, r.cm]), [['76', 76], ['120', 120]]);
+}
 check('반품 표시', e.rows.map(r => r.is_return), [0, 0, 0, 1]);
 const KH = ['거래처', '고객사', '발송일', '수탁번호', '도착지영업소', '받는분', '품명', '수량', '운임', '백변금', ''];
 const ret = book({ 가상악기: [KH, ['가', '가상악기', '2026-11-03', '1234567890123', '가상', '홍길동', '의자', '1', '5000', '', ''], ['가', '가상악기', '2026-11-04', '1234567890124', '가상', '홍길동', '반품 상자', '1', '7000', '', '회송']] });

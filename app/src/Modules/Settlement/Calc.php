@@ -166,9 +166,10 @@ class Calc
 
     /**
      * 롯데택배 줄의 운임타입과 크기(cm). 롯데가 아니면 null
-     * @return array{type:?string,cm:?float}|null type 이 null 이면 크기가 없거나 읽을 수 없어 사람이 확인할 것. S·A 같은 글자는 그대로
+     * by = 파일에 적힌 타입이 세변합의 구간과 다를 때 구간으로 본 타입 (알리기만 하고 파일의 타입을 씀)
+     * @return array{type:?string,cm:?float,by?:string}|null type 이 null 이면 크기가 없거나 읽을 수 없어 사람이 확인할 것. S·A 같은 글자는 그대로
      */
-    public static function parcelType(?string $carrier, $size): ?array
+    public static function parcelType(?string $carrier, $size, ?float $cm = null): ?array
     {
         if (!preg_match('/롯데(택배|글로벌로지스)/u', self::plain($carrier))) {
             return null;
@@ -178,7 +179,9 @@ class Calc
             $cm = (float)$m[1];
             return ['type' => $cm > 0 ? self::sizeType($cm) : null, 'cm' => $cm ?: null];
         }
-        return ['type' => self::typeName($v) ?? ($v === '' ? null : trim((string)$size)), 'cm' => null];
+        $cm = $cm > 0 ? $cm : null;
+        $type = self::typeName($v) ?? ($v === '' ? ($cm ? self::sizeType($cm) : null) : trim((string)$size));
+        return ['type' => $type, 'cm' => $cm] + ($cm && self::typeName($v) !== null && $type !== self::sizeType($cm) ? ['by' => self::sizeType($cm)] : []);
     }
 
     private static function sizeType(float $cm): string
