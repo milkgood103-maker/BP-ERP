@@ -176,7 +176,7 @@ class Calc
         return self::base($section) === 'parcel' ? self::PARCEL_CATS + self::EXTRA_CATS : self::EXTRA_CATS;
     }
 
-    /** 계약의 "택배비 추가비용" 행의 정산등급 (협력사 청구 금액 claim 이 적힌 행. v275 까지는 정산등급이나 품목명에 "기타비용"이 든 행). 아니면 null */
+    /** 계약의 "택배비 추가비용" 행의 정산등급 (협력사 청구 금액 claim = 기타비용 부가합계가 적힌 행. v275 까지는 정산등급이나 품목명에 "기타비용"이 든 행). 아니면 null */
     public static function feeName(array $data): ?string
     {
         if (is_numeric($data['claim'] ?? null)) {
@@ -193,7 +193,7 @@ class Calc
 
     /**
      * 택배비의 기타비용을 계약의 기타비용 줄과 매칭 (12-24 사용자 "이것도 정산등급을 설정해서 매칭"). 단계별 금액은 그 줄의 고객사 단가와 하불 단가.
-     * 협력사가 청구한 금액이 "기타비용" 칸과 같은 행 (12-24 사용자 "기타비용은 협력사 청구단가를 매칭"). $v 는 공급가라, 부가세를 넣어 3,000으로 적어도 2,727로 적어도 찾음.
+     * 협력사가 청구한 금액이 "기타비용(부가합계)" 칸과 같은 행 (12-24 사용자 "정산등급 매칭은 부가합계로"). $v 는 공급가액이라 1.1을 곱해 비교하고, 원 단위로 반올림한 공급가액(2,727)도 맞도록 1원 안쪽은 같은 금액으로 봄.
      * 그 칸이 같은 행이 여럿이고 정산등급이나 금액이 다르면 고르지 않음. 칸이 빈 예전 행은 아래 차례대로
      * 담당자가 골라 둔 줄 → 원자료를 준 협력사(모르면 아래 단계부터)의 금액이 같은 줄. 금액이 같은 줄이 여럿이고 단계별 금액이 다르면 고르지 않음
      * @return array{label:string,levels:array}|null
@@ -210,8 +210,7 @@ class Calc
             $lines = array_values(array_filter($lines, fn($it) => self::squash(self::feeName($it['data'])) === self::squash($saved)));
         }
         $claim = fn(array $it) => is_numeric($it['data']['claim'] ?? null) ? (float)$it['data']['claim'] : null;
-        // 같은 금액이 먼저, 없으면 부가세를 넣어 적은 행. 3,000과 3,300 행이 같이 있을 때 3,000은 3,000 행 (3,300 ÷ 1.1 = 3,000 과 겹치지 않게)
-        if ($hits = array_filter($lines, fn($it) => ($c = $claim($it)) !== null && abs($c - $v) < 1) ?: array_filter($lines, fn($it) => ($c = $claim($it)) !== null && abs($c / 1.1 - $v) < 1)) {
+        if ($hits = array_filter($lines, fn($it) => ($c = $claim($it)) !== null && abs($c - $v * 1.1) < 1)) {
             $hits = array_map($of, array_values($hits));
             return count(array_unique(array_map(fn($h) => json_encode($h), $hits))) === 1 ? $hits[0] : null;
         }

@@ -34,7 +34,7 @@ class ContractController
     private const GRADE_COLS = [
         'install' => [['set', '세트구분', 'text', 'print'], ['ship', '배송구분', 'text', 'print'], ['grade', '등급구분', 'text', 'print'], ['settle', '정산등급', 'text', 'print']],
         'parcel' => [['set', '세트구분', 'text', 'print'], ['ship', '배송구분', 'text', 'print'], ['grade', '등급구분', 'text', 'print'], ['settle', '정산등급', 'text', 'print'], // 설치비와 같음 (12-24 사용자 "택배비도 동일")
-            ['claim', '기타비용', 'num', '']], // 협력사가 청구하는 추가비 금액. 적힌 행은 화면에서 "택배비 추가비용" 표로 나눠 보임 (12-24 사용자)
+            ['claim', '기타비용(부가합계)', 'num', '']], // 협력사가 청구하는 추가비 금액, 부가세 포함. 공급가액은 화면에서 ÷ 1.1. 적힌 행은 화면에서 "택배비 추가비용" 표로 나눠 보임 (12-24 사용자)
         // 정산등급마다 추가비 단가가 다르면 줄을 나눠 적음. 비우면 모든 품목 (12-24 사용자 "양중비외 실비도 정산등급을 만드는게")
         'extra' => [['settle', '정산등급', 'text', 'print']],
         // 센터마다 보관 단가가 다르면 줄을 나눠 적음. 비우면 모든 센터 (12-22 사용자)
@@ -105,7 +105,7 @@ class ContractController
         if ($rows) {
             $ids = array_map(fn($r) => (int)$r['id'], $rows);
             foreach (Db::all('SELECT * FROM contract_sections WHERE contract_id IN (' . implode(',', $ids) . ')') as $s) {
-                $chains[(int)$s['contract_id']][$s['section']] = self::chain($s);
+                $chains[(int)$s['contract_id']][$s['section']] = array_diff_key(self::chain($s), ['fee_rules' => 1]);
             }
         }
         $items = [];
@@ -167,7 +167,7 @@ class ContractController
         }
         $chains = [];
         foreach (Db::all('SELECT * FROM contract_sections WHERE contract_id = ?', [$c['id']]) as $s) {
-            $chains[$s['section']] = self::chain($s);
+            $chains[$s['section']] = array_diff_key(self::chain($s), $cost ? [] : ['fee_rules' => 1]);
         }
         return [
             'sections' => self::split($c['section_order']),
@@ -438,6 +438,9 @@ class ContractController
             foreach (Db::all('SELECT * FROM contract_sections WHERE contract_id = ?', [$id]) as $s) {
                 $before[$s['section']] = self::chain($s);
             }
+            if (isset($chains['parcel'], $before['parcel']['fee_rules']) && !array_key_exists('fee_rules', (array)($in['chains']['parcel'] ?? []))) { // 업데이트 전에 열어 둔 화면
+                $chains['parcel'] += self::feeRules($before['parcel']['fee_rules'], count($chains['parcel']['tiers']));
+            }
             foreach ($chains as $section => $ch) {
                 if (($before[$section] ?? null) != $ch) {
                     $log['chains'][$section] = [$before[$section] ?? null, $ch];
@@ -570,7 +573,7 @@ class ContractController
             $c = self::find($id, true);
             // 지운 뒤에도 하불 단가를 확인할 수 있게 이력에 전체를 남김
             $items = array_map(fn($r) => [$r['section'], self::json($r['data']), self::json($r['subs'])], Db::all('SELECT section, data, subs FROM contract_items WHERE contract_id = ? ORDER BY sort', [$id]));
-            $chains = Db::all('SELECT section, structure, tier1_name, tier2_name, tier3_name, tier4_name FROM contract_sections WHERE contract_id = ?', [$id]);
+            $chains = array_map(fn($s) => ['section' => $s['section']] + self::chain($s), Db::all('SELECT * FROM contract_sections WHERE contract_id = ?', [$id]));
             Db::query('UPDATE contracts SET prev_contract_id = NULL WHERE prev_contract_id = ?', [$id]);
             Db::query('DELETE FROM contracts WHERE id = ?', [$id]);
             Audit::log('contract', 'contract', $id, 'delete', ['contract_no' => $c['contract_no'], 'quote_id' => $c['quote_id'], 'customer' => $c['customer_name'], 'title' => $c['title'], 'start_date' => $c['start_date'], 'end_date' => $c['end_date'], 'chains' => $chains, 'items' => $items]);
@@ -644,7 +647,7 @@ class ContractController
             if ($structure !== 'seq' && count($names) < (int)substr($structure, 2)) {
                 throw HttpException::validation(['chains' => "$label: " . self::STRUCTURES[$structure] . '이면 ' . substr($structure, 2) . '차 협력사까지 적어야 합니다.']);
             }
-            $out[$s] = ['structure' => $structure, 'tiers' => $names];
+            $out[$s] = ['structure' => $structure, 'tiers' => $names] + ($s === 'parcel' ? self::feeRules($row['fee_rules'] ?? null, count($names)) : []);
         }
         return $out;
     }
@@ -653,13 +656,54 @@ class ContractController
     {
         foreach ($chains as $section => $ch) {
             $row = ['contract_id' => $id, 'section' => $section, 'structure' => $ch['structure']];
+            if (isset($ch['fee_rules'])) {
+                $row['fee_rules'] = json_encode($ch['fee_rules']);
+            }
             foreach ($ch['tiers'] as $i => $name) {
                 $n = $i + 1;
                 $row["tier{$n}_name"] = $name;
                 $row["tier{$n}_id"] = Db::value("SELECT id FROM partners WHERE COALESCE(NULLIF(short_name, ''), name) = ? ORDER BY status = 'active' DESC, id LIMIT 1", [$name]) ?: null;
             }
-            Db::insert('contract_sections', $row);
+            try {
+                Db::insert('contract_sections', $row);
+            } catch (\PDOException $e) {
+                if ($e->getCode() === '42S22' && isset($row['fee_rules'])) { // 업로드 뒤 setup.php(120) 전
+                    throw HttpException::validation(['chains' => '택배비 추가비용의 단가 규칙은 프로그램 업데이트(setup.php)를 마친 뒤 저장할 수 있습니다.']);
+                }
+                throw $e;
+            }
         }
+    }
+
+    /**
+     * 택배비 추가비용의 단계별 단가 규칙 (12-24 사용자). [계약사, 1차, 2차 …] 차례, 규칙이 없는 단계는 null.
+     * base: 'supply' = 기타비용(공급가액), 숫자 = 그 앞 단계의 단가(0 = 계약사). rate = 더하거나 뺄 %. 계산은 화면이 함
+     * @return array{fee_rules?:array} 규칙이 하나도 없으면 빈 배열
+     */
+    private static function feeRules($in, int $tiers): array
+    {
+        $out = [];
+        for ($t = 0; $t <= $tiers; $t++) {
+            $r = is_array($in) && is_array($in[$t] ?? null) ? $in[$t] : null;
+            if (!$r) {
+                $out[] = null;
+                continue;
+            }
+            $where = '택배비 추가비용 단가 규칙의 ' . ($t ? "{$t}차" : '계약사') . ': ';
+            $base = $r['base'] ?? null;
+            if ($base !== 'supply' && !(is_int($base) && $base >= 0 && $base < $t)) {
+                throw HttpException::validation(['chains' => $where . '기준을 다시 골라 주세요.']);
+            }
+            $rate = is_scalar($r['rate'] ?? null) ? trim((string)$r['rate']) : '';
+            if (!preg_match('/^-?\d{1,3}(\.\d{1,3})?$/', $rate) || (float)$rate <= -100) {
+                throw HttpException::validation(['chains' => $where . '비율은 -100보다 크고 1000보다 작은 숫자로 적어 주세요.']);
+            }
+            if (!in_array($r['round'] ?? 1, self::ROUNDS, true)) {
+                throw HttpException::validation(['chains' => $where . '끝수 처리를 고르세요.']);
+            }
+            $out[] = ['base' => $base, 'rate' => (float)$rate + 0.0, 'round' => $r['round'] ?? 1];
+        }
+        return array_filter($out) ? ['fee_rules' => $out] : [];
     }
 
     /** 한 줄의 하불 단가 정리: 있는 칸, 적힌 협력사 단계까지만. {칸: [1차, 2차, …]} (빈 단계는 null) */
@@ -940,10 +984,11 @@ class ContractController
         ];
     }
 
-    /** @return array{structure:string,tiers:string[]} */
+    /** @return array{structure:string,tiers:string[],fee_rules?:array} */
     private static function chain(array $s): array
     {
-        return ['structure' => $s['structure'] ?? 'seq', 'tiers' => array_values(array_filter([$s['tier1_name'] ?? null, $s['tier2_name'] ?? null, $s['tier3_name'] ?? null, $s['tier4_name'] ?? null], fn($x) => $x !== null))];
+        return ['structure' => $s['structure'] ?? 'seq', 'tiers' => array_values(array_filter([$s['tier1_name'] ?? null, $s['tier2_name'] ?? null, $s['tier3_name'] ?? null, $s['tier4_name'] ?? null], fn($x) => $x !== null))]
+            + (self::json($s['fee_rules'] ?? null) ? ['fee_rules' => self::json($s['fee_rules'])] : []); // 택배비 추가비용 단가 규칙. 하불 단가를 못 보는 직원에게는 내려주지 않음
     }
 
     /** active 진행중 / extended 자동연장 중 / planned 시작 전 / expired 종료일이 지났지만 아직 종료하지 않음 / ended 종료.
