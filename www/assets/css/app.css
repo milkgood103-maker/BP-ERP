@@ -27,6 +27,13 @@ button { cursor: pointer; }
 .brand small { font-size: 12px; color: var(--side-muted); }
 .nav-group { display: flex; flex-direction: column; gap: 2px; }
 .nav-title { font-size: 11px; font-weight: 600; letter-spacing: .06em; color: var(--side-muted); padding: 4px 10px; }
+button.nav-title { display: flex; align-items: center; gap: 6px; width: 100%; border: 0; border-radius: 6px; background: none; font-family: inherit; text-align: left; cursor: pointer; padding: 6px 10px; }
+button.nav-title:hover { background: rgba(255,255,255,.08); color: #fff; }
+.nav .nav-title svg { width: 14px; height: 14px; flex: 0 0 14px; margin-left: auto; transition: transform .15s; }
+.nav-group.shut .nav-title svg { transform: rotate(-90deg); }
+.nav-group.shut > :not(.nav-title) { display: none; }
+.nav-group.shut:has([aria-current="page"]) .nav-title { color: #fff; }
+.nav-group.shut:has(.badge:not([hidden])) .nav-title span::after { content: ""; display: inline-block; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; background: var(--orange); vertical-align: 1px; }
 .nav a, .nav .soon { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 8px; font-size: 14px; text-decoration: none; color: var(--side-text); }
 .nav a:hover { background: rgba(255,255,255,.08); color: #fff; }
 .nav a[aria-current="page"] { background: #fff; color: var(--navy); font-weight: 700; }

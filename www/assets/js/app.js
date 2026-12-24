@@ -128,7 +128,32 @@ function layout(current) {
   // 휴대폰 아래 메뉴의 [전체]. 메뉴 바깥을 누르면 닫힘
   app.querySelector('[data-m-menu]')?.addEventListener('click', e => { e.stopPropagation(); app.querySelector('.side').classList.toggle('open'); });
   app.querySelector('.side').addEventListener('click', e => { if (e.target.closest('a')) e.currentTarget.classList.remove('open'); });
+  foldMenu(current);
   return { page: app.querySelector('[data-page]'), actions: app.querySelector('[data-actions]') };
+}
+
+/** 왼쪽 메뉴 묶음을 폴더처럼 접고 폄 (12-24 사용자). 묶음 이름(.nav-title)이 있으면 저절로 되고, 접은 묶음은 이 기기에 기억.
+ *  다른 메뉴로 옮기면 그 메뉴가 든 묶음은 폄. 같은 메뉴 안에서 움직일 때는 접어 둔 그대로 */
+const FOLD_KEY = 'bp_menu_closed';
+let lastMenu = null;
+function foldMenu(current) {
+  let closed = [];
+  try { const v = JSON.parse(localStorage.getItem(FOLD_KEY)); if (Array.isArray(v)) closed = v; } catch {}
+  const save = () => { try { localStorage.setItem(FOLD_KEY, JSON.stringify(closed)); } catch {} };
+  app.querySelectorAll('.side .nav-group').forEach(group => {
+    const title = group.querySelector('.nav-title');
+    if (!title) return;
+    const name = title.textContent.trim(), btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'nav-title';
+    btn.innerHTML = `<span>${esc(name)}</span><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>`;
+    title.replaceWith(btn);
+    const show = () => { const shut = closed.includes(name); group.classList.toggle('shut', shut); btn.setAttribute('aria-expanded', String(!shut)); };
+    if (current !== lastMenu && closed.includes(name) && group.querySelector('[aria-current="page"]')) { closed = closed.filter(x => x !== name); save(); }
+    btn.onclick = () => { closed = closed.includes(name) ? closed.filter(x => x !== name) : [...closed, name]; save(); show(); };
+    show();
+  });
+  lastMenu = current;
 }
 
 async function logout() {
@@ -229,6 +254,7 @@ function keepMenu(top) {
   side.scrollTop = top || 0;
   if (!on) return;
   const a = on.getBoundingClientRect(), b = side.getBoundingClientRect();
+  if (!a.height) return; // 접어 둔 묶음 안
   if (a.top < b.top || a.bottom > b.bottom) side.scrollTop += a.top - b.top - (b.height - a.height) / 2;
 }
 
