@@ -227,6 +227,12 @@ check('견적 기준의 "이 크기까지" 줄의 운임타입', array_map(fn($x
 $pq = $pc; $pq['items']['parcel'] = [];
 foreach ([['S', 60, 1000], ['A', 80, 2000], ['B', 100, 3000]] as [$st, $sz, $fee]) $pq['items']['parcel'][] = ['data' => ['settle' => $st, 'size' => $sz, 'fee' => $fee], 'subs' => []];
 check('견적 기준에서 가져온 줄은 크기로 저절로 매칭', [$top($go($lr('59'), $pt, 'parcel', $pq)), $top($go($lr('60'), $pt, 'parcel', $pq)), $top($go($lr('76'), $pt, 'parcel', $pq)), $top($go($lr('80'), $pt, 'return', $pq))] === [1000.0, 2000.0, 2000.0, 3000.0]);
+// 운임타입 = 정산등급으로 매칭하는 고객사 (12-24 사용자). 택배사와 상관없이 파일에 적힌 글자만
+$bt = $pc; $bt['items']['parcel'] = array_map(fn($d) => ['data' => $d, 'subs' => []], [['settle' => '60-S-2164', 'size' => '60', 'fee' => 2164], ['settle' => 'A 80', 'item' => 'A', 'size' => '80', 'fee' => 2300], ['settle' => 'B', 'size' => '100', 'fee' => 2700]]);
+$hj = fn($sz, $by = true) => ['carrier' => '한진택배', 'size' => $sz, 'by_type' => $by];
+check('운임타입으로 정산등급 매칭: 켠 고객사만, 숫자는 짐작하지 않음', [$top($go($hj('S'), $pt, 'parcel', $bt)), $top($go($hj('A'), $pt, 'parcel', $bt)), $top($go(['size' => 'B', 'by_type' => true], $pt, 'return', $bt)), $go($hj('76'), $pt, 'parcel', $bt)['issues'], $go($hj('A', false), $pt, 'parcel', $bt)['issues']] === [2164.0, 2300.0, 2700.0, ['item'], ['item']]);
+check('정산등급 이름은 세변합-운임타입-계약단가', Calc::gradeNames(array_merge($bt['items']['parcel'], [['data' => ['settle' => 'C 120', 'size' => '120']], ['data' => ['settle' => '소형', 'fee' => 100]], ['data' => ['settle' => 'E-1', 'size' => 165, 'fee' => 5000]], ['data' => ['settle' => 'E-1', 'size' => 165, 'fee' => 4000, 'ship' => '단순배송']]])) === ['60-S-2164' => '60-S-2164', 'A 80' => '80-A-2300', 'B' => '100-B-2700', 'B · 100' => '100-B-2700', 'C 120' => '120-C', 'E-1' => '165-E-1', 'E-1 · 165' => '165-E-1-5000', 'E-1 · 165 · 단순배송' => '165-E-1-4000 · 단순배송']);
+check('원자료 금액을 1.1로 나눔', Calc::claim(Calc::withoutVat(['amount' => 2050, 'other' => 110, 'qty' => 1])) === 1963.64);
 $bySrc = fn(array $m) => fn(string $kind, string $sec, string $src) => $kind === 'item' ? ($m[$src] ?? null) : $pt($kind, $sec, $src);
 check('타입으로 이은 것 먼저, 예전에 숫자로 이은 것도 씀', [$top($go($lr('99'), $bySrc(['롯데택배 | B' => 'A타입', '롯데택배 | 99' => 'B']), 'parcel', $pl)), $top($go($lr('130'), $bySrc(['롯데택배 | 130' => 'B']), 'parcel', $pl))] === [2000.0, 3000.0]);
 $sz = $bySrc(['롯데택배 | A' => '크기별', '롯데택배 | B' => '크기별', '롯데택배 | D' => '크기별']);

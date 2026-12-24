@@ -157,7 +157,9 @@ class Calc
     {
         $section = self::base($raw);
         $old = self::source($raw, $row, true);
-        return $target('item', $section, $src = self::source($raw, $row)) ?? ($old !== $src ? $target('item', $section, $old) : null);
+        // no_carrier = 파일에 택배사가 없어 청구 협력사로 채운 줄. 전에는 택배사 없이 이어 두었음
+        $older = empty($row['no_carrier']) ? $old : self::source($raw, array_diff_key($row, ['carrier' => 1]), true);
+        return $target('item', $section, $src = self::source($raw, $row)) ?? ($old !== $src ? $target('item', $section, $old) : null) ?? ($older !== $old ? $target('item', $section, $older) : null);
     }
 
     /** 롯데택배 운임타입 (12-24 사용자): [이 크기 미만, 타입]. 마지막 구간 이상은 F. 구간이 바뀌면 여기만 고침 */
@@ -204,6 +206,67 @@ class Calc
     private static function typeName($v): ?string
     {
         return preg_match('/^(?:롯데(?:택배)?)?(s|a|b|c|d|e|e-?1|f)(?:타입|type)?$/u', self::squash($v), $m) ? (str_starts_with($m[1], 'e') && strlen($m[1]) > 1 ? 'E-1' : strtoupper($m[1])) : null;
+    }
+
+    /** 이 줄에서 계약의 정산등급과 맞춰 볼 운임타입. 롯데는 늘, 다른 택배사는 운임타입으로 매칭하기로 한 고객사(by_type)만이고 파일에 적힌 글자만 씀 */
+    private static function rowType(array $row): ?string
+    {
+        $lotte = self::parcelType($row['carrier'] ?? null, $row['size'] ?? null);
+        return $lotte ? $lotte['type'] : (empty($row['by_type']) ? null : self::typeName($row['size'] ?? ''));
+    }
+
+    /** 택배비 줄의 [정산등급의 이름, 운임타입]. "A 80"·"60-S-2164"처럼 세변합이나 단가를 함께 적은 정산등급에서 타입만 */
+    private static function gradeType(array $data): array
+    {
+        $name = trim((string)($data['settle'] ?? ''));
+        $name = preg_match('/^\d+(?:\.\d+)?\s*-\s*(.+?)\s*-\s*[\d,]{3,}$/u', $name, $m) ? $m[1] : preg_replace('/\s+\d+(?:\.\d+)?(?:cm)?$/iu', '', $name);
+        return [$name, self::typeName($name) ?? self::typeName($data['item'] ?? '')];
+    }
+
+    /**
+     * 택배비 정산등급을 "세변합-운임타입-계약단가"로 (12-24 사용자, 예: 60-S-2164). 계약 등록 화면(contracts.js gradeText)과 같은 모양이고 저장된 이름은 바꾸지 않음.
+     * 같은 이름의 줄끼리 세변합이나 단가가 다르면 그 부분은 뺌
+     * @param array $items 계약의 택배비 줄 @return array<string,string> 이름표 => 보이는 이름
+     */
+    public static function gradeNames(array $items): array
+    {
+        $groups = $out = [];
+        foreach ($items as $it) {
+            $d = $it['data'];
+            if (trim((string)($d['settle'] ?? '')) !== '') {
+                $groups[self::baseLabel('parcel', $d)][self::baseLabel('parcel', $d)][] = $d;
+                $groups[self::baseLabel('parcel', $d)][self::label('parcel', $d)][] = $d;
+            }
+        }
+        foreach ($groups as $labels) {
+            foreach ($labels as $label => $list) {
+                $one = function (string $k) use ($list): ?string {
+                    $v = array_unique(array_map(fn($d) => is_numeric($d[$k] ?? null) ? (string)(float)$d[$k] : '', $list));
+                    return count($v) === 1 && reset($v) !== '' ? reset($v) : null;
+                };
+                $split = array_filter(array_map(fn($k) => trim((string)($list[0][$k] ?? '')), array_keys(self::SPLITS)), 'strlen');
+                $base = $label === self::baseLabel('parcel', $list[0]);
+                if (($size = $one('size')) !== null) {
+                    $out[$label] = implode('-', array_filter([$size, self::gradeType($list[0])[0], $one('fee')], fn($x) => $x !== null)) . ($split && !$base ? ' · ' . implode(' · ', $split) : '');
+                }
+            }
+        }
+        return $out;
+    }
+
+    /** 원자료 금액을 공급가로 (12-24 사용자 "/1.1"). 저장된 값은 그대로 두고 읽을 때 나눔 */
+    public static function withoutVat(array $data): array
+    {
+        foreach (array_intersect_key($data, self::EXTRAS + ['amount' => 1, 'unit' => 1]) as $k => $v) {
+            $data[$k] = is_numeric($v) ? round($v / 1.1, 4) : $v;
+        }
+        return $data;
+    }
+
+    /** 택배사가 직접 준 파일의 업체 이름인지 */
+    public static function isCourier(?string $name): bool
+    {
+        return (bool)preg_match('/택배|통운|로젠|우체국|우편|한진|경동/u', (string)$name);
     }
 
     /** 계약의 세변합이 이 타입인지. 60·80 같은 구간의 경계는 "까지"인지 "부터"인지 알 수 없어 짐작하지 않음 */
@@ -358,7 +421,7 @@ class Calc
             $family = $sized; // 같은 정산등급에서 세변합마다 단가가 다른 택배비
         }
         // 롯데택배: 똑같은 크기가 없으면 같은 타입의 세변합
-        $type = $section === 'parcel' && empty($sized) ? self::parcelType($row['carrier'] ?? null, $row['size'] ?? null)['type'] ?? null : null;
+        $type = $section === 'parcel' && empty($sized) ? self::rowType($row) : null;
         $family = ($type !== null ? array_values(array_filter($family, fn($it) => self::sameType($type, $it['data']['size'] ?? null))) : []) ?: $family;
         // 정산등급과 구분이 같은데 단가가 다른 줄: 이 품목으로 찾은 줄이 있으면 그 줄, 아니면 조용히 고르지 않음
         $prices = fn(array $list) => count(array_unique(array_map(fn($it) => json_encode([array_intersect_key($it['data'], self::REGIONS + ['fee' => 1, 'work' => 1, 'pack' => 1]), $it['subs']]), $list)));
@@ -468,8 +531,8 @@ class Calc
                 $in = fn($v) => (bool)array_filter($words, fn($w) => $eq($w, $v));
                 $rank = $in($d['load'] ?? '') && $in($d['basis'] ?? '') ? 0 : ($in($d['basis'] ?? '') ? 1 : null);
             } elseif ($section === 'parcel') {
-                $type = self::parcelType($row['carrier'] ?? null, $row['size'] ?? null)['type'] ?? null;
-                $rank = $type !== null && in_array($type, [self::typeName($d['settle'] ?? ''), self::typeName($d['item'] ?? '')], true) ? 0 // 계약의 정산등급이나 품목명이 타입 이름
+                $type = self::rowType($row);
+                $rank = $type !== null && $type === self::gradeType($d)[1] ? 0 // 계약의 정산등급이나 품목명이 타입 이름
                     : ($eq($row['item'] ?? '', $d['item'] ?? '') && (!isset($d['size']) || $eq($row['size'] ?? '', $d['size'])) ? 0 : ($eq($row['item'] ?? '', $d['settle'] ?? '') ? 1 : null));
             } elseif ($section === 'storage' && count($items) === 1) {
                 $rank = 0;

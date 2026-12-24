@@ -310,7 +310,7 @@ class BillSource
         $data = ['date' => $r['work_date'], 'order_no' => self::number($section, $r), 'order_no2' => $r['order_no'], 'recipient' => $r['recipient'], 'address' => $r['address'], 'item' => $r['item'],
             ($section === 'transport' ? 'ton' : 'size') => $r['size'], 'from' => $r['from_place'], 'via' => $r['via_place'], 'to' => $r['to_place'], 'note' => mb_substr(implode(' · ', array_filter([$r['reason'], $r['note']], fn($v) => $v !== null)), 0, 200),
             'qty' => $r['qty'] === null ? null : (float)$r['qty'], 'amount' => round((float)$r['supply'] - $extra, 2), 'other' => $extra ?: null,
-            'carrier' => $r['side'] === 'buy' ? $r['carrier_name'] : null, 'side' => $r['side']];
+            'carrier' => $r['side'] === 'buy' ? $r['carrier_name'] : null, 'side' => $r['side'], 'cm' => $section === 'transport' || ($r['size_cm'] ?? null) === null ? null : (float)$r['size_cm']];
         return array_filter($data, fn($v) => $v !== null && $v !== '');
     }
 

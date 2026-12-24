@@ -210,10 +210,13 @@ class DocumentController
     private static function rows(string $ym, ?string $customer = null): array
     {
         $out = [];
-        foreach (Db::all("SELECT r.settlement_id, s.partner_name, r.section, r.customer_name, r.order_no, r.data, r.calc, r.resolve_as FROM partner_settlement_rows r JOIN partner_settlements s ON s.id = r.settlement_id
+        foreach (Db::all("SELECT r.settlement_id, s.partner_name, s.vat_in, r.bill_row_id, r.section, r.customer_name, r.order_no, r.data, r.calc, r.resolve_as FROM partner_settlement_rows r JOIN partner_settlements s ON s.id = r.settlement_id
             WHERE s.ym = ? AND s.status = 'confirmed'" . ($customer === null ? '' : ' AND r.customer_name = ?') . ' ORDER BY s.id, r.sort, r.id', $customer === null ? [$ym] : [$ym, $customer]) as $r) {
             $data = json_decode((string)$r['data'], true) ?: [];
             $calc = json_decode((string)$r['calc'], true) ?: [];
+            if ((int)$r['vat_in'] === 1 && Calc::base($r['section']) === 'parcel' && ($r['bill_row_id'] === null || (isset($calc['claim']) && abs(Calc::claim($data) - $calc['claim']) > 1))) { // 부가세를 빼고 확정한 원자료
+                $data = Calc::withoutVat($data);
+            }
             if ($trip = $calc['trip'] ?? null) { // 수송 정산에서 불러온 줄: 확정한 때 청구한 업체. 청구가 없었으면 배차의 운송사
                 $data['carrier'] = $trip['billed_by'] ?? $trip['haul_carrier'] ?? $trip['carrier'];
             }
@@ -264,6 +267,7 @@ class DocumentController
         try { // 업로드 뒤 setup.php(051) 전: 서버 오류 대신 안내
             Db::value('SELECT 1 FROM settlement_doc_logs LIMIT 1');
             Db::value('SELECT category FROM partner_settlements LIMIT 1'); // 054
+            Db::value('SELECT vat_in FROM partner_settlements LIMIT 1'); // 119
         } catch (\PDOException $e) {
             if (in_array($e->getCode(), ['42S02', '42S22'], true)) {
                 throw new HttpException(409, '프로그램 업데이트(setup.php)를 마친 뒤 쓸 수 있습니다.');

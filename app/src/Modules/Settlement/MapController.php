@@ -26,14 +26,17 @@ class MapController
         $since = date('Y-m', strtotime(date('Y-m-01') . ' -' . (self::MONTHS - 1) . ' months'));
         $found = [];
         $centers = array_flip(CenterController::labels(true));
-        foreach (Db::all('SELECT id, ym, status FROM partner_settlements WHERE ym >= ? ORDER BY ym, id', [$since]) as $s) {
+        foreach (Db::all('SELECT id, ym, status, partner_name FROM partner_settlements WHERE ym >= ? ORDER BY ym, id', [$since]) as $s) {
             self::collect($s, $centers, $found);
         }
         $saved = [];
-        foreach (Db::all("SELECT m.*, u.name AS by_name FROM settlement_maps m LEFT JOIN users u ON u.id = m.updated_by WHERE m.kind IN ('item', 'delivery')") as $m) {
+        foreach (Db::all("SELECT m.*, u.name AS by_name FROM settlement_maps m LEFT JOIN users u ON u.id = m.updated_by WHERE m.kind IN ('item', 'delivery', 'bytype')") as $m) {
             $saved["{$m['kind']}|{$m['customer_name']}|{$m['section']}|{$m['src_hash']}"] = $m;
         }
         foreach (array_diff_key($saved, array_flip(array_column($found, 'map'))) as $key => $m) { // 이어 두었지만 최근 정산에는 안 나온 것
+            if ($m['kind'] === 'bytype') {
+                continue;
+            }
             $parts = explode(' | ', $m['src']);
             $found[$key] = ['map' => $key, 'kind' => $m['kind'], 'customer' => $m['customer_name'], 'section' => $m['section'] === 'parcel' && $parts[0] === '반품' ? 'return' : $m['section'], 'src' => $m['src'],
                 'data' => $m['kind'] === 'delivery' && count($parts) === 2 ? ['order_type' => $parts[0], 'status' => $parts[1]] : null, 'last' => null, 'date' => date('Y-m-d'), 'orders' => 0, 'drafts' => 0];
@@ -54,10 +57,16 @@ class MapController
                     }
                 }
             }
+            if ($section === 'parcel' && isset($saved["bytype|{$f['customer']}|parcel|" . SettlementController::hash('type')]) && $f['data'] !== null) {
+                $f['data']['by_type'] = true;
+            }
+            if ($section === 'parcel' && $usable) {
+                $names[$f['customer']] ??= Calc::gradeNames($usable[0]['items']['parcel'] ?? []);
+            }
             $items[] = self::resolve($f, $section, $usable, $saved[$f['map']] ?? $saved[$f['old'] ?? ''] ?? null, $pallets[$f['customer']] ?? []);
         }
         usort($items, fn($a, $b) => [$a['customer'], $a['section'], $a['src'], $a['data']->item_code ?? ''] <=> [$b['customer'], $b['section'], $b['src'], $b['data']->item_code ?? '']);
-        return ['items' => $items, 'choices' => (object)array_map('array_keys', $choices), 'short' => (object)$short, 'sections' => SettlementController::SECTIONS, 'since' => $since];
+        return ['items' => $items, 'choices' => (object)array_map('array_keys', $choices), 'short' => (object)$short, 'names' => (object)($names ?? []), 'sections' => SettlementController::SECTIONS, 'since' => $since];
     }
 
     /** 이어 주기·바꾸기. target 이 빈칸이면 이어 둔 것을 지우고 자동으로 찾음 {kind, customer, section, src, target} */
@@ -187,6 +196,9 @@ class MapController
         foreach (Db::all('SELECT id, section, customer_name, order_no, data FROM partner_settlement_rows WHERE settlement_id = ? ORDER BY sort, id', [$s['id']]) as $r) {
             $data = json_decode((string)$r['data'], true) ?: [];
             $base = Calc::base($r['section']);
+            if ($base === 'parcel' && !isset($data['carrier']) && !isset($data['side']) && Calc::parcelType($s['partner_name'], null)) { // 정산 검증과 같음
+                $data = ['carrier' => $s['partner_name'], 'no_carrier' => 1] + $data;
+            }
             if ($base === 'storage' && !isset($centers[$data['center'] ?? ''])) { // 정산 검증과 같음: 센터 등록에 없는 이름은 버림
                 unset($data['center']);
             }

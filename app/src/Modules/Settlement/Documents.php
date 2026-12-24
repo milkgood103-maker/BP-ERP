@@ -274,7 +274,7 @@ class Documents
     private static function courier(array $r): ?string
     {
         $name = trim((string)$r['partner_name']);
-        if (isset($r['data']['side']) || !preg_match('/택배|통운|로젠|우체국|우편|한진|경동/u', $name)) {
+        if (isset($r['data']['side']) || !Calc::isCourier($name)) {
             return null;
         }
         foreach ($r['calc']['levels'] ?? [] as $l) {

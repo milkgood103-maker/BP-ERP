@@ -286,6 +286,9 @@ class SettlementController
                 }
             }
         }
+        // 택배비 정산등급은 60-S-2164 모양으로. 이 정산에 쓴 계약의 단가
+        $used = array_flip(array_filter(array_map(fn($x) => $x['calc']['contract_id'] ?? null, $r['rows'])));
+        $short = Calc::gradeNames(array_merge([], ...array_map(fn($c) => isset($used[$c['id']]) ? $c['items']['parcel'] ?? [] : [], array_merge([], ...array_values($contracts))))) + $short;
         foreach ($contracts as $customer => $list) { // 청구율 연결 창에서 고른 항목의 고객사 청구율을 보여 줌
             foreach (array_merge(...array_map(fn($c) => $c['items']['delivery'] ?? [], $list)) as $it) {
                 $rates[$customer][Calc::label('delivery', $it['data'])] ??= Calc::prices('delivery', $it)[0][1];
@@ -685,7 +688,7 @@ class SettlementController
                 foreach ($r['rows'] as $row) {
                     Db::query('UPDATE partner_settlement_rows SET calc = ? WHERE id = ?', [json_encode($row['calc'], JSON_UNESCAPED_UNICODE), $row['id']]);
                 }
-                $set = ['status' => 'confirmed', 'summary' => json_encode($r['summary'], JSON_UNESCAPED_UNICODE), 'confirmed_by' => Auth::id(), 'confirmed_at' => date('Y-m-d H:i:s')];
+                $set = ['status' => 'confirmed', 'summary' => json_encode($r['summary'], JSON_UNESCAPED_UNICODE), 'confirmed_by' => Auth::id(), 'confirmed_at' => date('Y-m-d H:i:s'), 'vat_in' => (int)$r['vat']['on']]; // 저절로 정한 것도 확정하면 그대로 굳힘
             } else {
                 Db::query('UPDATE partner_settlement_rows SET calc = NULL WHERE settlement_id = ?', [$s['id']]);
                 $set = ['status' => 'draft', 'summary' => null, 'confirmed_by' => null, 'confirmed_at' => null];
@@ -715,7 +718,8 @@ class SettlementController
         $rows = self::rows((int)$s['id']);
         $contracts = self::contracts(array_values(array_unique(array_column($rows, 'customer_name'))));
         $maps = self::maps();
-        $dups = self::duplicates($s, $rows);
+        $dups = self::duplicates($s, $rows); // 다른 정산의 저장된 줄과 견주므로 저장된 그대로 봄
+        ['on' => $vat, 'rows' => $rows] = $vatInfo = self::prepare($s, $rows);
         $monthEnd = date('Y-m-t', strtotime($s['ym'] . '-01'));
         $pallets = in_array('storage', array_column($rows, 'section'), true) ? self::pallets() : [];
         $centers = array_flip(CenterController::labels(true));
@@ -751,6 +755,9 @@ class SettlementController
                 $data = self::withPallet($data, $pallets[$customer] ?? []);
             }
             $target = fn(string $kind, string $sec, string $src): ?string => $maps["$kind|$customer|$sec|" . self::hash($src)] ?? null;
+            if ($section === 'parcel' && $target('bytype', 'parcel', 'type') === '1') { // 운임타입으로 정산등급을 매칭하는 고객사
+                $data['by_type'] = $byType[$customer] = true;
+            }
             $usable = self::usable($contracts[$customer] ?? [], $section, $data['date'] ?? $monthEnd);
             $contract = $usable[0] ?? null;
             if (count($usable) > 1) { // 같은 기간 계약이 여럿이면 이 품목이 있는 계약
@@ -810,14 +817,14 @@ class SettlementController
                     }
                 }
             }
-            $out[] = self::rowOut($r, $calc);
+            $out[] = self::rowOut($r, $calc, !empty($data['by_type']));
         }
         foreach ($kinds as &$grades) {
             $grades = array_map(fn($keys) => array_map('array_values', $keys), $grades);
         }
         unset($grades);
         $out = self::orderNotes($out);
-        return ['rows' => $out, 'summary' => self::summary($out), 'kinds' => (object)$kinds, 'choices' => array_map(fn($by) => array_values(array_unique(array_filter(array_merge(...array_values($by)), 'strlen'))), $choices)];
+        return ['rows' => $out, 'summary' => self::summary($out), 'vat' => ['on' => $vat, 'can' => $vatInfo['can']], 'by_type' => array_keys($byType ?? []), 'kinds' => (object)$kinds, 'choices' => array_map(fn($by) => array_values(array_unique(array_filter(array_merge(...array_values($by)), 'strlen'))), $choices)];
     }
 
     /** 계약 단가가 나오지 않는 까닭과 고칠 계약 (12-22 사용자 "계약단가도 안나오고"). 단가가 나왔으면 null @return array{0:string,1:?int}|null */
@@ -871,11 +878,84 @@ class SettlementController
     }
 
     /** 확정한 정산: 저장해 둔 결과. v166 까지 확정한 것은 저장한 줄로 합계만 지금 모양으로 다시 냄 @return array{0:array,1:array} */
+    /**
+     * 택배비·반품비 원자료를 계산에 쓸 모양으로. 저장된 줄은 그대로 두고 읽을 때만 바꿈.
+     *  - 금액에 부가세가 들어 있으면 1.1로 나눔. 정하지 않았으면(NULL) 택배사가 준 파일일 때만: 청구 협력사가 택배사이거나 받는 분 이름을 *로 가린 파일
+     *  - 청구데이터에서 가져온 줄은 그때 이미 공급가로 옮겼으므로 나누지 않음. 부가세 별도로 올린 청구데이터만 사람이 켤 수 있음
+     *  - 롯데택배가 준 파일이면 크기를 운임타입으로 읽게 택배사를 채움
+     * @return array{on:bool,can:bool,rows:array}
+     */
+    private static function prepare(array $s, array $rows): array
+    {
+        $parcel = array_filter($rows, fn($r) => Calc::base($r['section']) === 'parcel');
+        if (!$parcel) {
+            return ['on' => false, 'can' => false, 'rows' => $rows];
+        }
+        $net = []; // 이미 부가세를 뺀 줄. 원래 정산서가 지워졌으면 뺀 것으로 봄
+        foreach (array_chunk(array_filter(array_column($parcel, 'bill_row_id')), 1000) as $ids) {
+            $raw = array_column(Db::all('SELECT r.id FROM carrier_bill_rows r JOIN carrier_bills b ON b.id = r.bill_id WHERE b.vat_included = 0 AND r.id IN (' . implode(',', array_map('intval', $ids)) . ')'), 'id', 'id');
+            $net += array_diff_key(array_flip($ids), $raw);
+        }
+        $mine = array_filter($parcel, fn($r) => $r['bill_row_id'] === null);
+        $masked = count(array_filter($mine, fn($r) => str_contains(self::json($r['data'])['recipient'] ?? '', '*')));
+        $auto = $s['status'] !== 'confirmed' && $mine && (Calc::isCourier($s['partner_name']) || $masked * 2 > count($mine));
+        $on = $s['vat_in'] === null ? $auto : (bool)$s['vat_in'];
+        $can = false;
+        foreach ($parcel as $i => $r) {
+            $data = self::json($r['data']);
+            $open = $r['bill_row_id'] === null || !isset($net[$r['bill_row_id']]);
+            $can = $can || ($open && !Calc::noClaim($data));
+            if ($on && $open && ($s['vat_in'] !== null || $r['bill_row_id'] === null)) {
+                $data = Calc::withoutVat($data);
+            }
+            if (!isset($data['carrier']) && !isset($data['side']) && Calc::parcelType($s['partner_name'], null)) {
+                $data = ['carrier' => $s['partner_name'], 'no_carrier' => 1] + $data;
+            }
+            $rows[$i]['data'] = json_encode((object)$data, JSON_UNESCAPED_UNICODE);
+        }
+        return ['on' => $on && $can, 'can' => $can, 'rows' => $rows];
+    }
+
+    /** 원자료 금액에 부가세가 들어 있는지 정함 {on} */
+    public function vat(Request $req): array
+    {
+        self::guard();
+        $on = (int)(bool)$req->get('on');
+        Db::transaction(function () use ($req, $on) {
+            $s = self::draft($req->id());
+            if (!self::prepare($s, self::rows((int)$s['id']))['can']) {
+                throw HttpException::validation(['on' => '부가세를 나눌 택배비 금액이 없는 정산입니다.']);
+            }
+            Db::update('partner_settlements', ['vat_in' => $on, 'version' => (int)$s['version'] + 1], (int)$s['id']);
+            Audit::log('settlement', 'partner_settlement', (int)$s['id'], 'vat', ['on' => $on]);
+        });
+        return ['ok' => true];
+    }
+
+    /** 이 고객사의 택배비를 운임타입으로 정산등급에 매칭할지 {customer, on} */
+    public function byType(Request $req): array
+    {
+        self::guard();
+        $in = $req->input();
+        Db::transaction(function () use ($req, $in) {
+            $s = self::draft($req->id());
+            $customer = (string)Input::str($in, 'customer', 100);
+            if (!array_filter(self::rows((int)$s['id']), fn($r) => $r['customer_name'] === $customer && Calc::base($r['section']) === 'parcel')) {
+                throw HttpException::validation(['customer' => '이 정산에 택배비가 있는 고객사가 아닙니다.']);
+            }
+            self::saveMap('bytype', $customer, 'parcel', 'type', empty($in['on']) ? '' : '1');
+            // 같은 고객사의 확인 중인 다른 정산도 금액이 달라지므로 판 번호를 올림
+            Db::query("UPDATE partner_settlements SET version = version + 1 WHERE status <> 'confirmed' AND id IN (SELECT settlement_id FROM partner_settlement_rows WHERE customer_name = ?)", [$customer]);
+            Audit::log('settlement', 'partner_settlement', (int)$s['id'], 'bytype', ['customer' => $customer, 'on' => !empty($in['on'])]);
+        });
+        return ['ok' => true];
+    }
+
     private static function fixed(array $s, bool $withRows = false): array
     {
         $sum = self::json($s['summary']);
         $old = !isset($sum['stages']);
-        $rows = $withRows || $old ? array_map(fn($r) => self::rowOut($r, Calc::upgrade(self::json($r['calc']))), self::rows((int)$s['id'])) : [];
+        $rows = $withRows || $old ? array_map(fn($r) => self::rowOut($r, Calc::upgrade(self::json($r['calc']))), self::prepare($s, self::rows((int)$s['id']))['rows']) : [];
         if ($rows) {
             $rows = self::orderNotes($rows);
             $new = self::summary($rows);
@@ -1200,12 +1280,20 @@ class SettlementController
         return Db::all('SELECT * FROM partner_settlement_rows WHERE settlement_id = ? ORDER BY sort, id', [$id]);
     }
 
-    private static function rowOut(array $r, array $calc): array
+    private static function rowOut(array $r, array $calc, bool $byType = false): array
     {
         $data = self::json($r['data']);
+        // 세변합과 운임타입 (12-24 사용자). 롯데는 크기로 타입을 정하고, 다른 택배사는 파일에 적힌 그대로. need = 타입이 있어야 단가를 찾는데 없음
+        $type = null;
+        if (Calc::base($r['section']) === 'parcel') {
+            $size = trim((string)($data['size'] ?? ''));
+            $cm = isset($data['cm']) ? (float)$data['cm'] : (is_numeric($size) && $size > 0 ? (float)$size : null);
+            $type = Calc::parcelType($data['carrier'] ?? null, $size, $cm);
+            $type = $type ? $type + ['need' => $type['type'] === null] : ['type' => $size === '' || is_numeric($size) ? null : $size, 'cm' => $cm, 'need' => $byType && ($size === '' || is_numeric($size))];
+        }
         return ['id' => (int)$r['id'], 'no' => (int)$r['sort'] + 1, 'order' => self::orderKey($r, $data), 'section' => $r['section'], 'customer' => $r['customer_name'], 'data' => (object)$data,
             'src' => Calc::source($r['section'], $data), 'delivery_src' => Calc::deliverySource($data),
-            'ptype' => Calc::base($r['section']) === 'parcel' ? Calc::parcelType($data['carrier'] ?? null, $data['size'] ?? null) : null,
+            'ptype' => $type,
             'bill_row' => $r['bill_row_id'] === null ? null : (int)$r['bill_row_id'], 'dispatch' => $r['dispatch_id'] === null ? null : (int)$r['dispatch_id'], 'resolve' => $r['resolve_as'], 'note' => $r['note'], 'calc' => $calc];
     }
 
@@ -1274,6 +1362,7 @@ class SettlementController
             Db::value('SELECT category FROM partner_settlements LIMIT 1'); // 054
             Db::value('SELECT bill_row_id FROM partner_settlement_rows LIMIT 1'); // 055
             Db::value('SELECT dispatch_id FROM partner_settlement_rows LIMIT 1'); // 116
+            Db::value('SELECT vat_in FROM partner_settlements LIMIT 1'); // 119
         } catch (\PDOException $e) {
             if (in_array($e->getCode(), ['42S02', '42S22'], true)) {
                 throw new HttpException(409, '프로그램 업데이트(setup.php)를 마친 뒤 쓸 수 있습니다.');

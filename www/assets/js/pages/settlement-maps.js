@@ -20,7 +20,7 @@ export async function render(page) {
   if (!can('contract.cost')) { page.innerHTML = '<section class="card"><div class="empty">매칭 관리를 보려면 "계약 하불 단가·손익 보기" 권한도 있어야 합니다. 대표에게 요청하세요.</div></section>'; return; }
   let r = await api('/settlement-maps'), queue = Promise.resolve(), drawing = false;
   const edit = can('settle.edit');
-  const shortName = x => r.short[x] || x;
+  const shortName = (x, customer) => r.names[customer]?.[x] || r.short[x] || x;
   const mine = () => r.items.filter(x => x.kind === tab);
   const text = x => [x.customer, x.src, x.data.item_code, x.target, ...(x.std || [])].filter(Boolean).join(' ').toLowerCase();
   const inFilter = x => (!find.customer || x.customer === find.customer) && (!find.section || x.section === find.section) && find.q.toLowerCase().split(/\s+/).filter(Boolean).every(w => text(x).includes(w));
@@ -28,8 +28,8 @@ export async function render(page) {
 
   const priceText = x => x.kinds.length ? x.kinds.map(k => `<span class="sub">${esc(k.name || '일반')}</span>${prices(x, k.price)}`).join('') : prices(x, x.price) || '<span class="sub">—</span>';
   const prices = (x, list) => list.map(([name, v]) => `<span>${name ? `${esc(name)} ` : ''}<b>${v == null ? '없음' : v === 'real' ? '실비' : x.kind === 'delivery' ? `${+v.toFixed(1)}%` : `${won(v)}원`}</b></span>`).join('');
-  const targetText = x => x.target ? `<b>${esc(shortName(x.target))}</b>${x.kinds.length ? `<div class="sub">구분 ${x.kinds.map(k => esc(k.name || '일반')).join(', ')}${edit ? ` <button type="button" class="ct-link" data-words="${esc(JSON.stringify([x.customer, x.section]))}">구분 규칙</button>` : ''}</div>` : ''}` : x.state === 'auto' ? '<span class="sub">계약에 청구율이 없어 100%</span>' : '<span class="sub">—</span>';
-  const stateText = x => { const [label, color, hint] = STATES[x.state]; return `<span class="stack"><span><span class="pill ${color}" title="${esc(hint)}">${label}</span></span>${x.state === 'saved' && x.by ? `<span class="sub">${esc(x.by)} ${esc(x.at.slice(0, 10))}</span>` : x.state === 'lost' ? `<span class="sub">이전 매칭: ${esc(shortName(x.saved))}</span>` : ''}</span>`; };
+  const targetText = x => x.target ? `<b>${esc(shortName(x.target, x.customer))}</b>${x.kinds.length ? `<div class="sub">구분 ${x.kinds.map(k => esc(k.name || '일반')).join(', ')}${edit ? ` <button type="button" class="ct-link" data-words="${esc(JSON.stringify([x.customer, x.section]))}">구분 규칙</button>` : ''}</div>` : ''}` : x.state === 'auto' ? '<span class="sub">계약에 청구율이 없어 100%</span>' : '<span class="sub">—</span>';
+  const stateText = x => { const [label, color, hint] = STATES[x.state]; return `<span class="stack"><span><span class="pill ${color}" title="${esc(hint)}">${label}</span></span>${x.state === 'saved' && x.by ? `<span class="sub">${esc(x.by)} ${esc(x.at.slice(0, 10))}</span>` : x.state === 'lost' ? `<span class="sub">이전 매칭: ${esc(shortName(x.saved, x.customer))}</span>` : ''}</span>`; };
   const useText = x => x.orders ? `<span class="stack"><span>${won(x.orders)}건</span><span class="sub">${ymText(x.last)}</span></span>` : '<span class="sub">최근 주문 없음</span>';
   const choicesOf = x => r.choices[`${x.customer}|${x.section}`] || [];
   const button = (x, i) => !edit || !x.src || !(choicesOf(x).length || x.saved) ? '' : `<button type="button" class="btn sm${todo(x) ? ' primary' : ''}" data-edit="${i}">${todo(x) ? '매칭하기' : '바꾸기'}</button>`;
@@ -104,9 +104,9 @@ export async function render(page) {
   /** 이어 주기·바꾸기. 줄인 이름이 겹치면 전체 이름으로 보여 줌 */
   function change(x) {
     const rate = x.kind === 'delivery', names = choicesOf(x), n = {}, now = x.state === 'saved' ? x.target : '';
-    names.forEach(k => { n[shortName(k)] = (n[shortName(k)] || 0) + 1; });
+    names.forEach(k => { n[shortName(k, x.customer)] = (n[shortName(k, x.customer)] || 0) + 1; });
     const m = modal(rate ? '청구율 매칭' : x.pallet ? '보관비 매칭' : '품목 단가 매칭', `<div class="grid" style="grid-template-columns:1fr"><div class="sub">${esc(x.customer)}${rate ? '' : ` · ${esc(r.sections[x.section])}`}</div>
-      <label class="field">${esc(x.src)}<select class="inp" data-k>${options(names.map(k => ({ id: k, name: n[shortName(k)] > 1 ? k : shortName(k) })), now, { empty: '자동으로 찾기' })}</select></label>
+      <label class="field">${esc(x.src)}<select class="inp" data-k>${options(names.map(k => ({ id: k, name: n[shortName(k, x.customer)] > 1 ? k : shortName(k, x.customer) })), now, { empty: '자동으로 찾기' })}</select></label>
       ${palletKeys(x).map(k => `<label class="field">${PALLET[k][0]} (${PALLET[k][1]})${palletInput(x, k, 'data-p')}</label>`).join('')}
       <span class="sub">같은 표기의 모든 주문과 다음 달 정산에 적용됩니다. ${x.drafts ? `확인 중인 정산 ${won(x.drafts)}건은 바로 다시 계산되고, ` : ''}확정한 정산의 금액은 바뀌지 않습니다.</span></div>`, { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>저장</button>' });
     const ok = m.el.querySelector('[data-ok]');
