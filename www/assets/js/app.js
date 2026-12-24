@@ -222,6 +222,16 @@ async function login(id, password) {
   if (location.hash === to) route(); else location.hash = to; // 주소가 같으면 hashchange 가 오지 않음
 }
 
+/** 화면을 옮겨도 왼쪽 메뉴는 보던 자리 그대로 (12-24 사용자). 처음 열었거나 고른 메뉴가 가려져 있으면 그 메뉴가 보이는 곳으로 */
+function keepMenu(top) {
+  const side = document.querySelector('.side'), on = side?.querySelector('a[aria-current="page"]');
+  if (!side) return;
+  side.scrollTop = top || 0;
+  if (!on) return;
+  const a = on.getBoundingClientRect(), b = side.getBoundingClientRect();
+  if (a.top < b.top || a.bottom > b.bottom) side.scrollTop += a.top - b.top - (b.height - a.height) / 2;
+}
+
 async function route() {
   syncMobile();
   const [, name = 'dashboard', ...rest] = (location.hash || (isMobile() ? '#/dispatch' : '#/dashboard')).slice(1).split('/');
@@ -241,7 +251,9 @@ async function route() {
   let key = ROUTES[name] ? name : 'dashboard';
   if (ROUTES[key].redirect) { location.replace('#/' + ROUTES[key].redirect); return; }
   if (!canSee(key)) key = canSee('dispatch') ? 'dispatch' : canSee('punch') ? 'punch' : key;
+  const menuAt = document.querySelector('.side')?.scrollTop;
   const { page, actions } = layout(key);
+  keepMenu(menuAt);
   try { await ROUTES[key].page.render(page, actions, rest); }
   catch (e) { page.innerHTML = `<div class="card empty">${esc(e.message)}</div>`; }
   pollSubmissions(); pollOvertime(); pollSupplies();
