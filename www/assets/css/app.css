@@ -244,6 +244,13 @@ pre.msg { white-space: pre-wrap; font-family: inherit; margin: 0; padding: 12px;
 
 /* 배차 등록 창: 화면 가득 3단 (왼쪽 고객사·경로 / 가운데 일시·차량 / 오른쪽 청구·사진) */
 .modal.dispatch-pop { max-width: min(1680px, calc(100vw - 32px)); }
+/* 배차 창 지도 (상차·경유·하차와 길) */
+.dmap { height: 240px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #f3f4f6; }
+.dispatch-pop .dmap { height: 220px; }
+body.m .dmap { height: 200px; }
+.map-pin { display: flex; align-items: center; gap: 4px; transform: translateY(0); white-space: nowrap; pointer-events: none; }
+.map-pin b { width: 22px; height: 22px; border-radius: 50%; color: #fff; font: 700 11px/22px sans-serif; text-align: center; border: 2px solid #fff; box-shadow: 0 1px 3px rgba(0,0,0,.35); }
+.map-pin span { background: rgba(255,255,255,.92); border-radius: 4px; padding: 1px 5px; font-size: 11px; color: #111; box-shadow: 0 1px 2px rgba(0,0,0,.2); max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
 .dcols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; align-items: start; }
 .dcol { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .dcol + .dcol { border-left: 1px solid var(--line); padding-left: 24px; }

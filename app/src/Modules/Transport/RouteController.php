@@ -32,29 +32,107 @@ class RouteController
         if (!self::enabled()) {
             throw new HttpException(409, '지도 키가 아직 등록되지 않았습니다.');
         }
-        $in = $req->input();
+        return $this->route($req->input());
+    }
+
+    /**
+     * 배차 창 지도용 (12-24 사용자 "여기 밑에 지도를 표시"): 저장된 배차를 열 때 상차·경유·하차 위치와 길.
+     * 보기 권한만 있어도 되지만 내부 직원만. 같은 구간은 며칠 동안 저장해 둔 결과를 써서 지도 API 호출을 줄임
+     */
+    public function map(Request $req): array
+    {
+        if (!Auth::isInternal()) {
+            throw new HttpException(403, '권한이 없습니다.');
+        }
+        if (!self::enabled()) {
+            throw new HttpException(409, '지도 키가 아직 등록되지 않았습니다.');
+        }
+        return ['map' => $this->route($req->input())['map']];
+    }
+
+    /** 화면 지도(Dynamic Map)를 띄울 때 쓰는 Client ID. 화면에 나가도 되는 값(비밀 키는 서버에만) */
+    public static function mapKey(): ?string
+    {
+        $k = self::key();
+        return $k && ($k['map'] ?? true) !== false ? (string)$k['id'] : null;
+    }
+
+    /** 길찾기 한 번: 거리·시간 + 지도에 그릴 점·길. 같은 장소 묶음은 7일 동안 저장한 결과를 씀 */
+    private function route(array $in): array
+    {
         $names = DispatchController::waypointList($in['waypoints'] ?? []);
         $addresses = DispatchController::waypointAddresses($in['waypoints'] ?? [], $in['waypoint_addresses'] ?? []);
         array_unshift($addresses, (string)Input::str($in, 'origin_address', 200));
         $addresses[] = (string)Input::str($in, 'destination_address', 200);
         array_unshift($names, (string)Input::str($in, 'origin', 150));
         $names[] = (string)Input::str($in, 'destination', 150);
+        $file = self::cacheFile([$names, $addresses]);
+        if ($file && is_file($file) && filemtime($file) > time() - 7 * 86400) {
+            $hit = json_decode((string)file_get_contents($file), true);
+            if (is_array($hit) && isset($hit['distance_km'], $hit['map'])) {
+                return $hit;
+            }
+        }
         $points = array_map([$this, 'locate'], $names, $addresses);
+        $marks = $points;
         $q = ['start' => array_shift($points), 'goal' => array_pop($points), 'option' => 'traoptimal'];
         if ($points) {
             $q['waypoints'] = implode('|', $points);
         }
         $r = $this->get('/map-direction/v1/driving', $q);
-        $s = $r['route']['traoptimal'][0]['summary'] ?? null;
+        $best = $r['route']['traoptimal'][0] ?? null;
+        $s = $best['summary'] ?? null;
         if ((int)($r['code'] ?? -1) !== 0 || !$s) {
             $why = [1 => '출발지와 도착지가 같습니다.', 2 => '출발지나 도착지가 도로 근처가 아닙니다.', 3 => '자동차 길을 찾을 수 없습니다.',
                 4 => '경유지가 도로 근처가 아닙니다.', 5 => '경유지를 지나는 거리가 너무 깁니다(1,500km 이상).'][(int)($r['code'] ?? -1)] ?? '';
             throw new HttpException(422, trim('이 구간의 길을 찾지 못했습니다. ' . $why));
         }
-        return [
+        $last = count($marks) - 1;
+        $out = [
             'distance_km' => round((int)$s['distance'] / 1000, 1),
             'duration_min' => (int)ceil((int)$s['duration'] / 60000),
+            // 점: [위도, 경도, 종류(o 상차 / v 경유 / d 하차), 이름]. 길: [위도, 경도] 목록 (화면이 무겁지 않게 300점 안쪽으로 줄임)
+            'map' => [
+                'points' => array_map(function ($p, $i) use ($last, $names) {
+                    [$x, $y] = array_map('floatval', explode(',', $p));
+                    return [$y, $x, $i === 0 ? 'o' : ($i === $last ? 'd' : 'v'), $names[$i]];
+                }, $marks, array_keys($marks)),
+                'path' => self::thin($best['path'] ?? [], 300),
+            ],
         ];
+        if ($file) {
+            @file_put_contents($file, json_encode($out, JSON_UNESCAPED_UNICODE), LOCK_EX);
+        }
+        return $out;
+    }
+
+    /** 길 좌표([경도, 위도] 목록)를 많아야 $max 개로 고르게 줄이고 [위도, 경도]로 바꿈. 처음과 끝은 꼭 남김 */
+    public static function thin(array $path, int $max): array
+    {
+        $path = array_values(array_filter($path, fn($p) => is_array($p) && isset($p[0], $p[1]) && is_numeric($p[0]) && is_numeric($p[1])));
+        $n = count($path);
+        if ($n === 0) {
+            return [];
+        }
+        $step = max(1, (int)ceil($n / $max));
+        $out = [];
+        for ($i = 0; $i < $n; $i += $step) {
+            $out[] = [round((float)$path[$i][1], 6), round((float)$path[$i][0], 6)];
+        }
+        if (($n - 1) % $step !== 0) {
+            $out[] = [round((float)$path[$n - 1][1], 6), round((float)$path[$n - 1][0], 6)];
+        }
+        return $out;
+    }
+
+    /** 길찾기 결과를 잠깐 저장해 둘 파일 (storage/routes, 웹에서는 403). 폴더를 못 만들면 저장 없이 진행 */
+    private static function cacheFile(array $key): ?string
+    {
+        $dir = rtrim((string)config('storage_path'), '/') . '/routes';
+        if (!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir)) {
+            return null;
+        }
+        return $dir . '/' . sha1(json_encode($key, JSON_UNESCAPED_UNICODE)) . '.json';
     }
 
     /**

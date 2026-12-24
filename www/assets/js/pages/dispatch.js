@@ -4,6 +4,7 @@ import { openCarrierLinkModal, openSendModal, shareKakao } from '../share.js';
 import { addrField, addressRow, bindAddr, bindPlace, boxAddress, boxContact, centerContacts, findPlace, placeInfo, placeList, regionLabel, splitAddress } from '../address.js';
 import { download } from '../xlsx.js';
 import { combo } from '../combo.js';
+import { drawRouteMap, hideRouteMap } from '../route-map.js';
 import { editPartner } from './partners.js';
 import { editCenter } from './places.js';
 import { arrangeDetail, bindSteps, clearDraft, dayTitle, detailSummary, dispatchCards, filterBar, inAndroidApp, isMobile, readDraft, saveDraft } from '../mobile.js';
@@ -428,6 +429,7 @@ async function openPanel(page, id, editing = false, prefill = null) {
           <label class="field">예상 도착 (걸리는 시간)${auto}<input class="inp" data-eta-text placeholder="예: 3시간 20분" ${dis}><input type="hidden" name="eta_at" value="${esc(toLocalInput(v.eta_at))}"></label>
         </div>
         ${editable ? `<div class="sub" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span data-route>${L.route_enabled ? '상차지와 하차지를 넣으면 거리, 도착 시간, 하차 일시가 계산됩니다.' : '지도 키를 등록하기 전이라 거리와 도착 시간은 직접 적어 주세요.'}</span>${L.route_enabled ? '<button type="button" class="btn link" data-calc style="height:28px;font-size:12px">다시 계산</button>' : ''}</div>` : ''}
+        ${L.map_key ? '<div class="dmap" data-map hidden></div>' : ''}
         ${v.status === 'delivered' || v.arrived_at ? `<label class="field">실제 도착<input class="inp" type="datetime-local" name="arrived_at" value="${esc(toLocalInput(v.arrived_at))}" ${dis}></label>` : ''}
 
     </div><div class="dcol" data-step="2">
@@ -818,6 +820,7 @@ async function openPanel(page, id, editing = false, prefill = null) {
 
   // 거리·예상 도착 자동 계산: 장소가 바뀌면 다시 계산, 상차 일시만 바뀌면 도착 시간만 옮김
   const routeMsg = panel.querySelector('[data-route]');
+  const mapBox = panel.querySelector('[data-map]');
   let routeTimer, routeSeq = 0, minutes = null, autoKm = null, autoEta = null, autoUnload = null;
   const isNow = f => form[f]?.value === '1'; // 즉시 상차·하차 (시간 없음)
   // 저장된 배차: 상차 일시만 바꿔도 같은 이동 시간만큼 같이 옮김. 하차 일시가 예상 도착과 같으면 자동으로 들어간 값으로 봄
@@ -880,6 +883,7 @@ async function openPanel(page, id, editing = false, prefill = null) {
     if (autoKm != null && form.distance_km.value === autoKm) form.distance_km.value = '';
     if (autoEta && form.eta_at.value === autoEta) { form.eta_at.value = ''; showEta(); }
     if (autoUnload && form.requested_arrival_at.value === autoUnload) form.requested_arrival_at.value = '';
+    hideRouteMap(mapBox);
     if (!body.origin || !body.destination) { routeMsg.textContent = '상차지와 하차지를 넣으면 거리와 도착 시간이 계산됩니다.'; return; }
     routeMsg.textContent = '거리와 시간을 계산하는 중…';
     try {
@@ -890,9 +894,17 @@ async function openPanel(page, id, editing = false, prefill = null) {
       setEta(); setDirty();
       const h = Math.floor(minutes / 60);
       routeMsg.textContent = `${r.distance_km} km · ${h ? h + '시간 ' : ''}${minutes % 60}분 (승용차 기준, 상하차 시간 제외)`;
+      drawRouteMap(mapBox, L.map_key, r.map);
     } catch (e) { if (seq === routeSeq) routeMsg.textContent = `${e.message} 거리와 도착 시간을 직접 적어 주세요.`; }
   }
-  function queueRoute() { routeSeq++; clearTimeout(routeTimer); routeTimer = setTimeout(calcRoute, 800); }
+  function queueRoute() { routeSeq++; hideRouteMap(mapBox); clearTimeout(routeTimer); routeTimer = setTimeout(calcRoute, 800); }
+  // 저장된 배차를 열면 지도만 불러옴 (거리·시간 칸은 건드리지 않음). 지도를 못 불러와도 배차 창은 그대로
+  if (mapBox && d && form.origin?.value.trim() && form.destination?.value.trim()) {
+    const seq = routeSeq;
+    api('/transport/route/map', { method: 'POST', body: { origin: form.origin.value.trim(), destination: form.destination.value.trim(), origin_address: form.origin_address.value.trim(), destination_address: form.destination_address.value.trim(), ...viaBody(true) } })
+      .then(r => { if (seq === routeSeq && form.isConnected) drawRouteMap(mapBox, L.map_key, r.map); })
+      .catch(() => hideRouteMap(mapBox));
+  }
   panel.querySelector('[data-calc]')?.addEventListener('click', calcRoute);
   showEta();
   if (editable) form.load_at.addEventListener('change', () => { setEta(); showEta(); });
