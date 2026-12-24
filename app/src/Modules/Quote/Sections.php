@@ -55,7 +55,7 @@ class Sections
         'delivery' => ['label' => '배송구분에 따른 청구율', 'cols' => [['kind', '구분', 'text', ''], ['apply', '적용기준', 'text', ''], ['base', '단가기준', 'text', ''], ['pct', '청구율', 'pct', '']]],
         'extra' => ['label' => '양중비외 실비', 'cols' => [['kind', '구분', 'text', ''], ['floor', '기준층수', 'text', ''], ['payer', '부담주체', 'text', ''], ['price', '청구단가', 'any', ''], ['per_floor', '층당 추가비', 'num', ''], ['removal', '내림서비스', 'num', '']]],
         'pallet' => ['label' => '팔레트 환산 (보관비 참고)', 'cols' => [['name', '팔레트', 'text', ''], ['size', '사이즈', 'text', ''], ['pyeong', '평수환산', 'num', ''], ['rent', '임대료', 'num', 'cost'], ['out', '출고비', 'num', 'cost'], ['inout', '입출고비', 'num', 'cost']]],
-        'parcel' => ['label' => '택배 원가', 'cost' => true, 'cols' => [['courier', '택배사', 'text', ''], ['size', '세변합(cm)', 'num', ''], ['type', '운임타입', 'text', ''], ['total', '부가세 포함 금액', 'num', '']]],
+        'parcel' => ['label' => '택배 원가', 'cost' => true, 'cols' => [['courier', '택배사', 'text', ''], ['size', '세변합(cm)', 'num', ''], ['type', '운임타입', 'text', ''], ['total', '부가합계', 'num', ''], ['supply', '공급가액', 'num', ''], ['deduct', '수수료 제외금액', 'num', ''], ['rate', '집화수수료율', 'pct', ''], ['fee', '집화수수료', 'num', ''], ['cost', '택배원가', 'num', '']]],
         'as' => ['label' => 'AS 단계', 'cols' => [['step', 'AS 구분', 'text', ''], ['detail', '세부 내역', 'text', ''], ['price', '기준단가', 'num', '']]],
     ];
 

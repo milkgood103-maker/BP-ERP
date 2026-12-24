@@ -15,6 +15,24 @@ class PresetController
 {
     private const FREE = ['title', 'remark'];
 
+    /** 집화수수료를 계산할 때 부가합계에서 먼저 빼는 금액의 처음 값 (12-24 사용자). 다르면 줄마다 저장 */
+    public const PARCEL_DEDUCT = 170;
+
+    /**
+     * 택배 원가의 계산 (12-24 사용자): 공급가액 = 부가합계 ÷ 1.1, 집화수수료 = (부가합계 − 170) × 수수료율, 택배원가 = (부가합계 − 집화수수료) ÷ 1.1.
+     * 부가합계·제외금액·수수료율만 저장하고 나머지는 읽을 때 계산.
+     * 화면에서 적는 동안 보여 주는 계산은 quote-presets.js 의 parcelAmounts. 식을 바꾸면 두 곳을 함께
+     */
+    public static function parcelAmounts(array $d): array
+    {
+        $total = $d['total'] ?? null;
+        $deduct = $d['deduct'] ?? self::PARCEL_DEDUCT;
+        $supply = $total === null ? null : (int)round($total / 1.1);
+        $fee = $total === null || !isset($d['rate']) ? null : max(0, $total - $deduct) * $d['rate'] / 100;
+        // 중간에 반올림하지 않고 마지막에만 원 단위로
+        return ['supply' => $supply, 'fee' => $fee === null ? null : (int)round($fee), 'cost' => $total === null ? null : (int)round(($total - (float)$fee) / 1.1), 'deduct' => $deduct];
+    }
+
     public static function all(bool $cost): array
     {
         $out = [];
@@ -29,6 +47,9 @@ class PresetController
             }
             if ($r['kind'] === 'parcel' && ($d['type'] ?? '') === '') {
                 $d['type'] = Calc::typeUpTo((string)($d['courier'] ?? ''), $d['size'] ?? null); // 롯데 운임타입 (12-24 사용자)
+            }
+            if ($r['kind'] === 'parcel') {
+                $d = self::parcelAmounts($d) + $d;
             }
             $out[$r['kind']][] = ['id' => (int)$r['id']] + $d;
         }
@@ -90,6 +111,31 @@ class PresetController
         Db::update('quote_presets', ['data' => json_encode($data, JSON_UNESCAPED_UNICODE), 'updated_at' => date('Y-m-d H:i:s')], (int)$p['id']);
         Audit::log('quote', 'quote_preset', (int)$p['id'], 'update', ['before' => json_decode((string)$p['data'], true), 'after' => $data]);
         return ['ok' => true];
+    }
+
+    /** 한 택배사의 모든 줄에 같은 집화수수료율과 제외금액. 수수료율을 비우면 지움 (12-24 사용자) */
+    public function parcelRate(Request $req): array
+    {
+        QuoteController::internal();
+        $courier = trim((string)$req->get('courier'));
+        $set = ['rate' => trim((string)$req->get('rate', '')), 'deduct' => trim((string)$req->get('deduct', ''))];
+        $done = Db::transaction(function () use ($courier, $set) {
+            $n = 0;
+            foreach (Db::all("SELECT id, data FROM quote_presets WHERE kind = 'parcel' ORDER BY id FOR UPDATE") as $r) {
+                $old = json_decode((string)$r['data'], true) ?: [];
+                if (($old['courier'] ?? '') !== $courier) {
+                    continue;
+                }
+                $new = $this->validate('parcel', $set + $old);
+                if ($new != $old) {
+                    Db::update('quote_presets', ['data' => json_encode($new, JSON_UNESCAPED_UNICODE), 'updated_at' => date('Y-m-d H:i:s')], (int)$r['id']);
+                    $n++;
+                }
+            }
+            return $n;
+        });
+        Audit::log('quote', 'quote_preset', null, 'parcel_rate', ['courier' => $courier, 'rows' => $done] + $set);
+        return ['rows' => $done];
     }
 
     public function destroy(Request $req): array
@@ -182,6 +228,19 @@ class PresetController
         $first = $def['cols'][0];
         if (!isset($data[$first[0]]) || (in_array($kind, self::FREE, true) && !isset($data['text']))) {
             throw HttpException::validation([$first[0] => "{$def['label']}: 빈칸을 채워 주세요."]);
+        }
+        if ($kind === 'parcel') {
+            if (!isset($data['total']) && isset($data['supply'])) {
+                $data['total'] = (int)round($data['supply'] * 1.1);
+            }
+            if (($data['rate'] ?? 0) > 100) {
+                throw HttpException::validation(['rate' => '집화수수료율은 100% 이하로 적어 주세요.']);
+            }
+            $data = array_diff_key($data, ['supply' => 1, 'fee' => 1, 'cost' => 1]); // 계산되는 칸은 저장하지 않음
+            if (($data['deduct'] ?? null) == self::PARCEL_DEDUCT) {
+                unset($data['deduct']);
+            }
+            $data = array_merge(array_intersect_key(array_flip(['courier', 'size', 'type', 'total', 'deduct', 'rate']), $data), $data); // 칸 순서를 맞춰 같은 기준을 알아봄
         }
         if ($kind === 'parcel' && isset($data['type']) && $data['type'] === Calc::typeUpTo($data['courier'], $data['size'] ?? null)) {
             unset($data['type']); // 구간대로면 저장하지 않음: 구간이 바뀌면 따라가고, 같은 기준을 두 번 넣지 않게

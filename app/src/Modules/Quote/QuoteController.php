@@ -29,6 +29,7 @@ class QuoteController
             'sections' => Sections::describe(Sections::SECTIONS, $cost),
             'preset_kinds' => Sections::describe(Sections::PRESETS, $cost),
             'presets' => PresetController::all($cost),
+            'parcel_deduct' => PresetController::PARCEL_DEDUCT,
             'lotte_types' => ['under' => Calc::LOTTE, 'max' => Calc::LOTTE_MAX], // 택배 원가 창에서 세변합을 적으면 운임타입을 채움
             'headers' => (object)Sections::labels(PresetController::headers(), $cost),
             'titles' => self::titles(),

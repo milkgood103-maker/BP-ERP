@@ -763,7 +763,7 @@ function detail(page, actions, c) {
     if (!prices.length) { toast('견적 기준의 "택배 원가"에 등록된 단가가 없습니다. 견적 기준에서 먼저 등록해 주세요.', true); return; }
     const tiers = tiersOf(k), couriers = [...new Set(prices.map(p => p.courier))], word = s => String(s ?? '').replace(/타입|\s/g, '').toUpperCase();
     const own = r => free || r.added, has = tiers.length;
-    const m = modal('견적 기준에서 가져오기', `<p style="margin:0">견적 기준의 "택배 원가"를 크기별로 넣습니다. 부가세를 뺀 금액입니다.</p>
+    const m = modal('견적 기준에서 가져오기', `<p style="margin:0">견적 기준의 "택배 원가"에서 공급가액을 크기별로 넣습니다. 택배원가는 참고로만 보여 줍니다.</p>
       <div class="grid g2"><label class="field">택배사<select class="inp" name="courier">${couriers.map(x => `<option>${esc(x)}</option>`).join('')}</select></label>
       <label class="field">넣을 칸<select class="inp" name="to"></select></label></div><div data-r></div>`,
     { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>넣기</button>' });
@@ -792,7 +792,7 @@ function detail(page, actions, c) {
     const show = () => {
       if (to.value === '') { ok.disabled = true; box.innerHTML = '<p class="sub" style="margin:0">택배사에 주는 단가이므로 어느 단계의 단가인지 골라 주세요.</p>'; return; }
       const p = plan();
-      box.innerHTML = `<table class="t"><thead><tr><th>정산등급</th><th class="r">세변합(cm)</th><th class="r">단가</th></tr></thead><tbody>${p.mine.map(x => `<tr><td><b>${esc(x.settle)}</b></td><td class="r">${comma(x.size)}</td><td class="r">${comma(x.price)}</td></tr>`).join('')}</tbody></table>
+      box.innerHTML = `<table class="t"><thead><tr><th>정산등급</th><th class="r">세변합(cm)</th><th class="r">공급가액</th><th class="r">택배원가</th></tr></thead><tbody>${p.mine.map(x => `<tr><td><b>${esc(x.settle)}</b></td><td class="r">${comma(x.size)}</td><td class="r"><b>${comma(x.price)}</b></td><td class="r sub">${comma(x.cost)}</td></tr>`).join('')}</tbody></table>
         ${p.t ? '' : '<p class="sub o" style="margin:10px 0 0">택배사에 주는 원가입니다. 고객사 단가에 넣으면 남는 금액이 없으니 넣은 뒤 청구할 금액으로 고쳐 주세요.</p>'}
         ${p.make.length ? `<label class="chk" style="margin-top:10px;display:flex;gap:6px"><input type="checkbox" name="make"${p.bySize ? '' : ' checked'}> 크기별 줄 ${p.make.length}개 새로 만들기</label>` : ''}
         ${p.fill.length ? `<p style="margin:10px 0 0">적어 둔 줄의 빈칸 ${p.fill.length}칸을 채웁니다.</p>` : ''}

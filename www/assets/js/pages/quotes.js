@@ -82,7 +82,7 @@ const autoRules = meta => ({
     ['courier', r => n(r.size) ? meta.presets.parcel?.[0]?.courier ?? null : null],
     ['cost', r => {
       const hit = parcelHit(meta, r);
-      return hit ? Math.round(hit.total / 1.1) : null;
+      return hit ? hit.supply : null;
     }],
   ],
   handling: [['operator', r => n(r.price) == null ? null : Math.ceil(tidy(r.price * 0.98 / 500)) * 500], ['sub', r => n(r.operator) == null ? null : Math.floor(tidy(r.operator * 0.75 / 1000)) * 1000]],

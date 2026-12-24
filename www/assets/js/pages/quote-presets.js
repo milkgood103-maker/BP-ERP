@@ -5,8 +5,10 @@ const NOTE = {
   title: '견적 등록의 제목 목록에 먼저 나옵니다. 이미 쓴 제목도 목록에 함께 나옵니다.', remark: '항목별 운영 비고에서 체크해 넣습니다.',
   handling: '입출고비에서 [기준 불러오기]로 넣습니다.', delivery: '배송구분에 따른 청구율에서 [기준 불러오기]로 넣습니다.',
   extra: '양중비외 실비에서 [기준 불러오기]로 넣습니다.', as: 'AS 운영비에서 [기준 불러오기]로 넣습니다.',
-  pallet: '보관비를 적을 때 직원이 보는 평수·보관료 환산표입니다.', parcel: '견적 택배비에 세변합을 적으면 그 크기까지의 원가(부가세 뺀 금액)가 자동으로 들어갑니다. 롯데의 운임타입은 구간(60 미만 S, 80 미만 A …)대로 채워지고, 다른 택배사는 직접 적습니다.',
+  pallet: '보관비를 적을 때 직원이 보는 평수·보관료 환산표입니다.', parcel: '견적 택배비에 세변합을 적으면 그 크기까지의 공급가액이 자동으로 들어갑니다. 롯데의 운임타입은 구간(60 미만 S, 80 미만 A …)대로 채워지고, 다른 택배사는 직접 적습니다. 집화수수료 = (부가합계 − 제외금액) × 수수료율, 택배원가 = (부가합계 − 집화수수료) ÷ 1.1입니다.',
 };
+/** 택배 원가를 적는 동안 보여 주는 계산. 저장된 줄의 계산은 PresetController::parcelAmounts. 식을 바꾸면 두 곳을 함께 */
+const parcelAmounts = (total, deduct, rate) => { const fee = Math.max(0, total - deduct) * rate / 100; return { fee: Math.round(fee), cost: Math.round((total - fee) / 1.1) }; };
 const FREE = ['title', 'remark']; // 금액이 없는 기준은 견적 등록 권한만 있으면 고침
 
 export async function render(page, actions) {
@@ -31,10 +33,27 @@ export async function render(page, actions) {
   const left = c => c.type === 'text' || c.type === 'section';
   page.innerHTML = meta.preset_kinds.map(k => {
     const list = meta.presets[k.key] || [], ed = canKind(k.key);
-    return `<section class="card"><div class="card-h"><div style="flex:1"><h2>${esc(k.label)}</h2><span class="sub">${NOTE[k.key] || ''}</span></div>${ed ? `<button type="button" class="btn sm" data-new="${k.key}">${icon.plus}추가</button>` : ''}</div>
+    return `<section class="card"><div class="card-h"><div style="flex:1"><h2>${esc(k.label)}</h2><span class="sub">${NOTE[k.key] || ''}</span></div>${ed && k.key === 'parcel' && list.length ? '<button type="button" class="btn sm" data-rate>수수료율 한 번에 넣기</button>' : ''}${ed ? `<button type="button" class="btn sm" data-new="${k.key}">${icon.plus}추가</button>` : ''}</div>
       ${list.length ? `<div class="scroll-x"><table class="t"><thead><tr>${k.cols.map(c => `<th class="${left(c) ? '' : 'r'}">${esc(c.label)}</th>`).join('')}</tr></thead><tbody>${list.map(r => `<tr class="${ed ? 'click' : ''}" ${ed ? `data-e="${k.key}|${r.id}" tabindex="0"` : ''}>${k.cols.map(c => `<td class="${left(c) ? 'wrap' : 'r'}">${cell(c, r[c.key])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : '<div class="empty">등록된 기준이 없습니다.</div>'}</section>`;
   }).join('');
   page.querySelectorAll('[data-new]').forEach(b => b.onclick = () => edit(b.dataset.new, {}));
+  page.querySelector('[data-rate]')?.addEventListener('click', () => {
+    const list = meta.presets.parcel, couriers = [...new Set(list.map(r => r.courier))];
+    const m = modal('집화수수료율 한 번에 넣기', `<form class="grid g2" data-f><label class="field">택배사<select class="inp" name="courier">${couriers.map(c => `<option>${esc(c)}</option>`).join('')}</select></label>
+      <label class="field">집화수수료율 (%)<input class="inp num" name="rate" data-t="pct" inputmode="decimal"></label>
+      <label class="field">수수료 제외금액<input class="inp num" name="deduct" data-t="num" inputmode="numeric"></label><button hidden></button></form><p class="sub" style="margin:0">집화수수료 = (부가합계 − 제외금액) × 수수료율</p><p class="sub" style="margin:0" data-n></p>`,
+    { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>넣기</button>' });
+    const f = m.el.querySelector('[data-f]'), ok = m.el.querySelector('[data-ok]');
+    const note = () => { const mine = list.filter(r => r.courier === f.elements.courier.value), had = mine.filter(r => r.rate != null).length; m.el.querySelector('[data-n]').textContent = `${mine.length}줄에 넣습니다.${had ? ` 이미 적은 ${had}줄도 바뀝니다.` : ''} 수수료율을 비우고 누르면 지웁니다.`; };
+    const pick = () => { f.elements.deduct.value = comma(list.find(r => r.courier === f.elements.courier.value).deduct); note(); };
+    bindAmount(f.elements.rate); bindAmount(f.elements.deduct); f.elements.courier.onchange = pick; pick();
+    f.onsubmit = e => { e.preventDefault(); ok.click(); };
+    ok.onclick = async () => {
+      if (ok.disabled) return;
+      ok.disabled = true;
+      try { const r = await api('/quotes/parcel-rate', { method: 'PUT', body: plain(formData(f), f) }); m.close(); toast(r.rows ? `${r.rows}줄을 바꿨습니다.` : '이미 같은 수수료율입니다.'); again(); } catch (e) { toast(Object.values(e.fields || {}).join(' ') || e.message, true); ok.disabled = false; }
+    };
+  });
   page.querySelectorAll('[data-e]').forEach(tr => {
     tr.onclick = () => { const [k, id] = tr.dataset.e.split('|'); edit(k, meta.presets[k].find(r => String(r.id) === id)); };
     tr.onkeydown = e => { if (e.key === 'Enter') tr.onclick(); };
@@ -56,6 +75,17 @@ export async function render(page, actions) {
         return size > 0 && /롯데(택배|글로벌로지스)/.test(x.courier.value.replace(/\s/g, '')) ? (under.find(([cm]) => size <= cm) || [0, max])[1] : '';
       };
       let was = type();
+      if (x.deduct.value === '') x.deduct.value = comma(meta.parcel_deduct);
+      // 부가합계와 공급가액은 어느 쪽을 적어도 다른 쪽이 채워지고, 수수료와 택배원가는 계산만 보여 줌
+      const num = i => i.value.trim() === '' ? null : Number(i.value.replace(/,/g, ''));
+      for (const i of [x.fee, x.cost]) { i.readOnly = true; i.tabIndex = -1; i.style.background = 'var(--bg)'; }
+      f.addEventListener('input', e => {
+        if (e.target === x.total) x.supply.value = num(x.total) == null ? '' : comma(Math.round(num(x.total) / 1.1));
+        else if (e.target === x.supply) x.total.value = num(x.supply) == null ? '' : comma(Math.round(num(x.supply) * 1.1));
+        else if (e.target !== x.rate && e.target !== x.deduct) return;
+        const t = num(x.total), a = t == null ? null : parcelAmounts(t, num(x.deduct) ?? meta.parcel_deduct, num(x.rate) || 0);
+        x.fee.value = a && num(x.rate) != null ? comma(a.fee) : ''; x.cost.value = a ? comma(a.cost) : '';
+      });
       f.addEventListener('input', e => { if (e.target === x.type) return; const now = type(); if (x.type.value.trim() === was) x.type.value = now; was = now; });
     }
     f.onsubmit = e => { e.preventDefault(); ok.click(); };
