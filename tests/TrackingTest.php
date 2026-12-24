@@ -28,6 +28,7 @@ $old = ['carrier' => 'cj', 'tracking_no' => '123456789012'];
 check('줄표·빈칸을 빼고, 같은 번호면 조회 결과를 그대로 둠', Tracking::clean('cj', '1234-5678 9012', $old), $old);
 check('번호가 바뀌면 조회 결과를 비움', array_key_exists('track_level', Tracking::clean('cj', '999988887777', $old)), true);
 check('택배사 없음·모르는 택배사·짧은 번호', [$bad(null, '12345678'), $bad('x', '12345678'), $bad('cj', '12')], [['carrier'], ['carrier'], ['tracking_no']]);
+check('택배사만 고름: 기타는 되고 나머지는 번호 필요. 둘 다 비우면 지움', [$bad('cj', null), $bad('etc', null), $bad(null, null)], [['tracking_no'], [], []]);
 check('조회 화면 주소', Tracking::url(['carrier' => 'logen', 'tracking_no' => '12345678901']), 'https://www.ilogen.com/web/personal/trace/12345678901');
 check('기타 택배사는 주소 없음', Tracking::url(['carrier' => 'etc', 'tracking_no' => 'A1234567']), null);
 $r = Tracking::parse(['complete' => true, 'level' => 6, 'trackingDetails' => [['timeString' => '2026-12-24 08:31:00', 'where' => '용인', 'kind' => '배달완료', 'manName' => '홍길동', 'telno2' => '01012345678']]]);

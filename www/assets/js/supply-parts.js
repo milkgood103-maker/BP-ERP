@@ -10,8 +10,8 @@ const day = s => s ? md(`${s} 00:00:00`) : '';
 export const canAsk = (x, tracker) => tracker?.ready && x.track_ask && x.track_level !== DONE && x.status === 'bought';
 /** 택배사와 운송장번호. 누르면 택배사 조회 화면 */
 export function trackLink(x, carriers, gap = ' ') {
-  if (!x.tracking_no) return '';
-  const name = `${esc(carriers.find(c => c.id === x.carrier)?.name.replace(/ \(.*/, '') || '')}${gap}${esc(x.tracking_no)}`;
+  if (!x.carrier) return '';
+  const name = `${esc(carriers.find(c => c.id === x.carrier)?.name.replace(/ \(.*/, '') || '')}${x.tracking_no ? gap + esc(x.tracking_no) : ' 배송'}`;
   return x.track_url ? `<a href="${esc(x.track_url)}" target="_blank" rel="noopener noreferrer" title="택배사 조회 화면 열기">${name}</a>` : name;
 }
 export function trackPill(x) {
@@ -87,7 +87,7 @@ export function arriveModal(x, { carriers, manage, onDone }) {
   const edit = x.status === 'arrived', files = [];
   let dirty = false;
   const m = modal(edit ? `${x.item} 도착 내용 고치기` : `${x.item} 도착 등록`, `<form style="display:contents">
-      <span class="sub">${esc(x.center)} · 신청 ${esc(x.asked_by)}${x.bought_on ? ` · ${day(x.bought_on)} 구매` : ''} ${esc(x.shop || '')}${x.note ? ` · ${esc(x.note)}` : ''}${x.tracking_no ? `<br>${trackLink(x, carriers)}` : ''}</span>
+      <span class="sub">${esc(x.center)} · 신청 ${esc(x.asked_by)}${x.bought_on ? ` · ${day(x.bought_on)} 구매` : ''} ${esc(x.shop || '')}${x.note ? ` · ${esc(x.note)}` : ''}${x.carrier ? `<br>${trackLink(x, carriers)}` : ''}</span>
       <div class="grid g2"><label class="field">도착일<input type="date" class="inp" name="arrived_on" min="${esc(x.bought_on || '')}" max="${today()}" value="${esc(x.arrived_on || today())}"></label>
         <label class="field">받은 수량 (낱개)<input class="inp num" name="arrived_qty" inputmode="numeric" value="${esc(x.arrived_qty ?? x.buy_qty ?? '')}"></label></div>
       <span class="sub" data-diff></span>

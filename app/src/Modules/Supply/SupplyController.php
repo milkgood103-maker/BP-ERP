@@ -13,7 +13,8 @@ use App\Modules\Payroll\StaffPrivate;
 
 /**
  * 비품관리 (12-23 사용자: 구글 시트 "비품 구매 요청 리스트" 참조. 12-19: 구매·구매 리드타임·비용)
- *  - 요청(supply.request) → 구매 입력(supply.manage) → 도착 확인(누구나) 순서. 사지 않기로 하면 이유를 적고 '구매 안 함'
+ *  - 요청(supply.request) → 구매 입력(supply.manage) → 도착 확인(누구나) 순서. 사지 않기로 하면 이유를 적고 '승인취소'
+ *  - 화면의 다섯 단계(12-24 사용자): 구매대기 wait / 구매확정 bought 이고 택배 정보 없음 / 도착대기 bought 이고 택배 정보 있음 / 도착완료 arrived / 승인취소 rejected
  *  - 청구처가 비면 당사 부담, 고객사를 고르면 그 고객사에 청구할 비용
  *  - 신청자는 로그인한 사람 (12-24 사용자). 상품 주소를 비우면 고른 쇼핑몰의 주소, 쇼핑몰도 안 고르면 네이버 쇼핑
  *  - 쇼핑몰 아이디·패스워드는 supply.login 이 있어야 보임. 패스워드는 암호문만 저장하고 [보기]를 누를 때만 보내며 이력에 남김
@@ -34,7 +35,7 @@ class SupplyController
         $in = $_GET;
         $money = Auth::can('supply.manage');
         [$where, $args] = $this->filter($in);
-        // 처리할 줄(구매 대기·도착 대기·금액 없음)은 그 탭에서 기간과 상관없이 끝날 때까지 보임
+        // 처리할 줄(구매대기·구매확정·도착대기·금액 없음)은 그 탭에서 기간과 상관없이 끝날 때까지 보임
         $period = [];
         $periodArgs = [];
         foreach (['from' => '>=', 'to' => '<='] as $k => $op) {
@@ -46,19 +47,21 @@ class SupplyController
         $period = $period ? implode(' AND ', $period) : '1=1';
         $noCost = "(r.status IN ('bought', 'arrived') AND r.price IS NULL)";
         $counts = Db::one(
-            "SELECT COALESCE(SUM(r.status = 'wait'), 0) AS wait, COALESCE(SUM(r.status = 'bought'), 0) AS bought, COALESCE(SUM($noCost), 0) AS nocost,
+            "SELECT COALESCE(SUM(r.status = 'wait'), 0) AS wait, COALESCE(SUM(r.status = 'bought' AND r.carrier IS NULL), 0) AS ordered, COALESCE(SUM(r.status = 'bought' AND r.carrier IS NOT NULL), 0) AS shipping, COALESCE(SUM($noCost), 0) AS nocost,
                     COALESCE(SUM($period), 0) AS total, COALESCE(SUM(r.status = 'arrived' AND $period), 0) AS arrived, COALESCE(SUM(r.status = 'rejected' AND $period), 0) AS rejected
              " . self::FROM . " WHERE $where",
             array_merge($periodArgs, $periodArgs, $periodArgs, $args)
         );
         $tab = (string)($in['status'] ?? '');
         [$more, $moreArgs] = match ($tab) {
-            'wait', 'bought' => ["r.status = '$tab'", []],
+            'wait', 'bought' => ["r.status = '$tab'", []], // bought 는 앱의 비품 도착 등록이 씀 (구매확정과 도착대기 모두)
+            'ordered' => ["r.status = 'bought' AND r.carrier IS NULL", []],
+            'shipping' => ["r.status = 'bought' AND r.carrier IS NOT NULL", []],
             'nocost' => [$noCost, []],
             'arrived', 'rejected' => ["r.status = '$tab' AND $period", $periodArgs],
             default => [$period, $periodArgs],
         };
-        $order = in_array($tab, ['wait', 'bought', 'nocost'], true) ? 'r.asked_on, r.id' : 'r.asked_on DESC, r.id DESC';
+        $order = in_array($tab, ['wait', 'bought', 'ordered', 'shipping', 'nocost'], true) ? 'r.asked_on, r.id' : 'r.asked_on DESC, r.id DESC';
         $rows = Db::all('SELECT r.*, ' . self::BILL . ' AS bill ' . self::FROM . " WHERE $where AND $more ORDER BY $order LIMIT 2000", array_merge($args, $moreArgs));
         if (!$money) {
             unset($counts['nocost']);
@@ -87,7 +90,7 @@ class SupplyController
             'tracker' => Tracking::status(),
             'bills' => array_column(Db::all('SELECT DISTINCT ' . self::BILL . ' AS b ' . self::FROM . ' WHERE r.customer_id IS NOT NULL OR r.bill_name IS NOT NULL ORDER BY b'), 'b'),
             'last' => (object)$last,
-            'open' => Db::all("SELECT id, center, item, asked_on, asked_by, status FROM supply_requests WHERE status IN ('wait', 'bought') ORDER BY asked_on"),
+            'open' => Db::all("SELECT id, center, item, asked_on, asked_by, IF(status = 'wait', 'wait', IF(carrier IS NULL, 'ordered', 'shipping')) AS stage FROM supply_requests WHERE status IN ('wait', 'bought') ORDER BY asked_on"),
             'my_center' => Db::value('SELECT center FROM supply_requests WHERE user_id = ? ORDER BY id DESC LIMIT 1', [Auth::id()]),
         ];
         return $out;
@@ -132,7 +135,7 @@ class SupplyController
     {
         $r = $this->own($req, '지울');
         if (in_array($r['status'], ['bought', 'arrived'], true)) {
-            throw new HttpException(409, '구매한 줄은 바로 지울 수 없습니다. [되돌리기]로 구매 대기로 바꾼 뒤 지워 주세요.');
+            throw new HttpException(409, '구매한 줄은 바로 지울 수 없습니다. [되돌리기]로 구매대기로 바꾼 뒤 지워 주세요.');
         }
         $photos = Db::all('SELECT stored_name FROM supply_photos WHERE request_id = ?', [$r['id']]);
         Db::query('DELETE FROM supply_photos WHERE request_id = ?', [$r['id']]);
@@ -147,7 +150,7 @@ class SupplyController
     {
         $r = $this->find($req);
         $this->must($r, ['wait', 'bought', 'arrived']);
-        $data = $this->purchase($req->input(), $r);
+        $data = $this->purchase($req->input());
         if ($r['arrived_on'] && $r['arrived_on'] < $data['bought_on']) {
             throw HttpException::validation(['bought_on' => "도착일({$r['arrived_on']})보다 늦습니다."]);
         }
@@ -204,6 +207,46 @@ class SupplyController
         return ['photos' => Photos::of([(int)$p['request_id']])[(int)$p['request_id']] ?? []];
     }
 
+    /** 같은 상자로 올 수 있는 다른 줄: 주문번호가 같거나(same), 같은 날 같은 쇼핑몰에서 산, 아직 도착 전인 줄 */
+    public function shipWith(Request $req): array
+    {
+        return ['items' => array_map(fn($x) => ['id' => (int)$x['id'], 'item' => $x['item'], 'center' => $x['center'], 'buy_qty' => (int)$x['buy_qty'], 'order_no' => $x['order_no'], 'same' => $x['same'], 'tracking_no' => $x['tracking_no']], $this->together($this->find($req)))];
+    }
+
+    /** 택배사·운송장번호 (12-24 사용자: 주문할 때는 번호가 없으므로 구매확정에서 따로 입력. 넣으면 도착대기, 지우면 다시 구매확정). also: 같은 번호를 넣을 다른 줄 */
+    public function ship(Request $req): array
+    {
+        $r = $this->find($req);
+        $this->must($r, ['bought', 'arrived']);
+        $in = $req->input();
+        $rows = [$r];
+        if ($ids = array_map('intval', is_array($in['also'] ?? null) ? $in['also'] : [])) {
+            $can = array_column($this->together($r), null, 'id');
+            foreach (array_unique($ids) as $id) {
+                $rows[] = $can[$id] ?? throw new HttpException(409, '함께 넣을 품목이 바뀌었습니다. 창을 닫고 다시 해 주세요.');
+            }
+        }
+        $carrier = Input::str($in, 'carrier', 20);
+        $no = Input::str($in, 'tracking_no', 60);
+        Db::transaction(function () use ($rows, $carrier, $no) {
+            foreach ($rows as $x) {
+                $this->write($x, Tracking::clean($carrier, $no, $x), 'ship');
+            }
+        });
+        return ['count' => count($rows)] + array_diff_key($this->trackView($this->find($req)), ['log' => 1]);
+    }
+
+    private function together(array $r): array
+    {
+        if ($r['status'] !== 'bought' || !$r['shop']) {
+            return [];
+        }
+        $rows = Db::all("SELECT * FROM supply_requests WHERE status = 'bought' AND id <> ? AND shop = ? AND (order_no = ? OR bought_on = ?) ORDER BY id LIMIT 50", [$r['id'], $r['shop'], $r['order_no'], $r['bought_on']]);
+        $rows = array_map(fn($x) => $x + ['same' => $r['order_no'] !== null && $x['order_no'] === $r['order_no']], $rows);
+        // 주문번호가 서로 다르면 다른 주문
+        return array_values(array_filter($rows, fn($x) => $x['same'] || $x['order_no'] === null || $r['order_no'] === null));
+    }
+
     /** 저장해 둔 진행 내역. 새로 묻지 않음 */
     public function trackLog(Request $req): array
     {
@@ -217,8 +260,8 @@ class SupplyController
         $this->must($r, ['bought', 'arrived']);
         $new = Tracking::fetch($r);
         if ($new) {
-            // 묻는 사이 운송장번호를 고쳤으면 옛 번호의 결과를 붙이지 않음
-            Db::query('UPDATE supply_requests SET ' . implode(', ', array_map(fn($k) => "$k = ?", array_keys($new))) . ' WHERE id = ? AND carrier = ? AND tracking_no = ?', [...array_values($new), $r['id'], $r['carrier'], $r['tracking_no']]);
+            // 묻는 사이 운송장번호를 고쳤으면 옛 번호의 결과를 붙이지 않음. 한 상자에 든 다른 품목(같은 번호)에도 같이 적어 조회 건수를 아낌
+            Db::query('UPDATE supply_requests SET ' . implode(', ', array_map(fn($k) => "$k = ?", array_keys($new))) . ' WHERE carrier = ? AND tracking_no = ?', [...array_values($new), $r['carrier'], $r['tracking_no']]);
         }
         return $this->trackView($this->find($req)) + ['fresh' => (bool)$new, 'tracker' => Tracking::status()];
     }
@@ -249,14 +292,14 @@ class SupplyController
         return ['ok' => true];
     }
 
-    /** 한 단계 앞으로: 도착 → 도착 대기, 도착 대기 → 구매 대기(구매 내역 지움), 구매 안 함 → 구매 대기 */
+    /** 한 단계 앞으로: 도착완료 → 구매확정·도착대기, 구매확정·도착대기 → 구매대기(구매 내역 지움), 승인취소 → 구매대기 */
     public function undo(Request $req): array
     {
         $r = $this->find($req);
         $this->must($r, ['bought', 'arrived', 'rejected']);
         $away = ['arrived_on' => null, 'arrived_qty' => null, 'arrived_by' => null, 'arrive_note' => null];
         $clear = ['status' => 'wait', 'bought_on' => null, 'buy_qty' => null, 'price' => null, 'shipping' => 0, 'buy_note' => null] + $away + Tracking::none();
-        // 구매 내역 없이 들어온 줄(시트)은 도착 대기로 가면 살 때 적을 칸이 비므로 바로 구매 대기로
+        // 구매 내역 없이 들어온 줄(시트)은 구매확정으로 가면 살 때 적을 칸이 비므로 바로 구매대기로
         $this->save($r, $r['status'] === 'arrived' && $r['bought_on'] ? ['status' => 'bought'] + $away : $clear, 'undo');
         return ['ok' => true];
     }
@@ -409,6 +452,7 @@ class SupplyController
             $out += ['price' => $has ? (int)$r['price'] : null, 'shipping' => (int)$r['shipping'], 'amount' => $has ? $r['price'] + $r['shipping'] : null, 'unit' => $has ? $this->unit($r) : null];
         }
         $out += array_diff_key($this->trackView($r), ['log' => 1]);
+        $out['stage'] = $r['status'] !== 'bought' ? $r['status'] : ($r['carrier'] === null ? 'ordered' : 'shipping');
         $out['wait_days'] = $r['status'] === 'wait' ? Lead::days($r['asked_on'], date('Y-m-d')) : null;
         $out['buy_days'] = Lead::days($r['asked_on'], $r['bought_on']);
         $out['ship_days'] = Lead::days($r['bought_on'], $r['arrived_on']);
@@ -511,7 +555,7 @@ class SupplyController
         }
     }
 
-    private function purchase(array $in, array $old): array
+    private function purchase(array $in): array
     {
         $data = ['bought_on' => $this->date($in, 'bought_on'), 'shop' => Input::str($in, 'shop', 50), 'buy_qty' => $this->whole($in, 'buy_qty'), 'price' => $this->whole($in, 'price')];
         Input::required($data, ['bought_on' => '구매일', 'shop' => '쇼핑몰', 'buy_qty' => '구매 수량', 'price' => '금액']);
@@ -519,7 +563,7 @@ class SupplyController
             throw HttpException::validation(['buy_qty' => '구매 수량은 1 이상이어야 합니다.']);
         }
         $this->notFuture($data['bought_on'], 'bought_on');
-        $data += ['order_no' => Input::str($in, 'order_no', 50)] + Tracking::clean(Input::str($in, 'carrier', 20), Input::str($in, 'tracking_no', 60), $old);
+        $data += ['order_no' => Input::str($in, 'order_no', 50)];
         // 처음 쓰는 쇼핑몰은 목록에 넣어 다음부터 고르게 함
         $same = array_filter(Db::all("SELECT name FROM supply_options WHERE kind = 'shop'"), fn($o) => self::key($o['name']) === self::key($data['shop']));
         if ($same) {
@@ -589,7 +633,7 @@ class SupplyController
         return Db::one('SELECT * FROM supply_requests WHERE id = ?', [$req->id()]) ?? throw new HttpException(404, '없는 요청입니다.');
     }
 
-    /** 고치기·지우기: 구매 담당이거나, 본인 요청이 아직 구매 대기일 때 */
+    /** 고치기·지우기: 구매 담당이거나, 본인 요청이 아직 구매대기일 때 */
     private function own(Request $req, string $verb): array
     {
         $r = $this->find($req);
@@ -614,13 +658,17 @@ class SupplyController
     /** 읽은 뒤 상태가 바뀌었으면 저장하지 않음 (두 사람이 같은 줄을 처리) */
     private function save(array $r, array $data, string $action, array $photos = []): void
     {
-        Db::transaction(function () use ($r, $data, $action, $photos) {
-            $now = Db::one('SELECT * FROM supply_requests WHERE id = ? FOR UPDATE', [$r['id']]);
-            $this->must($now ?? ['status' => ''], [$r['status']]);
-            Db::update('supply_requests', $data + ['updated_by' => Auth::id(), 'updated_at' => date('Y-m-d H:i:s')], (int)$r['id']);
-            Photos::add((int)$r['id'], $photos);
-            Audit::log('supply', 'request', (int)$r['id'], $action, Audit::diff($now, $data) + ($photos ? ['photos' => count($photos)] : []));
-        });
+        Db::transaction(fn() => $this->write($r, $data, $action, $photos));
+    }
+
+    /** 트랜잭션 안에서 부름 */
+    private function write(array $r, array $data, string $action, array $photos = []): void
+    {
+        $now = Db::one('SELECT * FROM supply_requests WHERE id = ? FOR UPDATE', [$r['id']]);
+        $this->must($now ?? ['status' => ''], [$r['status']]);
+        Db::update('supply_requests', $data + ['updated_by' => Auth::id(), 'updated_at' => date('Y-m-d H:i:s')], (int)$r['id']);
+        Photos::add((int)$r['id'], $photos);
+        Audit::log('supply', 'request', (int)$r['id'], $action, Audit::diff($now, $data) + ($photos ? ['photos' => count($photos)] : []));
     }
 
     /** 사진과 내용을 함께 저장. 저장하지 못하면 올린 파일도 지움 */

@@ -31,7 +31,7 @@ class Tracking
     private const FRESH = 300; // 이 초 안에 다시 누르면 저장한 결과 (같은 운송장은 하루 10번까지만 물을 수 있음)
     private const EMPTY = ['track_level' => null, 'track_text' => null, 'track_on' => null, 'track_log' => null, 'track_at' => null];
 
-    /** 구매 입력에서 받은 택배사·운송장번호. 번호가 바뀌면 저장해 둔 조회 결과를 비움 */
+    /** 구매확정에서 받은 택배사·운송장번호. 둘 다 비우면 지움. 번호가 바뀌면 저장해 둔 조회 결과를 비움 */
     public static function clean(?string $carrier, ?string $no, array $old): array
     {
         $no = $no === null ? null : strtoupper((string)preg_replace('/[\s-]+/', '', $no));
@@ -46,6 +46,8 @@ class Tracking
             $err['carrier'] = '택배사를 목록에서 골라 주세요.';
         } elseif ($no !== null && $carrier === null) {
             $err['carrier'] = '택배사를 골라 주세요.';
+        } elseif ($no === null && $carrier !== null && self::CARRIERS[$carrier][1] !== null) {
+            $err['tracking_no'] = '운송장번호를 적어 주세요.';
         }
         if ($err) {
             throw HttpException::validation($err);
@@ -79,7 +81,7 @@ class Tracking
     {
         $code = self::CARRIERS[$r['carrier'] ?? ''][1] ?? null;
         if (!$code || !$r['tracking_no']) {
-            throw new HttpException(422, $r['tracking_no'] ? '이 택배사는 ERP에서 조회할 수 없습니다. 쇼핑몰에서 확인해 주세요.' : '운송장번호가 없습니다. 구매 내역에 먼저 적어 주세요.');
+            throw new HttpException(422, $r['tracking_no'] ? '이 택배사는 ERP에서 조회할 수 없습니다. 쇼핑몰에서 확인해 주세요.' : '운송장번호가 없습니다. [택배사 선택]에서 먼저 적어 주세요.');
         }
         if ((int)$r['track_level'] === self::DONE || ($r['track_at'] && strtotime($r['track_at']) > time() - self::FRESH)) {
             return [];
@@ -153,7 +155,7 @@ class Tracking
             '101' => '배송 조회 인증키가 맞지 않습니다. [품목·센터] > [배송 조회]에서 키를 다시 등록해 주세요.',
             '102' => '배송 조회 이용권 기간이 끝났습니다. 스마트택배에서 이용권을 다시 받아 주세요.',
             '103' => '이번 이용권의 조회 건수를 다 썼습니다. 운송장번호를 누르면 택배사 화면에서 볼 수 있습니다.',
-            '104' => '택배사 또는 운송장번호가 맞지 않습니다. 구매 내역을 확인해 주세요.',
+            '104' => '택배사 또는 운송장번호가 맞지 않습니다. 택배사와 번호를 확인해 고쳐 주세요.',
             '105' => '같은 운송장은 하루에 정해진 횟수만 조회할 수 있습니다. 내일 다시 조회해 주세요.',
             default => '배송 정보를 가져오지 못했습니다. 잠시 뒤 다시 조회해 주세요.',
         });

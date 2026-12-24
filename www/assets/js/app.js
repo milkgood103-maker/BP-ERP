@@ -213,7 +213,7 @@ async function pollSupplies() {
   if (!can('supply.manage')) return;
   try {
     const { n } = await api('/supplies/count');
-    document.querySelectorAll('[data-supply-badge]').forEach(b => { b.hidden = !n; b.textContent = n; b.title = `구매 대기 ${n}건`; });
+    document.querySelectorAll('[data-supply-badge]').forEach(b => { b.hidden = !n; b.textContent = n; b.title = `구매대기 ${n}건`; });
   } catch {}
 }
 window.addEventListener('bp:supplies', pollSupplies);
