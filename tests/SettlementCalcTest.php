@@ -166,6 +166,10 @@ $sets = $sc; $sets['items']['install'][0]['data']['ship'] = '설치';
 check('일반 단가가 빈칸이 아니라 "설치"로 적힌 계약', $top($go(['item' => '본체'], $dt, 'install', $sets)) === 100000.0);
 $one = $sc; $one['items']['install'][] = $row('소파', 80000, ['grade' => 'A']); $one['items']['install'][] = $row('본체', 90000, ['grade' => 'B']);
 check('그 품목에 구분 값이 하나뿐이면(소파는 등급 A 한 줄) 묻지 않고 그 줄', ($r = $go(['item' => '소파'], $none, 'install', $one))['issues'] === [] && $top($r) === 80000.0);
+$bad = $rules(['word|install|ship | 단순배송' => $word, 'wordnone|install|ship' => '단순배송']);
+check('말이 없어도 단순배송이라는 규칙은 쓰지 않고 확인할 주문으로', [$go(['item' => '본체'], $bad)['issues'], $top($go(['item' => '본체', 'memo' => '단순배송'], $bad))] === [['split'], 50000.0]);
+check('두 구분에 모두 찾을 말이 있으면 말이 없을 때 그중 하나로 정해도 됨', [Calc::uselessNone('A', ['A', 'B']), Calc::uselessNone('A', ['B']), Calc::uselessNone('-', ['A']), Calc::uselessNone('A', [])] === [false, false, false, false]);
+check('메모 없이 올린 정산은 일반으로 정하지 않음. 고객명에 말이 있거나 직접 고르면 정함', [$go(['item' => '본체', 'no_memo' => true], $dt)['issues'], $top($go(['item' => '본체', 'recipient' => '홍길동 단순배송', 'no_memo' => true], $dt)), $top($go(['item' => '본체', 'pick' => ['ship' => '-'], 'no_memo' => true], $dt)), $go(['item' => '사은품', 'no_memo' => true], $dt)['issues']] === [['split'], 50000.0, 100000.0, []]);
 // 연결 창에는 정산등급만 (12-24 사용자). 견적에서 온 계약은 품목명 "전자피아노", 규격 "설치"·"단순배송"
 $sp = $sc; $line = fn(string $settle, string $item, string $spec, int $v) => ['data' => Calc::specSplit(['settle' => $settle, 'item' => $item, 'spec' => $spec, 'metro' => $v]), 'subs' => []];
 $sp['items']['install'] = [$line('일체형', '전자피아노', '설치', 40000), $line('일체형', '전자피아노', '단순배송', 20000), $line('본체/하체', '전자피아노', '설치', 30000)];

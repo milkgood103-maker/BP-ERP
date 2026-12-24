@@ -27,6 +27,7 @@ class Calc
     /** 구분을 적은 말을 찾아볼 원자료의 칸 */
     public const WORD_FIELDS = ['recipient' => '고객명', 'msg' => '배송메세지', 'memo' => '기사메모', 'note' => '비고', 'item' => '품목명'];
     /** 계약에서 "특별한 구분 없음"을 뜻하는 말. 빈칸이 먼저 */
+    private const NO_MEMO = '이 정산에 배송메세지·기사메모가 저장되어 있지 않음';
     private const SPEC_SHIP = ['설치', '일반설치', '설치배송', '일반배송', '단순배송', '문앞배송', '택배배송'];
     private const NORMAL = ['', '설치', '일반', '일반설치', '설치배송', '일반배송'];
     public const REGIONS = ['metro' => '수도권', 'local' => '지방권', 'jeju' => '제주권'];
@@ -285,9 +286,13 @@ class Calc
             $v = self::squash($row[$key]);
             return isset($all[$v]) ? [$all[$v], '원자료의 ' . self::SPLITS[$key] . ' 칸'] : (in_array($v, self::NORMAL, true) ? ['-', '원자료의 ' . self::SPLITS[$key] . ' 칸'] : [null, "원자료의 \"{$row[$key]}\" 은(는) 계약에 없는 구분"]);
         }
-        $found = [];
+        $found = $ruled = $in = [];
         foreach (array_diff_key($all, ['' => 1]) as $text) {
             $rule = json_decode((string)$target('word', $section, self::wordSource($key, $text)), true);
+            if (!empty($rule['words'])) {
+                $ruled[] = $text;
+                $in = array_merge($in, $rule['in'] ?? []);
+            }
             foreach ($rule['in'] ?? [] as $field) {
                 foreach ($rule['words'] ?? [] as $word) {
                     if (self::squash($word) !== '' && str_contains(self::squash($row[$field] ?? ''), self::squash($word))) {
@@ -303,7 +308,19 @@ class Calc
             return [(string)array_key_first($found), reset($found)];
         }
         $none = $target('wordnone', $section, $key);
-        return $none === null ? [null, null] : [$none, '적힌 말 없음'];
+        if ($none === null) {
+            return [null, null];
+        }
+        if (!empty($row['no_memo']) && array_intersect($in, ['msg', 'memo'])) { // 메모 없이 올린 정산은 말이 없는 것인지 알 수 없음
+            return [null, self::NO_MEMO];
+        }
+        return self::uselessNone($none, $ruled) ? [null, '말이 있어도 없어도 같은 구분으로 정해져 있음'] : [$none, '적힌 말 없음'];
+    }
+
+    /** "단순배송"이라는 말을 찾게 해 놓고 말이 없어도 단순배송으로 정한 규칙: 모든 주문이 단순배송이 됨 (12-24 다이나톤에서 생김) */
+    public static function uselessNone(string $none, array $ruled): bool
+    {
+        return $ruled && !array_filter($ruled, fn($v) => self::squash($v) !== self::squash($none));
     }
 
     /** 구분 규칙의 열쇠 (settlement_maps.src, kind = word) */

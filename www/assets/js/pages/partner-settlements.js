@@ -424,7 +424,7 @@ async function detail(page, actions, id, from) {
       none && ['계약 확인', none, `계약을 찾지 못한 주문이 ${none}건 있습니다. ${s.rows.find(r => r.calc.issues.includes('contract') && r.calc.why)?.calc.why || '계약 조회에서 이 고객사의 계약을 확인해 주세요'}.`, 'rows', '주문 보기'],
       peerRows().length && ['일한 협력사 선택', lostWorker, `동급 협력사 가운데 누가 일했는지 정하지 않은 주문이 ${lostWorker}건 있습니다. 주문 목록 위에서 협력사를 골라 적용해 주세요.`, 'rows', '협력사 선택하기'],
       groups('item').length && ['품목 단가 매칭', item, `계약과 매칭되지 않은 품목이 ${item}개 있습니다. 계약의 단가 항목을 골라 주세요.`, 'item', '품목 단가 매칭'],
-      s.rows.some(r => r.calc.split?.length) && ['구분 정하기', noSplit, `어느 구분의 단가인지 모르는 주문이 ${noSplit}건 있습니다. 고객명, 배송메세지, 기사메모에서 찾을 말을 정하면 자동으로 나뉩니다.`, 'words', '구분 규칙 정하기'],
+      s.rows.some(r => r.calc.split?.length) && ['구분 정하기', noSplit, !wrote() && hasMemo() ? `메모가 저장되지 않아 구분을 정할 수 없는 주문이 ${noSplit}건 있습니다. 이 정산을 삭제하고 배송메세지·기사메모 열이 있는 파일을 다시 올리거나, 주문을 골라 [구분 선택]으로 직접 정해 주세요.` : `어느 구분의 단가인지 모르는 주문이 ${noSplit}건 있습니다. 고객명, 배송메세지, 기사메모에서 찾을 말을 정하면 자동으로 나뉩니다.`, ...(!wrote() && hasMemo() ? ['rows', '확인할 주문 보기'] : ['words', '구분 규칙 정하기'])],
       groups('rate').length && ['청구율 매칭', rate, `계약과 매칭되지 않은 청구율이 ${rate}개 있습니다. 계약의 청구율 항목을 골라 주세요.`, 'rate', '청구율 매칭'],
       palletRows().length && ['보관 적재 기준', needQty, `센터나 적재 기준을 정하지 않은 품목이 ${needQty}개 있습니다. 센터를 선택하고 1파렛트 적재량과 파렛트당 평수를 적으면 재고로 보관료를 계산합니다.`, 'pallet', '적재 기준 적기'],
       ['확인할 주문 처리', left, `확인할 주문이 ${left}건 남았습니다. 주문을 고른 뒤 [계약대로], [실비로], [금액 입력], [제외] 중 하나를 누르면 됩니다.`, 'rows', '확인할 주문 보기'],
@@ -678,23 +678,37 @@ async function detail(page, actions, id, from) {
     const rate = kind === 'delivery', section = rate ? 'delivery' : r.section, src = rate ? r.delivery_src : r.src, now = (rate ? r.calc.rate_name : r.calc.base ?? r.calc.grade) || '';
     // 첫 줄은 지금 누른 주문 한 건의 값 (12-24 사용자). 아래에서 바꾸면 바로 따라 바뀜
     const split = ['install', 'parcel', 'return'].includes(section), grade = section === 'install' ? '정산등급' : '계약 단가 항목';
-    const kindOf = k => { const x = c.split?.find(y => y.key === k); return x ? x.value == null ? none : esc(x.value || '일반') : now ? esc(d[k] || '구분 없음') : none; };
-    const heads = rate ? ['변환 전 (원자료)', '변환 후 (계약 청구율)'] : [...(split ? ['세트구분', '배송구분'] : []), grade];
+    // 세트·배송·등급구분은 이 주문에만 직접 고름 (12-24 사용자 "수정할 수가 없어"). 고를 것은 그 정산등급의 계약 줄에 있는 구분뿐
+    const kinds = s.kinds?.[`${r.customer}|${section}`] || {}, keys = split ? ['set', 'ship', ...(Object.values(kinds).some(x => x.grade?.length > 1) ? ['grade'] : [])] : [];
+    const picks = Object.fromEntries(keys.map(k => [k, d.pick?.[k] || '']));
+    const kindOf = (k, v) => {
+      if (!v) return none;
+      const list = kinds[v]?.[k] || [], x = v === now && !d.pick?.[k] ? c.split?.find(y => y.key === k) : null;
+      if (list.length < 2) return esc(list[0] || '구분 없음');
+      return `<select class="inp sm" data-kind-of="${k}" aria-label="${SPLITS[k]}">${options(list.map(y => ({ id: y || '-', name: y || '일반' })), picks[k], { empty: `자동${x ? ` (${x.value == null ? '미정' : x.value || '일반'})` : ''}` })}</select>`;
+    };
+    const heads = rate ? ['변환 전 (원자료)', '변환 후 (계약 청구율)'] : [...keys.map(k => SPLITS[k]), grade];
     const std = c.std?.every(Boolean) ? c.std.join(' · ') : '';
     const cells = v => {
       const pick = v || now;
-      if (!rate) return [...(split ? [kindOf('set'), kindOf('ship')] : []), v === '' ? (now ? auto : none) : `<b>${esc(shortName(pick))}</b>`];
+      if (!rate) return [...keys.map(k => kindOf(k, pick)), v === '' ? (now ? auto : none) : `<b>${esc(shortName(pick))}</b>`];
       const pctOf = v ? s.rates?.[r.customer]?.[v] : c.rate == null ? null : c.rate * 100;
       return [esc([d.order_type || '(빈칸)', d.status || '(빈칸)'].join(' | ')), v === '' && now ? auto : v || std ? `<b>${esc(v || std)}</b>${pctOf == null || Number.isNaN(Number(pctOf)) ? '' : ` <span class="sub">청구율 ${dec(pctOf)}%</span>`}` : none];
     };
     const m = modal(rate ? '청구율 매칭' : '품목 단가 매칭', `<div class="grid" style="grid-template-columns:1fr"><div class="scroll-x"><table class="t ps-now"><thead><tr>${heads.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody><tr>${cells('').map(x => `<td class="wrap">${x}</td>`).join('')}</tr></tbody></table></div>
       ${rate ? '' : `<span class="sub">${esc([d.recipient, src].filter(Boolean).join(' · '))}</span>`}<label class="field">${rate ? '계약의 청구율 항목' : grade}<select class="inp" data-k>${gradeOptions(s.choices[`${r.customer}|${section}`] || [], now, '자동으로 찾기')}</select></label>
-      <span class="sub">같은 표기의 모든 주문과 다음 달 정산에도 적용됩니다.</span></div>`, { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>저장</button>' });
-    const sel = m.el.querySelector('[data-k]'), show = () => { const list = cells(sel.value); m.el.querySelectorAll('.ps-now td').forEach((td, i) => { td.innerHTML = list[i]; }); };
+      <span class="sub">${split ? `${esc(grade)}은 같은 품목의 모든 주문과 다음 달 정산에도 적용됩니다. 첫 줄의 ${keys.map(k => SPLITS[k]).join('·')}은 <b>이 주문에만</b> 적용되고, "자동"으로 두면 구분 규칙대로 정합니다.` : '같은 표기의 모든 주문과 다음 달 정산에도 적용됩니다.'}</span></div>`, { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>저장</button>' });
+    const sel = m.el.querySelector('[data-k]'), show = () => { const list = cells(sel.value); m.el.querySelectorAll('.ps-now td').forEach((td, i) => { td.innerHTML = list[i]; });
+      m.el.querySelectorAll('[data-kind-of]').forEach(el => { el.onchange = () => { picks[el.dataset.kindOf] = el.value; }; }); };
     sel.addEventListener('change', show); show();
     m.el.querySelector('[data-ok]').onclick = async () => {
       const target = sel.value;
-      if (target === now || await act(() => api(`/partner-settlements/${id}/map`, { method: 'POST', body: { kind, customer: r.customer, section, src, target } }))) m.close();
+      // 화면에 고르는 칸이 없는 구분은 자동으로 되돌림 (정산등급을 바꾸면 전에 고른 구분이 계약에 없을 수 있음)
+      const pick = Object.fromEntries(keys.map(k => [k, m.el.querySelector(`[data-kind-of="${k}"]`)?.value || '']).filter(([k, v]) => v !== (d.pick?.[k] || '')));
+      if (await act(async () => {
+        if (target !== now) await api(`/partner-settlements/${id}/map`, { method: 'POST', body: { kind, customer: r.customer, section, src, target } });
+        if (Object.keys(pick).length) await api(`/partner-settlements/${id}/rows`, { method: 'PUT', body: { ids: [r.id], pick } });
+      })) m.close();
     };
   }
 

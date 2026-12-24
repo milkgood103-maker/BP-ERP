@@ -151,7 +151,12 @@ class MapController
                 }
                 $save[] = ['word', Calc::wordSource($key, $value), $words ? $json : ''];
             }
-            $save[] = ['wordnone', $key, (string)Input::str($k, 'none', 100)];
+            $none = (string)Input::str($k, 'none', 100);
+            $ruled = array_column(array_filter(is_array($k['values'] ?? null) ? $k['values'] : [], fn($v) => array_filter((array)($v['words'] ?? []), fn($w) => is_string($w) && trim($w) !== '')), 'value');
+            if ($none !== '' && Calc::uselessNone($none, $ruled)) {
+                throw HttpException::validation(['none' => "말이 있어도 없어도 모두 \"$none\"이 됩니다. 찾을 말이 하나도 없는 주문은 \"일반 단가로 계산\"이나 다른 구분을 골라 주세요."]);
+            }
+            $save[] = ['wordnone', $key, $none];
         }
         Db::transaction(function () use ($customer, $section, $save) {
             self::touchDrafts($customer);

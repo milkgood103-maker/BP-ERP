@@ -610,6 +610,12 @@ class SettlementController
         $pallets = in_array('storage', array_column($rows, 'section'), true) ? self::pallets() : [];
         $centers = array_flip(CenterController::labels(true));
         $out = $choices = [];
+        $kinds = $seen = [];
+        $memo = []; // 배송메세지나 기사메모가 하나라도 저장된 카테고리
+        foreach ($rows as $r) {
+            $d = self::json($r['data']);
+            $memo[$r['section']] = ($memo[$r['section']] ?? false) || isset($d['msg']) || isset($d['memo']);
+        }
         foreach ($rows as $r) {
             $data = self::json($r['data']);
             if ($r['section'] === 'storage' && !isset($centers[$data['center'] ?? ''])) { // 센터 등록에서 이름이 바뀌었으면 다시 고르게
@@ -632,7 +638,7 @@ class SettlementController
                     }
                 }
             }
-            $calc = Calc::row($raw, $data, $data['carrier'] ?? $sender, $contract, $target);
+            $calc = Calc::row($raw, $data + ['no_memo' => !$memo[$raw]], $data['carrier'] ?? $sender, $contract, $target);
             if ($dup = $dups[$r['id']] ?? null) {
                 $calc['issues'][] = 'dup';
                 $calc['dup'] = $dup;
@@ -658,9 +664,25 @@ class SettlementController
                     }
                 }
             }
+            foreach (Calc::splits($section) ? $usable : [] as $c) { // 품목 단가 매칭 창에서 이 주문의 구분을 고를 때: 정산등급마다 계약에 있는 구분
+                if (isset($seen["$customer|$raw|{$c['id']}"])) {
+                    continue;
+                }
+                $seen["$customer|$raw|{$c['id']}"] = true;
+                foreach ($c['items'][$section] ?? [] as $it) {
+                    foreach (Calc::SPLITS as $k => $_) {
+                        $v = trim((string)($it['data'][$k] ?? ''));
+                        $kinds["$customer|$raw"][Calc::baseLabel($section, $it['data'])][$k][Calc::squash($v)] ??= $v;
+                    }
+                }
+            }
             $out[] = self::rowOut($r, $calc);
         }
-        return ['rows' => $out, 'summary' => self::summary($out), 'choices' => array_map(fn($by) => array_values(array_unique(array_filter(array_merge(...array_values($by)), 'strlen'))), $choices)];
+        foreach ($kinds as &$grades) {
+            $grades = array_map(fn($keys) => array_map('array_values', $keys), $grades);
+        }
+        unset($grades);
+        return ['rows' => $out, 'summary' => self::summary($out), 'kinds' => (object)$kinds, 'choices' => array_map(fn($by) => array_values(array_unique(array_filter(array_merge(...array_values($by)), 'strlen'))), $choices)];
     }
 
     /** 계약 단가가 나오지 않는 까닭과 고칠 계약 (12-22 사용자 "계약단가도 안나오고"). 단가가 나왔으면 null @return array{0:string,1:?int}|null */
