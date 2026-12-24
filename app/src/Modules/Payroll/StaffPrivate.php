@@ -145,16 +145,16 @@ class StaffPrivate
         return $p;
     }
 
-    /** 이 키로 암호화해 둔 값이 있는지 (직원 정보, 비품 쇼핑몰 패스워드 110) */
+    /** 이 키로 암호화해 둔 값이 있는지 (직원 정보, 비품 쇼핑몰 패스워드 110, 배송 조회 인증키 112) */
     private static function used(): bool
     {
-        foreach (['SELECT 1 FROM staff_private WHERE rrn IS NOT NULL OR address IS NOT NULL LIMIT 1', 'SELECT 1 FROM supply_options WHERE login_pw IS NOT NULL LIMIT 1'] as $sql) {
+        foreach (['SELECT 1 FROM staff_private WHERE rrn IS NOT NULL OR address IS NOT NULL LIMIT 1', 'SELECT 1 FROM supply_options WHERE login_pw IS NOT NULL LIMIT 1', 'SELECT 1 FROM supply_tracker WHERE api_key IS NOT NULL LIMIT 1'] as $sql) {
             try {
                 if (Db::value($sql)) {
                     return true;
                 }
             } catch (\PDOException $e) {
-                // 092·110 전
+                // 092·110·112 전
             }
         }
         return false;

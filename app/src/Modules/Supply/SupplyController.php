@@ -17,6 +17,7 @@ use App\Modules\Payroll\StaffPrivate;
  *  - 청구처가 비면 당사 부담, 고객사를 고르면 그 고객사에 청구할 비용
  *  - 신청자는 로그인한 사람 (12-24 사용자). 상품 주소를 비우면 고른 쇼핑몰의 주소, 쇼핑몰도 안 고르면 네이버 쇼핑
  *  - 쇼핑몰 아이디·패스워드는 supply.login 이 있어야 보임. 패스워드는 암호문만 저장하고 [보기]를 누를 때만 보내며 이력에 남김
+ *  - 배송 조회는 Tracking(스마트택배), 도착 사진은 Photos. 같은 센터·품목의 이전 구매일부터 이번 구매일까지를 줄마다 보냄 (12-24 사용자)
  *  - 금액은 supply.manage 가 있어야 보임. 요청만 하는 직원에게는 서버가 빼고 보냄
  */
 class SupplyController
@@ -33,7 +34,7 @@ class SupplyController
         $in = $_GET;
         $money = Auth::can('supply.manage');
         [$where, $args] = $this->filter($in);
-        // 처리할 줄(구매 대기·도착 대기·금액 없음)은 기간과 상관없이 끝날 때까지 보임
+        // 처리할 줄(구매 대기·도착 대기·금액 없음)은 그 탭에서 기간과 상관없이 끝날 때까지 보임
         $period = [];
         $periodArgs = [];
         foreach (['from' => '>=', 'to' => '<='] as $k => $op) {
@@ -62,7 +63,10 @@ class SupplyController
         if (!$money) {
             unset($counts['nocost']);
         }
-        return ['items' => array_map(fn($r) => $this->view($r, $money), $rows), 'counts' => array_map('intval', $counts), 'today' => date('Y-m-d')];
+        $photos = Photos::of(array_map('intval', array_column($rows, 'id')));
+        $before = $this->before();
+        $items = array_map(fn($r) => $this->view($r, $money) + ['photos' => $photos[(int)$r['id']] ?? []] + $this->cycle($r, $before), $rows);
+        return ['items' => $items, 'tracker' => Tracking::status(), 'counts' => array_map('intval', $counts), 'today' => date('Y-m-d')];
     }
 
     public function meta(Request $req): array
@@ -79,6 +83,8 @@ class SupplyController
             'options' => array_map(fn($o) => ['id' => (int)$o['id'], 'kind' => $o['kind'], 'name' => $o['name'], 'active' => (int)$o['active']]
                 + ($o['kind'] === 'shop' ? ['url' => $o['url']] + ($login ? ['login_id' => $o['login_id'], 'has_pw' => $o['login_pw'] !== null] : []) : []), Db::all('SELECT * FROM supply_options ORDER BY kind, name')),
             'customers' => array_map(fn($c) => ['id' => (int)$c['id'], 'name' => $c['name']], Db::all('SELECT id, name FROM customers WHERE active = 1 ORDER BY name')),
+            'carriers' => array_map(fn($k, $c) => ['id' => $k, 'name' => $c[0]], array_keys(Tracking::CARRIERS), Tracking::CARRIERS),
+            'tracker' => Tracking::status(),
             'bills' => array_column(Db::all('SELECT DISTINCT ' . self::BILL . ' AS b ' . self::FROM . ' WHERE r.customer_id IS NOT NULL OR r.bill_name IS NOT NULL ORDER BY b'), 'b'),
             'last' => (object)$last,
             'open' => Db::all("SELECT id, center, item, asked_on, asked_by, status FROM supply_requests WHERE status IN ('wait', 'bought') ORDER BY asked_on"),
@@ -128,7 +134,10 @@ class SupplyController
         if (in_array($r['status'], ['bought', 'arrived'], true)) {
             throw new HttpException(409, '구매한 줄은 바로 지울 수 없습니다. [되돌리기]로 구매 대기로 바꾼 뒤 지워 주세요.');
         }
+        $photos = Db::all('SELECT stored_name FROM supply_photos WHERE request_id = ?', [$r['id']]);
+        Db::query('DELETE FROM supply_photos WHERE request_id = ?', [$r['id']]);
         Db::query('DELETE FROM supply_requests WHERE id = ?', [$r['id']]);
+        Photos::drop($photos);
         Audit::log('supply', 'request', (int)$r['id'], 'delete', array_filter($r, fn($v) => $v !== null));
         return ['ok' => true];
     }
@@ -138,7 +147,7 @@ class SupplyController
     {
         $r = $this->find($req);
         $this->must($r, ['wait', 'bought', 'arrived']);
-        $data = $this->purchase($req->input());
+        $data = $this->purchase($req->input(), $r);
         if ($r['arrived_on'] && $r['arrived_on'] < $data['bought_on']) {
             throw HttpException::validation(['bought_on' => "도착일({$r['arrived_on']})보다 늦습니다."]);
         }
@@ -159,8 +168,76 @@ class SupplyController
         if ($r['bought_on'] && $on < $r['bought_on']) {
             throw HttpException::validation(['arrived_on' => "구매일({$r['bought_on']})보다 빠릅니다."]);
         }
-        $this->save($r, ['status' => 'arrived', 'arrived_on' => $on], 'arrive');
+        $in = $req->input();
+        $qty = $this->whole($in, 'arrived_qty') ?? throw HttpException::validation(['arrived_qty' => '받은 수량 입력이 필요합니다.']);
+        $data = ['status' => 'arrived', 'arrived_on' => $on, 'arrived_qty' => $qty, 'arrive_note' => Input::str($in, 'arrive_note', 500)];
+        // 나중에 고쳐도 처음 받은 사람 그대로
+        $this->savePhotos($r, $data + ($r['status'] === 'arrived' && $r['arrived_by'] ? [] : ['arrived_by' => Auth::user()['name']]), 'arrive', $req->files('files'));
         return ['ok' => true];
+    }
+
+    /** 도착을 등록한 뒤 빠뜨린 사진 더하기 */
+    public function addPhotos(Request $req): array
+    {
+        $r = $this->find($req);
+        $this->must($r, ['arrived']);
+        $files = $req->files('files') ?: throw HttpException::validation(['files' => '올릴 사진을 골라 주세요.']);
+        $this->savePhotos($r, [], 'photo', $files);
+        return ['photos' => Photos::of([(int)$r['id']])[(int)$r['id']] ?? []];
+    }
+
+    public function photo(Request $req): void
+    {
+        Photos::send(Photos::find($req->id()));
+    }
+
+    /** 지우기: 올린 사람이나 구매 담당 */
+    public function deletePhoto(Request $req): array
+    {
+        $p = Photos::find($req->id());
+        if (!Auth::can('supply.manage') && (int)$p['uploaded_by'] !== Auth::id()) {
+            throw new HttpException(403, '본인이 올린 사진만 지울 수 있습니다.');
+        }
+        Db::query('DELETE FROM supply_photos WHERE id = ?', [$p['id']]);
+        Photos::drop([$p]);
+        Audit::log('supply', 'request', (int)$p['request_id'], 'photo_delete', ['photo' => (int)$p['id']]);
+        return ['photos' => Photos::of([(int)$p['request_id']])[(int)$p['request_id']] ?? []];
+    }
+
+    /** 저장해 둔 진행 내역. 새로 묻지 않음 */
+    public function trackLog(Request $req): array
+    {
+        return $this->trackView($this->find($req));
+    }
+
+    /** [조회]를 눌렀을 때만 택배사 정보를 새로 물음 */
+    public function track(Request $req): array
+    {
+        $r = $this->find($req);
+        $this->must($r, ['bought', 'arrived']);
+        $new = Tracking::fetch($r);
+        if ($new) {
+            // 묻는 사이 운송장번호를 고쳤으면 옛 번호의 결과를 붙이지 않음
+            Db::query('UPDATE supply_requests SET ' . implode(', ', array_map(fn($k) => "$k = ?", array_keys($new))) . ' WHERE id = ? AND carrier = ? AND tracking_no = ?', [...array_values($new), $r['id'], $r['carrier'], $r['tracking_no']]);
+        }
+        return $this->trackView($this->find($req)) + ['fresh' => (bool)$new, 'tracker' => Tracking::status()];
+    }
+
+    /** 배송 조회 인증키 등록·지우기. 키는 돌려주지 않고 이력에도 남기지 않음 */
+    public function saveTracker(Request $req): array
+    {
+        $key = trim((string)$req->get('api_key', ''));
+        if (!empty($req->get('delete'))) {
+            Tracking::deleteKey();
+            Audit::log('supply', 'tracker', 1, 'delete', []);
+            return ['tracker' => Tracking::status()];
+        }
+        if (!preg_match('/^[\x21-\x7e]{8,200}$/', $key)) {
+            throw HttpException::validation(['api_key' => '발급받은 인증키를 빈칸 없이 붙여 넣어 주세요.']);
+        }
+        $ok = Tracking::saveKey($key);
+        Audit::log('supply', 'tracker', 1, 'update', ['api_key' => '바꿈']);
+        return ['checked' => $ok, 'tracker' => Tracking::status()];
     }
 
     public function reject(Request $req): array
@@ -177,9 +254,10 @@ class SupplyController
     {
         $r = $this->find($req);
         $this->must($r, ['bought', 'arrived', 'rejected']);
-        $clear = ['status' => 'wait', 'bought_on' => null, 'buy_qty' => null, 'price' => null, 'shipping' => 0, 'buy_note' => null, 'arrived_on' => null];
+        $away = ['arrived_on' => null, 'arrived_qty' => null, 'arrived_by' => null, 'arrive_note' => null];
+        $clear = ['status' => 'wait', 'bought_on' => null, 'buy_qty' => null, 'price' => null, 'shipping' => 0, 'buy_note' => null] + $away + Tracking::none();
         // 구매 내역 없이 들어온 줄(시트)은 도착 대기로 가면 살 때 적을 칸이 비므로 바로 구매 대기로
-        $this->save($r, $r['status'] === 'arrived' && $r['bought_on'] ? ['status' => 'bought', 'arrived_on' => null] : $clear, 'undo');
+        $this->save($r, $r['status'] === 'arrived' && $r['bought_on'] ? ['status' => 'bought'] + $away : $clear, 'undo');
         return ['ok' => true];
     }
 
@@ -311,7 +389,7 @@ class SupplyController
             $a[] = $bill;
         }
         if ($q = Input::str($in, 'q', 50)) {
-            $w[] = "CONCAT_WS('|', r.item, r.note, r.asked_by, r.shop, r.buy_note) LIKE ?";
+            $w[] = "CONCAT_WS('|', r.item, r.note, r.asked_by, r.shop, r.buy_note, r.order_no, r.tracking_no) LIKE ?";
             $a[] = '%' . addcslashes($q, '%_\\') . '%';
         }
         return [implode(' AND ', $w), $a];
@@ -320,20 +398,54 @@ class SupplyController
     private function view(array $r, bool $money): array
     {
         $out = ['id' => (int)$r['id'], 'own_bill' => $r['customer_id'] === null && $r['bill_name'] === null, 'mine' => (int)$r['user_id'] === Auth::id() || (int)$r['created_by'] === Auth::id()];
-        foreach (['asked_on', 'center', 'asked_by', 'bill', 'bill_name', 'item', 'note', 'url', 'status', 'bought_on', 'shop', 'buy_note', 'arrived_on'] as $k) {
+        foreach (['asked_on', 'center', 'asked_by', 'bill', 'bill_name', 'item', 'note', 'url', 'status', 'bought_on', 'shop', 'buy_note', 'arrived_on', 'arrived_by', 'arrive_note', 'order_no', 'carrier', 'tracking_no'] as $k) {
             $out[$k] = $r[$k];
         }
-        foreach (['user_id', 'customer_id', 'qty', 'buy_qty'] as $k) {
+        foreach (['user_id', 'customer_id', 'qty', 'buy_qty', 'arrived_qty'] as $k) {
             $out[$k] = $r[$k] === null ? null : (int)$r[$k];
         }
         if ($money) {
             $has = $r['price'] !== null;
             $out += ['price' => $has ? (int)$r['price'] : null, 'shipping' => (int)$r['shipping'], 'amount' => $has ? $r['price'] + $r['shipping'] : null, 'unit' => $has ? $this->unit($r) : null];
         }
+        $out += array_diff_key($this->trackView($r), ['log' => 1]);
         $out['wait_days'] = $r['status'] === 'wait' ? Lead::days($r['asked_on'], date('Y-m-d')) : null;
         $out['buy_days'] = Lead::days($r['asked_on'], $r['bought_on']);
         $out['ship_days'] = Lead::days($r['bought_on'], $r['arrived_on']);
         return $out;
+    }
+
+    private function trackView(array $r): array
+    {
+        return ['track_url' => Tracking::url($r), 'track_ask' => (Tracking::CARRIERS[$r['carrier'] ?? ''][1] ?? null) !== null && $r['tracking_no'] !== null, 'track_level' => $r['track_level'] === null ? null : (int)$r['track_level'],
+            'track_text' => $r['track_text'], 'track_on' => $r['track_on'], 'track_at' => $r['track_at'], 'log' => json_decode((string)$r['track_log'], true) ?: []];
+    }
+
+    /** 센터·품목마다 구매일 순서 @return array<string, list<array{0:string,1:int}>> */
+    private function before(): array
+    {
+        $out = [];
+        foreach (Db::all("SELECT id, center, item, bought_on FROM supply_requests WHERE bought_on IS NOT NULL AND status IN ('bought', 'arrived') ORDER BY bought_on, id") as $r) {
+            $out["{$r['center']}\n{$r['item']}"][] = [$r['bought_on'], (int)$r['id']];
+        }
+        return $out;
+    }
+
+    /** 같은 센터·같은 품목의 이전 구매일과 이번 구매일까지의 날수. 아직 안 샀으면 마지막 구매일부터 오늘까지. 처음이면 prev_on 이 빔 */
+    private function cycle(array $r, array $before): array
+    {
+        if ($r['status'] === 'rejected' || (!$r['bought_on'] && $r['status'] !== 'wait')) {
+            return ['prev_on' => null, 'cycle_days' => null];
+        }
+        $me = [$r['bought_on'] ?? '9999-12-31', $r['bought_on'] ? (int)$r['id'] : PHP_INT_MAX];
+        $prev = null;
+        foreach ($before["{$r['center']}\n{$r['item']}"] ?? [] as $b) {
+            if ($b >= $me) {
+                break;
+            }
+            $prev = $b[0];
+        }
+        return ['prev_on' => $prev, 'cycle_days' => $prev === null ? null : Lead::days($prev, $r['bought_on'] ?? date('Y-m-d'))];
     }
 
     /** 배송비까지 넣은 개당 단가 */
@@ -399,7 +511,7 @@ class SupplyController
         }
     }
 
-    private function purchase(array $in): array
+    private function purchase(array $in, array $old): array
     {
         $data = ['bought_on' => $this->date($in, 'bought_on'), 'shop' => Input::str($in, 'shop', 50), 'buy_qty' => $this->whole($in, 'buy_qty'), 'price' => $this->whole($in, 'price')];
         Input::required($data, ['bought_on' => '구매일', 'shop' => '쇼핑몰', 'buy_qty' => '구매 수량', 'price' => '구매가액']);
@@ -407,6 +519,7 @@ class SupplyController
             throw HttpException::validation(['buy_qty' => '구매 수량은 1 이상이어야 합니다.']);
         }
         $this->notFuture($data['bought_on'], 'bought_on');
+        $data += ['order_no' => Input::str($in, 'order_no', 50)] + Tracking::clean(Input::str($in, 'carrier', 20), Input::str($in, 'tracking_no', 60), $old);
         // 처음 쓰는 쇼핑몰은 목록에 넣어 다음부터 고르게 함
         $same = array_filter(Db::all("SELECT name FROM supply_options WHERE kind = 'shop'"), fn($o) => self::key($o['name']) === self::key($data['shop']));
         if ($same) {
@@ -499,13 +612,26 @@ class SupplyController
     }
 
     /** 읽은 뒤 상태가 바뀌었으면 저장하지 않음 (두 사람이 같은 줄을 처리) */
-    private function save(array $r, array $data, string $action): void
+    private function save(array $r, array $data, string $action, array $photos = []): void
     {
-        Db::transaction(function () use ($r, $data, $action) {
+        Db::transaction(function () use ($r, $data, $action, $photos) {
             $now = Db::one('SELECT * FROM supply_requests WHERE id = ? FOR UPDATE', [$r['id']]);
             $this->must($now ?? ['status' => ''], [$r['status']]);
             Db::update('supply_requests', $data + ['updated_by' => Auth::id(), 'updated_at' => date('Y-m-d H:i:s')], (int)$r['id']);
-            Audit::log('supply', 'request', (int)$r['id'], $action, Audit::diff($now, $data));
+            Photos::add((int)$r['id'], $photos);
+            Audit::log('supply', 'request', (int)$r['id'], $action, Audit::diff($now, $data) + ($photos ? ['photos' => count($photos)] : []));
         });
+    }
+
+    /** 사진과 내용을 함께 저장. 저장하지 못하면 올린 파일도 지움 */
+    private function savePhotos(array $r, array $data, string $action, array $files): void
+    {
+        $photos = Photos::take($files);
+        try {
+            $this->save($r, $data, $action, $photos);
+        } catch (\Throwable $e) {
+            Photos::drop($photos);
+            throw $e;
+        }
     }
 }

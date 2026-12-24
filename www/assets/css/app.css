@@ -502,7 +502,7 @@ body.m [data-draft] > span { flex-basis: 100% !important; } body.m [data-draft] 
 
 /* 비품 현황: 12달 표가 한 화면에 들어오게 */
 .t.sup-m td, .t.sup-m th { padding: 9px 8px; } .t.sup-m td:first-child, .t.sup-m th:first-child { padding-left: 14px; position: sticky; left: 0; background: #fff; } .t.sup-m thead th:first-child, .t.sup-m tfoot td:first-child { background: var(--th); }
-.t.sup-l td, .t.sup-l th { padding: 10px 9px; } .t.sup-l td.wrap { min-width: 190px; }
+.t.sup-l td, .t.sup-l th { padding: 10px 7px; } .t.sup-l td.wrap { min-width: 165px; }
 /* 파일 끌어다 놓기 (12-24 사용자) */
 .inp[type=file] { border-style: dashed; }
 .drop-cover { position: fixed; inset: 12px; z-index: 300; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; border: 3px dashed var(--navy); border-radius: 16px; background: rgba(255, 255, 255, .86); color: var(--navy); font-size: 20px; pointer-events: none; }

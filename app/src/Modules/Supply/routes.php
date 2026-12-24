@@ -14,5 +14,11 @@ $router->add('PUT', '/supplies/{id}', [SupplyController::class, 'update'], 'supp
 $router->add('DELETE', '/supplies/{id}', [SupplyController::class, 'destroy'], 'supply.request');
 $router->add('POST', '/supplies/{id}/buy', [SupplyController::class, 'buy'], 'supply.manage');
 $router->add('POST', '/supplies/{id}/arrive', [SupplyController::class, 'arrive'], 'supply.request');
+$router->add('POST', '/supplies/{id}/photos', [SupplyController::class, 'addPhotos'], 'supply.request');
+$router->add('GET', '/supplies/photos/{id}', [SupplyController::class, 'photo'], 'supply.request');
+$router->add('DELETE', '/supplies/photos/{id}', [SupplyController::class, 'deletePhoto'], 'supply.request');
+$router->add('GET', '/supplies/{id}/track', [SupplyController::class, 'trackLog'], 'supply.request');
+$router->add('POST', '/supplies/{id}/track', [SupplyController::class, 'track'], 'supply.request');
+$router->add('POST', '/supplies/tracker', [SupplyController::class, 'saveTracker'], 'supply.login');
 $router->add('POST', '/supplies/{id}/reject', [SupplyController::class, 'reject'], 'supply.manage');
 $router->add('POST', '/supplies/{id}/undo', [SupplyController::class, 'undo'], 'supply.manage');

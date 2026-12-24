@@ -24,6 +24,7 @@ import * as payroll from './pages/payroll.js';
 import * as outsource from './pages/outsource.js';
 import * as labor from './pages/labor.js';
 import * as supplies from './pages/supplies.js';
+import * as supplyArrive from './pages/supply-arrive.js';
 import * as supplyStats from './pages/supply-stats.js';
 import * as staff from './pages/staff.js';
 import * as overtime from './pages/overtime.js';
@@ -62,6 +63,7 @@ const ROUTES = {
   labor: { page: labor, title: '임시직 관리', crumb: '인사관리', perm: 'payroll.manage' },
   'my-payslips': { page: myPayslips, title: '급여명세서', crumb: '인사관리', when: u => !u.partner_id && !['carrier', 'customer'].includes(u.role) }, // 직급 없는 직원(worker)도 본인 것은 봄
   supplies: { page: supplies, title: '비품 구매', crumb: '비품관리', perm: 'supply.request' },
+  'supply-arrive': { page: supplyArrive, title: '비품 도착 등록', crumb: '비품관리', perm: 'supply.request' },
   'supply-stats': { page: supplyStats, title: '비품 현황', crumb: '비품관리', perm: 'supply.manage' },
   places: { page: places, title: '센터 등록', crumb: '기준정보', perm: 'master.view' },
   options: { page: optionsPage, title: '배차 기준정보', crumb: '기준정보', perm: 'master.view' },
@@ -108,7 +110,7 @@ function layout(current) {
     ${canSee('contracts') ? `<div class="nav nav-group"><div class="nav-title">계약관리</div>${navLink('contract-new', '계약 등록', icon.doc, current)}${navLink('contracts', '계약 조회', icon.shield, current)}</div>` : ''}
     ${canSee('partner-settlements') ? `<div class="nav nav-group"><div class="nav-title">정산관리</div>${navLink('partner-settlements', '정산 검증', icon.wallet, current)}${navLink('settlement-maps', '매칭 관리', icon.shield, current)}${navLink('settlement-docs', '정산서 출력', icon.doc, current)}${navLink('carrier-bills', '청구데이터', icon.truck, current)}</div>` : ''}` : ''}
     <div class="nav nav-group"><div class="nav-title">인사관리</div>${navLink('staff', '직원 등록', icon.plus, current)}${navLink('attendance', '근태 관리', icon.clock, current)}${navLink('overtime', '추가 근무', icon.clock, current, '<span class="badge" data-ot-badge hidden></span>')}${navLink('payroll', '급여 관리', icon.wallet, current)}${navLink('outsource', '도급 관리', icon.bldg, current)}${navLink('labor', '임시직 관리', icon.wallet, current)}${isMobile() ? '' : navLink('my-payslips', '급여명세서', icon.doc, current)}</div>
-    ${canSee('supplies') ? `<div class="nav nav-group"><div class="nav-title">비품관리</div>${navLink('supplies', '비품 구매', icon.box, current, '<span class="badge" data-supply-badge hidden></span>')}${navLink('supply-stats', '비품 현황', icon.chart, current)}</div>` : ''}
+    ${canSee('supplies') ? `<div class="nav nav-group"><div class="nav-title">비품관리</div>${navLink('supplies', '비품 구매', icon.box, current, '<span class="badge" data-supply-badge hidden></span>')}${isMobile() ? navLink('supply-arrive', '비품 도착 등록', icon.box, current) : ''}${navLink('supply-stats', '비품 현황', icon.chart, current)}</div>` : ''}
     <div class="nav nav-group"><div class="nav-title">기준정보</div>
       ${navLink('partners', '거래처 관리', icon.bldg, current)}
       ${navLink('places', '센터 등록', icon.pin, current)}

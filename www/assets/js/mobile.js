@@ -30,6 +30,7 @@ export function bottomBar(current, canSee) {
     ${state.user.internal && can('transport.dispatch.edit') ? tab('#/dispatch/new', '배차 등록', icon.plus, false) : ''}
     ${canSee('punch') ? tab('#/punch', '출퇴근', icon.clock, current === 'punch') : ''}
     ${canSee('overtime') && !canSee('dispatch') ? tab('#/overtime', '추가 근무', icon.plus, current === 'overtime') : ''}
+    ${canSee('supply-arrive') ? tab('#/supply-arrive', '비품 도착', icon.box, current === 'supply-arrive') : ''}
     <button type="button" data-m-menu>${icon.menu}<span>전체</span><i class="badge" data-ot-badge hidden></i></button></nav>`;
 }
 
