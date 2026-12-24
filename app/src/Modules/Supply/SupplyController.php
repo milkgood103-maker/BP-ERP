@@ -230,12 +230,14 @@ class SupplyController
             'partners' => array_map(fn($p) => ['id' => (int)$p['id'], 'customer_id' => $p['customer_id'] === null ? null : (int)$p['customer_id']] + $p,
                 Db::all("SELECT id, name, COALESCE(short_name, name) AS short, customer_id, biz_no, ceo_name, address, biz_type, biz_item FROM partners ORDER BY status = 'active' DESC, name")),
             'contractors' => self::contractors($r['bought_on'] ?? date('Y-m-d')),
+            'firms' => (object)array_map('intval', array_column(Db::all('SELECT customer_partner_id, firm_partner_id FROM supply_receipt_firms'), 'firm_partner_id', 'customer_partner_id')),
         ];
     }
 
     /**
-     * 영수증의 공급자 = 그 고객사 계약의 계약사 (12-24 사용자). 구매일에 쓸 수 있는 계약을 정산과 같은 규칙으로 고름
-     * @return array<array{customer_id:?int,customer:string,partner_id:?int,name:string}> 고객사·계약사 쌍. 계약사가 여럿인 고객사는 여러 줄
+     * 영수증의 공급자 = 그 고객사 계약의 계약사 (12-24 사용자). 구매일에 쓸 수 있는 계약을 정산과 같은 규칙으로 고르고,
+     * 없으면 구매일과 가장 가까운 계약을 씀(near = 그 계약의 기간)
+     * @return array<array{customer_id:?int,customer:string,partner_id:?int,name:string,near:?string}> 고객사·계약사 쌍. 계약사가 여럿인 고객사는 여러 줄
      */
     private static function contractors(string $date): array
     {
@@ -245,14 +247,34 @@ class SupplyController
         }
         $out = [];
         foreach ($by as $list) {
-            foreach (SettlementController::usable($list, 'etc', $date) as $c) { // etc: 계약 항목을 가리지 않음
+            $use = SettlementController::usable($list, 'etc', $date); // etc: 계약 항목을 가리지 않음
+            if ($far = !$use) {
+                $gap = array_map(fn($c) => abs(strtotime($c['start_date'] > $date ? $c['start_date'] : ($c['end_date'] ?? $c['start_date'])) - strtotime($date)), $list);
+                $use = array_intersect_key($list, array_filter($gap, fn($g) => $g === min($gap)));
+            }
+            foreach ($use as $c) {
                 $out[Calc::plain($c['customer_name']) . '|' . Calc::plain($c['contract_name'])] ??= [
                     'customer_id' => $c['customer_partner_id'] === null ? null : (int)$c['customer_partner_id'], 'customer' => $c['customer_name'],
                     'partner_id' => $c['contract_partner_id'] === null ? null : (int)$c['contract_partner_id'], 'name' => $c['contract_name'],
+                    'near' => $far ? $c['start_date'] . ' ~ ' . $c['end_date'] : null,
                 ];
             }
         }
         return array_values($out);
+    }
+
+    /** 계약사가 여럿이거나 계약이 없는 고객사에서 고른 공급자를 기억 */
+    public function saveReceiptFirm(Request $req): array
+    {
+        $ids = [(int)$req->get('customer_id', 0), (int)$req->get('partner_id', 0)];
+        foreach ($ids as $id) {
+            if (!Db::value('SELECT id FROM partners WHERE id = ?', [$id])) {
+                throw new HttpException(422, '거래처를 골라 주세요.');
+            }
+        }
+        Db::query('INSERT INTO supply_receipt_firms (customer_partner_id, firm_partner_id) VALUES (?, ?) ON DUPLICATE KEY UPDATE firm_partner_id = VALUES(firm_partner_id)', $ids);
+        Audit::log('supply', 'receipt_firm', $ids[0], 'update', ['firm' => $ids[1]]);
+        return ['ok' => true];
     }
 
     /** 같은 상자로 올 수 있는 다른 줄: 주문번호가 같거나(same), 같은 날 같은 쇼핑몰에서 산, 아직 도착 전인 줄 */

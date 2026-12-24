@@ -34,19 +34,33 @@ export async function receiptModal(x) {
   const partner = k => d.partners.find(p => p.id === Number(el[k].value));
   const called = (p, name) => [p.short, p.name].some(n => plain(n) === plain(name));
   let ready = Promise.resolve(), firms = [];
-  /** 받는 고객사의 계약에서 계약사를 찾음. 한 곳이면 저절로 고르고, 없거나 여럿이면 사람이 고름 */
+  const digits = p => String(p.biz_no || '').replace(/\D/g, '');
+  /** 받는 고객사의 계약에서 계약사를 찾음. 한 곳이면 저절로 고르고, 여럿이거나 없으면 전에 고른 곳, 그것도 없으면 사람이 고름 */
   function findFirm() {
-    const to = partner('to'), mine = d.contractors.filter(c => el.to.value === 'other' ? plain(c.customer) === plain(other) : to && (c.customer_id === to.id || called(to, c.customer)));
-    firms = mine.map(c => ({ name: c.name, id: (d.partners.find(p => p.id === c.partner_id) || d.partners.find(p => plain(p.short) === plain(c.name)) || d.partners.find(p => called(p, c.name)))?.id }));
-    firms = firms.filter((f, n) => firms.findIndex(o => o.id ? o.id === f.id : plain(o.name) === plain(f.name)) === n);
-    el.from.value = firms.length === 1 && firms[0].id ? firms[0].id : '';
+    const to = partner('to'), of = p => d.contractors.filter(c => c.customer_id === p.id || called(p, c.customer) || (p === customer && plain(c.customer) === plain(me.bill)));
+    let mine = to ? of(to) : el.to.value === 'other' ? d.contractors.filter(c => plain(c.customer) === plain(other)) : [];
+    // 같은 회사를 다른 약칭으로도 등록해 둔 경우: 사업자번호가 같은 거래처의 계약
+    if (to && !mine.length && digits(to)) mine = d.partners.filter(p => p !== to && digits(p) === digits(to)).flatMap(of);
+    if (mine.some(c => !c.near)) mine = mine.filter(c => !c.near);
+    firms = mine.map(c => { const p = d.partners.find(q => q.id === c.partner_id) || d.partners.find(q => plain(q.short) === plain(c.name)) || d.partners.find(q => called(q, c.name)); return { name: c.name, near: c.near, value: p ? String(p.id) : `n:${c.name}` }; });
+    firms = firms.filter((f, n) => firms.findIndex(o => plain(o.value) === plain(f.value)) === n);
+    el.from.querySelectorAll('[value^="n:"]').forEach(o => o.remove());
+    for (const f of firms) if (f.value.startsWith('n:')) el.from.add(new Option(`${f.name} (거래처에 없음)`, f.value));
+    const kept = to && String(d.firms[to.id] || '');
+    el.from.value = firms.length === 1 ? firms[0].value : kept && d.partners.some(p => String(p.id) === kept) && (!firms.length || firms.some(f => f.value === kept)) ? kept : '';
   }
-  const askFirm = () => !el.to.value ? '' : !firms.length ? '구매일에 쓸 수 있는 이 고객사의 계약이 없습니다. 공급자(계약사)를 직접 고르거나 <a href="#/contract-new">계약 등록</a>을 먼저 해 주세요.'
-    : firms.length > 1 ? `이 고객사와 계약한 계약사가 여럿입니다. 공급자를 골라 주세요. ${firms.map(f => f.id ? `<button type="button" class="btn sm" data-firm="${f.id}">${esc(f.name)}</button>` : esc(`${f.name}(거래처에 없음)`)).join(' ')}`
-      : `계약사 ${esc(firms[0].name)}이(가) 거래처 관리에 없습니다. <a href="#/partners">거래처 관리</a>에 등록하거나 공급자를 직접 골라 주세요.`;
+  const askFirm = () => !el.to.value ? '' : !firms.length ? '이 고객사로 등록한 계약이 없습니다. 공급자(계약사)를 골라 주시면 다음부터 그대로 나옵니다. <a href="#/contract-new">계약 등록</a>을 하면 저절로 나옵니다.'
+    : `이 고객사와 계약한 계약사가 여럿입니다. 한 번 고르면 다음부터 그대로 나옵니다. ${firms.map(f => `<button type="button" class="btn sm" data-firm="${esc(f.value)}">${esc(f.name)}</button>`).join(' ')}`;
+  /** 계약만으로 정해지지 않은 고객사는 고른 곳을 기억 */
+  const keepFirm = () => {
+    const to = partner('to'), from = partner('from');
+    if (!to || !from || firms.length === 1) return;
+    d.firms[to.id] = from.id;
+    api('/supplies/receipt-firm', { method: 'POST', body: { customer_id: to.id, partner_id: from.id } }).catch(fail);
+  };
 
   function draw() {
-    const from = partner('from') || {}, to = el.to.value === 'other' ? other : partner('to')?.name || '', rows = chosen('row', d.items), pics = chosen('shot', shots).slice(0, 4);
+    const from = partner('from') || { name: el.from.value.slice(2) }, near = firms.find(f => f.near && f.value === el.from.value)?.near, to = el.to.value === 'other' ? other : partner('to')?.name || '', rows = chosen('row', d.items), pics = chosen('shot', shots).slice(0, 4);
     const ship = rows.reduce((a, i) => a + i.shipping, 0), total = rows.reduce((a, i) => a + i.amount, 0), unit = i => Math.ceil(i.price / i.buy_qty);
     const days = [...new Set(rows.map(i => i.bought_on))].filter(Boolean).sort();
     paper.classList.toggle('solo', !pics.length);
@@ -71,8 +85,9 @@ export async function receiptModal(x) {
     }));
     ready.catch(() => toast('구매 사진을 열지 못했습니다.', true));
     const miss = [['사업자번호', 'biz_no'], ['대표자명', 'ceo_name'], ['주소', 'address'], ['업태', 'biz_type'], ['종목', 'biz_item']].filter(([, k]) => !from[k]).map(k => k[0]);
-    const warn = [!el.from.value ? askFirm() : miss.length ? `거래처 관리에서 ${esc(from.name)}의 ${miss.join(', ')}을(를) 채우면 영수증에 나옵니다.` : '',
-      !el.to.value && '받는 고객사를 골라 주세요.', !me.order_no && '주문번호가 없습니다. [구매 내역 고치기]에서 적으면 영수증에 나오고, 같은 주문의 품목이 함께 묶입니다.',
+    const warn = [!el.from.value ? askFirm() : !from.id ? `계약사 ${esc(from.name)}은(는) 거래처 관리에 없어 이름만 나옵니다. <a href="#/partners">거래처 관리</a>에 등록하면 사업자번호와 주소도 나옵니다.` : miss.length ? `거래처 관리에서 ${esc(from.name)}의 ${miss.join(', ')}을(를) 채우면 영수증에 나옵니다.` : '',
+      near && `구매일에 맞는 계약이 없어 가장 가까운 계약(${dots(near)})의 계약사를 넣었습니다.`,
+      !el.to.value && (me.own_bill ? '당사 부담으로 산 비품이라 고객사가 정해져 있지 않습니다. 받는 고객사를 고르면 공급자(계약사)가 저절로 나옵니다.' : '받는 고객사를 골라 주세요.'), !me.order_no && '주문번호가 없습니다. [구매 내역 고치기]에서 적으면 영수증에 나오고, 같은 주문의 품목이 함께 묶입니다.',
       !shots.length && '구매 사진이 없습니다. [구매 내역 고치기]에서 캡처한 화면을 붙여넣어 주세요.', !rows.length && '영수증에 넣을 품목을 골라 주세요.'].filter(Boolean);
     $('[data-warn]').innerHTML = warn.length ? `<div class="notice" style="display:block">${warn.join('<br>')}</div>` : '';
   }
@@ -100,11 +115,12 @@ export async function receiptModal(x) {
   $('form').addEventListener('change', e => {
     if (e.target.dataset.shot && chosen('shot', shots).length > 4) { e.target.checked = false; toast('사진은 4장까지 넣을 수 있습니다.', true); }
     if (e.target === el.to) findFirm();
+    if (e.target === el.from) keepFirm();
     draw();
   });
   $('[data-warn]').addEventListener('click', e => { if (e.target.closest('a')) m.close();
     const firm = e.target.closest('[data-firm]');
-    if (firm) { el.from.value = firm.dataset.firm; draw(); }
+    if (firm) { el.from.value = firm.dataset.firm; keepFirm(); draw(); }
   });
   findFirm();
   draw();
