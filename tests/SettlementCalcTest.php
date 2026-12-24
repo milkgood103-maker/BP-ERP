@@ -104,6 +104,10 @@ $c3 = $c; // 계약 단가 줄의 반영평수 (12-24): 품목에 따로 적은 
 $c3['items']['storage'][0]['data']['area'] = 0.8;
 $r = $at($stock + ['per_plt' => 5], $c3);
 check('계약 반영평수로 청구 평수', $r['qty'] === 2.4 && $r['expected'] === 96000.0 && $r['pallet']['contract_area'] === 0.8 && !in_array('qty', $r['issues'], true));
+$c3['items']['storage'][0]['subs']['area'] = [0.7, null, null]; // 협력사마다 다른 반영평수 (12-24)
+$r = $at($stock + ['per_plt' => 5], $c3);
+check('협력사 반영평수: 적은 곳만 그 평수, 비우면 고객사와 같음', $amounts($r) === [0 => 96000.0, 1 => 79800.0, 3 => 72000.0] && array_column($r['levels'], 'qty', 'level') === [0 => 2.4, 1 => 2.1, 3 => 2.4] && $r['qty'] === 2.4);
+check('품목에 적은 평수는 협력사에 따로 적은 평수를 바꾸지 않음', $amounts($at($stock + ['per_plt' => 5, 'area' => 0.3], $c3)) === [0 => 36000.0, 1 => 79800.0, 3 => 27000.0]);
 check('품목에 적은 평수가 먼저', $at($stock + ['per_plt' => 5, 'area' => 0.3], $c3)['qty'] === 0.9);
 check('적재량이 없으면 반영평수만으로 계산 안 함', in_array('qty', $at($stock, $c3)['issues'], true));
 check('재고가 있는데 적재 기준이 없으면 적힌 수량이 있어도 확인 필요', $run($stock + ['qty' => 4], 'storage')['issues'] === ['qty']);

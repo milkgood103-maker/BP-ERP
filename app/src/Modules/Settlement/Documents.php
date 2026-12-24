@@ -121,7 +121,7 @@ class Documents
                 'extra_names' => implode(', ', array_intersect_key(Calc::EXTRAS, $extras)), 'plt' => $calc['pallet']['plt'] ?? null, 'per_plt' => $calc['pallet']['per_plt'] ?? null, 'qty_unit' => $calc['qty_unit'] ?? null] + [
                 'region' => $region ? Calc::REGIONS[$region] : null, 'cod' => $group === 'install' ? ($data['cod'] ?? null) : null, 'extra' => array_sum($extras) ?: null,
                 'unit' => $claimed ? ($data['unit'] ?? null) : ($level['unit'] ?? null), 'rate' => $claimed ? ($data['rate'] ?? $level['rate'] ?? null) : ($level['rate'] ?? null),
-                'charge_qty' => $calc['qty'] ?? null, 'amount' => $amount,
+                'charge_qty' => $level['qty'] ?? $calc['qty'] ?? null, 'amount' => $amount,
             ],
         ];
     }

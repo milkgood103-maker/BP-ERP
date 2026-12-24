@@ -51,6 +51,8 @@ class ContractController
             'removal' => ['내림서비스', ['removal', 'price'], '내림'], 'per_floor' => ['층당 배송비', ['per_floor', 'price'], '층당'], 'price' => ['그 밖의 실비', ['price'], ''],
         ],
     ];
+    /** 단가 말고 협력사마다 따로 적을 수 있는 칸. 반영평수는 협력사와 고객사가 다를 수 있음 (12-24 사용자). 비우면 고객사와 같음 */
+    private const TIER_KEYS = ['storage' => ['area']];
     /** 견적으로 만든 계약에 직접 추가한 줄의 표시 (contract_items.data 안). 견적 줄과 달리 품목·고객사 단가도 고치고 지울 수 있음 (12-22 사용자) */
     private const ADDED = '_added';
     /** 사업 구분 (12-22 사용자) => 그 구분에 드는 계약 항목. 도급운영은 항목으로 알 수 없어 직접 고름 */
@@ -656,7 +658,8 @@ class ContractController
     {
         $out = [];
         $types = array_column(Sections::SECTIONS[$section]['cols'], 2, 0);
-        foreach (self::PRICE_KEYS[$section] as $k) {
+        $tierKeys = self::TIER_KEYS[$section] ?? [];
+        foreach (array_merge(self::PRICE_KEYS[$section], $tierKeys) as $k) {
             $list = is_array($in) && is_array($in[$k] ?? null) ? $in[$k] : [];
             $row = [];
             foreach ($chain['tiers'] as $i => $name) {
@@ -665,6 +668,8 @@ class ContractController
                 $n = str_replace([',', ' '], '', $v);
                 if ($v === '') {
                     $row[] = null;
+                } elseif (in_array($k, $tierKeys, true) && !(is_numeric($n) && $n > 0 && $n <= 1000)) {
+                    throw HttpException::validation(['subs' => "보관비 $name 반영평수는 0보다 크고 1,000 이하인 숫자로 적어 주세요. ($v)"]);
                 } elseif (preg_match('/^\d{1,11}(\.\d+)?$/', $n)) {
                     $row[] = $n + 0;
                 } elseif ($types[$k] === 'any') {
@@ -908,6 +913,7 @@ class ContractController
             'centers' => self::canEdit() ? CenterController::options() : [],
             'center_names' => CenterController::labels(true),
             'price_keys' => self::PRICE_KEYS,
+            'tier_keys' => self::TIER_KEYS,
             'rule_kinds' => array_map(fn($kinds) => array_map(fn($k, $x) => ['key' => $k, 'label' => $x[0], 'cols' => $x[1], 'words' => $x[2]], array_keys($kinds), $kinds), self::RULE_KINDS),
             'structures' => self::STRUCTURES,
             'customers' => self::canEdit() ? array_column(Db::all("SELECT DISTINCT COALESCE(NULLIF(short_name, ''), name) AS name FROM partners WHERE status = 'active' AND is_customer = 1 ORDER BY 1"), 'name') : [],

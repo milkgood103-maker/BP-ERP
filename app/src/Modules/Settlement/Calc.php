@@ -377,6 +377,7 @@ class Calc
             return $out;
         }
         $base = array_fill_keys($path, 0.0);
+        $qtys = []; // 단계별 청구 평수
         $units = $extras = $parts = []; // 단계별 단가·추가비·단가를 이루는 칸 (거래명세서·정산서의 내역)
         $rates = array_fill_keys($path, 1.0);
 
@@ -413,6 +414,11 @@ class Calc
             $keys = $section === 'install' ? [$out['region'] ?? ''] : self::UNIT[$section];
             $priced = $it && ($section !== 'install' || $out['region']);
             foreach ($path as $k) {
+                if (isset($q) && $q['auto'] && $q['unit'] === '평' && $q['plt'] !== null) { // 협력사에 따로 적은 반영평수 (12-24 사용자). 없으면 고객사와 같은 평수
+                    $own = $k > 0 ? (float)($it['subs']['area'][$k - 1] ?? 0) : 0.0;
+                    $row['qty'] = $own > 0 ? round($q['plt'] * $own, 3) : $q['qty'];
+                    $qtys[$k] = $row['qty'];
+                }
                 $p = $priced ? self::price($it, $keys, $k) : null;
                 $units[$k] = $p === 'real' ? null : $p;
                 if ($p === 'real') {
@@ -427,6 +433,9 @@ class Calc
                     $out['issues'][] = 'price';
                     $out['blank'][] = $names[$k];
                 }
+            }
+            if ($qtys) {
+                $row['qty'] = $q['qty'];
             }
             $out['unit'] = $units[0];
         }
@@ -453,7 +462,7 @@ class Calc
         }
         $round = fn($v) => $v === null ? null : round($v, 2);
         $out['levels'] = array_map(fn($k) => ['level' => $k, 'name' => $names[$k], 'amount' => $round($base[$k]), 'known' => $round($known[$k]),
-            'unit' => $units[$k] ?? null, 'rate' => $section === 'install' ? $rates[$k] : null] + (isset($extras[$k]) ? ['extras' => $extras[$k]] : []) + (isset($parts[$k]) ? ['parts' => $parts[$k]] : []), $path);
+            'unit' => $units[$k] ?? null, 'rate' => $section === 'install' ? $rates[$k] : null] + (isset($extras[$k]) ? ['extras' => $extras[$k]] : []) + (isset($parts[$k]) ? ['parts' => $parts[$k]] : []) + (isset($qtys[$k]) ? ['qty' => $qtys[$k]] : []), $path);
         $out['expected'] = $round($base[0]);
         if ($ref !== null) {
             self::compare($section, $row, $ref, $names[$ref], $units[$ref] ?? null, $section === 'install' ? $rates[$ref] : null, $round($base[$ref]), $out);

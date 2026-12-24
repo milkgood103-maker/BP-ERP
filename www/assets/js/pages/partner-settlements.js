@@ -526,7 +526,7 @@ async function detail(page, actions, id, from) {
     const amount = l => {
       const x = c.levels.find(y => y.level === l);
       if (!x) return `<td class="r"><span class="sub">${c.issues.includes('worker') && c.peers.some(p => p.level === l) ? '선택 전' : '—'}</span></td>`;
-      const how = [x.unit == null ? '' : won(x.unit), x.rate == null || x.rate === 1 ? '' : pct(x.rate)].filter(Boolean).join(' × ');
+      const how = [x.unit == null ? '' : won(x.unit), x.rate == null || x.rate === 1 ? '' : pct(x.rate), x.qty == null || x.qty === c.qty ? '' : `${dec(x.qty)}평`].filter(Boolean).join(' × '); // 고객사와 평수가 다른 협력사는 그 평수도
       return `<td class="r">${r.resolve === 'exclude' ? '<span class="sub">제외</span>' : x.amount == null ? `<span class="tag o">${c.blank.includes(x.name) ? '단가 없음' : '모름'}</span>` : `<b>${won(Math.round(x.amount))}</b>`}${how && (c.qty ?? d.qty ?? 1) != 1 || x.rate != null && x.rate !== 1 || x.amount == null && how ? `<div class="sub">${how}</div>` : ''}</td>`;
     };
     return `<tr${picked.has(r.id) ? ' class="sel"' : ''}>${edit ? `<td><input type="checkbox" data-pick="${r.id}" aria-label="순번 ${r.no}"${picked.has(r.id) ? ' checked' : ''}></td>` : ''}<td>${r.no}</td><td>${esc(d.date?.slice(5) || '—')}</td>${many ? `<td>${esc(r.customer)}</td>` : ''}
