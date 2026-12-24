@@ -419,7 +419,7 @@ class Calc
         return $best && (count($best) === 1 || count($names) === 1) ? $best[0] : null; // 여러 줄이 맞으면 사람이 고름
     }
 
-    private static function ton($v): string
+    public static function ton($v): string
     {
         return preg_match('/\d+(\.\d+)?/', (string)$v, $m) ? (string)(float)$m[0] : '';
     }
@@ -574,7 +574,9 @@ class Calc
         $names = self::names($contract, $section);
         $peers = self::peers(self::chain($contract, $section));
         $out['peers'] = array_map(fn($k) => ['level' => $k, 'name' => $names[$k]], $peers);
-        $path = self::route($contract, $section, $row['worker'] ?? null, $sender);
+        $trip = $row['trip'] ?? null; // 수송 정산에서 불러온 운행 (TripMatch)
+        $path = $trip ? self::route($contract, $section, $row['worker'] ?? $trip['haul_carrier'] ?? $trip['carrier'], $trip['haul_carrier'] ?? $trip['carrier'])
+            : self::route($contract, $section, $row['worker'] ?? null, $sender);
         if ($path === null) { // 동급 가운데 누가 일했는지 모르면 그 위 단계까지만 계산
             $out['issues'][] = 'worker';
             $path = range(0, $peers[0] - 1);
@@ -657,6 +659,9 @@ class Calc
             }
             $out['unit'] = $units[0];
         }
+        if ($trip) {
+            self::trip($contract, $trip, $path, $base, $units, $extras, $out);
+        }
         $ref = trim((string)$sender) === '' ? null : self::level($contract, $section, $sender);
         $ref = in_array($ref, $path, true) ? $ref : null;
         // 추가비: 원자료의 금액과 같은 계약 줄을 찾음 (엑셀 "추가비등급"과 같은 방식)
@@ -703,6 +708,54 @@ class Calc
         $out['issues'] = array_values(array_unique($out['issues']));
         $out['blank'] = array_values(array_unique($out['blank']));
         return $out;
+    }
+
+    /**
+     * 수송 정산의 배차 금액이 계약 단가보다 먼저 (12-24 사용자): 고객사 운임 = 계약사, 매입 운임 = 1차 협력사, 수송 운임 = 수송협력사.
+     * 배차에 없는 단계만 계약 단가로 계산. 배차에 아직 0원이거나 계약에 없는 협력사면 조용히 넘기지 않고 확인하게 함
+     */
+    private static function trip(array $contract, array $trip, array $path, array &$base, array &$units, array &$extras, array &$out): void
+    {
+        $at = [];
+        $lost = [];
+        foreach ([['purchase', $trip['carrier'], 1], ['haul', $trip['haul_carrier'], 2]] as [$k, $name, $i]) {
+            if ($name === null) {
+                continue;
+            }
+            $l = self::level($contract, 'transport', $name);
+            if ($l !== null && in_array($l, $path, true)) {
+                $at[$l] ??= [$trip[$k], $trip['extra'][$i], $name];
+            } else {
+                $lost[] = $name;
+            }
+        }
+        $at[0] = [$trip['sale'], $trip['extra'][0], '고객사'];
+        $zero = [];
+        foreach ($at as $l => [$amount, $extra, $name]) {
+            if ((float)$amount == 0.0) {
+                $zero[] = $name;
+                continue;
+            }
+            $base[$l] = (float)$amount;
+            $units[$l] = (float)$amount - (float)$extra;
+            $extras[$l] = (float)$extra != 0.0 ? ['other' => (float)$extra] : [];
+        }
+        $names = self::names($contract, 'transport');
+        $blank = array_values(array_filter($path, fn($l) => $base[$l] === null));
+        if (!array_diff($blank, array_keys($at))) { // 배차에 없는 단계의 금액을 모두 알면 계약 단가를 찾지 못한 것은 문제가 아님
+            $out['issues'] = array_values(array_diff($out['issues'], ['item', 'split', 'twin', 'price']));
+        }
+        $out['blank'] = array_values(array_intersect($out['blank'], array_map(fn($l) => $names[$l], $blank)));
+        $out['unit'] = $units[0] ?? null;
+        $out['trip'] = array_intersect_key($trip, array_flip(['no', 'sale', 'purchase', 'haul', 'carrier', 'haul_carrier']));
+        if ($zero) {
+            $out['issues'][] = 'tripblank';
+            $out['why'] = '수송 정산에 운임이 0원입니다: ' . implode(', ', $zero);
+        }
+        if ($lost) {
+            $out['issues'][] = 'tripwho';
+            $out['why'] = '배차의 협력사가 계약의 운송비 정산구조에 없습니다: ' . implode(', ', $lost);
+        }
     }
 
     /** 원자료를 준 협력사가 계약에 있으면 파일의 단가·청구율·금액을 그 협력사의 계약 금액과 대조 (엑셀 "정산검증"의 오차). 참고일 뿐 확정을 막지 않음 */

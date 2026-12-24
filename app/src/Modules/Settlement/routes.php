@@ -6,6 +6,7 @@ use App\Modules\Settlement\ExtraController;
 use App\Modules\Settlement\FaultController;
 use App\Modules\Settlement\MapController;
 use App\Modules\Settlement\SettlementController;
+use App\Modules\Settlement\TripMatch;
 
 /** @var App\Core\Router $router */
 $s = '/partner-settlements';
@@ -36,6 +37,8 @@ $router->add('PUT', '/settlement-maps/pallet', [MapController::class, 'pallet'],
 $c = '/carrier-bills';
 $router->add('GET', "$c/setup", [CarrierBillController::class, 'setup'], 'settle.edit');
 $router->add('GET', "$c/rows", [CarrierBillController::class, 'rows'], 'settle.view');
+$router->add('GET', "$c/trips", [TripMatch::class, 'index'], 'settle.view');
+$router->add('PUT', "$c/trips", [TripMatch::class, 'save'], 'settle.edit');
 $router->add('GET', "$c/pairs", [CarrierBillController::class, 'pairs'], 'settle.view');
 $router->add('GET', "$c/export", [CarrierBillController::class, 'export'], 'settle.view');
 $router->add('GET', $c, [CarrierBillController::class, 'index'], 'settle.view');

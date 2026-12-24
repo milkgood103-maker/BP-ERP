@@ -77,7 +77,7 @@ class DocumentController
         }
         $ids = array_keys($c['sources']);
         $sources = array_map(fn($s) => ['id' => (int)$s['id'], 'guess' => $c['sources'][$s['id']], 'bill' => (bool)$s['bill'], 'levels' => array_map(fn($l) => ['level' => $l['level'], 'name' => $l['name']], array_values($names[$s['id']] ?? []))] + $s,
-            Db::all('SELECT s.id, s.category, s.partner_name, s.file_name, EXISTS(SELECT 1 FROM partner_settlement_rows r WHERE r.settlement_id = s.id AND r.bill_row_id IS NOT NULL) AS bill FROM partner_settlements s WHERE s.id IN (' . implode(',', array_fill(0, count($ids), '?')) . ') ORDER BY s.id', $ids));
+            Db::all('SELECT s.id, s.category, s.partner_name, s.file_name, EXISTS(SELECT 1 FROM partner_settlement_rows r WHERE r.settlement_id = s.id AND (r.bill_row_id IS NOT NULL OR r.dispatch_id IS NOT NULL)) AS bill FROM partner_settlements s WHERE s.id IN (' . implode(',', array_fill(0, count($ids), '?')) . ') ORDER BY s.id', $ids));
         return self::compareOut($c) + ['sources' => $sources, 'reasons' => $reasons, 'order_cnt' => count($orders), 'orders' => array_slice($orders, 0, 500)];
     }
 
@@ -92,7 +92,7 @@ class DocumentController
                 throw new HttpException(409, '확정한 정산이 아닙니다. 새로 열어 확인해 주세요.');
             }
             $names = [];
-            foreach (Db::all('SELECT calc, bill_row_id FROM partner_settlement_rows WHERE settlement_id = ?', [$s['id']]) as $r) {
+            foreach (Db::all('SELECT calc, COALESCE(bill_row_id, dispatch_id) AS bill_row_id FROM partner_settlement_rows WHERE settlement_id = ?', [$s['id']]) as $r) {
                 if ($r['bill_row_id'] !== null) {
                     throw new HttpException(409, '청구데이터로 만든 정산은 청구한 업체가 정해져 있습니다.');
                 }
@@ -212,7 +212,12 @@ class DocumentController
         $out = [];
         foreach (Db::all("SELECT r.settlement_id, s.partner_name, r.section, r.customer_name, r.order_no, r.data, r.calc, r.resolve_as FROM partner_settlement_rows r JOIN partner_settlements s ON s.id = r.settlement_id
             WHERE s.ym = ? AND s.status = 'confirmed'" . ($customer === null ? '' : ' AND r.customer_name = ?') . ' ORDER BY s.id, r.sort, r.id', $customer === null ? [$ym] : [$ym, $customer]) as $r) {
-            $out[] = ['settlement_id' => (int)$r['settlement_id'], 'data' => json_decode((string)$r['data'], true) ?: [], 'calc' => json_decode((string)$r['calc'], true) ?: []] + $r;
+            $data = json_decode((string)$r['data'], true) ?: [];
+            $calc = json_decode((string)$r['calc'], true) ?: [];
+            if ($trip = $calc['trip'] ?? null) { // 수송 정산에서 불러온 줄: 확정한 때 청구한 업체. 청구가 없었으면 배차의 운송사
+                $data['carrier'] = $trip['billed_by'] ?? $trip['haul_carrier'] ?? $trip['carrier'];
+            }
+            $out[] = ['settlement_id' => (int)$r['settlement_id'], 'data' => $data, 'calc' => $calc] + $r;
         }
         return $out;
     }

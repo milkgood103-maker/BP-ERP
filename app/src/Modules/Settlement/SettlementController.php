@@ -230,16 +230,17 @@ class SettlementController
         return ['id' => $ids[0], 'ids' => $ids];
     }
 
-    /** 정산 한 건 저장. 트랜잭션 안에서 부름 @param array $rows [순서, 카테고리, 고객사, 원자료 칸, 가져온 정산서 줄 번호] */
+    /** 정산 한 건 저장. 트랜잭션 안에서 부름 @param array $rows [순서, 카테고리, 고객사, 원자료 칸, 가져온 정산서 줄 번호, 수송 정산에서 불러온 배차 id(없으면 생략)] */
     public static function create(array $head, array $rows): int
     {
         $id = Db::insert('partner_settlements', $head + ['created_by' => Auth::id()]);
         foreach (array_chunk($rows, 200) as $part) {
             $p = [];
-            foreach ($part as [$sort, $section, $customer, $data, $billRow]) {
-                array_push($p, $id, $sort, $section, $customer, $data['order_no'] ?? null, $billRow, json_encode((object)$data, JSON_UNESCAPED_UNICODE));
+            foreach ($part as $r) {
+                [$sort, $section, $customer, $data, $billRow] = $r;
+                array_push($p, $id, $sort, $section, $customer, $data['order_no'] ?? null, $billRow, $r[5] ?? null, json_encode((object)$data, JSON_UNESCAPED_UNICODE));
             }
-            Db::query('INSERT INTO partner_settlement_rows (settlement_id, sort, section, customer_name, order_no, bill_row_id, data) VALUES ' . implode(',', array_fill(0, count($part), '(?,?,?,?,?,?,?)')), $p);
+            Db::query('INSERT INTO partner_settlement_rows (settlement_id, sort, section, customer_name, order_no, bill_row_id, dispatch_id, data) VALUES ' . implode(',', array_fill(0, count($part), '(?,?,?,?,?,?,?,?)')), $p);
         }
         Audit::log('settlement', 'partner_settlement', $id, 'create', ['ym' => $head['ym'], 'customer' => $head['customer_list'], 'category' => $head['category'], 'source' => $head['partner_name'], 'rows' => count($rows)]);
         return $id;
@@ -258,8 +259,12 @@ class SettlementController
         }
         $bills = array_filter(array_column($r['rows'], 'bill_row', 'id'));
         $changes = $bills ? BillSource::changes(array_map(fn($x) => [$x['bill_row'], $x['customer'], $x['section']], array_intersect_key(array_column($r['rows'], null, 'id'), $bills))) : [];
+        // 확정한 뒤 수송 정산이 바뀌었는지. 확정한 금액은 그대로 두고 알려만 줌
+        $trips = $s['status'] === 'confirmed' ? TripMatch::attach(array_map(fn($x) => ['id' => $x['id'], 'dispatch_id' => $x['dispatch'], 'customer_name' => $x['customer']], $r['rows']), $s['ym']) : [];
         foreach ($r['rows'] as &$x) {
-            $x['source'] = $changes[$x['id']] ?? null;
+            $now = $trips[$x['id']] ?? null;
+            $was = $x['calc']['trip'] ?? null;
+            $x['source'] = $changes[$x['id']] ?? ($now && $x['resolve'] !== 'exclude' && (!$now['trip'] || ($was && array_intersect_key($now['trip'], $was) != array_diff_key($was, ['billed_by' => 1]))) ? 'tripchanged' : null);
         }
         unset($x);
         $r = self::hideSides($r);
@@ -722,6 +727,7 @@ class SettlementController
             }
         }
         $once = Calc::onceExtras($visits);
+        $trips = TripMatch::attach($rows, $s['ym']);
         foreach ($rows as $r) {
             $data = self::json($r['data']);
             if ($r['section'] === 'storage' && !isset($centers[$data['center'] ?? ''])) { // 센터 등록에서 이름이 바뀌었으면 다시 고르게
@@ -730,6 +736,10 @@ class SettlementController
             $raw = $r['section'];
             $section = Calc::base($raw);
             $customer = $r['customer_name'];
+            $trip = $trips[$r['id']] ?? null; // 배차 금액은 저장하지 않고 확정할 때까지 늘 지금 값으로 (수송 정산과 어긋나지 않게)
+            if ($trip) {
+                $data = array_diff_key($data, $trip['claim'] ? ['no_amount' => 1] : []) + ($trip['trip'] ? ['trip' => $trip['trip']] : []) + ($trip['claim'] ?? []);
+            }
             if ($section === 'storage' && Calc::noClaim($data)) {
                 $data = self::withPallet($data, $pallets[$customer] ?? []);
             }
@@ -750,6 +760,11 @@ class SettlementController
                 $calc['dup'] = $dup;
             }
             $calc['contract_id'] = $contract['id'] ?? null;
+            if ($trip && !$trip['trip']) {
+                $calc['issues'] = ['tripgone'];
+                $calc['levels'] = array_map(fn($l) => ['amount' => null, 'known' => null] + $l, $calc['levels']);
+                $calc['expected'] = null;
+            }
             if ($section === 'storage' && $contract && isset($data['center'])) {
                 $named = array_filter(array_map(fn($it) => trim((string)($it['data']['center'] ?? '')), $contract['items']['storage'] ?? []), 'strlen');
                 $lost = array_diff($named, array_keys($centers));
@@ -761,6 +776,12 @@ class SettlementController
             if ($why = self::why($calc, $contract, $contracts[$customer] ?? [], $section, $data['date'] ?? $monthEnd)) {
                 $calc['contract_id'] = $why[1];
                 $calc['why'] = $why[0];
+            }
+            if ($trip && !$trip['trip']) {
+                $calc['why'] = $trip['why'];
+            }
+            if ($trip && isset($calc['trip'])) {
+                $calc['trip']['billed_by'] = $trip['claim']['carrier'] ?? null; // 정산서 출력의 오차 비교에서 어느 업체의 청구인지
             }
             $calc = Calc::settle($calc, $r['resolve_as'], $data);
             foreach ($usable as $c) {
@@ -1133,7 +1154,7 @@ class SettlementController
         $data = self::json($r['data']);
         return ['id' => (int)$r['id'], 'no' => (int)$r['sort'] + 1, 'order' => self::orderKey($r, $data), 'section' => $r['section'], 'customer' => $r['customer_name'], 'data' => (object)$data,
             'src' => Calc::source($r['section'], $data), 'delivery_src' => Calc::deliverySource($data),
-            'bill_row' => $r['bill_row_id'] === null ? null : (int)$r['bill_row_id'], 'resolve' => $r['resolve_as'], 'note' => $r['note'], 'calc' => $calc];
+            'bill_row' => $r['bill_row_id'] === null ? null : (int)$r['bill_row_id'], 'dispatch' => $r['dispatch_id'] === null ? null : (int)$r['dispatch_id'], 'resolve' => $r['resolve_as'], 'note' => $r['note'], 'calc' => $calc];
     }
 
     private static function head(array $s): array
@@ -1200,6 +1221,7 @@ class SettlementController
             Db::value('SELECT 1 FROM settlement_storage_items WHERE center_name IS NULL LIMIT 1'); // 051, 053
             Db::value('SELECT category FROM partner_settlements LIMIT 1'); // 054
             Db::value('SELECT bill_row_id FROM partner_settlement_rows LIMIT 1'); // 055
+            Db::value('SELECT dispatch_id FROM partner_settlement_rows LIMIT 1'); // 116
         } catch (\PDOException $e) {
             if (in_array($e->getCode(), ['42S02', '42S22'], true)) {
                 throw new HttpException(409, '프로그램 업데이트(setup.php)를 마친 뒤 쓸 수 있습니다.');
