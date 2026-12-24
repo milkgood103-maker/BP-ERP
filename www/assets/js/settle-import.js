@@ -79,8 +79,10 @@ export const street = raw => {
   return mask(m ? m[0] : v.split(' ').slice(0, 3).join(' '));
 };
 
-/** 주문번호 칸에 휴대폰 번호를 적는 업체가 있음. 전화번호는 저장하지 않으므로 다른 주문번호 → 고객명과 뒤 네 자리로 바꿈 (서버 SettlementController::orderNo 와 같음) */
-export const isPhone = v => /^(\+?82[-. ]?)?0?1[016789][-. ]?\d{3,4}[-. ]?\d{4}$/.test(v) && /^(\+|0|82)|[-. ]/.test(v);
+/** 주문번호 칸에 전화번호를 적는 업체가 있음. 전화번호는 저장하지 않으므로 다른 주문번호 → 고객명과 뒤 네 자리로 바꿈 (서버 SettlementController::orderNo 와 같음) */
+export const isPhone = v => (/^(\+?82[-. ]?)?0?1[016789][-. ]?\d{3,4}[-. ]?\d{4}$/.test(v) && /^(\+|0|82)|[-. ]/.test(v))
+  || /^(\+?82[-. ]?\(?0?|\(?0)(2|3[1-3]|4[1-4]|5[0-5]\d?|6[1-4]|70)\)?[-. ]?\d{3,4}[-. ]?\d{4}$/.test(v) // 유선·인터넷·안심번호
+  || /^(15(22|33|44|66|77|88|99)|16(00|11|22|33|44|55|61|66|70|88|99)|18(00|11|33|44|55|66|77|99))[-. ]\d{4}$/.test(v); // 대표번호
 const orderNo = r => !isPhone(r.order_no) ? r.order_no : r.order_no2 && !isPhone(r.order_no2) ? r.order_no2 : `${r.recipient || ''} ${r.order_no.slice(-4)}`.trim();
 
 /** 반품 줄인지: 한 칸에 반품·회송·회수라고만 적힌 줄 (12-22 사용자: 택배비와 반품비를 나눔). 머리글 없는 칸에 적는 업체도 있어 모든 칸을 봄 */
@@ -181,7 +183,7 @@ export function findFormat(book, formats, partner) {
 const TOTAL = /^(총|누)?(합계|소계|총계|계)(금액)?$/;
 /** 금액 열도 단가 열도 없는 시트(재고 파일 등): 청구 금액 없이 올리고 계약 단가로 계산 (12-22 사용자) */
 export const noAmount = s => !!FIELDS[s.section] && FIELDS[s.section] !== FIELDS.etc && s.cols.amount == null && s.cols.unit == null;
-/** 주문번호로 지정한 열에 휴대폰 번호가 들어 있는지: 적힌 칸의 절반 이상 */
+/** 주문번호로 지정한 열에 전화 번호가 들어 있는지: 적힌 칸의 절반 이상 */
 export function phoneOrders(s) {
   if (s.section !== 'install' || s.cols.order_no == null) return false;
   const list = s.rows.slice(s.header + 1).map(r => cellText(r[s.cols.order_no])).filter(Boolean);

@@ -34,6 +34,8 @@ class ContractController
     private const GRADE_COLS = [
         'install' => [['set', '세트구분', 'text', 'print'], ['ship', '배송구분', 'text', 'print'], ['grade', '등급구분', 'text', 'print'], ['settle', '정산등급', 'text', 'print']],
         'parcel' => [['set', '세트구분', 'text', 'print'], ['ship', '배송구분', 'text', 'print'], ['grade', '등급구분', 'text', 'print'], ['settle', '정산등급', 'text', 'print']], // 설치비와 같음 (12-24 사용자 "택배비도 동일")
+        // 정산등급마다 추가비 단가가 다르면 줄을 나눠 적음. 비우면 모든 품목 (12-24 사용자 "양중비외 실비도 정산등급을 만드는게")
+        'extra' => [['settle', '정산등급', 'text', 'print']],
         // 센터마다 보관 단가가 다르면 줄을 나눠 적음. 비우면 모든 센터 (12-22 사용자)
         // 반영평수 = 파렛트 1개를 몇 평으로 청구할지 (12-24 사용자, 엑셀 계약단가 "반영평수"). 보관비 정산이 씀
         'storage' => [['center', '센터', 'text', 'print'], ['area', '반영평수', 'num', 'print']],
@@ -709,6 +711,7 @@ class ContractController
         // 반영평수는 단가 바로 앞에 나란히
         $order = array_flip(['center', 'basis', 'apply', 'area', 'price', 'note']);
         usort($defs['storage']['cols'], fn($a, $b) => $order[$a[0]] <=> $order[$b[0]]);
+        usort($defs['extra']['cols'], fn($a, $b) => ($b[0] === 'kind') <=> ($a[0] === 'kind')); // 구분 다음에 정산등급
         return $defs;
     }
 
@@ -872,7 +875,7 @@ class ContractController
     private static function gradeWords(): array
     {
         $out = ['set' => ['세트' => 1], 'ship' => ['설치' => 1, '단순배송' => 1], 'grade' => [], 'settle' => []];
-        foreach (Db::all("SELECT data FROM contract_items WHERE section IN ('install', 'parcel') ORDER BY id DESC LIMIT 3000") as $r) {
+        foreach (Db::all("SELECT data FROM contract_items WHERE section IN ('install', 'parcel', 'extra') ORDER BY id DESC LIMIT 3000") as $r) {
             $data = self::json($r['data']);
             foreach ($out as $k => $_) {
                 if (($data[$k] ?? '') !== '') {

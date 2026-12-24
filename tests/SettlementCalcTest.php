@@ -205,5 +205,31 @@ $pm = fn(string $to) => fn(string $kind, string $sec, string $src) => $kind === 
 check('택배비도 정산등급은 품목에, 구분은 주문에', [$top($go(['item' => 'P-1'], $pm('소형'), 'parcel', $pg)), $top($go(['item' => 'P-1', 'msg' => '문앞배송'], $pm('소형'), 'parcel', $pg)), $top($go(['item' => '소형'], $pt, 'return', $pg)), ($go(['item' => 'P-1'], $pm('소형'), 'parcel', $pg))['base']] === [5000.0, 4000.0, 5000.0, '소형']);
 check('택배비 정산등급 안에서 세변합마다 단가가 다르면 세변합으로', [$top($go(['item' => 'P-2', 'size' => '120'], $pm('대형'), 'parcel', $pg)), $go(['item' => 'P-2'], $pm('대형'), 'parcel', $pg)['issues']] === [7000.0, ['twin']]);
 
+// 추가비 (12-24 사용자): 계단배송비·사다리차·통행료·내림서비스. 계약 항목과 매칭하거나 단계별 금액을 정함
+$xc = $sc; $xc['chains']['extra'] = $xc['chains']['install']; $xl = count($xc['chains']['install']['tiers']);
+$xi = fn(string $kind, $price, $sub) => ['data' => ['kind' => $kind, 'price' => $price], 'subs' => ['price' => array_fill(0, $xl, $sub)]];
+$xc['items']['extra'] = [$xi('통행료', '실비청구', '실비'), $xi('사다리차', 90000, 80000)];
+$xr = fn(array $d, array $m = []) => $go($d + ['item' => '본체', 'amount' => 100000], $rules($m + ['wordnone|install|ship' => '-']), 'install', $xc);
+$ex = fn(array $r) => array_map(fn($l) => $l['extras'] ?? null, $r['levels']);
+$plain = $top($xr([]));
+check('원자료 권역비가 계약에 없으면 미분류로 두고 확인', [($r = $xr(['region_fee' => 7000]))['issues'], $r['extras'][0]['as'], $r['extras'][0]['as_name'], $r['extras'][0]['src'], $top($r)] === [['extra'], 'region_fee', null, '권역비 | 7000', null]);
+check('통행료 실비와 매칭하면 통행료로 모든 단계에', [($r = $xr(['region_fee' => 7000], ['extra|install|권역비 | 7000' => '통행료']))['issues'], $r['extras'][0]['as_name'], $top($r) - $plain, end($r['levels'])['extras']] === [[], '통행료', 7000.0, ['toll' => 7000.0]]);
+check('금액이 다른 계약 항목을 고르면 계약 금액으로', [($r = $xr(['ladder' => 70000], ['extra|install|사다리차 | 70000' => '사다리차']))['issues'], $top($r) - $plain, end($r['levels'])['extras']['ladder']] === [[], 90000.0, 80000.0]);
+$lv = array_map(fn($l) => $l['level'], $xr([])['levels']);
+$fx = ['region_fee' => ['as' => 'toll', 'levels' => array_combine($lv, array_map(fn($i) => $i ? 15000 : 20000, array_keys($lv))), 'by' => '시험', 'at' => '2026-12-24 13:00']];
+check('직접 정한 금액이 매칭보다 먼저', [($r = $xr(['region_fee' => 7000, 'fix' => $fx], ['extra|install|권역비 | 7000' => '통행료']))['issues'], $top($r) - $plain, end($r['levels'])['extras'], $r['extras'][0]['by']] === [[], 20000.0, ['toll' => 15000.0], '시험']);
+unset($fx['region_fee']['levels'][end($lv)]);
+check('금액을 정하지 않은 단계가 남으면 확인', $xr(['region_fee' => 7000, 'fix' => $fx])['issues'] === ['extra']);
+check('추가비 없음', [($r = $xr(['region_fee' => 7000, 'fix' => ['region_fee' => ['as' => 'region_fee', 'none' => true, 'levels' => [0, 0, 0, 0, 0]]]]))['issues'], $top($r)] === [[], $plain]);
+// 추가비도 정산등급마다 (12-24 사용자)
+$xc['items']['extra'][] = ['data' => ['kind' => '계단배송비', 'settle' => '본체', 'price' => 30000], 'subs' => ['price' => array_fill(0, $xl, 25000)]];
+$xc['items']['extra'][] = ['data' => ['kind' => '계단배송비', 'settle' => '사은품', 'price' => 10000], 'subs' => ['price' => array_fill(0, $xl, 8000)]];
+$xr = fn(array $d, array $m = []) => $go($d + ['item' => '본체', 'amount' => 100000], $rules($m + ['wordnone|install|ship' => '-']), 'install', $xc);
+check('품목과 정산등급이 같은 추가비 줄로 저절로', [($r = $xr(['lift' => 25000]))['extras'][0]['label'], $top($r) - $plain] === ['계단배송비 · 본체', 30000.0]);
+check('원자료 금액이 달라도 그 정산등급의 계약 금액', [($r = $xr(['lift' => 27000]))['issues'], $top($r) - $plain] === [[], 30000.0]);
+check('다른 품목의 정산등급 줄은 저절로 쓰지 않음. 직접 고르면 씀', [($r = $xr(['lift' => 8000]))['extras'][0]['label'], $xr(['lift' => 8000], ['extra|install|양중비 | 8000' => '계단배송비 · 사은품'])['extras'][0]['label']] === ['계단배송비 · 본체', '계단배송비 · 사은품']);
+check('정산등급을 비운 줄은 지금처럼', [($r = $xr(['toll' => 3000, 'ladder' => 80000]))['issues'], $top($r) - $plain] === [[], 93000.0]);
+check('양중비는 계단배송비', $xr(['lift' => 5000])['extras'][0]['as_name'] === '계단배송비');
+
 echo $fail ? "실패 $fail\n" : "모두 통과\n";
 exit($fail ? 1 : 0);
