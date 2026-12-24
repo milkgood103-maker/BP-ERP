@@ -79,7 +79,10 @@ class Documents
     }
 
     /** 원자료 금액과 확정 금액이 다른 까닭 */
-    public const REASONS = ['exclude' => '정산에서 제외', 'dup' => '중복이라 제외', 'once' => '추가비를 주문당 한 번만 반영', 'extra' => '추가비 금액 다름', 'manual' => '금액을 직접 정함', 'rate' => '청구율 다름', 'unit' => '단가 다름', 'none' => '이 업체의 확정 금액 없음', 'other' => '계약 금액과 다름'];
+    public const REASONS = ['exclude' => '정산에서 제외', 'dup' => '중복이라 제외', 'once' => '추가비를 주문당 한 번만 반영', 'manual' => '금액을 직접 정함', 'rate' => '청구율 다름', 'unit' => '단가 다름', 'none' => '정산 금액 없음', 'other' => '계약 금액과 다름'];
+
+    /** 이 가운데 품목 금액(단가)이 다른 까닭. 한 주문에는 하나만 남음 */
+    public const PRICE = ['rate', 'unit', 'other', 'manual'];
 
     /**
      * 협력사가 준 원자료의 금액과 우리가 확정한 금액 비교 (12-24 사용자 "협력사 정산은 얼마인데 정산확정은 얼마이고 오차가 얼마다").
@@ -100,7 +103,7 @@ class Documents
         foreach ($rows as $r) {
             $ls = $levels($r);
             foreach ($ls as $l) {
-                $known[$r['customer_name']][Calc::plain((string)$l['name'])] ??= $l;
+                $known[$r['settlement_id'] . '|' . $r['customer_name']][Calc::plain((string)$l['name'])] ??= $l; // 정산마다: 정산 검증(정산 한 건)과 정산서 출력(한 달)의 비교가 같게
             }
             if ($ls) {
                 $name = (string)end($ls)['name'];
@@ -132,7 +135,7 @@ class Documents
                 $kind = 'sell';
                 $sender = '매출 청구데이터';
                 $level = ($ls[0]['level'] ?? null) === 0 ? $ls[0] : null;
-            } elseif ($hit = $known[$customer][Calc::plain($sender)] ?? null) {
+            } elseif ($hit = $known[$r['settlement_id'] . '|' . $customer][Calc::plain($sender)] ?? null) {
                 $kind = $hit['level'] === 0 ? 'customer' : 'partner';
                 $sender = $hit['name'];
                 foreach ($ls as $l) {
@@ -171,6 +174,7 @@ class Documents
             }
             // 까닭마다 나눈 금액을 더하면 이 줄의 오차
             $why = [];
+            $extra = 0.0; // 원자료의 추가비. 품목 금액(단가)과 나눠 비교
             $diff = $amount === null ? $calc['claim'] - $cod / 1.1 : $calc['claim'] - $amount;
             if ($out) {
                 $why[empty($data['resolved']['dup']) ? 'exclude' : 'dup'] = $diff;
@@ -178,16 +182,17 @@ class Documents
                 $why['none'] = $diff;
             } else {
                 $rest = $diff;
-                if ($r['resolve_as'] !== 'manual' && abs($diff) >= 0.01) {
-                    $once = array_sum(array_column(array_filter($calc['extras'] ?? [], fn($e) => !empty($e['once'])), 'claim'));
-                    $extra = array_sum(array_map(fn($x) => (float)($data[$x] ?? 0), array_keys(Calc::EXTRAS))) - $once - $line['detail']['extra'];
-                    $why = ['once' => $once, 'extra' => $extra];
-                    $rest -= $once + $extra;
+                if ($r['resolve_as'] !== 'manual' && !$line['claimed']) {
+                    $extra = array_sum(array_map(fn($x) => (float)($data[$x] ?? 0), array_keys(Calc::EXTRAS)));
+                    foreach (Calc::extraDiff($calc, $data, $level['extras'] ?? []) as $x => $v) {
+                        $why[$x === 'once' ? $x : "extra:$x"] = $v;
+                        $rest -= $v;
+                    }
                 }
                 $far = fn($a, $b, float $by) => is_numeric($a) && is_numeric($b) && abs($a - $b) >= $by;
                 $why[$r['resolve_as'] === 'manual' ? 'manual' : ($far($data['rate'] ?? null, $level['rate'] ?? null, 0.0005) ? 'rate' : ($far($data['unit'] ?? null, $level['unit'] ?? null, 1) ? 'unit' : 'other'))] = $rest;
             }
-            $c['rows'][] = ['settlement_id' => $r['settlement_id'], 'group' => $line['group'], 'order_no' => $r['order_no'], 'date' => $data['date'] ?? null, 'recipient' => $data['recipient'] ?? null, 'address' => $data['address'] ?? null, 'item' => $data['item'] ?? $data['type'] ?? null,
+            $c['rows'][] = ['settlement_id' => $r['settlement_id'], 'id' => $r['id'] ?? null, 'price' => $amount === null ? null : [$calc['claim'] - $extra, $calc['claim'] - $extra - $rest], 'group' => $line['group'], 'order_no' => $r['order_no'], 'order' => SettlementController::orderKey($r, $data + array_filter(['order_no' => $r['order_no']])), 'date' => $data['date'] ?? null, 'recipient' => $data['recipient'] ?? null, 'item' => $data['item'] ?? $data['type'] ?? null,
                 'claim' => $calc['claim'] - $cod / 1.1, 'amount' => $amount === null ? 0.0 : $amount - $cod / 1.1, 'why' => array_filter(array_map(fn($v) => round($v, 2), $why), fn($v) => abs($v) >= 0.01)];
             unset($c);
         }
@@ -211,14 +216,24 @@ class Documents
         return ['list' => $list, 'hidden' => $hidden];
     }
 
-    /** 오차가 있는 주문. 본체·하체처럼 나뉜 줄은 한 주문으로 @return array{reasons:array,orders:array} */
-    public static function causes(array $rows): array
+    /**
+     * 오차가 있는 주문. 본체·하체로 나뉜 줄은 한 주문이라 (12-24 사용자) 주문 합계로 비교함: 파일은 한 줄에 다 적고 계약은 두 줄에 나눠도 합계가 같으면 오차가 아님.
+     * 품목 금액과 추가비, 추가비의 종류끼리는 서로 지우지 않으므로, 우연히 상쇄되어 합계가 같은 주문은 까닭과 함께 남음
+     * @param float $total 전체 오차. 주문별 오차의 합과 다르면 그 차이가 rounding (원 단위 반올림)
+     * @return array{reasons:array,orders:array,rounding:float}
+     */
+    public static function causes(array $rows, float $total): array
     {
         $orders = $reasons = [];
+        $base = array_flip(self::PRICE);
         foreach ($rows as $i => $r) {
-            $id = implode('|', ($r['order_no'] ?? $r['recipient']) === null ? ['#', $i] : [$r['settlement_id'], $r['group'], $r['order_no'], $r['recipient'], $r['address'], $r['date']]);
+            $id = implode('|', $r['order'] === null ? ['#', $i] : [$r['settlement_id'], $r['group'], $r['order'], $r['date']]); // 같은 주문번호라도 다른 날 다시 간 것은 따로
             $o = &$orders[$id];
-            $o ??= array_intersect_key($r, array_flip(['settlement_id', 'group', 'order_no', 'date', 'recipient'])) + ['items' => [], 'claim' => 0.0, 'amount' => 0.0, 'why' => []];
+            $o ??= array_intersect_key($r, array_flip(['settlement_id', 'group', 'order_no', 'date', 'recipient'])) + ['ids' => [], 'items' => [], 'prices' => [], 'claim' => 0.0, 'amount' => 0.0, 'why' => []];
+            $o['ids'][] = $r['id'];
+            if ($r['price']) {
+                $o['prices'][] = array_map('round', $r['price']);
+            }
             $o['items'][] = $r['item'];
             $o['claim'] += $r['claim'];
             $o['amount'] += $r['amount'];
@@ -227,19 +242,32 @@ class Documents
             }
             unset($o);
         }
-        $orders = array_values(array_filter($orders, fn($o) => $o['why']));
         foreach ($orders as &$o) {
-            $o = ['items' => implode(', ', array_unique(array_filter($o['items'], 'is_string'))), 'claim' => round($o['claim']), 'amount' => round($o['amount']), 'diff' => round($o['claim'] - $o['amount']), 'why' => array_map('round', $o['why'])] + $o;
+            if ($prices = array_intersect_key($o['why'], $base)) {
+                uasort($prices, fn($a, $b) => abs($b) <=> abs($a));
+                $o['why'] = array_diff_key($o['why'], $base) + [array_key_first($prices) => array_sum($prices)];
+            }
+            $claim = round($o['claim']);
+            $amount = round($o['amount']);
+            $why = array_filter(array_map('round', $o['why']));
+            if ($left = $claim - $amount - array_sum($why)) { // 원 단위로 반올림하며 생긴 1원
+                $k = $why ? array_key_first($why) : 'other';
+                $why[$k] = ($why[$k] ?? 0) + $left;
+            }
+            $o = ['items' => implode(', ', array_unique(array_filter($o['items'], 'is_string'))), 'claim' => $claim, 'amount' => $amount, 'diff' => $claim - $amount, 'why' => array_filter($why)] + $o;
+        }
+        unset($o);
+        $orders = array_values(array_filter($orders, fn($o) => $o['why']));
+        foreach ($orders as $o) {
             foreach ($o['why'] as $k => $v) {
-                $reasons[$k] ??= ['key' => $k, 'name' => self::REASONS[$k], 'orders' => 0, 'amount' => 0.0];
+                $reasons[$k] ??= ['key' => $k, 'name' => self::REASONS[$k] ?? (Calc::EXTRA_CATS[substr($k, 6)] ?? Calc::EXTRAS[substr($k, 6)] ?? '추가비') . ' 다름', 'orders' => 0, 'amount' => 0.0];
                 $reasons[$k]['orders']++;
                 $reasons[$k]['amount'] += $v;
             }
         }
-        unset($o);
         usort($orders, fn($a, $b) => abs($b['diff']) <=> abs($a['diff']));
         usort($reasons, fn($a, $b) => abs($b['amount']) <=> abs($a['amount']));
-        return ['reasons' => $reasons, 'orders' => $orders];
+        return ['reasons' => $reasons, 'orders' => $orders, 'rounding' => $total - array_sum(array_column($orders, 'diff'))];
     }
 
     /** 한 줄에서 이 공급자가 받는 금액과 내역별 나눔 */
@@ -278,7 +306,7 @@ class Documents
         }
         $region = $calc['region'] ?? null;
         return [
-            'settlement_id' => $r['settlement_id'], 'own' => $last, 'group' => $group, 'amount' => $amount, 'items' => $items,
+            'settlement_id' => $r['settlement_id'], 'own' => $last, 'claimed' => $claimed, 'group' => $group, 'amount' => $amount, 'items' => $items,
             'cod' => $group === 'install' ? (float)($data['cod'] ?? 0) : 0.0,
             'dup' => !$old || ($r['order_no'] ?? null) === null ? null : implode('|', [$section, $r['order_no'], Calc::squash(Calc::source($section, $data)), Calc::squash(($data['order_type'] ?? '') . '|' . ($data['status'] ?? ''))]),
             'detail' => array_intersect_key($data, array_flip(self::DETAIL)) + ['settlement' => $r['settlement_id'], 'form' => $items ? array_key_last($items) : null, 'items' => $items, 'carrier' => $group === 'parcel' || $group === 'return' ? ($data['carrier'] ?? null) : null,

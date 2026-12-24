@@ -405,6 +405,7 @@ label.ck { display: inline-flex; align-items: center; gap: 6px; }
 .sd-list .stack { align-items: flex-start; }
 .sd-list th:nth-child(2), .sd-list td:nth-child(2) { position: sticky; left: 0; z-index: 1; background: #fff; }
 .sd-list thead th:nth-child(2), .sd-list tfoot td, .sd-list tfoot td:nth-child(2) { background: #F4F6FA; }
+.ps-diff { display: flex; flex-wrap: wrap; gap: 6px 22px; } .ps b.up, .ps-diff b.up { color: var(--orange); }
 .sd-list b.o { color: var(--orange); }
 .sd-list .cmp { border-left: 1px solid #DDE3EC; }
 .sd-list tfoot tr:first-child td { border-top: 2px solid #0B2F6B; }

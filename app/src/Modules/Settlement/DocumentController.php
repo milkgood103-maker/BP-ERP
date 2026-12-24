@@ -68,7 +68,7 @@ class DocumentController
         if (!$c) {
             throw new HttpException(404, '비교할 금액이 없습니다. 새로 열어 확인해 주세요.');
         }
-        ['reasons' => $reasons, 'orders' => $orders] = Documents::causes($c['rows']);
+        ['reasons' => $reasons, 'orders' => $orders, 'rounding' => $rounding] = Documents::causes($c['rows'], $c['diff']);
         $names = []; // 청구 협력사로 고를 수 있는 업체
         foreach ($rows as $r) {
             foreach ($r['calc']['levels'] ?? [] as $l) {
@@ -78,7 +78,7 @@ class DocumentController
         $ids = array_keys($c['sources']);
         $sources = array_map(fn($s) => ['id' => (int)$s['id'], 'guess' => $c['sources'][$s['id']], 'bill' => (bool)$s['bill'], 'levels' => array_map(fn($l) => ['level' => $l['level'], 'name' => $l['name']], array_values($names[$s['id']] ?? []))] + $s,
             Db::all('SELECT s.id, s.category, s.partner_name, s.file_name, EXISTS(SELECT 1 FROM partner_settlement_rows r WHERE r.settlement_id = s.id AND (r.bill_row_id IS NOT NULL OR r.dispatch_id IS NOT NULL)) AS bill FROM partner_settlements s WHERE s.id IN (' . implode(',', array_fill(0, count($ids), '?')) . ') ORDER BY s.id', $ids));
-        return self::compareOut($c) + ['sources' => $sources, 'reasons' => $reasons, 'order_cnt' => count($orders), 'orders' => array_slice($orders, 0, 500)];
+        return self::compareOut($c) + ['sources' => $sources, 'reasons' => $reasons, 'rounding' => $rounding, 'order_cnt' => count($orders), 'orders' => array_slice($orders, 0, 500)];
     }
 
     /** 파일을 준 협력사를 정함 {partner_name}. 비교할 단계만 바뀌고 확정한 금액은 그대로 */

@@ -62,17 +62,31 @@ $cmp = fn(array $rows, array $sides = ['buy', 'sell']) => Documents::compare($ro
 $lv2 = fn(float $a, float $b, array $x = []) => ['v' => 2, 'settled' => $a, 'levels' => [$lv(0, '계약택배', $a, $x), $lv(4, '다라물류', $b, $x) + ['unit' => $b - ($x['toll'] ?? 0)]]];
 $k = Documents::key('소리악기', '다라물류', 'partner');
 $rows = [
-    $row(['order_no' => 'C1', 'data' => ['item' => '본체', 'amount' => 50000, 'unit' => 50000, 'toll' => 7000, 'cod' => 11000], 'calc' => ['claim' => 57000.0, 'extras' => [['claim' => 7000.0]]] + $lv2(70000, 55000, ['toll' => 7000])]),
-    $row(['order_no' => 'C1', 'data' => ['item' => '하체', 'amount' => 20000, 'unit' => 20000, 'toll' => 7000], 'calc' => ['claim' => 27000.0, 'extras' => [['claim' => 7000.0, 'once' => 1]]] + $lv2(30000, 20000, ['toll' => 0])]),
+    $row(['order_no' => 'C1', 'data' => ['item' => '본체', 'amount' => 50000, 'unit' => 50000, 'toll' => 7000, 'cod' => 11000], 'calc' => ['claim' => 57000.0, 'extras' => [['key' => 'toll', 'claim' => 7000.0]]] + $lv2(70000, 55000, ['toll' => 7000])]),
+    $row(['order_no' => 'C1', 'data' => ['item' => '하체', 'amount' => 20000, 'unit' => 20000, 'toll' => 7000], 'calc' => ['claim' => 27000.0, 'extras' => [['key' => 'toll', 'claim' => 7000.0, 'once' => 1]]] + $lv2(30000, 20000, ['toll' => 0])]),
     $row(['order_no' => 'C2', 'data' => ['item' => '의자', 'amount' => 9000], 'resolve_as' => 'exclude', 'calc' => ['claim' => 9000.0] + $lv2(12000, 9000)]),
     $row(['section' => 'storage', 'data' => ['stock' => 3], 'calc' => ['claim' => null] + $lv2(500, 400)]),
 ];
 $c = $cmp($rows)['list'];
 check('원자료는 준 업체의 단계와만 비교, 다른 단계는 없음', array_keys($c) === [$k]);
 check('오차 = 원자료 − 확정, 둘 다 착불비를 뺀 공급가', $c[$k]['claim'] === 83000.0 && $c[$k]['amount'] === 65000.0 && $c[$k]['diff'] === 18000.0 && $c[$k]['no_claim'] === 1);
-['reasons' => $w, 'orders' => $o] = Documents::causes($c[$k]['rows']);
+['reasons' => $w, 'orders' => $o] = Documents::causes($c[$k]['rows'], $c[$k]['diff']);
 check('까닭: 제외 9,000 + 추가비 한 번 7,000 + 단가 다름 2,000 = 오차', array_column($w, 'amount', 'key') === ['exclude' => 9000.0, 'once' => 7000.0, 'unit' => 2000.0]);
 check('본체·하체는 한 주문', count($o) === 2 && array_column($o, 'diff', 'order_no')['C1'] === 9000.0);
+$pair = function (array $a, array $b) use ($row, $lv, $cmp, $k) { // [원자료 단가, 원자료 추가비, 계약 단가, 계약 추가비]
+    $mk = fn($n, $x) => $row(['order_no' => 'D1', 'data' => ['item' => $n, 'unit' => $x[0], 'amount' => $x[0]] + $x[1], 'calc' => ['v' => 2, 'claim' => (float)($x[0] + array_sum($x[1])), 'settled' => 1.0, 'extras' => array_map(fn($e, $v) => ['key' => $e, 'claim' => $v], array_keys($x[1]), $x[1]),
+        'levels' => [$lv(0, '계약택배', 1.0), $lv(4, '다라물류', (float)($x[2] + array_sum($x[3])), $x[3]) + ['unit' => $x[2]]]]]);
+    $c = $cmp([$mk('본체', $a), $mk('하체', $b)])['list'][$k];
+    return Documents::causes($c['rows'], $c['diff']);
+};
+$z = $pair([37000, [], 30000, []], [0, [], 7000, []]);
+check('본체에 다 적은 파일과 나눠 적은 계약: 주문 합계가 같으면 까닭도 주문도 없음', $z['orders'] === [] && $z['reasons'] === [] && $z['rounding'] === 0.0);
+$z = $pair([40000, [], 30000, []], [0, [], 7000, []]);
+check('주문 합계가 다르면 주문의 차이만', array_column($z['reasons'], 'amount', 'key') === ['unit' => 3000.0] && count($z['orders']) === 1);
+$z = $pair([37000, ['toll' => 7000], 30000, ['lift' => 7000]], [0, [], 7000, []]);
+check('추가비끼리 상쇄된 주문은 숨기지 않음', $z['orders'][0]['diff'] === 0.0 && $z['orders'][0]['why'] == ['extra:toll' => 7000.0, 'extra:lift' => -7000.0]);
+$z = $pair([44000, [], 30000, ['lift' => 7000]], [0, [], 7000, []]);
+check('품목 금액과 추가비가 상쇄된 주문도 숨기지 않음', count($z['orders'][0]['why']) === 2 && $z['orders'][0]['diff'] === 0.0);
 $c = $cmp(array_map(fn($r) => ['partner_name' => ''] + $r, $rows))['list'];
 check('청구 협력사를 비워 두면 마지막 단계로 보고 표시', $c[$k]['guess'] && $c[$k]['diff'] === 18000.0);
 $bill = fn(string $side, ?string $carrier, float $claim) => $row(['partner_name' => '가상택배, 나상택배', 'section' => 'parcel', 'data' => array_filter(['side' => $side, 'carrier' => $carrier, 'amount' => $claim]), 'calc' => ['claim' => $claim] + $lv2(4000, 3000)]);

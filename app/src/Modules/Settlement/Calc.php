@@ -846,6 +846,21 @@ class Calc
         return $out;
     }
 
+    /** 원자료의 추가비 − 그 단계의 추가비, 종류마다. once = 같은 주문에 되풀이해 적혀 한 번만 넣은 금액 @return array<string,float> */
+    public static function extraDiff(array $calc, array $data, array $extras): array
+    {
+        $out = [];
+        $list = $calc['extras'] ?? array_map(fn($k) => ['key' => $k, 'claim' => (float)($data[$k] ?? 0)], array_keys(self::EXTRAS));
+        foreach ($list as $e) {
+            $k = empty($e['once']) ? $e['as'] ?? $e['key'] : 'once';
+            $out[$k] = ($out[$k] ?? 0.0) + (float)$e['claim'];
+        }
+        foreach ($extras as $k => $v) {
+            $out[$k] = ($out[$k] ?? 0.0) - (float)$v;
+        }
+        return array_filter(array_map(fn($v) => round($v, 2), $out));
+    }
+
     /** 추가비를 계약의 추가비 줄과 매칭할 때의 열쇠 (settlement_maps.src, kind = extra): 종류와 금액. 금액이 다르면 계약의 다른 등급 */
     public static function extraSource(string $key, float $v): string
     {

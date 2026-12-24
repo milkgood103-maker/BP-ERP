@@ -359,6 +359,7 @@ async function detail(page, actions, id, from) {
   const NOFIND = { in: 'all', q: '', d1: '', d2: '', type: '' };
   let s, tab = 'rows', view = from ? 'all' : 'open', issue = '', only = null, shown = PAGE, find = { ...NOFIND, ...from };
   let extraKind = '';
+  let why = 'price'; // 단가 다른 주문 보기: price = 단가가 다른 주문, '' = 금액이 다른 모든 주문, 그 밖은 까닭
   const picked = new Set(), palPicked = new Set(); // 주문별 비교에서 고른 주문, 보관 적재 기준에서 고른 품목
   let drawing = false;
   const load = async () => { s = await api(`/partner-settlements/${id}`); ym = s.ym; for (const x of picked) if (!s.rows.some(r => r.id === x)) picked.delete(x); for (const x of palPicked) if (!s.rows.some(r => r.id === x)) palPicked.delete(x); draw(); };
@@ -389,7 +390,7 @@ async function detail(page, actions, id, from) {
       ${moneyKpi('고객사 청구 금액', [m.settled_total], '', [wait, m.cod ? `현금수금 ${won(m.cod)}원 뺌` : ''].filter(Boolean).join(' · '))}
       <div class="kpi"><span class="l">계약사 손익</span><span class="v">${won(gain)}<small> 원</small></span><span class="sub">고객사 청구에서 바로 아래 협력사 지급액을 뺀 금액${bill ? ` · ${(gain / bill * 100).toFixed(1)}%` : ''}</span></div>
       <div class="kpi${m.pending && !done ? ' warn' : ''}"><span class="l">확인할 주문</span><span class="v">${done ? 0 : won(m.pending_orders)}<small> 건</small></span><span class="sub">전체 주문 ${won(m.orders)}건</span></div>
-      <div class="kpi"><span class="l">원자료 금액 (참고)</span><span class="v">${m.no_claim_orders === m.orders ? '없음' : `${won(m.claim_total.supply)}<small> 원</small>`}</span><span class="sub">${m.diff_orders ? `계약과 다른 주문 ${won(m.diff_orders)}건, 차이 ${m.diff > 0 ? '+' : ''}${won(Math.round(m.diff))}원` : '정산 금액에는 영향이 없습니다'}</span></div>
+      <div class="kpi"><span class="l">원자료 금액 (참고)</span><span class="v">${m.no_claim_orders === m.orders ? '없음' : `${won(m.claim_total.supply)}<small> 원</small>`}</span><span class="sub">${diffOrders().length ? `정산과 다른 주문 ${won(diffOrders().length)}건, 차이 ${signed(s.compare.reduce((a, c) => a + c.diff, 0))}원` : '정산 금액에는 영향이 없습니다'}</span></div>
     </section>
     ${stageCard()}
     ${['srcgone', 'srcchanged', 'tripchanged'].filter(withIssue).map(k => `<div class="notice">${NOTES[k][0]} ${won(withIssue(k))}건: ${NOTES[k][1]}. <button type="button" class="ct-link" data-src="${k}">주문 보기</button></div>`).join('')}
@@ -548,7 +549,7 @@ async function detail(page, actions, id, from) {
         <input class="inp" name="q" type="search" maxlength="100" value="${esc(find.q)}" placeholder="고객명, 품목명, 주문번호, 메모" aria-label="검색어">
         <span class="ps-dates"><input class="inp" type="date" name="d1" value="${find.d1}" aria-label="시작 일자"> ~ <input class="inp" type="date" name="d2" value="${find.d2}" aria-label="끝 일자"></span>
         ${types.length > 1 ? `<select class="inp" name="type" aria-label="주문유형·상태"><option value="">모든 주문유형·상태</option>${types.map(t => `<option${find.type === t ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>` : ''}
-        <button class="btn primary">검색</button>${finding() ? `<button type="button" class="btn" data-reset>초기화</button><span class="sub">검색 결과 ${won(countOrders(rows))}건 · 고객사 청구 ${won(rows.reduce((a, r) => a + (r.calc.settled || 0), 0))}원</span>` : ''}
+        <button class="btn primary">검색</button>${finding() ? `<button type="button" class="btn" data-reset>초기화</button>${view === 'price' ? '' : `<span class="sub">검색 결과 ${won(countOrders(rows))}건 · 고객사 청구 ${won(rows.reduce((a, r) => a + (r.calc.settled || 0), 0))}원</span>`}` : ''}
       </form>`;
   }
   /** 담당자가 손댄 주문: 처리 방법, 중복 아님, 추가비를 정한 것 */
@@ -573,6 +574,30 @@ async function detail(page, actions, id, from) {
     return list.length ? `<div class="sub">같은 주문: 순번 ${list.slice(0, 4).join(', ')}${list.length > 4 ? ` 외 ${list.length - 4}` : ''}</div>` : '';
   };
   const filtered = () => s.rows.filter(r => matches(r) && (view === 'all' || (view === 'open' ? r.calc.settled == null : handledRow(r))) && (!issue || has(r, issue)) && (!only || (only.kind === 'rate' ? r.section === 'install' && rateKey(r) === only.k : only.kind === 'extra' ? r.calc.extras?.some(e => extraKey(r, e) === only.k) : itemKey(r) === only.k)));
+  /** 협력사 청구(원자료)와 정산 금액이 다른 주문. 본체·하체는 한 주문이고, 단가 차이와 추가비·제외 때문에 생긴 차이를 나눔 (12-24 사용자) */
+  const signed = v => `${v > 0 ? '+' : ''}${won(v)}`;
+  const priceOf = o => s.price_reasons.reduce((a, k) => a + (o.why[k] || 0), 0), isPrice = o => s.price_reasons.some(k => k in o.why);
+  const diffOrders = () => s.compare.flatMap(c => c.orders.map(o => ({ ...o, party: c.party, customer: c.customer })));
+  const at = c => c.against.map(l => `${l.level == null ? '' : `${STAGES[l.level]} `}${l.name}`).join(', ');
+  function priceView() {
+    if (!s.compare.some(c => c.cnt)) return '<div class="empty">원자료에 금액이 없어 비교할 수 없습니다.</div>';
+    const byId = new Map(s.rows.map(r => [r.id, r])), all = diffOrders().filter(o => o.ids.some(i => byId.has(i) && matches(byId.get(i))));
+    const names = Object.fromEntries(s.compare.flatMap(c => c.reasons.map(x => [x.key, x.name]))), rest = Object.keys(names).filter(k => !s.price_reasons.includes(k) && all.some(o => k in o.why));
+    if (why && why !== 'price' && !rest.includes(why)) why = 'price';
+    const of = k => all.filter(o => !k || (k === 'price' ? isPrice(o) : k in o.why)), sum = (list, k) => list.reduce((a, o) => a + (!k ? o.diff : k === 'price' ? priceOf(o) : o.why[k]), 0);
+    const list = of(why).sort((a, b) => Math.abs(why === 'price' ? priceOf(b) : b.diff) - Math.abs(why === 'price' ? priceOf(a) : a.diff)), prices = of('price').map(priceOf), over = prices.filter(v => v > 0), under = prices.filter(v => v < 0), add = a => a.reduce((x, v) => x + v, 0);
+    const many = s.compare.length > 1;
+    const part = (o, i) => o.prices.length > 1 ? `<div class="sub">${o.prices.map(p => won(p[i])).join(' + ')}</div>` : '';
+    return `<div style="padding:14px 16px;display:flex;flex-direction:column;gap:10px">
+        <div class="ps-diff"><span>협력사가 더 청구 <b class="up">${won(over.length)}건 ${signed(add(over))}원</b></span><span>덜 청구 <b>${won(under.length)}건 ${signed(add(under))}원</b></span><span>단가 차이 합계 <b>${signed(add(prices))}원</b></span></div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px">${[['price', '단가 다름'], ...rest.map(k => [k, names[k]]), ['', '금액이 다른 주문 모두']].map(([k, l]) => `<button type="button" class="btn sm${why === k ? ' primary' : ''}" data-diff-why="${k}">${esc(l)} ${won(of(k).length)}건 ${signed(sum(of(k), k))}</button>`).join('')}</div>
+        <div class="sub">${s.compare.filter(c => c.cnt).map(c => `${esc(c.kind === 'sell' ? '매출 청구데이터' : `${c.party || '협력사'} 청구`)} 금액을 ${esc(at(c) || c.party || '계약 단계')}의 정산 금액과 비교${c.guess ? '(청구 협력사가 비어 있어 마지막 단계로 봄)' : ''}`).join(' · ')}. 단가는 수량과 청구율을 곱한 품목 금액(부가세 별도)이고, 본체·하체처럼 나뉜 줄은 주문 한 건의 합계로 비교합니다. 착불비는 양쪽에서 똑같이 뺍니다. 확인용이라 정산 확정을 막지 않습니다.</div></div>
+      ${list.length ? `<div class="scroll-x"><table class="t ps"><thead><tr><th>일자</th><th>고객명</th><th>주문번호</th><th>품목명</th>${many ? '<th>청구 업체</th>' : ''}<th class="r">협력사 청구 단가</th><th class="r">정산 단가</th><th class="r">단가 차이</th><th>다른 이유</th><th class="r">전체 오차</th></tr></thead><tbody>
+      ${list.slice(0, shown).map(o => { const v = priceOf(o); return `<tr><td>${esc(o.date?.slice(5) || '—')}</td><td>${o.ids[0] ? `<button type="button" class="ct-link" data-order="${o.ids[0]}" title="주소와 메모 보기">${esc(o.recipient || '상세')}</button>` : esc(o.recipient || '')}</td><td>${esc(o.order_no || '—')}</td><td class="wrap" style="min-width:180px">${esc(o.items || '—')}</td>${many ? `<td>${esc(o.party)}</td>` : ''}
+        ${o.prices.length ? `<td class="r">${won(o.prices.reduce((a, p) => a + p[0], 0))}${part(o, 0)}</td><td class="r">${won(o.prices.reduce((a, p) => a + p[1], 0))}${part(o, 1)}</td><td class="r">${v ? `<b class="${v > 0 ? 'up' : ''}">${signed(v)}</b>` : '<span class="sub">같음</span>'}</td>` : '<td class="r"><span class="sub">—</span></td>'.repeat(3)}
+        <td class="wrap" style="min-width:150px">${Object.entries(o.why).map(([k, x]) => `<div>${esc(names[k])}${s.price_reasons.includes(k) ? '' : ` ${signed(x)}`}</div>`).join('')}</td><td class="r">${signed(o.diff)}</td></tr>`; }).join('')}</tbody></table>
+      ${list.length > shown ? `<div style="padding:14px;text-align:center"><button type="button" class="btn" data-more>${won(list.length - shown)}개 더 보기</button></div>` : ''}</div>` : `<div class="empty">${why === 'price' ? '협력사 청구 단가와 정산 단가가 다른 주문이 없습니다.' : '조건에 맞는 주문이 없습니다.'}</div>`}`;
+  }
   function rowsCard(edit) {
     const many = new Set(s.rows.map(r => r.customer)).size > 1, m = s.summary;
     if (s.status === 'confirmed' && view === 'open') view = 'all';
@@ -582,13 +607,13 @@ async function detail(page, actions, id, from) {
     const stageName = l => { const n = [...new Set(s.rows.flatMap(r => [...r.calc.levels, ...r.calc.peers].filter(x => x.level === l).map(x => x.name)))]; return `<div class="sub">${esc(n.length > 1 ? `${n[0]} 외 ${n.length - 1}` : n[0])}</div>`; };
     const rows = filtered(), handled = countOrders(s.rows.filter(handledRow)), hasDup = s.rows.some(r => !r.resolve && r.calc.issues.includes('dup'));
     return `<section class="card"><div style="padding:14px 16px;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:10px;align-items:center">
-        <div class="seg" aria-label="주문 보기">${[['open', '확인할 주문', m.pending_orders], ['done', '처리한 주문', handled], ['all', '전체', m.orders]].map(([k, l, c]) => `<button type="button" data-view="${k}" aria-pressed="${view === k}">${l} ${won(c)}건</button>`).join('')}</div>
-        <select class="inp" data-issue aria-label="확인 내용" style="width:auto"><option value="">모든 확인 내용</option>${kinds.map(k => `<option value="${k}"${issue === k ? ' selected' : ''}>${infoOf(k)?.[0] || k} ${withIssue(k)}건</option>`).join('')}</select>
+        <div class="seg" aria-label="주문 보기">${[['open', '확인할 주문', m.pending_orders], ['done', '처리한 주문', handled], ['all', '전체', m.orders], ['price', '단가 다른 주문', diffOrders().filter(isPrice).length]].map(([k, l, c]) => `<button type="button" data-view="${k}" aria-pressed="${view === k}">${l} ${won(c)}건</button>`).join('')}</div>
+        ${view === 'price' ? `</div>${findBar([])}${priceView()}</section>` : `<select class="inp" data-issue aria-label="확인 내용" style="width:auto"><option value="">모든 확인 내용</option>${kinds.map(k => `<option value="${k}"${issue === k ? ' selected' : ''}>${infoOf(k)?.[0] || k} ${withIssue(k)}건</option>`).join('')}</select>
         ${only ? `<button type="button" class="btn sm" data-clear title="모든 주문 보기">${esc(only.k.split('\n').pop() || '(빈칸)')} ✕</button>` : ''}
         ${edit ? `<div style="margin-left:auto;display:flex;gap:6px;align-items:center;flex-wrap:wrap"><span class="sub" data-picked></span>${hasDup ? '<button type="button" class="btn sm" data-dup-bulk="ok" title="고른 중복 주문을 다른 주문으로 보고 정산에 넣습니다">중복 아님</button><button type="button" class="btn sm" data-dup-bulk="drop" title="고른 중복 주문을 정산에서 뺍니다">중복이라 제외</button>' : ''}${extraRows().length ? '<button type="button" class="btn sm" data-extra-bulk title="고른 주문의 추가비를 정합니다">추가비 정하기</button>' : ''}${Object.entries(RESOLVE).map(([k, l]) => `<button type="button" class="btn sm" data-bulk="${k}" title="${RESOLVE_HINT[k]}">${l}</button>`).join('')}${s.rows.some(r => r.section === 'storage') ? '<button type="button" class="btn sm" data-center-bulk>센터 선택</button>' : ''}${s.rows.some(r => r.calc.split?.length) ? '<button type="button" class="btn sm" data-split-bulk>구분 선택</button><button type="button" class="btn sm" data-go="words">구분 규칙</button>' : ''}<button type="button" class="btn sm" data-bulk="">처리 취소</button></div>` : ''}
       </div>${workerBar(edit)}${findBar(rows)}${edit && hasMemo() && !wrote() ? '<div class="notice" style="margin:0 16px 12px">이 정산에는 배송메세지와 기사메모가 저장되어 있지 않습니다. 원자료에 있으면 이 정산을 삭제하고 파일을 다시 올려 주세요.</div>' : ''}<div class="scroll-x">${rows.length ? `<table class="t ps ps-rows"><thead><tr>${edit ? '<th><input type="checkbox" data-all aria-label="조건에 맞는 주문 모두 고르기" title="조건에 맞는 주문을 모두 고릅니다"></th>' : ''}<th>순번</th><th>일자</th>${many ? '<th>고객사</th>' : ''}<th>고객명</th><th>품목명</th><th class="r">수량</th><th>주문번호</th>${hasMemo() ? '<th>배송메세지 · 기사메모</th>' : ''}${hasCod() ? '<th class="r">착불</th>' : ''}<th>계약 단가 항목</th>${extraRows().length ? '<th>추가비</th>' : ''}${levels.map(l => `<th class="r">${STAGES[l].replace(' 협력사', '')}${stageName(l)}</th>`).join('')}<th class="r">원자료</th><th>확인 내용</th><th>처리</th></tr></thead><tbody>${rows.slice(0, shown).map(r => rowHtml(r, edit, many, levels)).join('')}</tbody></table>
         ${rows.length > shown ? `<div style="padding:14px;text-align:center"><button type="button" class="btn" data-more>${won(rows.length - shown)}개 더 보기</button></div>` : ''}`
-        : `<div class="empty">${view === 'open' && !issue && !only && !finding() ? '확인할 주문이 없습니다. 모든 주문의 금액이 정해졌습니다. [전체]를 누르면 주문별 금액을 볼 수 있습니다.' : '조건에 맞는 주문이 없습니다.'}</div>`}</div></section>`;
+        : `<div class="empty">${view === 'open' && !issue && !only && !finding() ? '확인할 주문이 없습니다. 모든 주문의 금액이 정해졌습니다. [전체]를 누르면 주문별 금액을 볼 수 있습니다.' : '조건에 맞는 주문이 없습니다.'}</div>`}</div></section>`}`;
   }
   // 값이 하나도 없어도 칸은 보여 줌 (12-24 사용자: 배송메세지·기사메모·착불이 보였으면)
   const wrote = () => s.rows.some(r => r.data.msg || r.data.memo), hasCod = () => s.rows.some(r => r.section === 'install');
@@ -629,9 +654,10 @@ async function detail(page, actions, id, from) {
     each('[data-src]', b => { b.onclick = () => { tab = 'rows'; view = 'all'; issue = b.dataset.src; only = null; find = { ...NOFIND }; shown = PAGE; picked.clear(); draw(); }; });
     each('[data-clear]', b => { b.onclick = () => { only = null; picked.clear(); draw(); }; });
     each('[data-view]', b => { b.onclick = () => { view = b.dataset.view; shown = PAGE; picked.clear(); draw(); }; });
+    each('[data-diff-why]', b => { b.onclick = () => { why = b.dataset.diffWhy; shown = PAGE; draw(); }; });
     each('[data-issue]', el => { el.onchange = () => { issue = el.value; shown = PAGE; picked.clear(); draw(); }; });
     each('[data-find]', f => {
-      f.onsubmit = e => { e.preventDefault(); const v = k => f.elements[k]?.value.trim() || ''; find = { in: v('in'), q: v('q'), d1: v('d1'), d2: v('d2'), type: v('type') }; if (finding()) view = 'all'; shown = PAGE; picked.clear(); draw(); };
+      f.onsubmit = e => { e.preventDefault(); const v = k => f.elements[k]?.value.trim() || ''; find = { in: v('in'), q: v('q'), d1: v('d1'), d2: v('d2'), type: v('type') }; if (finding() && view !== 'price') view = 'all'; shown = PAGE; picked.clear(); draw(); };
       f.querySelector('[data-reset]')?.addEventListener('click', () => { find = { ...NOFIND }; shown = PAGE; picked.clear(); draw(); });
     });
     each('[data-more]', b => { b.onclick = () => { shown += PAGE; draw(); }; });

@@ -257,6 +257,13 @@ class SettlementController
             $r = self::evaluate($s);
             $r['choices'] = (object)$r['choices'];
         }
+        // 협력사 청구 단가와 정산 단가가 다른 주문 (12-24 사용자). 정산서 출력의 오차 창과 같은 계산
+        $compare = [];
+        foreach (Documents::compare(array_map(fn($x) => ['id' => $x['id'], 'settlement_id' => (int)$s['id'], 'partner_name' => $s['partner_name'], 'section' => $x['section'], 'customer_name' => $x['customer'], 'order_no' => $x['data']->order_no ?? null,
+            'data' => (array)$x['data'], 'calc' => $x['calc'] + ['v' => 1], 'resolve_as' => $x['resolve']], $r['rows']), CarrierBillController::sides())['list'] as $c) {
+            $compare[] = array_intersect_key($c, array_flip(['customer', 'party', 'kind', 'against', 'guess', 'no_claim', 'claim', 'amount', 'diff'])) + ['cnt' => count($c['rows'])] + Documents::causes($c['rows'], $c['diff']);
+        }
+        $r += ['compare' => $compare, 'price_reasons' => Documents::PRICE];
         $bills = array_filter(array_column($r['rows'], 'bill_row', 'id'));
         $changes = $bills ? BillSource::changes(array_map(fn($x) => [$x['bill_row'], $x['customer'], $x['section']], array_intersect_key(array_column($r['rows'], null, 'id'), $bills))) : [];
         // 확정한 뒤 수송 정산이 바뀌었는지. 확정한 금액은 그대로 두고 알려만 줌
@@ -809,6 +816,7 @@ class SettlementController
             $grades = array_map(fn($keys) => array_map('array_values', $keys), $grades);
         }
         unset($grades);
+        $out = self::orderNotes($out);
         return ['rows' => $out, 'summary' => self::summary($out), 'kinds' => (object)$kinds, 'choices' => array_map(fn($by) => array_values(array_unique(array_filter(array_merge(...array_values($by)), 'strlen'))), $choices)];
     }
 
@@ -868,7 +876,50 @@ class SettlementController
         $sum = self::json($s['summary']);
         $old = !isset($sum['stages']);
         $rows = $withRows || $old ? array_map(fn($r) => self::rowOut($r, Calc::upgrade(self::json($r['calc']))), self::rows((int)$s['id'])) : [];
-        return [$rows, $old ? self::summary($rows) : $sum];
+        if ($rows) {
+            $rows = self::orderNotes($rows);
+            $new = self::summary($rows);
+            $sum = $old ? $new : array_intersect_key($new, ['diff' => 1, 'diff_orders' => 1, 'notes' => 1]) + $sum; // 참고 표시만 다시 셈. 확정한 금액은 저장한 그대로
+        }
+        return [$rows, $sum];
+    }
+
+    /**
+     * 본체·하체로 나뉜 줄은 한 주문이라 (12-24 사용자), 줄마다 원자료와 달라도 주문 합계가 같으면 "단가 다름·금액 다름"을 붙이지 않음.
+     * 추가비가 종류마다 다르거나 품목 금액과 추가비가 서로 상쇄된 주문은 그대로 둠
+     */
+    private static function orderNotes(array $rows): array
+    {
+        $by = [];
+        foreach ($rows as $i => $r) {
+            if ($r['order'] !== null && $r['resolve'] !== 'exclude') {
+                $by[implode('|', [$r['section'], $r['order'], $r['data']->date ?? ''])][] = $i;
+            }
+        }
+        foreach ($by as $list) {
+            $sum = ['base' => 0.0];
+            $levels = [];
+            foreach ($list as $i) {
+                $c = $rows[$i]['calc'];
+                $level = $c['ref']['level'] ?? null;
+                if ($level === null || ($c['diff'] ?? null) === null) { // 비교할 금액을 모르는 줄이 있으면 그대로
+                    continue 2;
+                }
+                $levels[$level] = true;
+                $extras = Calc::extraDiff($c, (array)$rows[$i]['data'], array_column($c['levels'], null, 'level')[$level]['extras'] ?? []);
+                $sum['base'] += $c['diff'] - array_sum($extras);
+                foreach ($extras as $k => $v) {
+                    $sum[$k] = ($sum[$k] ?? 0.0) + $v;
+                }
+            }
+            if (count($list) < 2 || count($levels) > 1 || array_filter($sum, fn($v) => abs($v) >= 1)) {
+                continue;
+            }
+            foreach ($list as $i) {
+                $rows[$i]['calc']['notes'] = array_values(array_diff($rows[$i]['calc']['notes'], ['unit', 'diff']));
+            }
+        }
+        return $rows;
     }
 
     /**
@@ -1064,7 +1115,7 @@ class SettlementController
     }
 
     /** 한 주문을 묶는 열쇠. 주문번호가 없거나 전화번호면 고객명·주소·배송일로. [중복 아님]으로 정한 것은 다른 주문. null = 알 수 없음 */
-    private static function orderKey(array $r, array $d): ?string
+    public static function orderKey(array $r, array $d): ?string
     {
         $dup = isset($d['dup_ok']) ? '|중복 아님' : '';
         if (self::realNo($d)) {
