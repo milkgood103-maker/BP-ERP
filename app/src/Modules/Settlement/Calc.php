@@ -793,7 +793,13 @@ class Calc
                 return $hit ?? $one;
             }
         }
-        $goods = array_filter(array_map($settle, array_merge($contract['items']['install'] ?? [], $contract['items']['parcel'] ?? [])), 'strlen');
+        // 계약 품목의 정산등급(적지 않은 품목은 품목명·규격, $grade 와 같은 이름)에 붙인 줄은 다른 품목에 쓰지 않음
+        $goods = [];
+        foreach (['install', 'parcel'] as $sec) {
+            foreach ($contract['items'][$sec] ?? [] as $it) {
+                $goods[] = self::squash(self::baseLabel($sec, $it['data']));
+            }
+        }
         $contract['items']['extra'] = array_values(array_filter($lines, fn($it) => !in_array($settle($it), $goods, true)));
         // 원자료를 준 협력사의 단가와 맞는 줄. 누가 준 자료인지 모르면 아래 단계부터 같은 금액을 찾음
         return $find($contract['items']['extra'], false);

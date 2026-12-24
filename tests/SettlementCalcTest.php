@@ -228,6 +228,9 @@ $xr = fn(array $d, array $m = []) => $go($d + ['item' => '본체', 'amount' => 1
 check('품목과 정산등급이 같은 추가비 줄로 저절로', [($r = $xr(['lift' => 25000]))['extras'][0]['label'], $top($r) - $plain] === ['계단배송비 · 본체', 30000.0]);
 check('원자료 금액이 달라도 그 정산등급의 계약 금액', [($r = $xr(['lift' => 27000]))['issues'], $top($r) - $plain] === [[], 30000.0]);
 check('다른 품목의 정산등급 줄은 저절로 쓰지 않음. 직접 고르면 씀', [($r = $xr(['lift' => 8000]))['extras'][0]['label'], $xr(['lift' => 8000], ['extra|install|양중비 | 8000' => '계단배송비 · 사은품'])['extras'][0]['label']] === ['계단배송비 · 본체', '계단배송비 · 사은품']);
+$xd = $xc; $xd['items']['install'] = [['data' => ['item' => '침대', 'metro' => 100000], 'subs' => ['metro' => [90000, 80000, 80000]]], ['data' => ['item' => '소파', 'metro' => 200000], 'subs' => ['metro' => [190000, 180000, 180000]]]];
+$xd['items']['extra'] = [$xi('통행료', '실비청구', '실비'), ['data' => ['kind' => '계단배송비', 'settle' => '소파', 'price' => 30000], 'subs' => ['price' => array_fill(0, $xl, 25000)]]];
+check('정산등급을 적지 않은 품목(품목명이 정산등급)도 다른 품목의 줄을 금액만 같다고 쓰지 않음', [($r = $go(['item' => '침대', 'amount' => 80000, 'lift' => 25000], $rules(['wordnone|install|ship' => '-']), 'install', $xd))['issues'], $r['extras'][0]['label'], $go(['item' => '소파', 'amount' => 180000, 'lift' => 25000], $rules(['wordnone|install|ship' => '-']), 'install', $xd)['extras'][0]['label']] === [['extra'], null, '계단배송비 · 소파']);
 check('정산등급을 비운 줄은 지금처럼', [($r = $xr(['toll' => 3000, 'ladder' => 80000]))['issues'], $top($r) - $plain] === [[], 93000.0]);
 check('양중비는 계단배송비', $xr(['lift' => 5000])['extras'][0]['as_name'] === '계단배송비');
 
