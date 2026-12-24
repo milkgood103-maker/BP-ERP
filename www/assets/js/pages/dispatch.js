@@ -856,7 +856,7 @@ async function openPanel(page, id, editing = false, prefill = null) {
   etaText?.addEventListener('change', () => {
     const m = parseDuration(etaText.value);
     if (m == null) { form.eta_at.value = ''; autoEta = null; setDirty(); return; }
-    if (isNow('load_now')) { toast('즉시 상차는 상차 시간이 없어 걸리는 시간을 넣을 수 없습니다.', true); etaText.value = ''; return; }
+    if (isNow('load_now')) { toast('즉시 상차는 상차 시간이 없어 소요 시간을 넣을 수 없습니다.', true); etaText.value = ''; return; }
     if (Number.isNaN(m) || !form.load_at.value) { toast(form.load_at.value ? '예: 3시간 20분 처럼 적어 주세요.' : '상차 일시를 먼저 넣어 주세요.', true); showEta(); return; }
     const t = new Date(form.load_at.value); t.setMinutes(t.getMinutes() + m);
     const at = `${ymd(t)}T${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`;
