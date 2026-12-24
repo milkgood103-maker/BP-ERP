@@ -47,10 +47,10 @@ class MapController
             foreach ($usable as $c) {
                 foreach ($c['items'][$section] ?? [] as $it) {
                     $data = Calc::splits($section) ? array_diff_key($it['data'], Calc::SPLITS) : $it['data'];
-                    $label = Calc::label($section, $data);
+                    $label = $f['kind'] === 'delivery' ? Calc::label($section, $data) : Calc::baseLabel($section, $data);
                     if ($label !== '') {
                         $choices["{$f['customer']}|{$f['section']}"][$label] = true;
-                        $short[$label] = Calc::short($section, $data);
+                        $short[$label] = Calc::splits($section) ? $label : Calc::short($section, $data);
                     }
                 }
             }
@@ -248,7 +248,7 @@ class MapController
             'std' => $std, 'target' => $label, 'kinds' => count($kinds) > 1 ? $kinds : [], 'price' => $hit ? Calc::prices($section, $hit) : ($plain && $usable ? [['', 100.0]] : []),
             'state' => match (true) {
                 !$usable => 'contract',
-                $target !== null && ($label === $target || in_array($target, array_map(fn($it) => Calc::label($section, $it['data']), $list), true)) => 'saved', // v238 까지는 구분까지 붙은 이름으로 저장함
+                $target !== null && ($label === $target || in_array($target, array_merge([], ...array_map(fn($it) => Calc::oldLabels($section, $it['data']), $list)), true)) => 'saved', // 예전 이름으로 이어 둔 것
                 $target !== null => 'lost',
                 $hit !== null || $plain => 'auto',
                 default => 'none',

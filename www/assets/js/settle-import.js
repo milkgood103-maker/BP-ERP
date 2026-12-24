@@ -9,7 +9,7 @@ const REG = ['reg_date', '등록일', ['주문등록일', '등록일', '주문�
 const CUSTOMER = ['화주', '고객사명', '고객사', '거래처명', '거래처'];
 const NOTE = ['비고', '기사메모', '메모'];
 /** 주문에 적힌 말 (12-24 사용자: 정산 검증에서 보고, 여기에 적힌 말로 세트·배송·등급구분을 정함). 전화번호·비밀번호·동호수는 가려서 보냄 */
-const MSG = ['msg', '배송메세지', ['배송메세지', '배송메시지', '배송요청사항', '배송요청', '배송메모', '요청사항', '고객요청']], MEMO = ['memo', '기사메모', ['기사메모', '설치메모', '시공메모', '기사비고']];
+const MSG = ['msg', '배송메세지', ['배송메세지', '배송메시지', '배송요청사항', '배송요청', '배송메모', '요청사항', '고객요청', '배송시메세지', '배송시메시지', '전달사항', '배송특이사항']], MEMO = ['memo', '기사메모', ['기사메모', '설치메모', '시공메모', '기사비고', '기사님메모', '기사전달', '기사코멘트', '기사특이사항']];
 const REST = ['note', '비고', ['비고', '메모', '특이사항']];
 /** 원자료에 구분 칸이 따로 있을 때. "배송구분" 머리글은 주문상태로 쓰는 업체가 많아 직접 고르게 함 */
 const SPLIT = [['set', '세트구분', ['세트구분', '세트여부']], ['ship', '배송구분(단순배송 등)', ['단순배송여부', '배송방법', '배송유형']], ['grade', '등급구분', ['등급구분']]];
@@ -71,6 +71,10 @@ export const mask = v => v
   .replace(/((?:비번|비밀번호|패스워드|현관|출입|공동|경비|열쇠|도어락|번호키)[^\d#*]{0,12})[\d#*][\d#* ]{2,}/g, '$1***')
   .replace(/[#*]\s*\d{3,}[#*]?|\d{3,}\s*[#*]/g, '***')
   .replace(/\d+\s*동\s*\d+\s*호|\d{2,}\s*호(?![가-힣])/g, '***');
+
+/** 주문번호 칸에 휴대폰 번호를 적는 업체가 있음. 전화번호는 저장하지 않으므로 다른 주문번호 → 고객명과 뒤 네 자리로 바꿈 (서버 SettlementController::orderNo 와 같음) */
+export const isPhone = v => /^(\+?82[-. ]?)?0?1[016789][-. ]?\d{3,4}[-. ]?\d{4}$/.test(v) && /^(\+|0|82)|[-. ]/.test(v);
+const orderNo = r => !isPhone(r.order_no) ? r.order_no : r.order_no2 && !isPhone(r.order_no2) ? r.order_no2 : `${r.recipient || ''} ${r.order_no.slice(-4)}`.trim();
 
 /** 반품 줄인지: 한 칸에 반품·회송·회수라고만 적힌 줄 (12-22 사용자: 택배비와 반품비를 나눔). 머리글 없는 칸에 적는 업체도 있어 모든 칸을 봄 */
 export const isReturn = c => typeof c === 'string' && /^(반품|회송|회수)(비|건|택배|출고)?$/.test(c.replace(/\s+/g, ''));
@@ -170,6 +174,12 @@ export function findFormat(book, formats, partner) {
 const TOTAL = /^(총|누)?(합계|소계|총계|계)(금액)?$/;
 /** 금액 열도 단가 열도 없는 시트(재고 파일 등): 청구 금액 없이 올리고 계약 단가로 계산 (12-22 사용자) */
 export const noAmount = s => !!FIELDS[s.section] && FIELDS[s.section] !== FIELDS.etc && s.cols.amount == null && s.cols.unit == null;
+/** 주문번호로 지정한 열에 휴대폰 번호가 들어 있는지: 적힌 칸의 절반 이상 */
+export function phoneOrders(s) {
+  if (s.section !== 'install' || s.cols.order_no == null) return false;
+  const list = s.rows.slice(s.header + 1).map(r => cellText(r[s.cols.order_no])).filter(Boolean);
+  return list.length > 0 && list.filter(isPhone).length * 2 >= list.length;
+}
 /** 시트 한 장 → { rows, bad }. 합계 줄·빈 줄은 뺌. bad = 읽지 못한 칸 */
 export function extract(sheet, customer = '') {
   const rows = [], bad = [];
@@ -185,9 +195,11 @@ export function extract(sheet, customer = '') {
       const raw = cellText(cells[col]);
       if (raw === '') continue;
       if (key === 'date' || key === 'reg_date') { const d = cellDate(raw); if (d) r[key] = d; else wrong.push([label, raw]); }
+      else if (key === 'cod' && cellNum(raw) == null && !/\d/.test(raw)) r.cod_text = mask(raw).slice(0, 50); // 금액 없이 "착불"이라고만 적는 업체
       else if (NUM.has(key)) { const n = cellNum(raw); if (n == null) wrong.push([label, raw]); else r[key] = n; }
       else r[key] = ['msg', 'memo', 'note'].includes(key) ? mask(raw.replace(/\s+/g, ' ')) : key === 'address' ? raw.split(/\s+/).slice(0, 3).join(' ') : raw; // 상세 주소는 서버로 보내지 않음
     }
+    if (r.order_no && sheet.section === 'install') r.order_no = orderNo(r);
     if (r.rate > 10) r.rate /= 100; // 100 = 100%
     const money = ['amount', 'unit', 'cod', ...EXTRA_KEYS].some(k => r[k]);
     const named = { install: r.order_no || r.item || r.recipient, transport: r.date || r.from || r.to || r.ton, handling: r.date || r.item || r.kind || r.unit, storage: r.date || r.unit || r.days || (none && (r.item || r.item_code) && (r.stock ?? r.qty) != null), parcel: r.order_no || r.item, etc: r.item || r.date }[{ return: 'parcel', labor: 'etc' }[sheet.section] || sheet.section];

@@ -166,6 +166,18 @@ $sets = $sc; $sets['items']['install'][0]['data']['ship'] = '설치';
 check('일반 단가가 빈칸이 아니라 "설치"로 적힌 계약', $top($go(['item' => '본체'], $dt, 'install', $sets)) === 100000.0);
 $one = $sc; $one['items']['install'][] = $row('소파', 80000, ['grade' => 'A']); $one['items']['install'][] = $row('본체', 90000, ['grade' => 'B']);
 check('그 품목에 구분 값이 하나뿐이면(소파는 등급 A 한 줄) 묻지 않고 그 줄', ($r = $go(['item' => '소파'], $none, 'install', $one))['issues'] === [] && $top($r) === 80000.0);
+// 연결 창에는 정산등급만 (12-24 사용자). 견적에서 온 계약은 품목명 "전자피아노", 규격 "설치"·"단순배송"
+$sp = $sc; $line = fn(string $settle, string $item, string $spec, int $v) => ['data' => Calc::specSplit(['settle' => $settle, 'item' => $item, 'spec' => $spec, 'metro' => $v]), 'subs' => []];
+$sp['items']['install'] = [$line('일체형', '전자피아노', '설치', 40000), $line('일체형', '전자피아노', '단순배송', 20000), $line('본체/하체', '전자피아노', '설치', 30000)];
+check('이름표는 정산등급만, 규격의 설치·단순배송은 배송구분으로 읽음', [array_map(fn($it) => Calc::baseLabel('install', $it['data']), $sp['items']['install']), $sp['items']['install'][1]['data']['ship']] === [['일체형', '일체형', '본체/하체'], '단순배송']);
+foreach (['일체형', '일체형 · 전자피아노 · 단순배송', '일체형 · 전자피아노'] as $saved) {
+    $m = fn(string $kind, string $sec, string $src) => $kind === 'item' ? $saved : $dt($kind, $sec, $src);
+    check("\"$saved\"(으)로 이어 둔 품목", [$top($go(['item' => 'X-9'], $m, 'install', $sp)), $top($go(['item' => 'X-9', 'msg' => '문앞배송'], $m, 'install', $sp))] === [40000.0, 20000.0]);
+}
+$tw = $sc; $tw['items']['install'] = [$line('A', '의자', '', 10000), $line('A', '책상', '', 20000)];
+$ma = fn(string $kind, string $sec, string $src) => $kind === 'item' ? 'A' : null;
+check('정산등급이 같고 단가가 다른 줄: 품목이 맞으면 그 줄, 정산등급만 고르면 확인', [$top($go(['item' => '책상'], $none, 'install', $tw)), $go(['item' => 'X-9'], $ma, 'install', $tw)['issues']] === [20000.0, ['twin']]);
+check('"정상 배송완료"는 "배송완료"로 읽고 설치 주문에 저절로 이어짐', ($d = Calc::plainRate(['kind' => '설치', 'apply' => '정상 배송완료', 'pct' => 100]))['apply'] === '배송완료' && Calc::deliveryItem(['설치', '배송완료'], [['data' => ['kind' => '설치', 'apply' => '야간']], ['data' => $d]], null)['data'] === $d);
 $pc = $sc; $pc['chains']['parcel'] = $pc['chains']['install'];
 $pc['items']['parcel'] = [['data' => ['item' => '본체', 'fee' => 9000], 'subs' => []], ['data' => ['item' => '본체', 'ship' => '단순배송', 'fee' => 5000], 'subs' => []]];
 $pt = $rules(['word|parcel|ship | 단순배송' => $word, 'wordnone|parcel|ship' => '-']);

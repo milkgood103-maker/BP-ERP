@@ -23,7 +23,7 @@ use App\Modules\Quote\QuoteController;
 class SettlementController
 {
     public const SECTIONS = ['install' => '설치비', 'parcel' => '택배비', 'return' => '반품비', 'transport' => '운송비', 'storage' => '보관비', 'handling' => '입출고비', 'etc' => '기타 정산', 'labor' => '도급비'];
-    private const TEXT = ['date', 'reg_date', 'order_no', 'order_no2', 'recipient', 'address', 'item_code', 'item', 'type', 'order_type', 'status', 'center', 'team', 'from', 'to', 'ton', 'kind', 'load', 'size', 'note', 'msg', 'memo', 'set', 'ship', 'grade', 'sheet'];
+    private const TEXT = ['date', 'reg_date', 'order_no', 'order_no2', 'recipient', 'address', 'item_code', 'item', 'type', 'order_type', 'status', 'center', 'team', 'from', 'to', 'ton', 'kind', 'load', 'size', 'note', 'msg', 'memo', 'cod_text', 'set', 'ship', 'grade', 'sheet'];
     private const NUM = ['qty', 'rate', 'unit', 'amount', 'cod', 'days', 'ladder', 'lift', 'lower', 'toll', 'region_fee', 'bs', 'other', 'stock', 'per_plt', 'no_amount'];
     private const RESOLVE = ['contract', 'real', 'manual', 'exclude'];
     private const MAX_ROWS = 5000;
@@ -263,16 +263,22 @@ class SettlementController
         }
         unset($x);
         $r = self::hideSides($r);
-        $short = [];
-        foreach (self::contracts(array_values(array_unique(array_column($r['rows'], 'customer')))) as $list) {
+        $short = $rates = [];
+        foreach ($contracts = self::contracts(array_values(array_unique(array_column($r['rows'], 'customer')))) as $list) {
             foreach (array_merge(...array_map(fn($c) => $c['items']['install'] ?? [], $list)) as $it) {
+                $short[Calc::baseLabel('install', $it['data'])] = Calc::baseLabel('install', $it['data']);
                 foreach ([$it['data'], array_diff_key($it['data'], Calc::SPLITS)] as $d) {
                     $short[Calc::label('install', $d)] = Calc::short('install', $d);
                 }
             }
         }
+        foreach ($contracts as $customer => $list) { // 청구율 연결 창에서 고른 항목의 고객사 청구율을 보여 줌
+            foreach (array_merge(...array_map(fn($c) => $c['items']['delivery'] ?? [], $list)) as $it) {
+                $rates[$customer][Calc::label('delivery', $it['data'])] ??= Calc::prices('delivery', $it)[0][1];
+            }
+        }
         $storage = in_array('storage', array_column($r['rows'], 'section'), true);
-        return self::head($s) + $r + ['short' => (object)$short, 'centers' => $storage ? CenterController::options() : [], 'sections' => self::SECTIONS, 'regions' => Calc::REGIONS];
+        return self::head($s) + $r + ['short' => (object)$short, 'rates' => (object)$rates, 'centers' => $storage ? CenterController::options() : [], 'sections' => self::SECTIONS, 'regions' => Calc::REGIONS];
     }
 
     /**
@@ -429,7 +435,7 @@ class SettlementController
                             $resolve === 'contract' && in_array('split', $r['calc']['issues'], true) => '세트·배송·등급구분을 먼저 정해 주세요.',
                             !$r['calc']['levels'] => '쓸 수 있는 계약이 없어 단계를 알 수 없습니다. 계약을 먼저 등록하거나 [제외]를 눌러 주세요.',
                             $resolve === 'manual' => '모든 단계의 금액을 적어 주세요.',
-                            $resolve === 'real' => '계약 단가를 모르는 단계가 있습니다. 계약 단가를 먼저 이어 주세요.',
+                            $resolve === 'real' => '계약 단가를 모르는 단계가 있습니다. 계약 단가를 먼저 매칭해 주세요.',
                             default => '계약 금액을 모르는 단계가 있습니다. 계약 단가를 채우거나 [금액 입력]을 눌러 주세요.',
                         }]);
                     }
@@ -664,6 +670,7 @@ class SettlementController
         if ($contract) {
             return match (true) {
                 in_array('item', $calc['issues'], true) && empty($contract['items'][$section]) => ["계약의 {$label} 항목에 단가 줄이 없습니다", $contract['id']],
+                in_array('twin', $calc['issues'], true) => ["계약의 정산등급 \"{$calc['base']}\"에 단가가 다른 줄이 여러 개 있습니다. 정산등급이나 구분을 다르게 적어 주세요", $contract['id']],
                 in_array('price', $calc['issues'], true) => ["계약의 {$label} 항목에 " . implode(', ', $calc['blank']) . ' 단가가 비어 있습니다', $contract['id']],
                 default => null,
             };
@@ -836,7 +843,11 @@ class SettlementController
                 'tiers' => array_values(array_filter([$s['tier1_name'], $s['tier2_name'], $s['tier3_name'], $s['tier4_name']], fn($x) => $x !== null))];
         }
         foreach (Db::all("SELECT contract_id, section, data, subs FROM contract_items WHERE contract_id IN ($ids) ORDER BY sort, id") as $r) {
-            $list[(int)$r['contract_id']]['items'][$r['section']][] = ['data' => self::json($r['data']), 'subs' => self::json($r['subs'])];
+            $list[(int)$r['contract_id']]['items'][$r['section']][] = ['data' => match (true) {
+                Calc::splits($r['section']) => Calc::specSplit(self::json($r['data'])),
+                $r['section'] === 'delivery' => Calc::plainRate(self::json($r['data'])),
+                default => self::json($r['data']),
+            }, 'subs' => self::json($r['subs'])];
         }
         $out = [];
         foreach ($list as $c) {
@@ -860,6 +871,9 @@ class SettlementController
                 $out[$k] = mb_substr($v, 0, $k === 'order_no' ? 100 : ($k === 'msg' || $k === 'memo' ? 500 : 200));
             }
         }
+        if (isset($out['order_no']) && ($r['section'] ?? '') === 'install') {
+            $out['order_no'] = self::orderNo($out);
+        }
         foreach (['date', 'reg_date'] as $k) {
             if (isset($out[$k]) && !(preg_match('/^(\d{4})-(\d\d)-(\d\d)$/', $out[$k], $m) && checkdate((int)$m[2], (int)$m[3], (int)$m[1]))) {
                 throw HttpException::validation(['rows' => "{$no}번째 줄의 날짜를 읽지 못했습니다. ({$out[$k]})"]);
@@ -876,6 +890,16 @@ class SettlementController
             $out[$k] = round((float)$v, 4) + 0;
         }
         return $out;
+    }
+
+    /** 주문번호 칸에 휴대폰 번호를 적는 고객사가 있음. 전화번호는 저장하지 않으므로 다른 주문번호 → 고객명과 뒤 네 자리로 바꿈 (settle-import.js orderNo 와 같음) */
+    private static function orderNo(array $d): string
+    {
+        $phone = fn(string $v) => (bool)preg_match('/^(\+?82[-. ]?)?0?1[016789][-. ]?\d{3,4}[-. ]?\d{4}$/', $v) && preg_match('/^(\+|0|82)|[-. ]/', $v);
+        if (!$phone($d['order_no'])) {
+            return $d['order_no'];
+        }
+        return isset($d['order_no2']) && !$phone($d['order_no2']) ? $d['order_no2'] : trim(($d['recipient'] ?? '') . ' ' . substr($d['order_no'], -4));
     }
 
     /** 배송메세지·기사메모에 섞여 있는 전화번호, 현관 비밀번호, 동·호수를 가림. 화면(settle-import.js mask)에서도 보내기 전에 가림 */

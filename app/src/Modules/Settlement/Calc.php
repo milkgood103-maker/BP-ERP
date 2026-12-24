@@ -27,6 +27,7 @@ class Calc
     /** 구분을 적은 말을 찾아볼 원자료의 칸 */
     public const WORD_FIELDS = ['recipient' => '고객명', 'msg' => '배송메세지', 'memo' => '기사메모', 'note' => '비고', 'item' => '품목명'];
     /** 계약에서 "특별한 구분 없음"을 뜻하는 말. 빈칸이 먼저 */
+    private const SPEC_SHIP = ['설치', '일반설치', '설치배송', '일반배송', '단순배송', '문앞배송', '택배배송'];
     private const NORMAL = ['', '설치', '일반', '일반설치', '설치배송', '일반배송'];
     public const REGIONS = ['metro' => '수도권', 'local' => '지방권', 'jeju' => '제주권'];
     /** 엑셀 "등록구분/배송구분 표준화". 앞에서부터 먼저 맞는 것 */
@@ -168,10 +169,41 @@ class Calc
         return self::label($section, $section === 'install' && trim((string)($data['settle'] ?? '')) !== '' ? array_diff_key($data, ['item' => 1, 'spec' => 1]) : $data);
     }
 
-    /** 세트·배송·등급구분을 뺀 이름표. 품목은 여기까지만 이어 두고 구분은 주문마다 pick 이 정함 */
+    /**
+     * 품목을 이어 두는 이름표. 세트·배송·등급구분은 빼고 주문마다 pick 이 정함.
+     * 설치비는 정산등급만 (12-24 사용자 "여기에는 정산등급만 나오게"), 정산등급을 적지 않은 줄은 품목명·규격
+     */
     public static function baseLabel(string $section, array $data): string
     {
-        return self::label($section, self::splits($section) ? array_diff_key($data, self::SPLITS) : $data);
+        $settle = $section === 'install' ? trim((string)($data['settle'] ?? '')) : '';
+        return $settle !== '' ? $settle : self::label($section, self::splits($section) ? array_diff_key($data, self::SPLITS) : $data);
+    }
+
+    /** 전에 이어 둔 이름표: v238 까지는 구분까지, v246 까지는 품목명·규격까지 붙어 있었음 @return string[] */
+    public static function oldLabels(string $section, array $data): array
+    {
+        return [self::label($section, $data), self::label($section, array_diff_key($data, self::SPLITS))];
+    }
+
+    /** 청구율 항목의 "정상 배송완료"는 "배송완료"로 부름 (12-24 사용자). 예전 견적에서 만든 계약에 다시 들어와도 같게 */
+    public static function plainRate(array $data): array
+    {
+        return array_map(fn($v) => is_string($v) ? preg_replace('/정상\s*배송\s*완료/u', '배송완료', $v) : $v, $data);
+    }
+
+    /** 견적에서 온 계약은 배송구분을 규격 칸에 적기도 함(품목명 "전자피아노", 규격 "단순배송"). 구분 칸이 비어 있으면 구분으로 읽음 */
+    public static function specSplit(array $data): array
+    {
+        $spec = self::squash($data['spec'] ?? '');
+        $key = match (true) {
+            in_array($spec, self::SPEC_SHIP, true) => 'ship',
+            in_array($spec, ['세트', '단품'], true) => 'set',
+            default => null,
+        };
+        if ($key === null || self::squash($data[$key] ?? '') !== '') {
+            return $data;
+        }
+        return [$key => $data['spec']] + array_diff_key($data, ['spec' => 1, $key => 1]);
     }
 
     public static function splits(string $section): bool
@@ -193,9 +225,9 @@ class Calc
     /**
      * 같은 단가 항목의 줄 가운데 이 주문의 구분에 맞는 줄.
      * 구분은 주문에 직접 고른 값 → 원자료의 구분 칸 → 고객사 규칙의 말이 적힌 것 → "적힌 말이 없을 때" 순서로 정하고, 모르면 정하지 않음
-     * @return array{item:?array,split:array<array{key:string,value:?string,from:?string,lack:bool}>}
+     * @return array{item:?array,split:array<array{key:string,value:?string,from:?string,lack:bool}>,twin:bool}
      */
-    public static function pick(string $section, array $row, array $items, array $hit, callable $target): array
+    public static function pick(string $section, array $row, array $items, array $hit, callable $target, bool $exact = true): array
     {
         $family = [$hit];
         $split = [];
@@ -231,7 +263,16 @@ class Calc
                 $open = true;
             }
         }
-        return ['item' => $open ? null : $family[0], 'split' => $split];
+        // 정산등급과 구분이 같은데 단가가 다른 줄: 이 품목으로 찾은 줄이 있으면 그 줄, 아니면 조용히 고르지 않음
+        $prices = fn(array $list) => count(array_unique(array_map(fn($it) => json_encode([array_intersect_key($it['data'], self::REGIONS + ['fee' => 1, 'work' => 1, 'pack' => 1]), $it['subs']]), $list)));
+        $twin = false;
+        if (!$open && $prices($family) > 1) {
+            $name = fn(array $d) => self::squash(($d['item'] ?? '') . '|' . ($d['spec'] ?? ''));
+            $same = array_values(array_filter($family, fn($it) => $exact && $name($it['data']) === $name($hit['data'])));
+            $twin = !$same || $prices($same) > 1;
+            $family = $same ?: $family;
+        }
+        return ['item' => $open || $twin ? null : $family[0], 'split' => $split, 'twin' => $twin];
     }
 
     /** 이 주문의 구분 하나 @return array{0:?string,1:?string} [값('-' = 일반), 근거]. 여러 구분의 말이 함께 적혀 있으면 정하지 않음 */
@@ -272,14 +313,19 @@ class Calc
     }
 
     /** 이어 둔 것 → 없으면 글자가 똑같은 줄 하나. 설치비·택배비는 구분만 다른 줄 가운데 첫 줄을 주고, 구분은 pick 이 정함 @return array|null 계약 단가 줄 */
-    public static function match(string $section, array $row, array $items, ?string $target): ?array
+    public static function match(string $section, array $row, array $items, ?string $target, ?bool &$exact = null): ?array
     {
+        $exact = true; // 계약의 그 줄을 짚은 것인지. 정산등급으로만 찾았으면 false
         if ($target !== null) {
-            foreach (['baseLabel', 'label'] as $name) { // v238 까지는 구분까지 붙은 이름으로 이어 두었음
-                foreach ($items as $it) {
-                    if (self::$name($section, $it['data']) === $target) {
-                        return $it;
-                    }
+            foreach ($items as $it) {
+                if (self::baseLabel($section, $it['data']) === $target) {
+                    $exact = !self::splits($section);
+                    return $it;
+                }
+            }
+            foreach (self::splits($section) ? $items : [] as $it) {
+                if (in_array($target, self::oldLabels($section, $it['data']), true)) {
+                    return $it;
                 }
             }
         }
@@ -320,6 +366,7 @@ class Calc
         ksort($hits);
         $best = reset($hits);
         $names = $best ? array_unique(array_map(fn($it) => self::baseLabel($section, $it['data']), self::splits($section) ? $best : [])) : [];
+        $exact = $best && count($best) === 1;
         return $best && (count($best) === 1 || count($names) === 1) ? $best[0] : null; // 여러 줄이 맞으면 사람이 고름
     }
 
@@ -500,16 +547,16 @@ class Calc
                 $out['issues'][] = 'center';
             }
             // 청구율과 품목 단가는 서로 기다리지 않고 따로 찾음. 한쪽을 못 찾아도 다른 쪽은 보여 줌
-            $it = self::match($section, $row, $items, $target('item', $section, self::source($raw, $row)));
+            $it = self::match($section, $row, $items, $target('item', $section, self::source($raw, $row)), $exact);
             if ($it) {
                 $out['base'] = self::baseLabel($section, $it['data']);
-                ['item' => $it, 'split' => $split] = self::pick($section, $row, $items, $it, $target);
+                ['item' => $it, 'split' => $split, 'twin' => $twin] = self::pick($section, $row, $items, $it, $target, $exact);
                 $out['grade'] = $it ? self::label($section, $it['data']) : $out['base'];
                 if ($split) {
                     $out['split'] = $split;
                 }
                 if (!$it) {
-                    $out['issues'][] = 'split';
+                    $out['issues'][] = $twin ? 'twin' : 'split';
                 } elseif (array_filter(array_column($split, 'lack'))) {
                     $out['notes'][] = 'lacksplit';
                 }
