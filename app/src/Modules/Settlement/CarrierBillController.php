@@ -158,7 +158,7 @@ class CarrierBillController
             }
             self::link($b);
             if ($b['side'] === 'buy') {
-                self::linkDispatches($b);
+                self::linkDispatches('r.bill_id', [$b['id']]);
             }
             Db::update('carrier_bills', ['status' => 'ready'], (int)$b['id']);
             Audit::log('settlement', 'carrier_bill', (int)$b['id'], 'create', ['ym' => $b['ym'], 'side' => $b['side'], 'carrier' => $b['carrier_name'], 'file' => $b['file_name'], 'rows' => $n, 'duplicates' => $dup]);
@@ -420,13 +420,16 @@ class CarrierBillController
     }
 
     /** 배차번호가 맞는 줄은 정산서의 이름 대신 배차의 고객사를 씀. 당사 귀책 배차는 당사 부담 */
-    private static function linkDispatches(array $b): void
+    public static function linkDispatches(string $col, array $ids): void
     {
+        if (!$ids) {
+            return;
+        }
         $known = [];
         foreach (SettlementController::customers() as $n) {
             $known[Calc::plain($n)] ??= $n;
         }
-        foreach (Db::all("SELECT r.id, d.billing_type, c.name FROM carrier_bill_rows r JOIN dispatches d ON d.dispatch_no = r.dispatch_no JOIN customers c ON c.id = d.customer_id WHERE r.bill_id = ? AND d.status <> 'cancelled'", [$b['id']]) as $r) {
+        foreach (Db::all("SELECT r.id, d.billing_type, c.name FROM carrier_bill_rows r JOIN carrier_bills b ON b.id = r.bill_id JOIN dispatches d ON d.dispatch_no = r.dispatch_no JOIN customers c ON c.id = d.customer_id WHERE $col IN (" . implode(',', array_map('intval', $ids)) . ") AND d.status <> 'cancelled'") as $r) {
             $own = $r['billing_type'] === 'company_fault';
             $name = $known[Calc::plain($r['name'])] ?? null;
             if ($own || $name !== null) {
@@ -643,6 +646,7 @@ class CarrierBillController
         }
         try { // 업로드 뒤 setup.php(060·061) 전: 서버 오류 대신 안내
             Db::value('SELECT side FROM carrier_bills LIMIT 1');
+            Db::value('SELECT trip_mark FROM carrier_bill_rows LIMIT 1'); // 116
         } catch (\PDOException $e) {
             if (in_array($e->getCode(), ['42S02', '42S22'], true)) {
                 throw new HttpException(409, '프로그램 업데이트(setup.php)를 마친 뒤 쓸 수 있습니다.');

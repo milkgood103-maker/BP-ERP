@@ -119,6 +119,14 @@ $r = $run(['no_amount' => 1, 'type' => '피아노', 'address' => '서울 중구'
 check('금액 없는 설치비도 계약 단가로', !$r['issues'] && $r['claim'] === null && $amounts($r)[3] === 120000.0);
 $r = $run(['from' => '용인', 'to' => '부산 센터', 'ton' => '5T', 'amount' => 350000], 'transport');
 check('용차비: 하차지·톤수로 찾음', !$r['issues'] && $amounts($r) === [0 => 400000.0, 1 => 380000.0, 3 => 350000.0]);
+$trip = ['no' => 'T-1', 'ym' => '2026-11', 'sale' => 330000.0, 'purchase' => 310000.0, 'haul' => 300000.0, 'extra' => [30000.0, 20000.0, 10000.0], 'carrier' => '가나로지스', 'haul_carrier' => '다라물류', 'ratio' => 1.0];
+$tr = fn(array $t = [], array $row = []) => $run($row + ['from' => '용인', 'to' => '부산 센터', 'ton' => '5T', 'qty' => 1, 'no_amount' => 1, 'trip' => $t + $trip], 'transport');
+$r = $tr();
+check('수송 정산의 배차 금액이 계약 단가보다 먼저, 추가비는 따로 표시', !$r['issues'] && $amounts($r) === [0 => 330000.0, 1 => 310000.0, 3 => 300000.0] && $r['levels'][0]['unit'] === 300000.0 && $r['levels'][0]['extras'] === ['other' => 30000.0]);
+check('배차 금액을 다 알면 계약에 없는 구간이어도 됨', !$tr([], ['to' => '없는곳'])['issues']);
+check('운송사 청구 금액은 참고로만 견줌', [($r = $tr([], ['no_amount' => null, 'amount' => 305000.0]))['diff'], $settled($r)] === [5000.0, 330000.0]);
+check('배차에 0원이면 확인', ($r = $tr(['sale' => 0.0]))['issues'] === ['tripblank'] && $settled($r) === null && $settled($r, 'contract') === 400000.0);
+check('계약에 없는 협력사면 확인', in_array('tripwho', $tr(['carrier' => '모르는곳'])['issues'], true));
 $r = $run(['item' => '폐기비', 'amount' => 1000], 'etc');
 check('기타·도급비는 실비로 하면 모든 단계 같은 금액', $r['issues'] === ['etc'] && $settled($r) === null && $amounts(Calc::settle($r, 'real', ['amount' => 1000])) === [0 => 1000.0, 1 => 1000.0, 3 => 1000.0] && $run(['item' => '인력', 'amount' => 1], 'labor')['issues'] === ['etc']);
 check('계약 없음', Calc::row('install', $base, '다라물류', null, $none)['issues'] === ['contract']);

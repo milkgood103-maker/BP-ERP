@@ -1,7 +1,7 @@
 // 정산관리 > 청구데이터 (12-22 사용자): 여러 고객사가 섞인 롯데택배·수송 정산서를 올려 고객사별로 나눠 둠
 // 고객사에 청구한 정산서(매출)와 협력사가 보낸 정산서(매입)를 나눠 모으고, 같은 운행끼리 이어 손익을 봄 (12-22 사용자)
 // 고객사 정산과는 따로 보관하고, 나중에 고객사 정산에서 배차번호·운송장번호·주문번호·상차일로 찾아 맞춤. 금액이 모두 매입이라 contract.cost 권한도 필요
-import { api, can, esc, fail, icon, pad, toast, won } from '../core.js';
+import { api, can, esc, fail, icon, modal, pad, toast, won } from '../core.js';
 import { colName, download, readBook } from '../xlsx.js';
 import * as C from '../carrier-import.js';
 import { combo } from '../combo.js';
@@ -23,6 +23,7 @@ let ym = '', tab = 'bills';
 export async function render(page, actions, rest) {
   if (!can('contract.cost')) { page.innerHTML = '<section class="card"><div class="empty">청구데이터를 보려면 "계약 하불 단가·손익 보기" 권한도 있어야 합니다. 대표에게 요청하세요.</div></section>'; return; }
   if (rest[0] === 'new' && can('settle.edit')) return upload(page, actions);
+  if (rest[0] === 'match') return matchTrips(page, actions, rest[1]);
   if (Number(rest[0])) return detail(page, actions, Number(rest[0]));
   return list(page, actions);
 }
@@ -33,6 +34,7 @@ async function list(page, actions) {
   let r = await api('/carrier-bills', { query: { ym } });
   const months = [...new Set([ym, month(0), month(1), ...r.months])].sort().reverse();
   actions.innerHTML = `<select class="inp" data-ym aria-label="정산월" style="width:auto">${months.map(m => `<option value="${m}"${m === ym ? ' selected' : ''}>${ymText(m)}</option>`).join('')}</select>
+    ${link('#/carrier-bills/match', '운송비 배차와 맞추기')}
     <a class="btn" href="${HANJIN_URL}" target="_blank" rel="noopener noreferrer" title="한진택배 사이트를 새 탭으로 엽니다" style="text-decoration:none">한진택배</a>
     ${can('settle.edit') ? link('#/carrier-bills/new', `${icon.plus}청구데이터 올리기`, 'primary') : ''}`;
   actions.querySelector('[data-ym]').onchange = async e => { ym = e.target.value; try { r = await api('/carrier-bills', { query: { ym } }); draw(); } catch (err) { fail(err); } };
@@ -196,6 +198,82 @@ const customerSelect = (names, name, own, attr) => `<span style="display:inline-
 const pickedCustomer = v => v === 'own' ? { own: 1 } : { customer: v.slice(2) };
 /** 고객사를 글자로 적어 찾기 (12-24 사용자). 약칭·상호명 모두 찾고, 목록에 없는 이름은 저장하지 않음 */
 const findCustomer = (sel, full, { miss = () => {}, placeholder } = {}) => combo(sel, { placeholder, extra: o => full[o.value.slice(2)] || '', miss: t => { toast(`"${t}"은(는) 등록된 고객사가 아닙니다. 거래처 관리에 먼저 등록해 주세요.`, true); miss(); } });
+
+/* ---------- 운송비: 청구데이터 ↔ 수송 정산의 배차 (12-24 사용자) ---------- */
+const TRIP = {
+  pick: ['orange', '배차 고르기', '날짜나 구간이 비슷한 배차가 있어 같은 운행인지 정해야 합니다'],
+  nodispatch: ['orange', '배차 없음', '청구는 받았지만 맞는 배차가 없습니다. 정산 검증에는 청구데이터로 들어갑니다'],
+  notbilled: ['orange', '청구 없음', '배차는 있지만 이 업체의 청구데이터에 없습니다'],
+  diff: ['orange', '금액 다름', '청구 금액이 수송 정산과 다릅니다'],
+  carrier: ['orange', '협력사 다름', '배차의 협력사가 청구한 업체와 다릅니다'],
+  customer: ['orange', '고객사 다름', '배차의 고객사가 정산서를 받는 고객사와 다릅니다'],
+  blank: ['orange', '배차 운임 없음', '배차에 운임이 0원입니다'],
+  cancelled: ['orange', '취소된 배차', '취소한 배차를 청구했습니다'],
+  nofile: ['', '청구데이터 없음', '이 업체의 청구데이터를 이 달에 올리지 않았습니다'],
+  ok: ['green', '맞음', '청구 금액이 수송 정산과 같습니다'],
+};
+const tripPlace = x => [x.from, x.via, x.to].filter(Boolean).join(' → ');
+async function matchTrips(page, actions, month0) {
+  if (/^20\d\d-\d\d$/.test(month0 || '')) ym = month0;
+  ym ||= month(1);
+  const edit = can('settle.edit'), f = { side: '', state: '', party: '', q: '' };
+  let r;
+  const months = [...new Set([ym, ...Array.from({ length: 13 }, (_, i) => month(i))])].sort().reverse();
+  actions.innerHTML = `<select class="inp" data-ym aria-label="정산월" style="width:auto">${months.map(m => `<option value="${m}"${m === ym ? ' selected' : ''}>${ymText(m)}</option>`).join('')}</select>${link('#/carrier-bills', '목록')}`;
+  actions.querySelector('[data-ym]').onchange = e => { ym = e.target.value; f.party = f.state = ''; load().catch(fail); };
+  async function load() {
+    r = await api('/carrier-bills/trips', { query: { ym, side: f.side } });
+    f.side = r.side;
+    draw();
+  }
+  const shown = () => r.items.filter(x => (!f.state || x.state === f.state) && (!f.party || x.party === f.party) && (!f.q || (t => f.q.toLowerCase().split(/\s+/).every(w => t.includes(w)))([x.party, x.customer, x.no, tripPlace(x), x.ton, x.date, ...(x.dispatch ? [r.trips[x.dispatch].no, tripPlace(r.trips[x.dispatch]), ...r.trips[x.dispatch].customers] : [])].filter(Boolean).join(' ').toLowerCase())));
+  function draw() {
+    const ours = f.side === 'sell' ? '우리 수송 정산 (고객사 청구)' : '우리 수송 정산 (협력사 지급)', bill = f.side === 'sell' ? '고객사 정산서 금액' : '운송사 청구 금액', other = f.side === 'sell' ? '고객사' : '운송사';
+    const both = r.items.filter(x => x.billed != null && x.due != null), sum = (l, k) => l.reduce((a, x) => a + (x[k] || 0), 0), todo = r.items.filter(x => x.state !== 'ok' && x.state !== 'nofile' && !x.none).length;
+    const kpi = (l, v, unit, sub, cls = '') => `<div class="kpi ${cls}"><span class="l">${l}</span><span class="v">${won(v)}<small> ${unit}</small></span><span class="sub">${sub}</span></div>`;
+    const gap = sum(both, 'billed') - sum(both, 'due');
+    page.innerHTML = `<section class="kpis" aria-label="운송비 요약">${kpi(bill, sum(r.items, 'billed'), '원', `${won(r.items.filter(x => x.billed != null).length)}건 · 부가세 제외`)}${kpi(ours, sum(r.items, 'due'), '원', `${won(r.items.filter(x => x.due != null).length)}건 · 추가비 포함`)}${kpi('맞춘 운행의 차이', gap, '원', `양쪽에 다 있는 ${won(both.length)}건의 청구 − 수송 정산`, 'dark')}${kpi('확인할 운행', todo, '건', todo ? '아래에서 상태별로 볼 수 있습니다' : '모두 맞습니다', todo ? 'warn' : '')}</section>
+      <section class="card"><div class="card-h"><h2>운행별 맞추기</h2><span class="sub">배차번호가 같으면 바로 잇고, 번호가 없으면 날짜·구간·톤수·업체가 모두 같을 때만 자동으로 잇습니다. 수송 정산의 금액은 바뀌지 않습니다</span></div>
+      <div class="card-b" style="display:flex;flex-direction:row;gap:8px;flex-wrap:wrap;align-items:center;padding-bottom:12px">
+        ${r.sides.length > 1 ? `<div class="seg" role="group" aria-label="매입·매출">${[['buy', '운송사 청구'], ['sell', '고객사 청구']].map(([k, l]) => `<button type="button" data-side="${k}" aria-pressed="${f.side === k}">${l}</button>`).join('')}</div>` : ''}
+        <select class="inp" data-state aria-label="상태" style="width:auto"><option value="">모든 상태 ${won(r.items.length)}건</option>${Object.entries(TRIP).map(([k, [, l]]) => [k, l, r.items.filter(x => x.state === k).length]).filter(x => x[2]).map(([k, l, n]) => `<option value="${k}"${f.state === k ? ' selected' : ''}>${l} ${won(n)}건</option>`).join('')}</select>
+        <select class="inp" data-party aria-label="${other}" style="width:auto"><option value="">모든 ${other}</option>${[...new Set(r.items.map(x => x.party))].sort().map(n => `<option${f.party === n ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select>
+        <input class="inp" type="search" data-q value="${esc(f.q)}" placeholder="배차번호, 고객사, 상하차지 찾기" aria-label="찾기" style="width:260px"></div><div data-table></div></section>`;
+    page.querySelectorAll('[data-side]').forEach(b => { b.onclick = () => { f.side = b.dataset.side; f.party = f.state = ''; load().catch(fail); }; });
+    page.querySelector('[data-state]').onchange = e => { f.state = e.target.value; table(other); };
+    page.querySelector('[data-party]').onchange = e => { f.party = e.target.value; table(other); };
+    page.querySelector('[data-q]').oninput = e => { f.q = e.target.value.trim(); table(other); };
+    table(other);
+  }
+  function table(other) {
+    const list = shown(), box = page.querySelector('[data-table]'), MAX = 500;
+    const tripCell = t => `<span class="stack"><span>${esc(tripPlace(t))}</span><span class="sub">${esc([t.date.slice(5), t.ton].filter(Boolean).join(' · '))} · ${can('transport.dispatch.view') ? `<a href="#/dispatch/${t.id}">${esc(t.no)}</a>` : esc(t.no)}${t.fault ? ' <span class="pill">당사 귀책</span>' : ''}</span></span>`;
+    const act = x => !edit || !x.rows.length ? '' : x.rows.length === 1 && x.state !== 'ok' && !x.dispatch ? `<button type="button" class="btn sm${x.state === 'pick' ? ' primary' : ''}" data-open="${x.rows[0]}">배차 고르기</button>${x.none ? `<button type="button" class="btn sm" data-undo="${x.rows[0]}">되돌리기</button>` : x.state === 'pick' ? `<button type="button" class="btn sm" data-none="${x.rows[0]}">배차 없는 운행</button>` : ''}`
+      : x.mark === 1 && x.rows.length === 1 ? `<button type="button" class="btn sm" data-undo="${x.rows[0]}">잇기 취소</button>` : x.auto && x.rows.length === 1 ? `<button type="button" class="btn sm" data-none="${x.rows[0]}">같은 운행 아님</button>` : x.state === 'cancelled' && x.rows.length === 1 ? `<button type="button" class="btn sm" data-open="${x.rows[0]}">배차 고르기</button><button type="button" class="btn sm" data-none="${x.rows[0]}">배차 없는 운행</button>` : '';
+    box.innerHTML = !list.length ? `<div class="empty">${r.items.length ? '해당하는 운행이 없습니다.' : `${ymText(r.ym)}에 올린 운송비 청구데이터도, 수송 배차도 없습니다.`}</div>` : `<div class="scroll-x"><table class="t"><thead><tr><th>일자</th><th>${other}</th><th>고객사</th><th>청구데이터의 운행</th><th>수송 정산의 배차</th><th class="r">청구 금액</th><th class="r">수송 정산</th><th class="r">차이</th><th>상태</th>${edit ? '<th></th>' : ''}</tr></thead><tbody>
+      ${list.slice(0, MAX).map(x => { const t = x.dispatch ? r.trips[x.dispatch] : null, [c, l, why] = TRIP[x.state], gap = x.billed != null && x.due != null ? x.billed - x.due : null; return `<tr><td>${esc(x.date?.slice(5) || '—')}</td><td>${esc(x.party)}</td><td>${esc(t ? t.customers.join(', ') : x.customer || (x.own ? '당사 부담' : '')) || '<span class="pill orange">미지정</span>'}</td>
+        <td class="wrap" style="min-width:140px">${x.rows.length ? `<span class="stack"><span>${esc(tripPlace(x) || '구간 없음')}</span><span class="sub">${esc([x.ton, x.no, x.rows.length > 1 && `${x.rows.length}줄 합계`, x.bill_ym !== r.ym && `${ymText(x.bill_ym)} 청구`].filter(Boolean).join(' · '))}</span></span>` : '<span class="sub">—</span>'}</td><td class="wrap" style="min-width:140px">${t ? tripCell(t) : '<span class="sub">—</span>'}</td>
+        <td class="r">${x.billed == null ? '<span class="sub">—</span>' : won(x.billed)}</td><td class="r">${x.due == null ? '<span class="sub">—</span>' : won(x.due)}</td><td class="r">${gap == null ? '<span class="sub">—</span>' : gap ? `<b>${gap > 0 ? '+' : ''}${won(gap)}</b>` : '0'}</td>
+        <td><span class="stack"><span><span class="pill ${x.none ? '' : c}" title="${esc(why)}">${x.none ? '배차 없는 운행으로 확인' : l}</span></span>${x.auto ? '<span class="sub">자동으로 이음</span>' : ''}</span></td>${edit ? `<td><span style="display:flex;flex-direction:column;gap:6px">${act(x)}</span></td>` : ''}</tr>`; }).join('')}</tbody></table></div>${list.length > MAX ? `<div class="card-b"><span class="sub">${won(list.length)}건 가운데 ${won(MAX)}건만 보입니다. 상태나 업체를 골라 좁혀 주세요.</span></div>` : ''}`;
+    const save = async body => { try { const x = await api('/carrier-bills/trips', { method: 'PUT', body }); if (x.twice) toast('이었습니다. 이 운행이 정산 검증에 이미 두 번 들어 있습니다. 한쪽을 [제외]해 주세요.', true); else toast('저장했습니다.'); await load(); return true; } catch (e) { toast(errText(e), true); return false; } };
+    box.querySelectorAll('[data-none]').forEach(b => { b.onclick = () => { b.disabled = true; save({ row: Number(b.dataset.none), none: true }); }; });
+    box.querySelectorAll('[data-undo]').forEach(b => { b.onclick = () => { b.disabled = true; save({ row: Number(b.dataset.undo) }); }; });
+    box.querySelectorAll('[data-open]').forEach(b => { b.onclick = () => choose(r.items.find(x => x.rows[0] === Number(b.dataset.open)), save); });
+  }
+  /** 비슷한 배차를 먼저 보여 주고, 없으면 그 달 배차에서 찾음 */
+  function choose(x, save) {
+    const cand = x.cand || [], all = Object.values(r.trips).filter(t => !t.cancelled);
+    const m = modal('같은 운행 고르기', `<div class="notice">${esc([x.date, x.party, tripPlace(x), x.ton].filter(Boolean).join(' · '))} · 청구 ${won(x.billed)}원</div><input class="inp" type="search" data-find placeholder="배차번호, 고객사, 상하차지로 이 달 배차 찾기" aria-label="배차 찾기" style="margin:12px 0"><div data-list></div>`, { wide: true, footer: '<button type="button" class="btn" data-close>닫기</button>' });
+    const show = q => {
+      const words = q.toLowerCase().split(/\s+/).filter(Boolean), hit = words.length ? all.filter(t => { const s = [t.no, t.date, tripPlace(t), t.ton, t.carrier, ...t.customers].filter(Boolean).join(' ').toLowerCase(); return words.every(w => s.includes(w)); }) : cand.map(i => r.trips[i]);
+      m.el.querySelector('[data-list]').innerHTML = !hit.length ? `<div class="empty">${words.length ? '찾은 배차가 없습니다.' : '비슷한 배차가 없습니다. 위에서 찾아 보세요.'}</div>` : `<div class="scroll-x"><table class="t"><thead><tr><th>상차일</th><th>배차번호</th><th>구간</th><th>톤수</th><th>고객사</th><th>운송사</th><th></th></tr></thead><tbody>${hit.slice(0, 100).map(t => `<tr><td>${esc(t.date)}</td><td>${esc(t.no)}</td><td class="wrap">${esc(tripPlace(t))}</td><td>${esc(t.ton || '')}</td><td>${esc(t.customers.join(', '))}</td><td>${esc(t.carrier || '')}</td><td><button type="button" class="btn sm primary" data-link="${t.id}">잇기</button>${t.linked ? '<div class="sub">다른 청구와 이은 배차</div>' : ''}</td></tr>`).join('')}</tbody></table></div>`;
+      m.el.querySelectorAll('[data-link]').forEach(b => { b.onclick = async () => { b.disabled = true; if (await save({ row: x.rows[0], dispatch: Number(b.dataset.link) })) m.close(); else b.disabled = false; }; });
+    };
+    m.el.querySelector('[data-find]').oninput = e => show(e.target.value.trim());
+    show('');
+  }
+  await load();
+}
 
 /* ---------- 정산서 한 건: 고객사 잇기 · 내역 ---------- */
 async function detail(page, actions, id) {
