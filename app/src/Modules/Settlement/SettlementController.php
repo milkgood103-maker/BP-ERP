@@ -490,7 +490,9 @@ class SettlementController
             }
             if ($log) {
                 self::touch($s);
-                Audit::log('settlement', 'partner_settlement', (int)$s['id'], 'rows', $log);
+                // 몇천 줄을 한 번에 처리하면 줄마다의 기록이 이력 칸(TEXT 64KB)을 넘어 저장이 막힘. 그때는 처음 200줄과 줄 수만
+                $big = strlen(json_encode($log, JSON_UNESCAPED_UNICODE)) > 60000;
+                Audit::log('settlement', 'partner_settlement', (int)$s['id'], 'rows', $big ? ['rows' => count($log), 'first' => array_slice($log, 0, 200, true)] : $log);
             }
         });
         return ['ok' => true];
