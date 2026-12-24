@@ -85,6 +85,7 @@ class ContractController
             // 기간이 지난 계약도 [계약 종료]를 누르기 전에는 진행중에 함께 보임 (12-22 사용자: 갱신 협의 중인 계약이 있음)
             'active' => " AND NOT $ended AND c.start_date <= '$today'",
             'expired' => " AND NOT $ended AND c.end_date < '$today'",
+            'extended' => " AND NOT $ended AND c.first_end < '$today' AND c.end_date >= '$today'",
             'planned' => " AND NOT $ended AND c.start_date > '$today'",
             'ended' => " AND $ended",
         ][(string)$req->query('state', '')] ?? '';
@@ -108,10 +109,12 @@ class ContractController
                 $sections[] = ['key' => $s] + ($chains[$id][$s] ?? self::chain([]));
             }
             $items[] = ['id' => $id, 'state' => self::state($r), 'sections' => $sections, 'biz' => self::bizOf($r)]
-                + array_intersect_key($r, array_flip(['customer_name', 'contract_name', 'title', 'contract_date', 'start_date', 'end_date']));
+                + array_intersect_key($r, array_flip(['customer_name', 'contract_name', 'title', 'contract_date', 'start_date', 'end_date'])) + self::renewal($r);
         }
         return [
             'today' => $today,
+            // 종료일이나 연장이 끝나 연장할지 정해야 하는 계약 수 (검색과 상관없이)
+            'expired_count' => (int)Db::value("SELECT COUNT(*) FROM contracts c WHERE NOT $ended AND c.end_date < '$today'"),
             'items' => $items,
             'biz_types' => array_keys(self::BIZ),
             'section_labels' => array_map(fn($d) => $d['label'], Sections::SECTIONS),
@@ -126,7 +129,7 @@ class ContractController
         QuoteController::internal();
         $c = self::find($req->id());
         $id = (int)$c['id'];
-        $out = array_intersect_key($c, array_flip(['customer_name', 'contract_name', 'title', 'contract_date', 'start_date', 'end_date', 'memo']));
+        $out = array_intersect_key($c, array_flip(['customer_name', 'contract_name', 'title', 'contract_date', 'start_date', 'end_date', 'memo'])) + self::renewal($c);
         return $out + self::common() + self::content($c, Auth::can('contract.cost')) + [
             'id' => $id,
             'biz' => self::bizOf($c),
@@ -414,6 +417,9 @@ class ContractController
             // 직접 등록한 계약의 제목은 사업 구분을 따름. 예전에 적은 제목은 그대로 둠
             $title = $c['title'] === $was ? implode('·', $biz) : $c['title'];
             $free = $c['quote_id'] === null ? self::freeContent(['title' => $title] + $in) : null; // 견적 없는 계약은 고객사 단가까지 고칠 수 있음
+            if (!array_key_exists('renewals', $in) && ($c['renewals'] ?? '') !== '') { // 업데이트 전에 열어 둔 화면: 그 화면의 종료일은 연장까지 더한 날
+                $head = array_merge($head, $head['end_date'] === $c['end_date'] ? array_intersect_key($c, array_flip(['first_end', 'renewals'])) : ['first_end' => null, 'renewals' => '']);
+            }
             $head += ['biz' => implode(',', $biz)] + ($free[0] ?? []);
             $chains = self::chains($in, self::split($head['section_order'] ?? $c['section_order']));
             $log = Audit::diff($c, $head);
@@ -494,6 +500,57 @@ class ContractController
         return ['ok' => true];
     }
 
+    /** 종료일이 지난 계약을 정한 년수만큼 연장 (12-24 사용자). 연장이 끝나면 다시 할 수 있고 차수가 올라감 */
+    public function renew(Request $req): array
+    {
+        QuoteController::internal();
+        $id = $req->id();
+        $years = self::years([$req->get('years')]);
+        if (!$years) {
+            throw HttpException::validation(['years' => '연장할 년수를 고르세요.']);
+        }
+        return Db::transaction(function () use ($id, $years) {
+            $c = self::find($id, true);
+            if (self::state($c) !== 'expired') {
+                throw new HttpException(409, '이미 연장했거나 종료한 계약입니다. 새로 열어 확인하세요.');
+            }
+            $all = array_merge(self::renewal($c)['renewals'], $years);
+            $first = $c['first_end'] ?? $c['end_date'];
+            $set = ['first_end' => $first, 'renewals' => implode(',', $all), 'end_date' => self::extend($first, $all)];
+            Db::update('contracts', $set + ['version' => (int)$c['version'] + 1, 'updated_by' => Auth::id(), 'updated_at' => date('Y-m-d H:i:s')], $id);
+            Audit::log('contract', 'contract', $id, 'update', Audit::diff($c, $set));
+            return ['ok' => true, 'count' => count($all), 'end_date' => $set['end_date']];
+        });
+    }
+
+    /** 종료일 다음 날부터 연장 년수를 차례로 더한 마지막 날 */
+    private static function extend(string $end, array $years): string
+    {
+        foreach ($years as $y) {
+            $end = date('Y-m-d', strtotime(date('Y-m-d', strtotime("$end +1 day")) . " +$y year -1 day"));
+        }
+        return $end;
+    }
+
+    /** @return int[] 1~5년만, 많아도 20번 */
+    private static function years(array $list): array
+    {
+        return array_slice(array_values(array_filter(array_map(fn($y) => is_scalar($y) ? (int)$y : 0, $list), fn($y) => $y >= 1 && $y <= 5)), 0, 20);
+    }
+
+    /** 화면용 연장 정보: 원래 종료일, 연장 년수들, 오늘이 몇 차 연장인지(0 = 아직 연장 전) */
+    private static function renewal(array $c): array
+    {
+        $years = self::years(explode(',', (string)($c['renewals'] ?? '')));
+        $no = 0;
+        if ($years && $c['first_end']) {
+            while ($no < count($years) && date('Y-m-d') > self::extend($c['first_end'], array_slice($years, 0, $no))) {
+                $no++;
+            }
+        }
+        return ['first_end' => $c['first_end'] ?? null, 'renewals' => $years, 'renew_no' => $no];
+    }
+
     public function destroy(Request $req): array
     {
         QuoteController::internal();
@@ -519,6 +576,14 @@ class ContractController
         if ($head['end_date'] && $head['end_date'] < $head['start_date']) {
             throw HttpException::validation(['end_date' => '종료일이 시작일보다 빠릅니다.']);
         }
+        if (array_key_exists('renewals', $in)) { // 화면의 종료일은 연장 전 원래 종료일
+            $years = $head['end_date'] ? self::years((array)$in['renewals']) : [];
+            $head['first_end'] = $years ? $head['end_date'] : null;
+            $head['renewals'] = implode(',', $years);
+            if ($years) {
+                $head['end_date'] = self::extend($head['end_date'], $years);
+            }
+        }
         return $head;
     }
 
@@ -535,6 +600,9 @@ class ContractController
         $last = date('Y-m-d', strtotime("$start -1 day"));
         // 시작일이 이전 계약과 같거나 빠르면 겹치는 날이 없으므로 바로 종료 처리
         $set = $last < $o['start_date'] ? ['status' => 'ended'] : ['end_date' => $o['end_date'] ? min($o['end_date'], $last) : $last];
+        if (($o['renewals'] ?? '') !== '' && isset($set['end_date']) && $set['end_date'] !== $o['end_date']) {
+            $set += ['first_end' => null, 'renewals' => '']; // 새 계약이 이어받아 연장이 도중에 끝남 (이력에는 남음)
+        }
         Db::update('contracts', $set + ['version' => (int)$o['version'] + 1, 'updated_by' => Auth::id(), 'updated_at' => date('Y-m-d H:i:s')], $id);
         Audit::log('contract', 'contract', $id, 'update', Audit::diff($o, $set));
         return $id;
@@ -855,7 +923,7 @@ class ContractController
         return ['structure' => $s['structure'] ?? 'seq', 'tiers' => array_values(array_filter([$s['tier1_name'] ?? null, $s['tier2_name'] ?? null, $s['tier3_name'] ?? null, $s['tier4_name'] ?? null], fn($x) => $x !== null))];
     }
 
-    /** active 진행중 / planned 시작 전 / expired 종료일이 지났지만 아직 종료하지 않음 / ended 종료.
+    /** active 진행중 / extended 자동연장 중 / planned 시작 전 / expired 종료일이 지났지만 아직 종료하지 않음 / ended 종료.
      *  종료는 사람이 누르거나 새 계약으로 바뀌었을 때만 (12-22 사용자). $c 에 replaced 가 있어야 함 */
     private static function state(array $c): string
     {
@@ -866,6 +934,9 @@ class ContractController
         }
         if ($past) {
             return 'expired';
+        }
+        if (!empty($c['first_end']) && $c['first_end'] < $today) {
+            return 'extended';
         }
         return $c['start_date'] > $today ? 'planned' : 'active';
     }

@@ -16,4 +16,5 @@ $router->add('POST', $c, [ContractController::class, 'store'], 'contract.edit');
 $router->add('GET', "$c/{id}", [ContractController::class, 'show'], 'contract.view');
 $router->add('PUT', "$c/{id}", [ContractController::class, 'update'], 'contract.edit');
 $router->add('POST', "$c/{id}/end", [ContractController::class, 'end'], 'contract.edit');
+$router->add('POST', "$c/{id}/renew", [ContractController::class, 'renew'], 'contract.edit');
 $router->add('DELETE', "$c/{id}", [ContractController::class, 'destroy'], 'contract.delete');
