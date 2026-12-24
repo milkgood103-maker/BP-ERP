@@ -342,6 +342,8 @@ export async function render(page, actions) {
   function buy(x) {
     const last = meta.last[x.item], fresh = x.status === 'wait';
     const m = modal(`${x.item} 구매 내역`, `<form style="display:contents"><span class="sub">${day(x.asked_on)} ${esc(x.asked_by)} · ${esc(x.center)}${x.qty ? ` · 요청 ${num(x.qty)}개` : ''}${x.note ? ` · ${esc(x.note)}` : ''}${link(x)}</span>
+      <div class="field"><span>구매 사진 (4장까지)</span><div data-old style="display:flex;flex-direction:column"></div><div data-stage style="display:flex;flex-direction:column;gap:8px"></div>
+        <span class="sub" style="font-weight:400">고객사에 내는 영수증에 함께 나가니 비밀번호, 집 주소, 카드번호가 보이지 않는지 확인해 주세요.</span></div>
       <div class="grid g2"><label class="field">구매일<input type="date" class="inp" name="bought_on" max="${today()}" value="${esc(x.bought_on || (fresh ? today() : ''))}"></label>
         <label class="field">쇼핑몰<input class="inp" name="shop" maxlength="50" list="sup-shops" autocomplete="off" value="${esc(x.shop || (fresh ? last?.shop || '' : ''))}"></label>
         <div data-shop style="grid-column:1/-1"></div>
@@ -351,8 +353,6 @@ export async function render(page, actions) {
         <div class="field">합계 (금액 + 배송비)<div class="ct-v" data-sum></div></div></div>
       <label class="field">쇼핑몰 주문번호<input class="inp" name="order_no" maxlength="50" autocomplete="off" placeholder="적어 두면 같은 주문의 운송장번호를 한 번에 넣을 수 있음" value="${esc(x.order_no || '')}"></label>
       <label class="field">구매 비고<input class="inp" name="buy_note" maxlength="500" value="${esc(x.buy_note || '')}"></label>
-      <div class="field"><span>구매 사진 (4장까지)</span><div data-old style="display:flex;flex-direction:column"></div><div data-stage style="display:flex;flex-direction:column;gap:8px"></div>
-        <span class="sub" style="font-weight:400">구매 화면을 캡처(윈도우 키 + Shift + S)한 뒤 이 창에서 Ctrl+V를 누르세요. 고객사에 내는 영수증에 함께 나가니 비밀번호, 집 주소, 카드번호가 보이지 않는지 확인해 주세요.</span></div>
       <datalist id="sup-shops">${names(meta, 'shop').map(s => `<option value="${esc(s)}">`).join('')}</datalist></form>`, { footer: FOOT(), onClose: () => shots.done() }), form = m.el.querySelector('form');
     const val = k => Number(form.elements[k].value.replace(/\D/g, '')) || 0;
     const sum = () => {
@@ -363,7 +363,7 @@ export async function render(page, actions) {
     form.elements.shop.addEventListener('input', shop); shop();
     for (const k of ['price', 'shipping', 'buy_qty']) form.elements[k].addEventListener('input', e => { const n = e.target.value.replace(/\D/g, ''); e.target.value = n && Number(n).toLocaleString('ko-KR'); sum(); });
     sum();
-    const shots = stagePhotos(m.el.querySelector('[data-stage]'), { saved: () => x.buy_photos.length, label: '사진 고르기', onChange: () => {} });
+    const shots = stagePhotos(m.el.querySelector('[data-stage]'), { saved: () => x.buy_photos.length, label: '파일 고르기', capture: !isMobile(), onChange: () => {} });
     if (x.buy_photos.length) photoGrid(m.el.querySelector('[data-old]'), x, { manage, key: 'buy_photos', onChange: shots.draw });
     submit(m, form, async () => {
       const body = new FormData();

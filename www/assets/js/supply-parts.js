@@ -55,17 +55,20 @@ function pickMore(input, room, done) {
     if (room() > 0 && ok.length) done(ok.slice(0, room()));
   };
 }
-/** 아직 안 올린 사진 칸: 고르기, 끌어다 놓기(drop-file.js), 화면 캡처 붙여넣기(Ctrl+V). saved = 이미 저장된 장수 */
-export function stagePhotos(box, { saved, label, onChange }) {
+/** 아직 안 올린 사진 칸: 고르기, 끌어다 놓기(drop-file.js), 화면 캡처 붙여넣기(Ctrl+V). saved = 이미 저장된 장수.
+ *  capture: 캡처를 붙여넣는 큰 상자로 보임 (12-24 사용자: 캡처한 사진을 바로 넣기) */
+export function stagePhotos(box, { saved, label, onChange, capture }) {
   const files = [], room = () => MAX_PHOTOS - saved() - files.length;
-  box.innerHTML = `<div class="files" data-new></div><label class="btn" data-pick style="align-self:flex-start">${icon.plus}<span></span>${PICK}</label>`;
+  const pickBtn = cls => `<label class="btn${cls}" data-pick>${icon.plus}<span></span>${PICK}</label>`;
+  box.innerHTML = `<div class="files" data-new></div>${capture ? `<div class="drop-box cap-box" data-cap><b>캡처한 뒤 여기에 Ctrl+V</b><span>윈도우 키 + Shift + S로 구매 화면을 캡처하세요</span>
+    <div class="m-row"><button type="button" class="btn primary" data-paste>캡처 붙여넣기</button>${pickBtn(' sm')}</div></div>` : pickBtn('')}`;
   const pick = box.querySelector('[data-pick]'), list = box.querySelector('[data-new]');
   const draw = () => {
     list.innerHTML = files.map((p, i) => `<div class="file"><img src="${p.src}" alt="올릴 사진 ${i + 1}"><button type="button" class="x" data-i="${i}" aria-label="사진 빼기">×</button></div>`).join('');
     list.hidden = !files.length;
     list.querySelectorAll('img').forEach(img => { img.onclick = () => zoom(img.src); });
     list.querySelectorAll('[data-i]').forEach(b => { b.onclick = () => { URL.revokeObjectURL(files.splice(Number(b.dataset.i), 1)[0].src); draw(); }; });
-    pick.hidden = room() <= 0;
+    (box.querySelector('[data-cap]') || pick).hidden = room() <= 0;
     pick.querySelector('span').textContent = `${label} (${MAX_PHOTOS - room()}/${MAX_PHOTOS})`;
   };
   const input = pick.querySelector('input');
@@ -76,10 +79,25 @@ export function stagePhotos(box, { saved, label, onChange }) {
     // 엑셀 칸을 복사하면 글자와 그림이 같이 옴: 글자 칸에서는 글자를 붙여넣음
     if (!got.length || (e.target.closest?.('input, textarea') && e.clipboardData.getData('text/plain'))) return;
     e.preventDefault();
+    put(got);
+  };
+  const put = got => {
     const data = new DataTransfer();
     got.forEach(f => data.items.add(f));
     input.files = data.files;
     input.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  // 누르면 복사해 둔 캡처를 바로 읽음. 크롬은 처음 한 번 허용할지 물음
+  const button = box.querySelector('[data-paste]');
+  if (button) button.onclick = async () => {
+    let items;
+    try { items = await navigator.clipboard.read(); } catch { toast('브라우저가 막아 바로 읽지 못했습니다. 이 창에서 Ctrl+V를 눌러 주세요.', true); return; }
+    const got = [];
+    for (const it of items) {
+      const type = it.types.find(t => t.startsWith('image/'));
+      if (type) got.push(new File([await it.getType(type)], '캡처.png', { type }));
+    }
+    if (got.length) put(got); else toast('복사된 캡처가 없습니다. 윈도우 키 + Shift + S로 캡처한 뒤 다시 눌러 주세요.', true);
   };
   document.addEventListener('paste', paste);
   draw();
