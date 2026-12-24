@@ -175,6 +175,15 @@ class BillSource
         [$open, $used] = TripMatch::open($ym, $customer, $m);
         $all = $base;
         $links = $hold = $away = $waiting = [];
+        // 배차 없이 이미 정산에 넣은 청구 줄과 비슷한 배차(나중에 만든 배차 등)는 그 줄을 잇거나 "배차 없는 운행"으로 정할 때까지 넣지 않음. 넣으면 같은 운행이 두 번
+        $picks = array_filter($m['state'], fn($s) => $s['dispatch'] === null && $s['cand'] && array_intersect($s['cand'], array_keys($open)));
+        foreach (array_chunk(array_keys($picks), 1000) as $ids) {
+            foreach (Db::all('SELECT DISTINCT bill_row_id FROM partner_settlement_rows WHERE customer_name = ? AND COALESCE(resolve_as, \'\') <> \'exclude\' AND bill_row_id IN (' . implode(',', $ids) . ')', [$customer]) as $r) {
+                $id = (int)$r['bill_row_id'];
+                $hold[$id] = true;
+                $open = array_diff_key($open, array_flip($picks[$id]['cand']));
+            }
+        }
         $mine = fn(int $d) => $m['trips'][$d]['ym'] === $ym && TripMatch::share($m['trips'][$d], $customer) !== null;
         $mate = $pairs + array_flip($pairs);
         foreach ($m['state'] as $id => $s) {
