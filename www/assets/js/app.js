@@ -315,6 +315,8 @@ async function staleReload() {
   } catch { return false; }
 }
 document.addEventListener('input', () => { touched = true; });
+// 사진 고르기·카메라에 다녀오면 다시 열림으로 잡히고, 고른 사진은 돌아온 뒤에야 들어오므로 누르는 순간부터 적던 것으로 봄
+document.addEventListener('click', e => { if (e.target.closest?.('input[type=file]')) touched = true; }, true);
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && isMobile() && !touched && !document.querySelector('.modal-bg')) staleReload(); // 적던 것이 있으면 화면을 옮길 때
 });
