@@ -270,19 +270,37 @@ class Documents
         return ['reasons' => $reasons, 'orders' => $orders, 'rounding' => $total - array_sum(array_column($orders, 'diff'))];
     }
 
-    /** 택배사가 직접 준 파일이면 그 택배사 (세부 시트를 택배사마다 나누는 데 씀). 문서에 나가는 이름이라 계약 단계에 있는 업체나 택배사가 아닌 협력사는 적지 않음 */
+    /** 이름만으로 알 수 있는 전국 택배사 => 문서에 적는 이름. 천일택배처럼 계약사나 협력사이기도 한 업체는 넣지 않음 */
+    private const COURIERS = ['한진택배' => '/(^|\|)한진($|\|)|한진택배/u', '롯데택배' => '/(^|\|)롯데($|\|)|롯데(택배|글로벌로지스)/u', 'CJ대한통운' => '/대한통운/u', '로젠택배' => '/로젠/u', '경동택배' => '/경동택배/u', '우체국택배' => '/우체국/u'];
+
+    /** 글자에 전국 택배사가 하나만 들어 있으면 그 이름 */
+    private static function nationwide(string $text): ?string
+    {
+        $hit = array_keys(array_filter(self::COURIERS, fn($re) => preg_match($re, str_replace(' ', '', $text))));
+        return count($hit) === 1 ? $hit[0] : null;
+    }
+
+    /**
+     * 이 줄의 택배사 (세부 시트를 택배사마다 나누는 데 씀). 청구데이터에서 온 줄은 그 자료의 택배사(carrier)를 쓰므로 여기는 직접 올린 파일.
+     * 주문의 청구 협력사 → 청구데이터 작성 → 이 줄이 지나는 계약 단계(동급이면 고른 곳 하나) → 파일 이름 차례로 전국 택배사를 찾음.
+     * 한진·롯데 같은 전국 택배사는 계약의 협력사로 적혀 있어도 적음 (12-24 사용자: 신도리코 한진 = 택배비1, 롯데 = 택배비2).
+     * 그 밖의 협력사는 문서에 나가면 안 되므로, 이름에 택배가 들어 있고 계약 단계에 없는 곳만 적음
+     */
     private static function courier(array $r): ?string
     {
-        $name = trim((string)$r['partner_name']);
-        if (isset($r['data']['side']) || !Calc::isCourier($name)) {
+        if (isset($r['data']['side'])) {
             return null;
         }
-        foreach ($r['calc']['levels'] ?? [] as $l) {
-            if (Calc::plain((string)$l['name']) === Calc::plain($name)) {
-                return null;
-            }
+        $name = trim((string)$r['partner_name']);
+        $levels = array_map(fn($l) => (string)$l['name'], $r['calc']['levels'] ?? []);
+        $hit = self::nationwide((string)($r['data']['worker'] ?? '')) ?? self::nationwide($name);
+        if ($hit !== null) {
+            return $hit;
         }
-        return $name;
+        if (Calc::isCourier($name) && !in_array(Calc::plain($name), array_map([Calc::class, 'plain'], $levels), true)) {
+            return $name;
+        }
+        return self::nationwide(implode('|', $levels)) ?? self::nationwide((string)($r['file_name'] ?? ''));
     }
 
     /** 한 줄에서 이 공급자가 받는 금액과 내역별 나눔 */
@@ -324,7 +342,7 @@ class Documents
             'settlement_id' => $r['settlement_id'], 'own' => $last, 'claimed' => $claimed, 'group' => $group, 'amount' => $amount, 'items' => $items,
             'cod' => $group === 'install' ? (float)($data['cod'] ?? 0) : 0.0,
             'dup' => !$old || ($r['order_no'] ?? null) === null ? null : implode('|', [$section, Calc::waybill($section, $r['order_no']), Calc::squash(Calc::source($section, $data, true)), Calc::squash(($data['order_type'] ?? '') . '|' . ($data['status'] ?? ''))]),
-            'detail' => (($type = $section === 'parcel' || $section === 'return' ? Calc::parcelType($data['carrier'] ?? null, $data['size'] ?? null)['type'] ?? null : null) !== null ? ['size' => $type] : []) + array_intersect_key($data, array_flip(self::DETAIL)) + ['settlement' => $r['settlement_id'], 'form' => $items ? array_key_last($items) : null, 'items' => $items, 'carrier' => $group === 'parcel' || $group === 'return' ? ($data['carrier'] ?? self::courier($r)) : null,
+            'detail' => (($type = $section === 'parcel' || $section === 'return' ? Calc::parcelType($data['carrier'] ?? null, $data['size'] ?? null)['type'] ?? null : null) !== null ? ['size' => $type] : []) + array_intersect_key($data, array_flip(self::DETAIL)) + ['settlement' => $r['settlement_id'], 'form' => $items ? array_key_last($items) : null, 'items' => $items, 'carrier' => $group === 'parcel' || $group === 'return' ? (isset($data['carrier']) ? self::nationwide((string)$data['carrier']) ?? $data['carrier'] : self::courier($r)) : null,
                 'extra_names' => implode(', ', array_intersect_key(Calc::EXTRAS, $extras)), 'plt' => $calc['pallet']['plt'] ?? null, 'per_plt' => $calc['pallet']['per_plt'] ?? null, 'qty_unit' => $calc['qty_unit'] ?? null] + [
                 'region' => $region ? Calc::REGIONS[$region] : null, 'cod' => $group === 'install' ? ($data['cod'] ?? null) : null, 'extra' => array_sum($extras) ?: null,
                 'unit' => $claimed ? ($data['unit'] ?? null) : ($level['unit'] ?? null), 'rate' => $claimed ? ($data['rate'] ?? $level['rate'] ?? null) : ($level['rate'] ?? null),

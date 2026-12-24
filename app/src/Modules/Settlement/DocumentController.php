@@ -210,7 +210,7 @@ class DocumentController
     private static function rows(string $ym, ?string $customer = null): array
     {
         $out = [];
-        foreach (Db::all("SELECT r.settlement_id, s.partner_name, s.vat_in, r.bill_row_id, r.section, r.customer_name, r.order_no, r.data, r.calc, r.resolve_as FROM partner_settlement_rows r JOIN partner_settlements s ON s.id = r.settlement_id
+        foreach (Db::all("SELECT r.settlement_id, s.partner_name, s.file_name, s.vat_in, r.bill_row_id, r.section, r.customer_name, r.order_no, r.data, r.calc, r.resolve_as FROM partner_settlement_rows r JOIN partner_settlements s ON s.id = r.settlement_id
             WHERE s.ym = ? AND s.status = 'confirmed'" . ($customer === null ? '' : ' AND r.customer_name = ?') . ' ORDER BY s.id, r.sort, r.id', $customer === null ? [$ym] : [$ym, $customer]) as $r) {
             $data = json_decode((string)$r['data'], true) ?: [];
             $calc = json_decode((string)$r['calc'], true) ?: [];
