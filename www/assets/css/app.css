@@ -247,6 +247,8 @@ pre.msg { white-space: pre-wrap; font-family: inherit; margin: 0; padding: 12px;
 /* 배차 창 지도 (상차·경유·하차와 길) */
 .dmap { height: 240px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #f3f4f6; }
 .dispatch-pop .dmap { height: 220px; }
+.dmap { position: relative; }
+.dmap-note { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px; text-align: center; font-size: 12px; color: var(--muted, #6b7280); z-index: 5; pointer-events: none; }
 body.m .dmap { height: 200px; }
 .map-pin { display: flex; align-items: center; gap: 4px; transform: translateY(0); white-space: nowrap; pointer-events: none; }
 .map-pin b { width: 22px; height: 22px; border-radius: 50%; color: #fff; font: 700 11px/22px sans-serif; text-align: center; border: 2px solid #fff; box-shadow: 0 1px 3px rgba(0,0,0,.35); }
