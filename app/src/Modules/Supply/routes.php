@@ -7,8 +7,8 @@ $router->add('GET', '/supplies/meta', [SupplyController::class, 'meta'], 'supply
 $router->add('GET', '/supplies/count', [SupplyController::class, 'count'], 'supply.manage');
 $router->add('GET', '/supplies/stats', [SupplyController::class, 'stats'], 'supply.manage');
 $router->add('POST', '/supplies', [SupplyController::class, 'store'], 'supply.request');
-$router->add('POST', '/supplies/import', [SupplyController::class, 'import'], 'supply.manage');
 $router->add('POST', '/supplies/options', [SupplyController::class, 'saveOption'], 'supply.manage');
+$router->add('POST', '/supplies/options/{id}/password', [SupplyController::class, 'shopPassword'], 'supply.login');
 $router->add('DELETE', '/supplies/options/{id}', [SupplyController::class, 'deleteOption'], 'supply.manage');
 $router->add('PUT', '/supplies/{id}', [SupplyController::class, 'update'], 'supply.request');
 $router->add('DELETE', '/supplies/{id}', [SupplyController::class, 'destroy'], 'supply.request');

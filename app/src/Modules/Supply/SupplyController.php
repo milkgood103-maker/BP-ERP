@@ -9,18 +9,21 @@ use App\Core\Db;
 use App\Core\HttpException;
 use App\Core\Input;
 use App\Core\Request;
+use App\Modules\Payroll\StaffPrivate;
 
 /**
  * 비품관리 (12-23 사용자: 구글 시트 "비품 구매 요청 리스트" 참조. 12-19: 구매·구매 리드타임·비용)
  *  - 요청(supply.request) → 구매 입력(supply.manage) → 도착 확인(누구나) 순서. 사지 않기로 하면 이유를 적고 '구매 안 함'
  *  - 청구처가 비면 당사 부담, 고객사를 고르면 그 고객사에 청구할 비용
+ *  - 신청자는 로그인한 사람 (12-24 사용자). 상품 주소를 비우면 고른 쇼핑몰의 주소, 쇼핑몰도 안 고르면 네이버 쇼핑
+ *  - 쇼핑몰 아이디·패스워드는 supply.login 이 있어야 보임. 패스워드는 암호문만 저장하고 [보기]를 누를 때만 보내며 이력에 남김
  *  - 금액은 supply.manage 가 있어야 보임. 요청만 하는 직원에게는 서버가 빼고 보냄
  */
 class SupplyController
 {
     public const OWN = 'BP프렌즈';
     private const KINDS = ['item' => '품목', 'center' => '센터', 'shop' => '쇼핑몰'];
-    private const IMPORT_MAX = 200;
+    private const NAVER = 'https://shopping.naver.com/';
     /** 고객사 약칭이 바뀌면 따라가고, 고객사가 없어졌으면 적어 둔 이름 */
     private const BILL = "COALESCE(c.name, r.bill_name, '" . self::OWN . "')";
     private const FROM = 'FROM supply_requests r LEFT JOIN customers c ON c.id = r.customer_id';
@@ -71,18 +74,16 @@ class SupplyController
             $last[$r['item']] = ['on' => $r['bought_on'], 'shop' => $r['shop'], 'qty' => $r['buy_qty'] === null ? null : (int)$r['buy_qty'], 'url' => $r['url'] ?? ($last[$r['item']]['url'] ?? null), 'note' => $r['note']]
                 + ($money && $r['price'] !== null ? ['unit' => $this->unit($r)] : []);
         }
+        $login = Auth::can('supply.login');
         $out = [
-            'options' => array_map(fn($o) => ['id' => (int)$o['id'], 'active' => (int)$o['active']] + $o, Db::all('SELECT id, kind, name, active FROM supply_options ORDER BY kind, name')),
+            'options' => array_map(fn($o) => ['id' => (int)$o['id'], 'kind' => $o['kind'], 'name' => $o['name'], 'active' => (int)$o['active']]
+                + ($o['kind'] === 'shop' ? ['url' => $o['url']] + ($login ? ['login_id' => $o['login_id'], 'has_pw' => $o['login_pw'] !== null] : []) : []), Db::all('SELECT * FROM supply_options ORDER BY kind, name')),
             'customers' => array_map(fn($c) => ['id' => (int)$c['id'], 'name' => $c['name']], Db::all('SELECT id, name FROM customers WHERE active = 1 ORDER BY name')),
             'bills' => array_column(Db::all('SELECT DISTINCT ' . self::BILL . ' AS b ' . self::FROM . ' WHERE r.customer_id IS NOT NULL OR r.bill_name IS NOT NULL ORDER BY b'), 'b'),
             'last' => (object)$last,
             'open' => Db::all("SELECT id, center, item, asked_on, asked_by, status FROM supply_requests WHERE status IN ('wait', 'bought') ORDER BY asked_on"),
             'my_center' => Db::value('SELECT center FROM supply_requests WHERE user_id = ? ORDER BY id DESC LIMIT 1', [Auth::id()]),
         ];
-        if ($money) {
-            $in = Auth::perm()['internal'];
-            $out['people'] = array_map(fn($u) => ['id' => (int)$u['id'], 'name' => $u['name']], Db::all('SELECT id, name FROM users WHERE active = 1 AND role IN (' . implode(',', array_fill(0, count($in) + 1, '?')) . ') ORDER BY name', [...$in, Auth::WORKER]));
-        }
         return $out;
     }
 
@@ -176,7 +177,7 @@ class SupplyController
     {
         $r = $this->find($req);
         $this->must($r, ['bought', 'arrived', 'rejected']);
-        $clear = ['status' => 'wait', 'bought_on' => null, 'shop' => null, 'buy_qty' => null, 'price' => null, 'shipping' => 0, 'buy_note' => null, 'arrived_on' => null];
+        $clear = ['status' => 'wait', 'bought_on' => null, 'buy_qty' => null, 'price' => null, 'shipping' => 0, 'buy_note' => null, 'arrived_on' => null];
         // 구매 내역 없이 들어온 줄(시트)은 도착 대기로 가면 살 때 적을 칸이 비므로 바로 구매 대기로
         $this->save($r, $r['status'] === 'arrived' && $r['bought_on'] ? ['status' => 'bought', 'arrived_on' => null] : $clear, 'undo');
         return ['ok' => true];
@@ -233,7 +234,23 @@ class SupplyController
             }
         }
         $data = ['kind' => $kind, 'name' => $name, 'active' => array_key_exists('active', $in) ? Input::bool($in, 'active') : 1];
-        return Db::transaction(function () use ($old, $id, $data, $kind, $name) {
+        $pw = '';
+        if ($kind === 'shop') {
+            if (array_key_exists('url', $in)) {
+                $data['url'] = $this->url($in);
+            }
+            if (Auth::can('supply.login')) {
+                if (array_key_exists('login_id', $in)) {
+                    $data['login_id'] = Input::str($in, 'login_id', 100);
+                }
+                $pw = (string)($in['login_pw'] ?? ''); // 앞뒤 빈칸도 패스워드일 수 있어 다듬지 않음. 비우면 지금 값을 그대로 둠
+                if (mb_strlen($pw) > 200) {
+                    throw HttpException::validation(['login_pw' => '패스워드는 200자까지 적을 수 있습니다.']);
+                }
+            }
+        }
+        $clearPw = $pw === '' && !empty($in['pw_delete']) && Auth::can('supply.login');
+        return Db::transaction(function () use ($old, $id, $data, $kind, $name, $pw, $clearPw) {
             if (!$old) {
                 $id = Db::insert('supply_options', $data);
             } else {
@@ -242,9 +259,22 @@ class SupplyController
                     Db::query("UPDATE supply_requests SET `$kind` = ? WHERE `$kind` = ?", [$name, $old['name']]);
                 }
             }
-            Audit::log('supply', 'option', $id, $old ? 'update' : 'create', $old ? Audit::diff($old, $data) : $data);
+            if ($pw !== '' || $clearPw) {
+                Db::update('supply_options', ['login_pw' => $clearPw ? null : StaffPrivate::seal($pw, "supply_shop:$id")], $id);
+            }
+            Audit::log('supply', 'option', $id, $old ? 'update' : 'create', ($old ? Audit::diff($old, $data) : $data) + ($pw !== '' || $clearPw ? ['login_pw' => $clearPw ? '지움' : '바꿈'] : []));
             return ['id' => $id];
         });
+    }
+
+    /** 쇼핑몰 패스워드 한 개. 누가 언제 봤는지 먼저 남김 (패스워드는 남기지 않음) */
+    public function shopPassword(Request $req): array
+    {
+        header('Cache-Control: no-store');
+        $o = Db::one("SELECT id, name, login_pw FROM supply_options WHERE id = ? AND kind = 'shop'", [$req->id()]) ?? throw new HttpException(404, '없는 쇼핑몰입니다.');
+        $pw = StaffPrivate::open($o['login_pw'], "supply_shop:{$o['id']}") ?? throw new HttpException(404, '저장한 패스워드가 없습니다.');
+        Audit::log('supply', 'option', (int)$o['id'], 'view', ['item' => 'login_pw', 'name' => $o['name']]);
+        return ['password' => $pw];
     }
 
     /** 고르기 목록에서만 지움. 지난 줄은 이름을 글자로 갖고 있어 그대로 남음 */
@@ -253,77 +283,9 @@ class SupplyController
         $id = $req->id();
         $old = Db::one('SELECT * FROM supply_options WHERE id = ?', [$id]) ?? throw new HttpException(404, '없는 항목입니다.');
         Db::query('DELETE FROM supply_options WHERE id = ?', [$id]);
+        unset($old['login_pw']);
         Audit::log('supply', 'option', $id, 'delete', $old);
         return ['ok' => true];
-    }
-
-    /**
-     * 구글 시트에서 가져오기. 같은 줄은 한 번만 넣고, 전에 가져온 줄이 아직 구매 대기인데 시트에 구매 내역이 적혔으면 그 내용만 채움.
-     * commit 이 없으면 넣어 본 뒤 되돌려 결과만 알려 줌
-     */
-    public function import(Request $req): array
-    {
-        $in = $req->input();
-        $rows = is_array($in['rows'] ?? null) ? array_values(array_filter($in['rows'], 'is_array')) : [];
-        if (!$rows || count($rows) > self::IMPORT_MAX) {
-            throw new HttpException(422, $rows ? '한 번에 ' . self::IMPORT_MAX . '줄까지 보낼 수 있습니다.' : '가져올 줄이 없습니다.');
-        }
-        $commit = !empty($in['commit']);
-        $users = [];
-        foreach (Db::all('SELECT id, name FROM users ORDER BY active, id DESC') as $u) {
-            $users[$u['name']] = (int)$u['id'];
-        }
-        $done = ['added' => 0, 'filled' => 0, 'same' => 0, 'amount' => 0];
-        $pdo = Db::pdo();
-        $pdo->beginTransaction();
-        try {
-            foreach ($rows as $n => $l) {
-                $at = Input::str($l, 'at', 40) ?? ($n + 1) . '번째 줄';
-                $status = (string)($l['status'] ?? '');
-                if (!in_array($status, ['wait', 'arrived', 'rejected'], true)) {
-                    throw new HttpException(422, "$at: 형식이 올바르지 않습니다.");
-                }
-                try {
-                    $buy = ['status' => $status, 'bought_on' => $this->date($l, 'bought_on'), 'shop' => Input::str($l, 'shop', 50), 'buy_qty' => $this->whole($l, 'buy_qty'),
-                        'price' => $this->whole($l, 'price'), 'shipping' => $this->whole($l, 'shipping') ?? 0, 'buy_note' => Input::str($l, 'buy_note', 500)];
-                    $data = ['asked_on' => $this->date($l, 'asked_on'), 'center' => Input::str($l, 'center', 50), 'asked_by' => Input::str($l, 'asked_by', 50), 'item' => Input::str($l, 'item', 50)];
-                    Input::required($data, ['asked_on' => '구매 요청일', 'center' => '센터', 'asked_by' => '신청자', 'item' => '품목']);
-                    $data += $this->bill($l, null, true) + ['qty' => $this->whole($l, 'qty'), 'note' => Input::str($l, 'note', 500), 'url' => $this->url($l)];
-                } catch (HttpException $e) {
-                    throw new HttpException(422, "$at: " . ($e->fields ? implode(' ', $e->fields) : $e->getMessage()));
-                }
-                // n: 날짜·센터·신청자·품목·비고가 모두 같은 줄이 시트에 여러 개일 때의 순서
-                $key = sha1(json_encode([$data['asked_on'], Input::str($l, 'raw_center', 50) ?? $data['center'], $data['asked_by'], $data['item'], $data['note'], (int)($l['n'] ?? 0)], JSON_UNESCAPED_UNICODE));
-                $old = Db::one('SELECT id, status FROM supply_requests WHERE src_key = ?', [$key]);
-                if ($old && ($old['status'] !== 'wait' || $status === 'wait')) {
-                    $done['same']++;
-                    continue;
-                }
-                $done['amount'] += (int)$buy['price'] + $buy['shipping'];
-                if ($old) {
-                    Db::update('supply_requests', $buy + ['updated_by' => Auth::id(), 'updated_at' => date('Y-m-d H:i:s')], (int)$old['id']);
-                    $done['filled']++;
-                    continue;
-                }
-                foreach (['item' => $data['item'], 'center' => $data['center'], 'shop' => $buy['shop']] as $kind => $name) {
-                    if ($name !== null) {
-                        Db::query('INSERT IGNORE INTO supply_options (kind, name) VALUES (?, ?)', [$kind, $name]);
-                    }
-                }
-                Db::insert('supply_requests', $data + $buy + ['user_id' => $users[$data['asked_by']] ?? null, 'src_key' => $key, 'created_by' => Auth::id()]);
-                $done['added']++;
-            }
-            if ($commit) {
-                Audit::log('supply', 'import', null, 'create', $done);
-            }
-            $commit ? $pdo->commit() : $pdo->rollBack();
-        } catch (\Throwable $e) {
-            if ($pdo->inTransaction()) {
-                $pdo->rollBack();
-            }
-            throw $e;
-        }
-        return $done;
     }
 
     // ───────── 도우미 ─────────
@@ -390,22 +352,12 @@ class SupplyController
         }
         $this->option('center', $data['center'], $old['center'] ?? null);
         $me = Auth::user();
-        $who = Auth::can('supply.manage') ? Input::int($in, 'user_id') : null; // 다른 사람 대신 적는 것은 구매 담당만
-        if ($old && ($who === null || $who === (int)$old['user_id'])) {
-            $data += ['user_id' => $old['user_id'], 'asked_by' => $old['asked_by']];
-        } elseif ($who !== null && $who !== (int)$me['id']) {
-            $u = Db::one('SELECT id, name, partner_id FROM users WHERE id = ? AND active = 1', [$who]);
-            if (!$u || $u['partner_id'] !== null) {
-                throw HttpException::validation(['user_id' => '신청자를 다시 골라 주세요.']);
-            }
-            $data += ['user_id' => (int)$u['id'], 'asked_by' => $u['name']];
-        } else {
-            $data += ['user_id' => (int)$me['id'], 'asked_by' => $me['name']];
-        }
+        // 신청자는 로그인한 사람. 다른 사람이 고쳐도 처음 신청한 사람 그대로
+        $data += $old ? ['user_id' => $old['user_id'], 'asked_by' => $old['asked_by']] : ['user_id' => (int)$me['id'], 'asked_by' => $me['name']];
         return $data + $this->bill($in, $old);
     }
 
-    private function bill(array $in, ?array $old = null, bool $anyName = false): array
+    private function bill(array $in, ?array $old = null): array
     {
         $id = Input::int($in, 'customer_id');
         if ($id) {
@@ -415,9 +367,9 @@ class SupplyController
             $name = Db::value('SELECT name FROM customers WHERE id = ?', [$id]) ?? throw HttpException::validation(['customer_id' => '청구처를 다시 골라 주세요.']);
             return ['customer_id' => $id, 'bill_name' => $name];
         }
-        // 거래처에 없는 이름은 시트에서 가져온 줄에만 있음
+        // 거래처에 없는 이름은 예전에 시트에서 가져온 줄에만 있음 (가져오기는 12-24 사용자 요청으로 없앰)
         $name = Input::str($in, 'bill_name', 100);
-        return ['customer_id' => null, 'bill_name' => $anyName || ($old && $old['customer_id'] === null && $name === $old['bill_name']) ? $name : null];
+        return ['customer_id' => null, 'bill_name' => $old && $old['customer_id'] === null && $name === $old['bill_name'] ? $name : null];
     }
 
     private function line(array $l, string $at = '', ?array $old = null): array
@@ -432,7 +384,16 @@ class SupplyController
             }
             Input::required($data, ['item' => '품목']);
             $this->option('item', $data['item'], $old['item'] ?? null);
-            return $data + ['note' => Input::str($l, 'note', 500), 'url' => $this->url($l)];
+            $data += ['note' => Input::str($l, 'note', 500), 'url' => $this->url($l)];
+            if ($old && in_array($old['status'], ['bought', 'arrived'], true)) {
+                return $data; // 산 줄의 쇼핑몰은 실제로 산 곳이라 구매 내역에서만 고침
+            }
+            $data['shop'] = Input::str($l, 'shop', 50);
+            if ($data['shop'] !== null) {
+                $this->option('shop', $data['shop'], $old['shop'] ?? null);
+            }
+            $data['url'] ??= $data['shop'] === null ? self::NAVER : Db::value("SELECT url FROM supply_options WHERE kind = 'shop' AND name = ?", [$data['shop']]);
+            return $data;
         } catch (HttpException $e) {
             throw $at === '' ? $e : new HttpException(422, $at . implode(' ', $e->fields));
         }

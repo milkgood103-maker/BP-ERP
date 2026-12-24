@@ -12,7 +12,7 @@ const PERM_ROWS = [
   ['contract.view', '계약 조회 (고객사 단가·계약 구조)'], ['contract.cost', '계약 하불 단가·손익 보기'], ['contract.edit', '계약 등록·수정 (하불 단가 보기도 켜야 함)'], ['contract.delete', '계약 삭제'],
   ['settle.view', '정산 검증 조회 (하불 단가 보기도 켜야 함)'], ['settle.edit', '정산 원자료 올리기·주문 처리'], ['settle.confirm', '정산 확정'], ['settle.unconfirm', '정산 확정 해제'],
   ['attendance.view', '근태 관리 보기 (전 직원 출퇴근)'], ['attendance.edit', '근태 시트 연결·판정 기준·근무지 위치·출퇴근 승인'], ['payroll.manage', '급여 관리·도급 관리 (전 직원 급여 보기·설정·확정)'],
-  ['supply.request', '비품 요청·도착 확인 (금액은 안 보임)'], ['supply.manage', '비품 구매 입력·비용 보기·품목 관리'],
+  ['supply.request', '비품 요청·도착 확인 (금액은 안 보임)'], ['supply.manage', '비품 구매 입력·비용 보기·품목 관리'], ['supply.login', '비품 쇼핑몰 아이디·패스워드 보기'],
   ['master.view', '기준정보 조회'], ['master.edit', '기준정보 등록·수정'], ['users.manage', '사용자 계정 관리'],
 ];
 const has = (list, p) => list.some(x => x === '*' || x === p || (x.endsWith('.*') && p.startsWith(x.slice(0, -1))));

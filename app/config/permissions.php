@@ -16,7 +16,7 @@
  *  settle.unconfirm  협력사 정산 확정 해제 (수송 정산과 같게 대표·수석만)
  *  attendance.view 근태현황 보기 (직원 개인정보)    attendance.edit  시트 연결·파일 올리기·판정 기준
  *  payroll.manage  급여 전부 (전 직원 급여 보기·설정·확정·명세서 보내기)와 도급 관리. 기본은 대표만
- *  supply.request  비품 요청·도착 확인 (금액은 안 보임)    supply.manage  구매 입력·비용·품목·시트 가져오기
+ *  supply.request  비품 요청·도착 확인 (금액은 안 보임)    supply.manage  구매 입력·비용·품목    supply.login  쇼핑몰 아이디·패스워드 보기
  *  master.view / master.edit  (고객사·청구처·수송사·차량·센터)
  *  users.manage
  *
