@@ -515,6 +515,16 @@ function detail(page, actions, c) {
     const pcols = [...split(perTier), ...split(prices)], cols = layout(prices);
     const canType = ({ p, t, m }, r) => edit && !m && p.key !== 'total' && (t > 0 ? t <= tiers.length : own(r) || grades.includes(p.key));
     const fmt = (p, v) => empty(v) ? '' : n(v) == null || p.type === 'text' ? String(v) : comma(n(v)) + (p.type === 'pct' ? '%' : '');
+    /** 택배비 정산등급은 "세변합-운임타입-계약단가"로 보여 줌. 예) 60-S-2164 (12-24 사용자). 저장하는 값은 운임타입 그대로라 정산 검증의 매칭은 바뀌지 않음.
+     *  계약단가는 고객사(계약사) 택배비. 비어 있으면 세변합과 타입만 */
+    const gradeText = r => {
+      const name = String(r.data.settle ?? '').trim(), size = n(r.data.size);
+      if (cur !== 'parcel' || !name || size == null) return name;
+      const type = name.replace(new RegExp(`\\s+${size}$`), '');
+      return [size, type, n(r.data.fee)].filter(x => x != null).join('-');
+    };
+    /** 보이는 모양 그대로 적거나 붙여 넣어도 운임타입만 저장 */
+    const gradeName = text => cur === 'parcel' ? /^\d+(?:\.\d+)?-(.+)-[\d,]+$/.exec(text.trim())?.[1] ?? text : text;
     /** 한 칸의 값. 청구합계의 하불은 택배비+작업비+합포장비 */
     const val = (r, p, t) => {
       if (t <= 0) return r.data[p.key];
@@ -564,10 +574,10 @@ function detail(page, actions, c) {
         <tr>${checks ? `<th class="ck"${group ? ' rowspan="2"' : ''}><input type="checkbox" data-all aria-label="모든 줄 선택"></th>` : ''}${info.map(x => `<th class="${stick(x)}"${group ? ' rowspan="2"' : ''}>${esc(head(cur, x))}</th>`).join('')}${perTier.map(p => `<th class="g" colspan="${slots + 1}">${esc(head(cur, p))}</th>`).join('')}${prices.map(p => `<th class="g" colspan="${slots + 1}">${esc(head(cur, p))}${wide ? ' 단가' : ''}</th>${wide && slots ? `<th class="mg first" colspan="${slots}">${esc(head(cur, p))} 손익</th>` : ''}`).join('')}${note.map(x => `<th${group ? ' rowspan="2"' : ''}>${esc(head(cur, x))}</th>`).join('')}${open1 ? `<th${group ? ' rowspan="2"' : ''}></th>` : ''}</tr>
         ${group ? `<tr>${pcols.map(th2).join('')}</tr>` : ''}</thead><tbody>
         ${list.map((r, y) => `<tr data-y="${y}">${checks ? `<td class="ck"><input type="checkbox" data-pick-row="${y}"${picked.has(r) ? ' checked' : ''} aria-label="${y + 1}번째 줄 선택"></td>` : ''}${cols.map((col, x) => {
-          const { p, t, m } = col, v = fmt(p, val(r, p, t));
+          const { p, t, m } = col, v = p.key === 'settle' ? gradeText(r) : fmt(p, val(r, p, t));
           if (m) return `<td class="mg${t === 1 ? ' first' : ''}" data-c="${x}">${profitHtml(r, p, t)}</td>`;
           if (t > tiers.length) return `<td class="off" data-c="${x}"></td>`;
-          return `<td class="${tierKeys.includes(p.key) ? 'tk ' : ''}${t > 0 ? 'cost' : t === 0 ? 'g' : p.type === 'text' ? `tx${stick(p)}` : ''}" data-c="${x}">${p.key === 'center' ? centerCell(r, x, y, canType(col, r)) : canType(col, r) ? `<input class="inp sm${p.type === 'text' ? '' : ' num'}" data-x="${x}"${grades.includes(p.key) ? ` list="ct-g-${p.key}" maxlength="300"` : ''} value="${esc(v)}"${t > 0 && tierKeys.includes(p.key) ? ` placeholder="${esc(fmt(p, r.data[p.key]))}"` : ''} aria-label="${y + 1}번째 줄 ${esc(head(cur, p))}${t >= 0 ? ` ${esc(names[t])}` : ''}" autocomplete="off">` : t < 0 ? esc(v) : t > 0 && tierKeys.includes(p.key) && !v ? `<span class="sub">${esc(fmt(p, r.data[p.key])) || '—'}</span>` : `<b>${esc(v) || '—'}</b>`}${t > 0 && !wide ? `<span data-m>${marginHtml(r, p, t)}</span>` : ''}</td>`;
+          return `<td class="${tierKeys.includes(p.key) ? 'tk ' : ''}${t > 0 ? 'cost' : t === 0 ? 'g' : p.type === 'text' ? `tx${stick(p)}` : ''}" data-c="${x}">${p.key === 'center' ? centerCell(r, x, y, canType(col, r)) : canType(col, r) ? `<input class="inp sm${p.type === 'text' ? '' : ' num'}" data-x="${x}"${grades.includes(p.key) ? ` list="ct-g-${p.key}" maxlength="300"${cur === 'parcel' && p.key === 'settle' ? ' style="min-width:136px"' : ''}` : ''} value="${esc(v)}"${t > 0 && tierKeys.includes(p.key) ? ` placeholder="${esc(fmt(p, r.data[p.key]))}"` : ''} aria-label="${y + 1}번째 줄 ${esc(head(cur, p))}${t >= 0 ? ` ${esc(names[t])}` : ''}" autocomplete="off">` : t < 0 ? esc(v) : t > 0 && tierKeys.includes(p.key) && !v ? `<span class="sub">${esc(fmt(p, r.data[p.key])) || '—'}</span>` : `<b>${esc(v) || '—'}</b>`}${t > 0 && !wide ? `<span data-m>${marginHtml(r, p, t)}</span>` : ''}</td>`;
         }).join('')}${open1 ? `<td>${own(r) ? `<button type="button" class="btn sm" data-rm="${y}" aria-label="${y + 1}번째 줄 삭제" title="줄 삭제">×</button>` : ''}</td>` : ''}</tr>`).join('')}</tbody></table></div>` : '<div class="empty">이 항목에는 단가 줄이 없습니다.</div>'}
       <div class="card-b">${edit && USUAL[cur] && tiers.length ? `<div><button type="button" class="btn sm" data-usual>빈 칸을 기본값으로 채우기</button></div><span class="sub">${cur === 'delivery' ? '기본값: 1차는 고객사 청구율과 같고, 2차부터 출발 후 취소와 교환회수는 50%, 설치 후 회수는 150%까지입니다. 이동 설치는 직접 적어 주세요.' : '기본값: 양중비(계단배송비), 사다리차, 내림서비스는 모든 단계가 고객사 단가와 같습니다. 통행료 등 나머지는 직접 적어 주세요.'}</span>` : ''}${edit && cur === 'storage' ? '<span class="sub">반영평수는 파렛트 1개를 몇 평으로 청구할지 정한 값입니다 (예: 0.8). 보관비 정산에서 파렛트 수 × 반영평수 × 단가로 계산합니다. 정산 검증이나 매칭 관리에서 품목에 따로 적은 평수가 있으면 고객사 평수 대신 그 값을 씁니다. 협력사 칸은 고객사와 다를 때만 적으세요. 비우면 고객사와 같은 평수로 계산합니다. 평수가 다르면 손익률도 평수를 곱한 금액으로 계산합니다.</span>' : ''}${edit ? `<div><button type="button" class="btn sm" data-row${list.length >= 300 ? ' disabled' : ''}>+ 줄 추가</button></div>` : ''}${wide && edit && tiers.length < TIERS ? '<span class="sub">회색 칸은 협력사가 없는 단계입니다. 위 계약 구조에 협력사를 적으면 열립니다.</span>' : ''}${group ? `<span class="sub">${wide ? '손익의 금액은 한 건에 남는 돈,' : '금액 아래'} %는 손익률입니다. (주는 업체가 받는 단가 − 주는 단가) ÷ 받는 단가${edit ? ' · 엑셀에서 복사한 금액을 칸에 붙여 넣으면 여러 줄이 한 번에 들어갑니다' : ''}</span>` : edit ? `<span class="sub">위 계약 구조에 협력사를 적으면 하불 단가 칸이 생깁니다.${free ? ' 엑셀에서 복사한 표를 붙여 넣으면 여러 줄이 한 번에 들어갑니다.' : ''}</span>` : ''}</div>`;
     box.querySelectorAll('[data-region]').forEach(b => b.onclick = () => { region = b.dataset.region; drawPrices(); });
@@ -618,13 +628,14 @@ function detail(page, actions, c) {
       const { p, t, m } = cols[td.dataset.c];
       if (m) { td.innerHTML = profitHtml(list[y], p, t); return; }
       if (t > 0 && !wide) td.querySelector('[data-m]').innerHTML = marginHtml(list[y], p, t);
+      if (p.key === 'settle') { const i = td.querySelector('input'); if (i && i !== document.activeElement) i.value = gradeText(list[y]); return; }
       if (p.key === 'total') { td.querySelector('b').textContent = fmt(p, val(list[y], p, t)) || '—'; return; }
       const inp = t > 0 && td.querySelector('input'); // 규칙으로 바뀐 칸
       if (inp && tierKeys.includes(p.key)) inp.placeholder = fmt(p, list[y].data[p.key]);
       if (inp && inp !== document.activeElement) inp.value = fmt(p, val(list[y], p, t));
     });
     const put = (y, { p, t }, text) => {
-      const raw = String(text).trim(), plain = raw.replace(/[,\s원%]/g, '');
+      const raw = (p.key === 'settle' ? gradeName(String(text)) : String(text)).trim(), plain = raw.replace(/[,\s원%]/g, '');
       const v = p.type === 'text' || (p.type === 'any' && !/^\d+(\.\d+)?$/.test(plain)) ? raw : plain;
       if (t <= 0) {
         list[y].data[p.key] = v;
@@ -651,13 +662,13 @@ function detail(page, actions, c) {
         });
       });
       const at = e => { const inp = e.target.closest('[data-x]'); return inp && { inp, y: Number(inp.closest('tr').dataset.y), x: Number(inp.dataset.x) }; };
-      tbody.addEventListener('focusin', e => at(e)?.inp.select());
+      tbody.addEventListener('focusin', e => { const a = at(e); if (!a) return; if (cols[a.x].p.key === 'settle') a.inp.value = list[a.y].data.settle ?? ''; a.inp.select(); }); // 정산등급을 고칠 때는 저장된 타입만
       tbody.addEventListener('input', e => { const a = at(e); if (!a) return; if (!['pct', 'text'].includes(cols[a.x].p.type)) liveComma(a.inp); withRules(cur, () => put(a.y, cols[a.x], a.inp.value), [list[a.y]]); refresh(a.y); });
       tbody.addEventListener('focusout', e => {
         const a = at(e); if (!a) return;
         const { p, t } = cols[a.x], v = val(list[a.y], p, t), bad = !['any', 'text'].includes(p.type) && !empty(v) && n(v) == null;
         a.inp.classList.toggle('bad', bad);
-        if (!bad) a.inp.value = fmt(p, v);
+        if (!bad) a.inp.value = p.key === 'settle' ? gradeText(list[a.y]) : fmt(p, v);
       });
       tbody.addEventListener('keydown', e => {
         const a = at(e); if (!a || e.key !== 'Enter' || e.isComposing) return;
