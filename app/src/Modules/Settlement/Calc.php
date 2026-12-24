@@ -161,8 +161,8 @@ class Calc
     }
 
     /** 롯데택배 운임타입 (12-24 사용자): [이 크기 미만, 타입]. 마지막 구간 이상은 F. 구간이 바뀌면 여기만 고침 */
-    private const LOTTE = [[60, 'S'], [80, 'A'], [100, 'B'], [120, 'C'], [140, 'D'], [160, 'E'], [165, 'E-1']];
-    private const LOTTE_MAX = 'F';
+    public const LOTTE = [[60, 'S'], [80, 'A'], [100, 'B'], [120, 'C'], [140, 'D'], [160, 'E'], [165, 'E-1']];
+    public const LOTTE_MAX = 'F';
 
     /**
      * 롯데택배 줄의 운임타입과 크기(cm). 롯데가 아니면 null
@@ -182,6 +182,12 @@ class Calc
         $cm = $cm > 0 ? $cm : null;
         $type = self::typeName($v) ?? ($v === '' ? ($cm ? self::sizeType($cm) : null) : trim((string)$size));
         return ['type' => $type, 'cm' => $cm] + ($cm && self::typeName($v) !== null && $type !== self::sizeType($cm) ? ['by' => self::sizeType($cm)] : []);
+    }
+
+    /** 견적 기준의 "이 크기까지" 줄이 뜻하는 운임타입: 60 → S, 80 → A … 165보다 크면 F. 롯데가 아니면 null */
+    public static function typeUpTo(string $courier, $size): ?string
+    {
+        return is_numeric($size) && $size > 0 ? self::parcelType($courier, $size - 0.1)['type'] ?? null : null;
     }
 
     private static function sizeType(float $cm): string

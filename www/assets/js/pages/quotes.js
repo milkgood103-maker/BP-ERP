@@ -72,6 +72,8 @@ const tidy = v => Math.round(v * 1e6) / 1e6; // 0.98 곱셈의 소수 오차 제
 const mul = (v, r) => n(v) == null ? null : Math.round(tidy(n(v) * r));
 const margin = (get, pay) => n(get) && n(pay) != null ? (n(get) - n(pay)) / n(get) : null; // 손익률 = 받는 단가 대비
 
+/** 택배비 줄에 맞는 견적 기준의 택배 원가: 그 택배사에서 이 크기까지인 가장 작은 줄 */
+const parcelHit = (meta, r) => (meta.presets.parcel || []).filter(p => p.courier === r.courier && n(r.size) && p.size >= n(r.size)).sort((a, b) => a.size - b.size)[0];
 /** 항목별 자동 칸 [칸, 계산]. 비어 있거나 자동값 그대로인 칸만 따라 바뀌고, 직접 고친 값은 유지 */
 const autoRules = meta => ({
   install: [['team', r => mul(r.metro, 0.6)], ['local_base', r => n(r.team)], ['jeju_base', r => mul(r.local_base, 2)], ['jeju', r => mul(r.local, 2.5)]],
@@ -79,7 +81,7 @@ const autoRules = meta => ({
     ['total', r => [r.fee, r.work, r.pack].some(v => n(v) != null) ? (n(r.fee) || 0) + (n(r.work) || 0) + (n(r.pack) || 0) : null],
     ['courier', r => n(r.size) ? meta.presets.parcel?.[0]?.courier ?? null : null],
     ['cost', r => {
-      const hit = (meta.presets.parcel || []).filter(p => p.courier === r.courier && n(r.size) && p.size >= n(r.size)).sort((a, b) => a.size - b.size)[0];
+      const hit = parcelHit(meta, r);
       return hit ? Math.round(hit.total / 1.1) : null;
     }],
   ],
@@ -254,7 +256,7 @@ async function editor(page, actions, idText) {
     const box = page.querySelector('[data-body]');
     if (!cur) { box.innerHTML = '<section class="card"><div class="empty">위에서 견적에 넣을 항목을 고르세요.</div></section>'; return; }
     const s = sec(cur), i = q.sections.indexOf(cur), list = rows(cur);
-    const cols = s.cols.filter(c => !c.cost || showCost), margins = cost && showCost ? MARGINS[cur] || [] : [];
+    const cols = s.cols.filter(c => !c.cost || showCost), margins = cost && showCost ? [...(cur === 'parcel' ? [['운임타입', r => parcelHit(meta, r)?.type || '', v => v || '—']] : []), ...(MARGINS[cur] || [])] : []; // 운임타입 = 원가를 가져온 견적 기준 줄의 타입 (12-24 사용자)
     const hasCost = s.cols.some(c => c.cost);
     const presets = FROM_PRESET[cur] ? meta.presets[cur] || [] : [];
     const remarkPresets = (meta.presets.remark || []).filter(r => r.section === cur).map(r => r.text);
@@ -287,7 +289,7 @@ async function editor(page, actions, idText) {
     const refresh = (y, skip) => {
       const tr = tbody.querySelector(`tr[data-y="${y}"]`);
       cols.forEach((c, x) => { if (c.key !== skip) tr.querySelector(`[data-x="${x}"]`).value = shown(c, list[y][c.key]); });
-      margins.forEach(([, fn], m) => { const td = tr.querySelector(`[data-m="${m}"]`), v = fn(list[y]); td.textContent = pctText(v); td.classList.toggle('neg', v != null && v < 0); });
+      margins.forEach(([, fn, text = pctText], m) => { const td = tr.querySelector(`[data-m="${m}"]`), v = fn(list[y]); td.textContent = text(v); td.classList.toggle('neg', v != null && v < 0); });
     };
     /** 칸 값 넣기 + 자동 칸 갱신. 숫자 칸의 쉼표·원은 뺌 */
     const put = (y, c, text) => {

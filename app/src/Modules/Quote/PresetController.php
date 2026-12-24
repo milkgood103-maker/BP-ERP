@@ -8,6 +8,7 @@ use App\Core\Auth;
 use App\Core\Db;
 use App\Core\HttpException;
 use App\Core\Request;
+use App\Modules\Settlement\Calc;
 
 /** 견적 기준 (엑셀 "마스터" 시트). 운영 비고·제목은 견적 수정 권한, 금액이 있는 기준은 원가 권한도 필요 */
 class PresetController
@@ -25,6 +26,9 @@ class PresetController
             $d = json_decode((string)$r['data'], true) ?: [];
             if (!$cost) {
                 $d = array_diff_key($d, array_flip(Sections::costKeys($def)));
+            }
+            if ($r['kind'] === 'parcel' && ($d['type'] ?? '') === '') {
+                $d['type'] = Calc::typeUpTo((string)($d['courier'] ?? ''), $d['size'] ?? null); // 롯데 운임타입 (12-24 사용자)
             }
             $out[$r['kind']][] = ['id' => (int)$r['id']] + $d;
         }
@@ -178,6 +182,9 @@ class PresetController
         $first = $def['cols'][0];
         if (!isset($data[$first[0]]) || (in_array($kind, self::FREE, true) && !isset($data['text']))) {
             throw HttpException::validation([$first[0] => "{$def['label']}: 빈칸을 채워 주세요."]);
+        }
+        if ($kind === 'parcel' && isset($data['type']) && $data['type'] === Calc::typeUpTo($data['courier'], $data['size'] ?? null)) {
+            unset($data['type']); // 구간대로면 저장하지 않음: 구간이 바뀌면 따라가고, 같은 기준을 두 번 넣지 않게
         }
         return $data;
     }

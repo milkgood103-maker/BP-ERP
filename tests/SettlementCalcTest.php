@@ -222,6 +222,7 @@ $pl = $pc; $pl['items']['parcel'] = [['data' => ['settle' => 'A타입', 'fee' =>
 foreach ([['50', 1000], ['75', 1500], ['80', 1800], ['130', 2500]] as [$sz, $fee]) $pl['items']['parcel'][] = ['data' => ['settle' => '크기별', 'size' => $sz, 'fee' => $fee], 'subs' => []];
 $lr = fn($sz) => ['item' => '아무 상품', 'carrier' => '롯데택배', 'size' => $sz];
 check('계약의 정산등급이 타입 이름이면 저절로', [$top($go($lr('76'), $pt, 'parcel', $pl)), $top($go($lr('80'), $pt, 'parcel', $pl)), $go($lr('130'), $pt, 'parcel', $pl)['issues']] === [2000.0, 3000.0, ['item']]);
+check('견적 기준의 "이 크기까지" 줄의 운임타입', array_map(fn($x) => Calc::typeUpTo('롯데택배', $x), [60, 80, 100, 120, 140, 160, 165, 180, null]) === ['S', 'A', 'B', 'C', 'D', 'E', 'E-1', 'F', null] && Calc::typeUpTo('한진택배', 80) === null);
 // 견적 기준에서 가져온 줄: 정산등급은 타입, 세변합은 "이 크기까지" (v266)
 $pq = $pc; $pq['items']['parcel'] = [];
 foreach ([['S', 60, 1000], ['A', 80, 2000], ['B', 100, 3000]] as [$st, $sz, $fee]) $pq['items']['parcel'][] = ['data' => ['settle' => $st, 'size' => $sz, 'fee' => $fee], 'subs' => []];

@@ -10,6 +10,7 @@ use App\Core\HttpException;
 use App\Core\Input;
 use App\Core\Request;
 use App\Modules\Transport\OptionController;
+use App\Modules\Settlement\Calc;
 
 /**
  * 견적 등록 (12-22 사용자, 엑셀 참조). 내부 직원만.
@@ -28,6 +29,7 @@ class QuoteController
             'sections' => Sections::describe(Sections::SECTIONS, $cost),
             'preset_kinds' => Sections::describe(Sections::PRESETS, $cost),
             'presets' => PresetController::all($cost),
+            'lotte_types' => ['under' => Calc::LOTTE, 'max' => Calc::LOTTE_MAX], // 택배 원가 창에서 세변합을 적으면 운임타입을 채움
             'headers' => (object)Sections::labels(PresetController::headers(), $cost),
             'titles' => self::titles(),
             'statuses' => self::STATUSES,

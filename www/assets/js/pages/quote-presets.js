@@ -5,7 +5,7 @@ const NOTE = {
   title: '견적 등록의 제목 목록에 먼저 나옵니다. 이미 쓴 제목도 목록에 함께 나옵니다.', remark: '항목별 운영 비고에서 체크해 넣습니다.',
   handling: '입출고비에서 [기준 불러오기]로 넣습니다.', delivery: '배송구분에 따른 청구율에서 [기준 불러오기]로 넣습니다.',
   extra: '양중비외 실비에서 [기준 불러오기]로 넣습니다.', as: 'AS 운영비에서 [기준 불러오기]로 넣습니다.',
-  pallet: '보관비를 적을 때 직원이 보는 평수·보관료 환산표입니다.', parcel: '택배비에서 세변합을 적으면 맞는 크기의 원가(부가세 뺀 금액)가 자동으로 들어갑니다.',
+  pallet: '보관비를 적을 때 직원이 보는 평수·보관료 환산표입니다.', parcel: '견적 택배비에 세변합을 적으면 그 크기까지의 원가(부가세 뺀 금액)가 자동으로 들어갑니다. 롯데의 운임타입은 구간(60 미만 S, 80 미만 A …)대로 채워지고, 다른 택배사는 직접 적습니다.',
 };
 const FREE = ['title', 'remark']; // 금액이 없는 기준은 견적 등록 권한만 있으면 고침
 
@@ -50,6 +50,14 @@ export async function render(page, actions) {
     { footer: `${r.id ? '<button type="button" class="btn" data-del style="margin-right:auto">삭제</button>' : ''}<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>저장</button>` });
     const f = m.el.querySelector('[data-f]'), ok = m.el.querySelector('[data-ok]');
     f.querySelectorAll('[data-t]').forEach(bindAmount);
+    if (kind === 'parcel') { // 세변합을 적으면 롯데 운임타입이 따라 들어감. 직접 고친 타입은 그대로 (12-24 사용자)
+      const x = f.elements, type = () => {
+        const size = Number(x.size.value.replace(/,/g, '')), { under, max } = meta.lotte_types;
+        return size > 0 && /롯데(택배|글로벌로지스)/.test(x.courier.value.replace(/\s/g, '')) ? (under.find(([cm]) => size <= cm) || [0, max])[1] : '';
+      };
+      let was = type();
+      f.addEventListener('input', e => { if (e.target === x.type) return; const now = type(); if (x.type.value.trim() === was) x.type.value = now; was = now; });
+    }
     f.onsubmit = e => { e.preventDefault(); ok.click(); };
     ok.onclick = async () => {
       if (ok.disabled) return;

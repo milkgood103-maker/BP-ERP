@@ -971,7 +971,7 @@ class ContractController
 
     /**
      * 택배비 단가를 견적 기준의 "택배 원가"에서 가져오기 (12-24 사용자). 저장은 화면에서 [저장]을 눌러야 됨
-     * 견적 기준의 크기는 "이 크기까지", 금액은 부가세 포함이라 견적과 같게 1.1로 나눔. 정산등급은 정산 검증이 저절로 찾게 롯데는 운임타입, 다른 택배사는 "택배사 크기"
+     * 견적 기준의 크기는 "이 크기까지", 금액은 부가세 포함이라 견적과 같게 1.1로 나눔. 정산등급은 정산 검증이 저절로 찾게 롯데는 운임타입, 다른 택배사는 "택배사 운임타입"(타입이 비었으면 크기)
      * @return array{rows: list<array{courier:string,size:int|float,price:int,settle:string}>} 택배사별 크기 순
      */
     public function parcelPrices(Request $req): array
@@ -985,8 +985,9 @@ class ContractController
             if ($courier === '' || $size <= 0 || ($p['total'] ?? 0) <= 0) {
                 continue;
             }
-            $type = Calc::parcelType($courier, $size - 0.1)['type'] ?? null;
-            $out[] = ['courier' => $courier, 'size' => $size, 'price' => (int)round($p['total'] / 1.1), 'settle' => $type ?? "$courier $size"];
+            $type = trim((string)($p['type'] ?? ''));
+            $name = Calc::typeUpTo($courier, $size) !== null ? $type : "$courier " . ($type !== '' ? $type : $size); // 롯데가 아니면 택배사 이름을 붙여 롯데의 A·B와 섞이지 않게
+            $out[] = ['courier' => $courier, 'size' => $size, 'price' => (int)round($p['total'] / 1.1), 'settle' => $name];
         }
         usort($out, fn($a, $b) => [$a['courier'], $a['size']] <=> [$b['courier'], $b['size']]);
         return ['rows' => $out];
