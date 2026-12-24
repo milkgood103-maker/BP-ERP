@@ -232,8 +232,7 @@ async function upload(page, actions) {
   const S = await api('/carrier-bills/setup');
   const st = { ym: month(1), side: 'buy', sidePicked: false, carrier: '', auto: false, vat: false, file: '', book: null, kind: '', sheets: [], busy: false };
   actions.innerHTML = link('#/carrier-bills', '목록');
-  page.innerHTML = `<section class="card"><div class="card-h"><h2>1. 정산서 고르기</h2></div><div class="card-b"><div class="grid">
-      <label class="field">정산서 엑셀 파일<input class="inp" type="file" data-file accept=".xlsx,.csv" style="padding:7px"><span class="sub">탐색기에서 이 화면으로 끌어다 놓아도 됩니다</span></label>
+  page.innerHTML = `<section class="card"><div class="card-h"><h2>1. 정산서 고르기</h2></div><div class="card-b"><label class="drop-box"><b>정산서 엑셀 파일을 여기에 끌어다 놓으세요</b><span class="sub">눌러서 골라도 됩니다 · .xlsx, .csv</span><input type="file" data-file accept=".xlsx,.csv" aria-label="정산서 엑셀 파일"></label><div class="grid">
       <label class="field">정산월<input class="inp" type="month" data-ym value="${st.ym}"></label>
       <label class="field"><span data-who></span><input class="inp" data-carrier list="cb-carriers" maxlength="100"><datalist id="cb-carriers"></datalist><span class="sub" data-auto></span></label>
     </div><div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div class="seg" role="group" aria-label="정산서 종류">${Object.entries(C.SIDES).filter(([k]) => S.sides.includes(k)).map(([k, [, l]]) => `<button type="button" data-side="${k}">${l}</button>`).join('')}</div><span class="sub" data-sidehint></span></div><span class="sub">여러 고객사가 섞인 파일을 그대로 올리면 됩니다. 원본 파일, 전화번호, 배송 메시지는 저장하지 않고 주소는 앞부분만 남깁니다.</span></div></section><div data-body class="stack-cards"></div>`;
