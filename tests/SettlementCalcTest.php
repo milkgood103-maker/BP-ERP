@@ -178,6 +178,17 @@ foreach (['일체형', '일체형 · 전자피아노 · 단순배송', '일체�
     $m = fn(string $kind, string $sec, string $src) => $kind === 'item' ? $saved : $dt($kind, $sec, $src);
     check("\"$saved\"(으)로 이어 둔 품목", [$top($go(['item' => 'X-9'], $m, 'install', $sp)), $top($go(['item' => 'X-9', 'msg' => '문앞배송'], $m, 'install', $sp))] === [40000.0, 20000.0]);
 }
+$g = fn(array $d) => Calc::specSplit($d);
+check('정산등급에 붙은 구분을 떼어 읽음', [$g(['settle' => '일체형 단순배송']) === ['settle' => '일체형', 'ship' => '단순배송', '_settle' => '일체형 단순배송'], $g(['settle' => '본체 세트 설치', 'set' => '', 'ship' => '설치'])['settle'], $g(['settle' => '일체형 설치', 'ship' => '단순배송'])['settle'], $g(['settle' => '설치'])['settle'], $g(['settle' => '전자피아노 88건반'])['settle']] === [true, '본체', '일체형 설치', '설치', '전자피아노 88건반']);
+$mx = $sc; $mx['items']['install'] = [$line('일체형 설치', '일체형', '설치', 40000), $line('일체형 단순배송', '일체형', '단순배송', 20000)];
+$old = fn(string $kind, string $sec, string $src) => $kind === 'item' ? '일체형 단순배송' : $dt($kind, $sec, $src);
+check('"일체형 단순배송"으로 이어 둔 품목도 정산등급은 일체형, 구분은 주문마다', [($r = $go(['item' => 'X-9'], $old, 'install', $mx))['base'], $top($r), $top($go(['item' => 'X-9', 'memo' => '단순배송'], $old, 'install', $mx))] === ['일체형', 40000.0, 20000.0]);
+// 네 값이 모두 맞는 줄: 정산등급 고정 + 주문의 세트·배송·등급구분
+$four = $sc; $four['items']['install'] = [];
+foreach (['', '세트'] as $i => $a1) foreach (['설치', '단순배송'] as $j => $b1) foreach (['A', 'B'] as $k => $c1) $four['items']['install'][] = $row('일체형', 10000 + $i * 1000 + $j * 100 + $k * 10, ['set' => $a1, 'ship' => $b1, 'grade' => $c1]);
+$wd = fn(string $x) => json_encode(['in' => ['memo'], 'words' => [$x]], JSON_UNESCAPED_UNICODE);
+$fr = $rules(['word|install|set | 세트' => $wd('의자포함'), 'wordnone|install|set' => '-', 'word|install|ship | 단순배송' => $wd('문앞'), 'wordnone|install|ship' => '-', 'word|install|grade | A' => $wd('A급'), 'word|install|grade | B' => $wd('B급')]);
+check('세트·배송·등급구분이 모두 맞는 줄의 단가', [$top($go(['item' => '일체형', 'memo' => 'A급'], $fr, 'install', $four)), $top($go(['item' => '일체형', 'memo' => '의자포함 문앞 B급'], $fr, 'install', $four)), $go(['item' => '일체형', 'memo' => '문앞'], $fr, 'install', $four)['issues'], $top($go(['item' => '일체형', 'memo' => '문앞', 'pick' => ['grade' => 'B']], $fr, 'install', $four))] === [10000.0, 11110.0, ['split'], 10110.0]);
 $tw = $sc; $tw['items']['install'] = [$line('A', '의자', '', 10000), $line('A', '책상', '', 20000)];
 $ma = fn(string $kind, string $sec, string $src) => $kind === 'item' ? 'A' : null;
 check('정산등급이 같고 단가가 다른 줄: 품목이 맞으면 그 줄, 정산등급만 고르면 확인', [$top($go(['item' => '책상'], $none, 'install', $tw)), $go(['item' => 'X-9'], $ma, 'install', $tw)['issues']] === [20000.0, ['twin']]);
@@ -186,6 +197,13 @@ $pc = $sc; $pc['chains']['parcel'] = $pc['chains']['install'];
 $pc['items']['parcel'] = [['data' => ['item' => '본체', 'fee' => 9000], 'subs' => []], ['data' => ['item' => '본체', 'ship' => '단순배송', 'fee' => 5000], 'subs' => []]];
 $pt = $rules(['word|parcel|ship | 단순배송' => $word, 'wordnone|parcel|ship' => '-']);
 check('택배비·반품비도 같은 방식', [$top($go(['item' => '본체', 'msg' => '문앞배송'], $pt, 'parcel', $pc)), $top($go(['item' => '본체'], $pt, 'return', $pc))] === [5000.0, 9000.0]);
+// 택배비도 같음 (12-24 사용자)
+$pg = $pc; $pg['items']['parcel'] = [];
+foreach ([['소형', '', 5000], ['소형', '단순배송', 4000]] as [$st, $sh, $fee]) $pg['items']['parcel'][] = ['data' => Calc::specSplit(['settle' => $st, 'ship' => $sh, 'fee' => $fee]), 'subs' => []];
+foreach ([['80', 6000], ['120', 7000]] as [$sz, $fee]) $pg['items']['parcel'][] = ['data' => ['settle' => '대형', 'size' => $sz, 'fee' => $fee], 'subs' => []];
+$pm = fn(string $to) => fn(string $kind, string $sec, string $src) => $kind === 'item' ? $to : $pt($kind, $sec, $src);
+check('택배비도 정산등급은 품목에, 구분은 주문에', [$top($go(['item' => 'P-1'], $pm('소형'), 'parcel', $pg)), $top($go(['item' => 'P-1', 'msg' => '문앞배송'], $pm('소형'), 'parcel', $pg)), $top($go(['item' => '소형'], $pt, 'return', $pg)), ($go(['item' => 'P-1'], $pm('소형'), 'parcel', $pg))['base']] === [5000.0, 4000.0, 5000.0, '소형']);
+check('택배비 정산등급 안에서 세변합마다 단가가 다르면 세변합으로', [$top($go(['item' => 'P-2', 'size' => '120'], $pm('대형'), 'parcel', $pg)), $go(['item' => 'P-2'], $pm('대형'), 'parcel', $pg)['issues']] === [7000.0, ['twin']]);
 
 echo $fail ? "실패 $fail\n" : "모두 통과\n";
 exit($fail ? 1 : 0);

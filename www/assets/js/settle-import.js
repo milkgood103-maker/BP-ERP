@@ -9,7 +9,7 @@ const REG = ['reg_date', '등록일', ['주문등록일', '등록일', '주문�
 const CUSTOMER = ['화주', '고객사명', '고객사', '거래처명', '거래처'];
 const NOTE = ['비고', '기사메모', '메모'];
 /** 주문에 적힌 말 (12-24 사용자: 정산 검증에서 보고, 여기에 적힌 말로 세트·배송·등급구분을 정함). 전화번호·비밀번호·동호수는 가려서 보냄 */
-const MSG = ['msg', '배송메세지', ['배송메세지', '배송메시지', '배송요청사항', '배송요청', '배송메모', '요청사항', '고객요청', '배송시메세지', '배송시메시지', '전달사항', '배송특이사항']], MEMO = ['memo', '기사메모', ['기사메모', '설치메모', '시공메모', '기사비고', '기사님메모', '기사전달', '기사코멘트', '기사특이사항']];
+const MSG = ['msg', '배송메세지', ['배송메세지', '배송메시지', '배송요청사항', '배송요청', '배송메모', '요청사항', '고객요청', '배송시메세지', '배송시메시지', '전달사항', '배송특이사항', '배송비고', '고객메모', '고객메세지', '고객메시지', '주문메모', '주문메세지', '주문메시지', '배송시요청', '메세지', '메시지']], MEMO = ['memo', '기사메모', ['기사메모', '설치메모', '시공메모', '기사비고', '기사님메모', '기사전달', '기사코멘트', '기사특이사항', '기사전달사항', '배송기사메모', '설치비고', '시공비고', '설치특이사항']];
 const REST = ['note', '비고', ['비고', '메모', '특이사항']];
 /** 원자료에 구분 칸이 따로 있을 때. "배송구분" 머리글은 주문상태로 쓰는 업체가 많아 직접 고르게 함 */
 const SPLIT = [['set', '세트구분', ['세트구분', '세트여부']], ['ship', '배송구분(단순배송 등)', ['단순배송여부', '배송방법', '배송유형']], ['grade', '등급구분', ['등급구분']]];
@@ -187,6 +187,15 @@ export function phoneOrders(s) {
   const list = s.rows.slice(s.header + 1).map(r => cellText(r[s.cols.order_no])).filter(Boolean);
   return list.length > 0 && list.filter(isPhone).length * 2 >= list.length;
 }
+const SAYS = /단순배송|문앞|연락|부재|경비실|엘리베이터|엘베|방문|요청|부탁|주세요|해피콜|조립|회수/;
+/** 메모처럼 보이는 열: 글이 적혀 있고 배송 메모에 흔한 말이 나오는 열. 많이 나오는 것부터 */
+export function memoLike(s) {
+  const body = s.rows.slice(s.header + 1), width = Math.max(0, ...s.rows.slice(0, 30).map(r => r.length));
+  const known = new Set(['recipient', 'address', 'item', 'item_code', 'type', 'order_type', 'status', 'date', 'reg_date'].map(k => s.cols[k]));
+  return Array.from({ length: width }, (_, i) => ({ i, n: known.has(i) ? 0 : body.filter(r => SAYS.test(String(r[i] ?? ''))).length })).filter(x => x.n).sort((a, b) => b.n - a.n).map(x => x.i);
+}
+/** 그 칸으로 지정한 열에 적힌 것이 하나라도 있는지 */
+export const filled = (s, k) => s.cols[k] != null && s.rows.slice(s.header + 1).some(r => String(r[s.cols[k]] ?? '').trim());
 /** 시트 한 장 → { rows, bad }. 합계 줄·빈 줄은 뺌. bad = 읽지 못한 칸 */
 export function extract(sheet, customer = '') {
   const rows = [], bad = [];

@@ -265,10 +265,12 @@ class SettlementController
         $r = self::hideSides($r);
         $short = $rates = [];
         foreach ($contracts = self::contracts(array_values(array_unique(array_column($r['rows'], 'customer')))) as $list) {
-            foreach (array_merge(...array_map(fn($c) => $c['items']['install'] ?? [], $list)) as $it) {
-                $short[Calc::baseLabel('install', $it['data'])] = Calc::baseLabel('install', $it['data']);
-                foreach ([$it['data'], array_diff_key($it['data'], Calc::SPLITS)] as $d) {
-                    $short[Calc::label('install', $d)] = Calc::short('install', $d);
+            foreach (['install', 'parcel'] as $sec) {
+                foreach (array_merge(...array_map(fn($c) => $c['items'][$sec] ?? [], $list)) as $it) {
+                    foreach ([$it['data'], array_diff_key($it['data'], Calc::SPLITS)] as $d) {
+                        $short[Calc::label($sec, $d)] = Calc::short($sec, $d);
+                    }
+                    $short[Calc::baseLabel($sec, $it['data'])] = Calc::baseLabel($sec, $it['data']);
                 }
             }
         }

@@ -13,6 +13,7 @@ use App\Modules\Quote\PresetController;
 use App\Modules\Core\CenterController;
 use App\Modules\Quote\QuoteController;
 use App\Modules\Quote\Sections;
+use App\Modules\Settlement\Calc;
 use App\Modules\Transport\RateSetController;
 
 /**
@@ -32,7 +33,7 @@ class ContractController
     /** 계약에만 있는 칸 (엑셀 계약단가 "정산 항목", 12-22 사용자). 견적에는 없고 계약에서 적음 */
     private const GRADE_COLS = [
         'install' => [['set', '세트구분', 'text', 'print'], ['ship', '배송구분', 'text', 'print'], ['grade', '등급구분', 'text', 'print'], ['settle', '정산등급', 'text', 'print']],
-        'parcel' => [['set', '세트구분', 'text', 'print'], ['ship', '배송구분', 'text', 'print'], ['grade', '등급구분', 'text', 'print']], // 엑셀 "택배 단가 정산 항목"의 구분 칸 (12-24 사용자)
+        'parcel' => [['set', '세트구분', 'text', 'print'], ['ship', '배송구분', 'text', 'print'], ['grade', '등급구분', 'text', 'print'], ['settle', '정산등급', 'text', 'print']], // 설치비와 같음 (12-24 사용자 "택배비도 동일")
         // 센터마다 보관 단가가 다르면 줄을 나눠 적음. 비우면 모든 센터 (12-22 사용자)
         // 반영평수 = 파렛트 1개를 몇 평으로 청구할지 (12-24 사용자, 엑셀 계약단가 "반영평수"). 보관비 정산이 씀
         'storage' => [['center', '센터', 'text', 'print'], ['area', '반영평수', 'num', 'print']],
@@ -220,9 +221,9 @@ class ContractController
             $quoted[$section][self::rowKey($section, $data)] = true;
             $items[$section][] = [
                 'id' => $itemId,
-                // 정산등급의 첫 값은 품목명 + 규격. 이전 계약에 적은 값이 있으면 그대로 이어받음
+                // 정산등급의 첫 값은 품목명 + 규격(세트·설치·단순배송 같은 구분은 구분 칸으로). 이전 계약에 적은 값이 있으면 그대로 이어받음
                 'data' => (object)(($grades[$section][self::rowKey($section, $data)] ?? [])
-                    + ($section === 'install' ? array_filter(['settle' => trim(($data['item'] ?? '') . ' ' . ($data['spec'] ?? ''))], 'strlen') : []) + self::printable($section, $data)),
+                    + (Calc::splits($section) ? self::firstGrade($data) : []) + self::printable($section, $data)),
                 'subs' => (object)($prices[$section][self::rowKey($section, $data)] ?? []),
             ];
         }
@@ -858,6 +859,13 @@ class ContractController
                 + ($baseCol ? ['base_col' => $baseCol] : []); // 039 전에도 같은 지역 규칙은 저장됨
         }
         return $rows;
+    }
+
+    /** 견적의 품목명·규격(택배비는 세변합)으로 처음 채우는 정산등급과 구분 */
+    private static function firstGrade(array $data): array
+    {
+        $d = Calc::specSplit(array_map(fn($k) => (string)($data[$k] ?? ''), ['item' => 'item', 'spec' => isset($data['size']) ? 'size' : 'spec']));
+        return array_filter(['settle' => trim($d['item'] . ' ' . ($d['spec'] ?? ''))] + array_intersect_key($d, Calc::SPLITS), 'strlen');
     }
 
     /** 이미 적은 세트구분·배송구분·등급구분·정산등급 (입력 칸 추천 목록) @return array<string, string[]> */

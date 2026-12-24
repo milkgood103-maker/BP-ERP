@@ -152,12 +152,12 @@ class Calc
     /** 계약 단가 줄의 이름표. 계약이 새로 바뀌어도 같은 줄을 찾게 번호 대신 내용으로 기억 */
     public static function label(string $section, array $data): string
     {
-        $keys = ['install' => ['settle', 'item', 'spec', 'set', 'ship', 'grade'], 'transport' => ['dest', 'address', 'ton', 'trip'], 'handling' => ['load', 'basis'], 'storage' => ['center', 'basis', 'apply'], 'parcel' => ['item', 'size', 'set', 'ship', 'grade'], 'delivery' => ['kind', 'apply'], 'extra' => ['kind', 'item', 'floor']][$section] ?? [];
+        $keys = ['install' => ['settle', 'item', 'spec', 'set', 'ship', 'grade'], 'transport' => ['dest', 'address', 'ton', 'trip'], 'handling' => ['load', 'basis'], 'storage' => ['center', 'basis', 'apply'], 'parcel' => ['settle', 'item', 'size', 'set', 'ship', 'grade'], 'delivery' => ['kind', 'apply'], 'extra' => ['kind', 'item', 'floor']][$section] ?? [];
         $out = [];
         foreach ($keys as $k) {
             $v = trim((string)($data[$k] ?? ''));
             // 정산등급은 처음에 "품목명 + 규격"으로 들어가므로 되풀이하지 않음
-            if ($v !== '' && !($section === 'install' && in_array($k, ['item', 'spec'], true) && isset($out['settle']) && str_contains(self::squash($out['settle']), self::squash($v)))) {
+            if ($v !== '' && !(self::splits($section) && in_array($k, ['item', 'spec', 'size'], true) && isset($out['settle']) && str_contains(self::squash($out['settle']), self::squash($v)))) {
                 $out[$k] = $v;
             }
         }
@@ -167,23 +167,30 @@ class Calc
     /** 화면에 보이는 이름표: 정산등급이 있으면 품목명·규격은 뺌 (12-22 사용자 "전자피아노는 빼") */
     public static function short(string $section, array $data): string
     {
-        return self::label($section, $section === 'install' && trim((string)($data['settle'] ?? '')) !== '' ? array_diff_key($data, ['item' => 1, 'spec' => 1]) : $data);
+        return self::label($section, self::splits($section) && trim((string)($data['settle'] ?? '')) !== '' ? array_diff_key($data, ['item' => 1, 'spec' => 1, 'size' => 1]) : $data);
     }
 
     /**
      * 품목을 이어 두는 이름표. 세트·배송·등급구분은 빼고 주문마다 pick 이 정함.
-     * 설치비는 정산등급만 (12-24 사용자 "여기에는 정산등급만 나오게"), 정산등급을 적지 않은 줄은 품목명·규격
+     * 정산등급만 (12-24 사용자 "여기에는 정산등급만 나오게", "택배비도 동일"), 정산등급을 적지 않은 줄은 품목명·규격(세변합)
      */
     public static function baseLabel(string $section, array $data): string
     {
-        $settle = $section === 'install' ? trim((string)($data['settle'] ?? '')) : '';
+        $settle = self::splits($section) ? trim((string)($data['settle'] ?? '')) : '';
         return $settle !== '' ? $settle : self::label($section, self::splits($section) ? array_diff_key($data, self::SPLITS) : $data);
     }
 
     /** 전에 이어 둔 이름표: v238 까지는 구분까지, v246 까지는 품목명·규격까지 붙어 있었음 @return string[] */
     public static function oldLabels(string $section, array $data): array
     {
-        return [self::label($section, $data), self::label($section, array_diff_key($data, self::SPLITS))];
+        $out = [];
+        foreach (isset($data['_settle']) ? [$data, ['settle' => $data['_settle']] + $data] : [$data] as $d) {
+            array_push($out, self::label($section, $d), self::label($section, array_diff_key($d, self::SPLITS)));
+            if (isset($data['_settle'])) {
+                $out[] = trim((string)$d['settle']);
+            }
+        }
+        return array_values(array_unique($out));
     }
 
     /** 청구율 항목의 "정상 배송완료"는 "배송완료"로 부름 (12-24 사용자). 예전 견적에서 만든 계약에 다시 들어와도 같게 */
@@ -192,19 +199,36 @@ class Calc
         return array_map(fn($v) => is_string($v) ? preg_replace('/정상\s*배송\s*완료/u', '배송완료', $v) : $v, $data);
     }
 
-    /** 견적에서 온 계약은 배송구분을 규격 칸에 적기도 함(품목명 "전자피아노", 규격 "단순배송"). 구분 칸이 비어 있으면 구분으로 읽음 */
+    /** 구분으로 쓰는 말이면 그 구분의 열쇠 */
+    private static function splitWord(string $v): ?string
+    {
+        $v = self::squash($v);
+        return in_array($v, self::SPEC_SHIP, true) ? 'ship' : (in_array($v, ['세트', '단품'], true) ? 'set' : null);
+    }
+
+    /**
+     * 정산등급은 품목마다 고정, 세트·배송·등급구분은 주문마다 다름 (12-24 사용자). 견적에서 온 계약은 배송구분을 규격 칸에 적거나("전자피아노", "단순배송")
+     * 정산등급의 첫 값이 "품목명 규격"이라 "일체형 단순배송"처럼 붙어 있음. 구분 칸이 비어 있거나 같은 말이면 떼어서 구분으로 읽음. _settle = 떼기 전 이름(전에 이어 둔 것을 찾을 때)
+     */
     public static function specSplit(array $data): array
     {
-        $spec = self::squash($data['spec'] ?? '');
-        $key = match (true) {
-            in_array($spec, self::SPEC_SHIP, true) => 'ship',
-            in_array($spec, ['세트', '단품'], true) => 'set',
-            default => null,
+        $take = function (string $word) use (&$data): bool {
+            $key = self::splitWord($word);
+            $now = $key === null ? '' : self::squash($data[$key] ?? '');
+            if ($key === null || ($now !== '' && $now !== self::squash($word))) {
+                return false;
+            }
+            $data[$key] = trim($now === '' ? $word : (string)$data[$key]);
+            return true;
         };
-        if ($key === null || self::squash($data[$key] ?? '') !== '') {
-            return $data;
+        if ($take((string)($data['spec'] ?? ''))) {
+            unset($data['spec']);
         }
-        return [$key => $data['spec']] + array_diff_key($data, ['spec' => 1, $key => 1]);
+        while (preg_match('/^(.*\S)[\s·]+(\S+)$/u', trim((string)($data['settle'] ?? '')), $m) && self::splitWord($m[1]) === null && $take($m[2])) {
+            $data['_settle'] ??= $data['settle'];
+            $data['settle'] = rtrim($m[1], " ·");
+        }
+        return $data;
     }
 
     public static function splits(string $section): bool
@@ -263,6 +287,9 @@ class Calc
             } else {
                 $open = true;
             }
+        }
+        if ($section === 'parcel' && ($sized = array_values(array_filter($family, fn($it) => self::squash($row['size'] ?? '') !== '' && self::squash($it['data']['size'] ?? '') === self::squash($row['size']))))) {
+            $family = $sized; // 같은 정산등급에서 세변합마다 단가가 다른 택배비
         }
         // 정산등급과 구분이 같은데 단가가 다른 줄: 이 품목으로 찾은 줄이 있으면 그 줄, 아니면 조용히 고르지 않음
         $prices = fn(array $list) => count(array_unique(array_map(fn($it) => json_encode([array_intersect_key($it['data'], self::REGIONS + ['fee' => 1, 'work' => 1, 'pack' => 1]), $it['subs']]), $list)));
@@ -372,7 +399,7 @@ class Calc
                 $in = fn($v) => (bool)array_filter($words, fn($w) => $eq($w, $v));
                 $rank = $in($d['load'] ?? '') && $in($d['basis'] ?? '') ? 0 : ($in($d['basis'] ?? '') ? 1 : null);
             } elseif ($section === 'parcel') {
-                $rank = $eq($row['item'] ?? '', $d['item'] ?? '') && (!isset($d['size']) || $eq($row['size'] ?? '', $d['size'])) ? 0 : null;
+                $rank = $eq($row['item'] ?? '', $d['item'] ?? '') && (!isset($d['size']) || $eq($row['size'] ?? '', $d['size'])) ? 0 : ($eq($row['item'] ?? '', $d['settle'] ?? '') ? 1 : null);
             } elseif ($section === 'storage' && count($items) === 1) {
                 $rank = 0;
             }
