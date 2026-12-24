@@ -28,7 +28,12 @@ function load(key) {
   loading = new Promise((resolve, reject) => {
     const cb = '__bpMapReady';
     const timer = setTimeout(() => reject(new Error('timeout')), 10000);
-    window[cb] = () => { clearTimeout(timer); resolve(window.naver.maps); };
+    // 네이버 스크립트가 window.naver 를 만들기 전에 이 함수를 부르는 때가 있어(12-24 실서버), 준비될 때까지 잠깐 기다림
+    const ready = () => {
+      if (window.naver?.maps?.Map) { clearTimeout(timer); resolve(window.naver.maps); }
+      else setTimeout(ready, 50);
+    };
+    window[cb] = () => setTimeout(ready, 0);
     const s = document.createElement('script');
     s.src = `https://oapi.map.naver.com/openapi/v3/maps.js?ncpKeyId=${encodeURIComponent(key)}&callback=${cb}`;
     s.async = true;
