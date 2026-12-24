@@ -140,26 +140,41 @@ class StaffPrivate
         $b = str_starts_with($sealed, 'v1:') ? (string)base64_decode(substr($sealed, 3), true) : '';
         $p = strlen($b) > 28 ? openssl_decrypt(substr($b, 28), 'aes-256-gcm', self::key(false), OPENSSL_RAW_DATA, substr($b, 0, 12), substr($b, 12, 16), $for) : false;
         if ($p === false) {
-            throw new HttpException(500, '저장한 개인정보를 풀지 못했습니다. 암호화 키 파일(private_key.php)이 바뀌었는지 확인해 주세요.');
+            throw new HttpException(500, '저장한 값을 풀지 못했습니다. 암호화 키 파일(private_key.php)이 바뀌었는지 확인해 주세요.');
         }
         return $p;
+    }
+
+    /** 이 키로 암호화해 둔 값이 있는지 (직원 정보, 비품 쇼핑몰 패스워드 110) */
+    private static function used(): bool
+    {
+        foreach (['SELECT 1 FROM staff_private WHERE rrn IS NOT NULL OR address IS NOT NULL LIMIT 1', 'SELECT 1 FROM supply_options WHERE login_pw IS NOT NULL LIMIT 1'] as $sql) {
+            try {
+                if (Db::value($sql)) {
+                    return true;
+                }
+            } catch (\PDOException $e) {
+                // 092·110 전
+            }
+        }
+        return false;
     }
 
     private static function key(bool $create): string
     {
         if (!is_file(self::KEY_FILE)) {
             // 이미 저장한 것이 있는데 새 키를 만들면 예전 값을 영영 못 풂
-            if (!$create || Db::value('SELECT 1 FROM staff_private WHERE rrn IS NOT NULL OR address IS NOT NULL LIMIT 1')) {
+            if (!$create || self::used()) {
                 throw new HttpException(500, '암호화 키 파일(app/config/private_key.php)이 없습니다. 보관해 둔 파일을 다시 올려 주세요.');
             }
             // 다 쓴 임시 파일을 이름만 붙임: 동시에 저장해도 키는 하나이고, 반만 쓴 파일이 읽히지 않음
             $tmp = self::KEY_FILE . '.' . bin2hex(random_bytes(6)) . '.php';
-            $body = "<?php\n// 직원 주민등록번호·주소 암호화 키. 지우거나 바꾸면 저장한 값을 다시 볼 수 없음. 다른 곳에 한 부 보관할 것\nreturn '" . base64_encode(random_bytes(32)) . "';\n";
+            $body = "<?php\n// 직원 주민등록번호·주소와 비품 쇼핑몰 패스워드 암호화 키. 지우거나 바꾸면 저장한 값을 다시 볼 수 없음. 다른 곳에 한 부 보관할 것\nreturn '" . base64_encode(random_bytes(32)) . "';\n";
             $ok = @file_put_contents($tmp, $body) === strlen($body) && @chmod($tmp, 0600);
             $made = $ok && (@link($tmp, self::KEY_FILE) || (!is_file(self::KEY_FILE) && @rename($tmp, self::KEY_FILE)));
             @unlink($tmp);
             if (!$made && !is_file(self::KEY_FILE)) {
-                throw new HttpException(500, '암호화 키 파일을 만들지 못했습니다. 서버의 app/config 폴더에 쓰기 권한이 필요합니다. 입력한 번호는 저장하지 않았습니다.');
+                throw new HttpException(500, '암호화 키 파일을 만들지 못했습니다. 서버의 app/config 폴더에 쓰기 권한이 필요합니다. 입력한 값은 저장하지 않았습니다.');
             }
         }
         $key = base64_decode((string)(require self::KEY_FILE), true);
