@@ -212,7 +212,7 @@ class Calc
             [$value, $from] = self::splitOf($section, $key, $row, $all, $target);
             $mine = self::splitValues($family, $key);
             if ($value === null) {
-                if (array_keys($mine) !== ['']) { // 구분이 없는 품목(사은품 등)은 물을 필요가 없음
+                if (count($mine) > 1) { // 그 품목에 구분이 한 가지뿐이면(구분 없는 사은품, 등급 A 줄 하나뿐인 품목 등) 물을 필요가 없음
                     $open = true;
                     $split[] = ['key' => $key, 'value' => null, 'from' => $from, 'lack' => false];
                 }

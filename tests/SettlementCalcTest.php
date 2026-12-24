@@ -164,6 +164,8 @@ $t2 = $rules(['word|install|ship | 단순배송' => $word, 'word|install|ship | 
 check('두 구분의 말이 함께 있으면 확인할 주문', [$go(['item' => '본체', 'memo' => '택배로 단순배송'], $t2, 'install', $two)['issues'], $top($go(['item' => '본체', 'memo' => '택배'], $t2, 'install', $two))] === [['split'], 70000.0]);
 $sets = $sc; $sets['items']['install'][0]['data']['ship'] = '설치';
 check('일반 단가가 빈칸이 아니라 "설치"로 적힌 계약', $top($go(['item' => '본체'], $dt, 'install', $sets)) === 100000.0);
+$one = $sc; $one['items']['install'][] = $row('소파', 80000, ['grade' => 'A']); $one['items']['install'][] = $row('본체', 90000, ['grade' => 'B']);
+check('그 품목에 구분 값이 하나뿐이면(소파는 등급 A 한 줄) 묻지 않고 그 줄', ($r = $go(['item' => '소파'], $none, 'install', $one))['issues'] === [] && $top($r) === 80000.0);
 $pc = $sc; $pc['chains']['parcel'] = $pc['chains']['install'];
 $pc['items']['parcel'] = [['data' => ['item' => '본체', 'fee' => 9000], 'subs' => []], ['data' => ['item' => '본체', 'ship' => '단순배송', 'fee' => 5000], 'subs' => []]];
 $pt = $rules(['word|parcel|ship | 단순배송' => $word, 'wordnone|parcel|ship' => '-']);
