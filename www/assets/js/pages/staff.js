@@ -1,6 +1,6 @@
 // 직원 등록 (12-23 사용자): 가입 전에 직원을 먼저 등록하고, 가입하면 [권한 관리]에서 확인하고 연결. 급여·주민번호는 급여 관리에서
 import { addCompany, companiesModal } from '../companies.js';
-import { api, bindPhone, can, esc, fail, formData, icon, lookups, modal, nameOptions, options, phoneNo, showErrors, toast, today } from '../core.js';
+import { api, bindPhone, can, esc, fail, formData, icon, lookups, modal, nameOptions, options, phoneNo, showErrors, state, toast, today } from '../core.js';
 
 /** 근무연수 (12-23 사용자). 입사한 날부터 오늘까지, 퇴사일이 있으면 그날까지 일한 것으로 셈. 예) 2024-09-18 → 2026-12-23 = 2년 3개월 5일 */
 export function tenure(from, left, now = today()) {
@@ -61,22 +61,33 @@ export async function render(page, actions) {
   draw();
 
   function edit(u) {
-    const joined = u.id && !u.no_login, lock = u.payroll ? ' disabled title="급여 관리에서 바꿉니다"' : '';
+    const joined = u.id && !u.no_login, ceo = state.user.role === 'ceo';
+    // 계정이 있는 직원의 직급은 [권한 관리]와 같은 규칙 (12-24 사용자). 서버도 같은 규칙으로 막음
+    const fixed = !joined ? '' : u.id === Number(state.user.id) ? '본인 직급은 스스로 바꿀 수 없습니다.' : u.role === 'ceo' && !ceo ? '대표의 직급은 대표만 바꿀 수 있습니다.' : '';
+    const roles = [...Object.entries(r.roles).reverse(), ...(joined && ceo ? [['ceo', '대표']] : [])].map(([id, name]) => ({ id, name }));
+    const lock = u.payroll ? ' disabled title="급여 관리에서 바꿉니다"' : '';
     const m = modal(u.id ? `${u.name} 직원 정보` : '직원 등록', `<form data-f style="display:grid;gap:14px"><div class="grid g2">
       <label class="field">이름<input class="inp" name="name" maxlength="50" value="${esc(u.name || '')}"></label>
       <label class="field">휴대폰 번호<input class="inp" name="phone" maxlength="13" value="${esc(u.phone || '')}" placeholder="가입할 번호와 같게"></label>
       <div class="field"><label for="st-company">소속</label><div style="display:flex;gap:6px"><select class="inp" id="st-company" name="company" style="flex:1;min-width:0">${nameOptions(r.companies, u.company, '선택 안 함')}</select><button type="button" class="btn" data-add-company>+ 추가</button></div>
         <div data-company-box style="display:flex;gap:6px"><input class="inp" maxlength="100" placeholder="새 소속 이름" aria-label="새 소속 이름" style="flex:1;min-width:0"><button type="button" class="btn primary" data-put-company>넣기</button></div></div>
-      <label class="field">직급<select class="inp" name="role"${joined ? ' disabled' : ''}>${joined ? `<option>${esc(u.role_label)}</option>` : options(Object.entries(r.roles).reverse().map(([id, name]) => ({ id, name })), u.role || 'worker')}</select></label>
+      <label class="field">직급<select class="inp" name="role"${fixed ? ' disabled' : ''}>${fixed ? `<option>${esc(u.role_label)}</option>` : options(roles, u.role || 'worker')}</select>${fixed ? `<span class="sub">${fixed}</span>` : ''}</label>
       <label class="field">사원번호 (경리나라와 같게)<input class="inp" name="emp_no" maxlength="40" value="${esc(u.emp_no || '')}"${lock}></label>
       <label class="field">입사일<input class="inp" type="date" name="hired_on" value="${esc(u.hired_on || '')}"${lock}></label>
       <label class="field">센터<select class="inp" name="center_id">${options(L.centers, u.center_id, { empty: '—' })}</select></label>
       <label class="field">근태 관리 이름<input class="inp" name="attendance_name" maxlength="80" value="${esc(u.attendance_name || '')}" placeholder="비우면 이름과 같음"></label>
       ${u.id ? `<label class="field">재직 상태<select class="inp" name="active"><option value="1">재직</option><option value="0"${u.active ? '' : ' selected'}>퇴사${joined ? ' (로그인 차단)' : ''}</option></select></label>` : ''}</div>
-      <span class="sub">근태 관리 이름은 출퇴근 설문에 적는 이름과 같아야 근무일수가 이어집니다.${u.payroll ? ' 사원번호와 입사일은 급여 관리에서 바꿉니다.' : ''}${joined ? ' 직급과 비밀번호는 권한 관리에서 바꿉니다.' : ' 직원이 나중에 앱에서 가입하면 권한 관리에서 확인하고 이 직원과 연결합니다.'}</span></form>`,
+      <span class="sub">근태 관리 이름은 출퇴근 설문에 적는 이름과 같아야 근무일수가 이어집니다.${u.payroll ? ' 사원번호와 입사일은 급여 관리에서 바꿉니다.' : ''}${joined ? ' 비밀번호는 권한 관리에서 바꿉니다.' : ' 직원이 나중에 앱에서 가입하면 권한 관리에서 확인하고 이 직원과 연결합니다.'}</span><div class="notice" data-role-note role="status" hidden></div></form>`,
     { footer: `${u.id && u.no_login && !u.payroll ? '<button type="button" class="btn" data-del style="margin-right:auto">삭제</button>' : ''}${u.id && can('payroll.manage') ? '<a class="btn" href="#/payroll/staff" data-pay>급여 설정으로</a>' : ''}<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>저장</button>` });
     const f = m.el.querySelector('[data-f]');
     bindPhone(f.phone);
+    // 직급을 바꾸면 저장하기 전에 무엇이 달라지는지 알림
+    const changed = () => joined && !fixed && f.role.value !== u.role;
+    if (joined && !fixed) f.role.onchange = () => {
+      const note = m.el.querySelector('[data-role-note]'), strong = !['worker', 'temp'].includes(f.role.value);
+      note.hidden = !changed();
+      note.innerHTML = `${icon.shield}<div>저장하면 <b>${esc(u.role_label)}</b>에서 <b>${esc(f.role.selectedOptions[0].text)}</b>(으)로 바뀌고, 이 직원이 볼 수 있는 메뉴도 함께 바뀝니다.${u.custom && f.role.value !== 'ceo' ? ' 이 직원에게 따로 정해 둔 권한이 있어 메뉴는 그 권한을 따릅니다. 권한 관리에서 확인해 주세요.' : ''}${strong ? ' 비밀번호가 간단하면 새 비밀번호로 바꾼 뒤에 메뉴가 열립니다.' : ''}</div>`;
+    };
     // 새 소속: 넣으면 바로 [소속 목록]에 저장되고 이 직원의 소속으로 골라짐
     const box = m.el.querySelector('[data-company-box]'), name = box.querySelector('input'), put = box.querySelector('button');
     const show = on => { box.style.display = on ? 'flex' : 'none'; if (on) name.focus(); };
@@ -103,7 +114,9 @@ export async function render(page, actions) {
     ok.onclick = async () => {
       if (box.style.display !== 'none' && name.value.trim()) { name.focus(); toast('새 소속은 [넣기]를 눌러야 저장됩니다.', true); return; }
       ok.disabled = true;
-      try { await api(u.id ? `/staff/${u.id}` : '/staff', { method: u.id ? 'PUT' : 'POST', body: formData(f) }); m.close(); toast('저장했습니다.'); reload(); } catch (e) { ok.disabled = false; showErrors(f, e); }
+      const body = formData(f);
+      if (joined && !changed()) delete body.role; // 그대로 둔 직급은 보내지 않음 (그사이 권한 관리에서 바꾼 것을 되돌리지 않게)
+      try { await api(u.id ? `/staff/${u.id}` : '/staff', { method: u.id ? 'PUT' : 'POST', body }); m.close(); toast('저장했습니다.'); reload(); } catch (e) { ok.disabled = false; showErrors(f, e); }
     };
   }
 }
