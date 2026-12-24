@@ -514,7 +514,7 @@ class SupplyController
     private function purchase(array $in, array $old): array
     {
         $data = ['bought_on' => $this->date($in, 'bought_on'), 'shop' => Input::str($in, 'shop', 50), 'buy_qty' => $this->whole($in, 'buy_qty'), 'price' => $this->whole($in, 'price')];
-        Input::required($data, ['bought_on' => '구매일', 'shop' => '쇼핑몰', 'buy_qty' => '구매 수량', 'price' => '구매가액']);
+        Input::required($data, ['bought_on' => '구매일', 'shop' => '쇼핑몰', 'buy_qty' => '구매 수량', 'price' => '금액']);
         if ($data['buy_qty'] < 1) {
             throw HttpException::validation(['buy_qty' => '구매 수량은 1 이상이어야 합니다.']);
         }
