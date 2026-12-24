@@ -40,6 +40,16 @@ class ContractController
         'install' => ['metro', 'local', 'jeju'], 'parcel' => ['fee', 'work', 'pack'], 'handling' => ['price'], 'storage' => ['price'],
         'transport' => ['price'], 'delivery' => ['pct'], 'extra' => ['price', 'per_floor', 'removal'], 'as' => ['check'],
     ];
+    /**
+     * 단가 칸 대신 줄의 구분으로 나눈 단가 규칙 (12-24 사용자). 규칙 이름 => [이름, 적용되는 단가 칸(첫 번째가 기본), 줄의 구분에서 찾는 글자]
+     * 층당·내림 칸은 구분과 상관없이 그 칸의 규칙을, 청구단가는 구분에 맞는 규칙을 씀. price = 아무 구분에도 안 맞는 줄
+     */
+    private const RULE_KINDS = [
+        'extra' => [
+            'ladder' => ['사다리차', ['price'], '사다리'], 'stair' => ['계단배송비', ['price'], '계단|양중'], 'toll' => ['통행료', ['price'], '통행료'],
+            'removal' => ['내림서비스', ['removal', 'price'], '내림'], 'per_floor' => ['층당 배송비', ['per_floor', 'price'], '층당'], 'price' => ['그 밖의 실비', ['price'], ''],
+        ],
+    ];
     /** 견적으로 만든 계약에 직접 추가한 줄의 표시 (contract_items.data 안). 견적 줄과 달리 품목·고객사 단가도 고치고 지울 수 있음 (12-22 사용자) */
     private const ADDED = '_added';
     /** 사업 구분 (12-22 사용자) => 그 구분에 드는 계약 항목. 도급운영은 항목으로 알 수 없어 직접 고름 */
@@ -654,7 +664,15 @@ class ContractController
         throw HttpException::validation(['items' => "보관비의 센터 \"{$data['center']}\" 은(는) 센터 등록에 없는 이름입니다. 목록에서 다시 골라 주세요."]);
     }
 
-    /** 하불 단가 계산 규칙 {항목: {단가 칸: [{target, base, base_col, rate, round}]}}. 계산은 화면이 하고 서버는 저장된 단가만 믿음 */
+    /** 이 항목의 규칙 이름 => [이름, 적용되는 단가 칸들, 구분 글자]. 따로 나누지 않은 항목은 단가 칸마다 하나 @return array<string,array> */
+    private static function ruleKinds(string $section): array
+    {
+        $labels = array_column(Sections::SECTIONS[$section]['cols'] ?? [], 1, 0);
+        $keys = self::PRICE_KEYS[$section] ?? [];
+        return self::RULE_KINDS[$section] ?? array_combine($keys, array_map(fn($k) => [$labels[$k], [$k], ''], $keys));
+    }
+
+    /** 하불 단가 계산 규칙 {항목: {단가 칸(실비는 구분, ruleKinds): [{target, base, base_col, rate, round}]}}. 계산은 화면이 하고 서버는 저장된 단가만 믿음 */
     private static function rules(): array
     {
         try {
@@ -681,23 +699,24 @@ class ContractController
         self::requireEdit();
         $in = $req->input();
         $section = (string)($in['section'] ?? '');
-        $keys = self::PRICE_KEYS[$section] ?? [];
+        $kinds = self::ruleKinds($section);
+        $keys = array_keys($kinds);
         if (!$keys || !is_array($in['rules'] ?? null) || array_diff($keys, array_keys($in['rules'])) || array_diff(array_keys($in['rules']), $keys)) {
             throw HttpException::validation(['rules' => '규칙을 다시 확인해 주세요. 화면을 새로 고친 뒤 다시 저장하세요.']);
         }
         $labels = array_column(Sections::SECTIONS[$section]['cols'], 1, 0);
         $rows = [];
         foreach ($keys as $col) {
-            array_push($rows, ...self::cleanRules($section, $col, $labels[$col], $in['rules'][$col]));
+            array_push($rows, ...self::cleanRules($section, $col, $kinds[$col][0], $in['rules'][$col]));
         }
         // 다른 지역을 기준으로 한 규칙이 돌고 돌아 자기 지역으로 오면 계산할 수 없음
         $from = [];
         foreach ($rows as $r) {
-            if (isset($r['base_col'])) {
-                $from[$r['col']][$r['base_col']] = true;
+            foreach (isset($r['base_col']) ? array_diff($kinds[$r['col']][1], [$r['base_col']]) : [] as $col) {
+                $from[$col][$r['base_col']] = true;
             }
         }
-        foreach ($keys as $col) {
+        foreach (self::PRICE_KEYS[$section] as $col) {
             $seen = [];
             $todo = array_keys($from[$col] ?? []);
             while ($todo) {
@@ -740,7 +759,7 @@ class ContractController
             $r = is_array($r) ? $r : [];
             $target = (string)Input::str($r, 'target', 100);
             $base = (string)Input::str($r, 'base', 100);
-            $baseCol = in_array($r['base_col'] ?? '', self::PRICE_KEYS[$section], true) && $r['base_col'] !== $col ? $r['base_col'] : '';
+            $baseCol = in_array($r['base_col'] ?? '', self::PRICE_KEYS[$section], true) && $r['base_col'] !== self::ruleKinds($section)[$col][1][0] ? $r['base_col'] : '';
             $rate = is_scalar($r['rate'] ?? null) ? trim((string)$r['rate']) : '';
             $where = "$label " . ($i + 1) . '번째 규칙: ';
             if ($target === '' || $base === '') {
@@ -820,6 +839,7 @@ class ContractController
             'centers' => self::canEdit() ? CenterController::options() : [],
             'center_names' => CenterController::labels(true),
             'price_keys' => self::PRICE_KEYS,
+            'rule_kinds' => array_map(fn($kinds) => array_map(fn($k, $x) => ['key' => $k, 'label' => $x[0], 'cols' => $x[1], 'words' => $x[2]], array_keys($kinds), $kinds), self::RULE_KINDS),
             'structures' => self::STRUCTURES,
             'customers' => self::canEdit() ? array_column(Db::all("SELECT DISTINCT COALESCE(NULLIF(short_name, ''), name) AS name FROM partners WHERE status = 'active' AND is_customer = 1 ORDER BY 1"), 'name') : [],
             'all_partners' => self::canEdit() ? array_column(Db::all("SELECT DISTINCT COALESCE(NULLIF(short_name, ''), name) AS name FROM partners WHERE status = 'active' ORDER BY 1"), 'name') : [],

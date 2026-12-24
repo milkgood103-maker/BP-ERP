@@ -21,7 +21,7 @@ class Calc
     private const BASE = ['return' => 'parcel', 'labor' => 'etc'];
     /** 정산본의 추가비 칸 => 이름. 양중비·사다리차 등은 계약의 "양중비외 실비"와 비교 */
     public const EXTRAS = ['ladder' => '사다리차', 'lift' => '양중비', 'lower' => '내림서비스', 'toll' => '통행료', 'region_fee' => '권역비', 'bs' => 'BS비용', 'other' => '기타비용'];
-    private const EXTRA_WORDS = ['ladder' => '사다리', 'lift' => '양중', 'lower' => '내림', 'toll' => '통행료', 'region_fee' => '권역', 'bs' => 'bs', 'other' => '기타'];
+    private const EXTRA_WORDS = ['ladder' => '사다리', 'lift' => '양중|계단', 'lower' => '내림', 'toll' => '통행료', 'region_fee' => '권역', 'bs' => 'bs', 'other' => '기타'];
     public const REGIONS = ['metro' => '수도권', 'local' => '지방권', 'jeju' => '제주권'];
     /** 엑셀 "등록구분/배송구분 표준화". 앞에서부터 먼저 맞는 것 */
     private const ORDER_STD = ['/교환.*(반품|회수)/u' => '교환회수', '/교환/u' => '교환배송', '/반품|회수/u' => '회수', '/a\/?s/iu' => 'AS', '/택배/u' => '택배', '/설치|일반|직배|지정|시공|배송|정상|신규/u' => '설치'];
@@ -532,7 +532,7 @@ class Calc
         foreach ($contract['items']['extra'] ?? [] as $it) {
             $text = self::squash(($it['data']['kind'] ?? '') . ($it['data']['item'] ?? ''));
             $lower = $key === 'lower' && self::price($it, ['removal'], $mine) !== null; // 내림서비스는 별도 칸에 적기도 함
-            if (!$lower && !str_contains($text, self::EXTRA_WORDS[$key])) {
+            if (!$lower && !preg_match('/' . self::EXTRA_WORDS[$key] . '/u', $text)) {
                 continue;
             }
             $cols = $lower ? ['removal'] : ['price'];

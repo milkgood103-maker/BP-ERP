@@ -96,6 +96,10 @@ $only = ['items' => ['storage' => [$c2['items']['storage'][1]]]] + $c;
 check('다른 센터 단가만 있으면 쓰지 않음', $at($stock + ['qty' => 1], $only)['issues'] === ['item'] && $at(['no_amount' => 1, 'item' => '가상', 'qty' => 1], $only)['issues'] === ['center']);
 check('이름표에서 품목명 빼기', [Calc::short('install', ['settle' => '일체형', 'item' => '전자악기', 'ship' => '설치']), Calc::short('install', ['item' => '의자', 'ship' => '설치'])] === ['일체형 · 설치', '의자 · 설치']);
 check('적힌 수량보다 적재 기준이 먼저', $run($stock + ['per_plt' => 5, 'area' => 0.3, 'qty' => 4], 'storage')['qty'] === 0.9);
+$c4 = $c;
+$c4['items']['extra'] = [['data' => ['kind' => '계단배송비', 'price' => 33000], 'subs' => ['price' => [31000, null, 30000]]]];
+$r = Calc::row('install', $base + ['lift' => 33000], null, $c4, $none);
+check('계약에 계단배송비로 적은 줄은 양중비', $r['extras'][0]['found'] === true);
 $c3 = $c; // 계약 단가 줄의 반영평수 (12-24): 품목에 따로 적은 평수가 없을 때만 씀
 $c3['items']['storage'][0]['data']['area'] = 0.8;
 $r = $at($stock + ['per_plt' => 5], $c3);

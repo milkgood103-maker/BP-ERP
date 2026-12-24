@@ -137,7 +137,7 @@ const plainName = s => (s || '').toLowerCase().replace(/\(주\)|㈜|주식회사
  *  엑셀에 정해진 기준이 없는 줄(통행료, 이동 설치 등)은 null = 빈칸 */
 const USUAL = {
   delivery: [[/설치후회수/, 150], [/출발후취소/, 50], [/교환회수/, 50], [/이동|출발전/, null], [/설치|교환배송|회수|as|배송완료/i, Infinity]],
-  extra: [[/양중|사다리|내림/, Infinity]],
+  extra: [[/양중|계단|층당|사다리|내림/, Infinity]],
 };
 function usualRule(k, data, b = 0) {
   if (!USUAL[k]) return null;
@@ -181,12 +181,21 @@ function detail(page, actions, c) {
     while (arr.length < TIERS) arr.push(null);
     arr[t - 1] = v;
   };
+  /** 규칙을 나누는 단위: 보통은 단가 칸마다, 양중비외 실비는 줄의 구분(사다리차·계단배송비·통행료 …)마다 (12-24 사용자) */
+  const ruleKinds = k => c.rule_kinds[k] || c.price_keys[k].map(key => ({ key, label: head(k, def(k).cols.find(x => x.key === key)), cols: [key], words: '' }));
+  /** 이 줄의 단가 칸 key 에 쓰는 규칙 이름. 층당·내림 칸은 그 칸의 규칙, 청구단가는 구분(없으면 품목명)에 맞는 규칙 */
+  const kindOf = (k, key, r) => {
+    const list = c.rule_kinds[k];
+    if (!list || key !== 'price') return key;
+    const text = String(r?.data.kind || r?.data.item || '').replace(/\s/g, '');
+    return (list.find(x => x.words && new RegExp(x.words).test(text)) || { key }).key;
+  };
   /** 단가 칸 key(수도권·지방권·제주권)에서 t차 협력사에 맞는 규칙과 기준 단계(b)·기준 칸(from).
      다른 지역을 기준으로 한 규칙(12-22 사용자: 지방권 설치팀 = 수도권 설치팀)이 먼저, 그다음 가까운 위 단계의 업체 */
-  const ruleAt = (k, key, t) => {
+  const ruleAt = (k, key, t, row) => {
     const names = [c.contract_name, ...tiersOf(k)].map(plainName);
     if (!names[t]) return null;
-    const mine = (c.rules[k]?.[key] || []).filter(x => plainName(x.target) === names[t]);
+    const mine = (c.rules[k]?.[kindOf(k, key, row)] || []).filter(x => plainName(x.target) === names[t]).map(x => x.base_col === key ? { ...x, base_col: '' } : x);
     for (const r of mine.filter(x => x.base_col)) {
       const b = plainName(r.base) === names[t] ? t : names.indexOf(plainName(r.base)); // 같은 업체면 같은 단계
       if (b >= 0) return { ...r, b, from: r.base_col };
@@ -201,7 +210,7 @@ function detail(page, actions, c) {
   const calcOrder = k => {
     const out = [], visit = (key, path) => {
       if (out.includes(key) || path.includes(key)) return;
-      (c.rules[k]?.[key] || []).forEach(r => r.base_col && visit(r.base_col, [...path, key]));
+      ruleKinds(k).filter(x => x.cols.includes(key)).forEach(x => (c.rules[k]?.[x.key] || []).forEach(r => r.base_col && visit(r.base_col, [...path, key])));
       out.push(key);
     };
     c.price_keys[k].forEach(key => visit(key, []));
@@ -215,7 +224,7 @@ function detail(page, actions, c) {
   };
   /** 줄마다 맞는 규칙: 사용자가 정한 단가 규칙이 먼저, 없으면 엑셀에서 많이 쓴 값 */
   // 기본값은 주는 업체(바로 위 단계) 단가를 이어받음: 1차에 단가 규칙이 있으면 2차부터는 그 1차 단가를 따라감 (규칙이 없으면 모두 고객사 단가와 같음)
-  const ruleFor = (k, r, key, t) => ruleAt(k, key, t) || (tiersOf(k)[t - 1] ? usualRule(k, r.data, payer(c.chains[k].structure, t)) : null);
+  const ruleFor = (k, r, key, t) => ruleAt(k, key, t, r) || (tiersOf(k)[t - 1] ? usualRule(k, r.data, payer(c.chains[k].structure, t)) : null);
   const byRule = (r, key, rule, t, get) => {
     const v = rule ? baseOf(r, key, rule, get) : null;
     if (v == null) return null;
@@ -466,7 +475,11 @@ function detail(page, actions, c) {
     const tierName = t => t ? `${t}차` : '계약사';
     const th2 = ({ p, t, m }) => m ? `<th class="mg${t === 1 ? ' first' : ''}">손익${t}<br><span>${tierName(payer(st, t))}→${t}차</span></th>`
       : `<th class="${t ? 'cost' : 'g'}">${wide ? `${esc(head(cur, p))}${t + 1}` : tierName(t)}<br><span>${wide ? `${tierName(t)}<br>` : ''}${names[t] ? esc(names[t]) : t ? '미입력' : ''}${ruleText(p, t)}</span></th>`;
-    const ruleText = (p, t) => { const r = edit && t && keys.includes(p.key) ? ruleAt(cur, p.key, t) : null; if (!r) return ''; const from = r.from === p.key ? '' : `${esc(head(cur, def(cur).cols.find(x => x.key === r.from)))} `; return `<br><em title="${from}${esc(r.base)} 단가 × ${r.rate}%${p.key === 'pct' ? '' : `, ${ROUND[r.round][0]}`}">${from}${tierName(r.b)}×${r.rate}%</em>`; };
+    const ruleText = (p, t) => {
+      const all = edit && t && keys.includes(p.key) ? list.map(x => ruleAt(cur, p.key, t, x)) : [], r = all.find(Boolean);
+      if (!r) return '';
+      if (new Set(all.map(x => JSON.stringify(x && [x.b, x.from, x.rate, x.round]))).size > 1) return '<br><em title="줄의 구분마다 정한 규칙이 다릅니다">구분별 규칙</em>'; const from = r.from === p.key ? '' : `${esc(head(cur, def(cur).cols.find(x => x.key === r.from)))} `; return `<br><em title="${from}${esc(r.base)} 단가 × ${r.rate}%${p.key === 'pct' ? '' : `, ${ROUND[r.round][0]}`}">${from}${tierName(r.b)}×${r.rate}%</em>`;
+    };
     /** 보관비의 센터: 등록된 센터에서만 고름. 등록에 없는 이름이면 알려 줌 */
     const centerCell = (r, x, y, type) => {
       const v = r.data.center || '', lost = v && !c.center_names.includes(v), warn = lost ? '<div class="sub o">센터 등록에 없는 이름</div>' : '';
@@ -476,7 +489,7 @@ function detail(page, actions, c) {
     const recalcText = () => picked.size ? `선택 ${picked.size}줄 규칙대로 계산` : '규칙대로 다시 계산';
     const tabs = byRegion ? [...every.map(p => [p.key, head(cur, p), `${list.filter(r => !empty(r.data[p.key])).length}/${list.length}줄`]), ['all', '전체', '']].map(([k, l, cnt]) => `<button type="button" class="btn sm${k === region ? ' primary' : ''}" data-region="${k}" aria-pressed="${k === region}">${esc(l)}${cnt ? ` <small>${cnt}</small>` : ''}</button>`).join('') : '';
     // 단가 규칙은 모든 항목에 (12-22 사용자)
-    const hasRule = tiers.some((_, i) => keys.some(key => ruleAt(cur, key, i + 1))) || (USUAL[cur] && tiers.length);
+    const hasRule = tiers.some((_, i) => keys.some(key => list.some(r => ruleAt(cur, key, i + 1, r)))) || (USUAL[cur] && tiers.length);
     const ruleBar = edit && cost ? `<span class="ct-rule"><button type="button" class="btn sm" data-rules>단가 규칙</button>${hasRule ? `<button type="button" class="btn sm" data-recalc>${recalcText()}</button>` : ''}</span>` : '';
     const regionTabs = tabs || ruleBar ? `<div class="ct-region"${tabs ? ' role="group" aria-label="지역"' : ''}>${tabs}${ruleBar}</div>` : '';
     box.innerHTML = `${regionTabs}
@@ -489,7 +502,7 @@ function detail(page, actions, c) {
           if (t > tiers.length) return `<td class="off" data-c="${x}"></td>`;
           return `<td class="${t > 0 ? 'cost' : t === 0 ? 'g' : p.type === 'text' ? `tx${stick(p)}` : ''}" data-c="${x}">${p.key === 'center' ? centerCell(r, x, y, canType(col, r)) : canType(col, r) ? `<input class="inp sm${p.type === 'text' ? '' : ' num'}" data-x="${x}"${grades.includes(p.key) ? ` list="ct-g-${p.key}" maxlength="300"` : ''} value="${esc(v)}" aria-label="${y + 1}번째 줄 ${esc(head(cur, p))}${t >= 0 ? ` ${esc(names[t])}` : ''}" autocomplete="off">` : t < 0 ? esc(v) : `<b>${esc(v) || '—'}</b>`}${t > 0 && !wide ? `<span data-m>${marginHtml(r, p, t)}</span>` : ''}</td>`;
         }).join('')}${open1 ? `<td>${own(r) ? `<button type="button" class="btn sm" data-rm="${y}" aria-label="${y + 1}번째 줄 삭제" title="줄 삭제">×</button>` : ''}</td>` : ''}</tr>`).join('')}</tbody></table></div>` : '<div class="empty">이 항목에는 단가 줄이 없습니다.</div>'}
-      <div class="card-b">${edit && USUAL[cur] && tiers.length ? `<div><button type="button" class="btn sm" data-usual>빈 칸을 기본값으로 채우기</button></div><span class="sub">${cur === 'delivery' ? '기본값: 1차는 고객사 청구율과 같고, 2차부터 출발 후 취소와 교환회수는 50%, 설치 후 회수는 150%까지입니다. 이동 설치는 직접 적어 주세요.' : '기본값: 양중비, 사다리차, 내림서비스는 모든 단계가 고객사 단가와 같습니다. 통행료 등 나머지는 직접 적어 주세요.'}</span>` : ''}${edit && cur === 'storage' ? '<span class="sub">반영평수는 파렛트 1개를 몇 평으로 청구할지 정한 값입니다 (예: 0.8). 보관비 정산에서 파렛트 수 × 반영평수 × 단가로 계산합니다. 정산 검증이나 매칭 관리에서 품목에 따로 적은 평수가 있으면 그 값을 먼저 씁니다.</span>' : ''}${edit ? `<div><button type="button" class="btn sm" data-row${list.length >= 300 ? ' disabled' : ''}>+ 줄 추가</button></div>` : ''}${wide && edit && tiers.length < TIERS ? '<span class="sub">회색 칸은 협력사가 없는 단계입니다. 위 계약 구조에 협력사를 적으면 열립니다.</span>' : ''}${group ? `<span class="sub">${wide ? '손익의 금액은 한 건에 남는 돈,' : '금액 아래'} %는 손익률입니다. (주는 업체가 받는 단가 − 주는 단가) ÷ 받는 단가${edit ? ' · 엑셀에서 복사한 금액을 칸에 붙여 넣으면 여러 줄이 한 번에 들어갑니다' : ''}</span>` : edit ? `<span class="sub">위 계약 구조에 협력사를 적으면 하불 단가 칸이 생깁니다.${free ? ' 엑셀에서 복사한 표를 붙여 넣으면 여러 줄이 한 번에 들어갑니다.' : ''}</span>` : ''}</div>`;
+      <div class="card-b">${edit && USUAL[cur] && tiers.length ? `<div><button type="button" class="btn sm" data-usual>빈 칸을 기본값으로 채우기</button></div><span class="sub">${cur === 'delivery' ? '기본값: 1차는 고객사 청구율과 같고, 2차부터 출발 후 취소와 교환회수는 50%, 설치 후 회수는 150%까지입니다. 이동 설치는 직접 적어 주세요.' : '기본값: 양중비(계단배송비), 사다리차, 내림서비스는 모든 단계가 고객사 단가와 같습니다. 통행료 등 나머지는 직접 적어 주세요.'}</span>` : ''}${edit && cur === 'storage' ? '<span class="sub">반영평수는 파렛트 1개를 몇 평으로 청구할지 정한 값입니다 (예: 0.8). 보관비 정산에서 파렛트 수 × 반영평수 × 단가로 계산합니다. 정산 검증이나 매칭 관리에서 품목에 따로 적은 평수가 있으면 그 값을 먼저 씁니다.</span>' : ''}${edit ? `<div><button type="button" class="btn sm" data-row${list.length >= 300 ? ' disabled' : ''}>+ 줄 추가</button></div>` : ''}${wide && edit && tiers.length < TIERS ? '<span class="sub">회색 칸은 협력사가 없는 단계입니다. 위 계약 구조에 협력사를 적으면 열립니다.</span>' : ''}${group ? `<span class="sub">${wide ? '손익의 금액은 한 건에 남는 돈,' : '금액 아래'} %는 손익률입니다. (주는 업체가 받는 단가 − 주는 단가) ÷ 받는 단가${edit ? ' · 엑셀에서 복사한 금액을 칸에 붙여 넣으면 여러 줄이 한 번에 들어갑니다' : ''}</span>` : edit ? `<span class="sub">위 계약 구조에 협력사를 적으면 하불 단가 칸이 생깁니다.${free ? ' 엑셀에서 복사한 표를 붙여 넣으면 여러 줄이 한 번에 들어갑니다.' : ''}</span>` : ''}</div>`;
     box.querySelectorAll('[data-region]').forEach(b => b.onclick = () => { region = b.dataset.region; drawPrices(); });
     if (!edit) return;
     box.querySelector('[data-usual]')?.addEventListener('click', () => {
@@ -620,23 +633,24 @@ function detail(page, actions, c) {
   /** [단가 규칙] 창. 모든 계약의 새 단가 계산에 같이 쓰고, 이미 저장한 계약의 단가는 바뀌지 않음 */
   function editRules(k) {
     const cols = c.price_keys[k].map(key => def(k).cols.find(x => x.key === key)); // 단가 칸(설치비는 지역)마다 따로 (12-22 사용자)
-    let at = c.price_keys[k].includes(region) ? region : cols[0].key;
-    const what = k === 'install' ? '지역' : '칸', pct = k === 'delivery';
+    const kinds = ruleKinds(k), split = !!c.rule_kinds[k], main = key => kinds.find(x => x.key === key).cols[0]; // 양중비외 실비는 구분마다 (12-24 사용자)
+    let at = c.price_keys[k].includes(region) ? region : kinds[0].key;
+    const what = k === 'install' ? '지역' : '칸', group = split ? '구분' : what, pct = k === 'delivery';
     // 기준 지역: 다른 지역의 단가를 가져다 쓸 때만 고름 (12-22 사용자)
-    const fromCell = (r, col) => cols.length < 2 ? '' : `<td><select class="inp sm" name="base_col" aria-label="기준 ${what}"><option value="">같은 ${what}</option>${cols.filter(x => x.key !== col).map(x => `<option value="${x.key}"${x.key === r.base_col ? ' selected' : ''}>${esc(head(k, x))}</option>`).join('')}</select></td>`;
+    const fromCell = (r, col) => cols.length < 2 ? '' : `<td><select class="inp sm" name="base_col" aria-label="기준 ${what}"><option value="">같은 ${what}</option>${cols.filter(x => x.key !== main(col)).map(x => `<option value="${x.key}"${x.key === r.base_col ? ' selected' : ''}>${esc(head(k, x))}</option>`).join('')}</select></td>`;
     const row = (r, col) => `<tr><td><input class="inp sm" name="target" list="ct-partners" value="${esc(r.target || '')}" maxlength="100" autocomplete="off" aria-label="단가를 받는 협력사"></td>
       <td><input class="inp sm" name="base" list="ct-rule-base" value="${esc(r.base || '')}" maxlength="100" autocomplete="off" aria-label="기준 업체"></td>${fromCell(r, col)}
       <td><span class="unit-wrap" style="width:96px"><input class="inp sm num" name="rate" value="${r.rate ?? ''}" inputmode="decimal" aria-label="비율"><i>%</i></span></td>
       <td><select class="inp sm" name="round" aria-label="끝수">${(pct ? [[1, ['그대로']]] : Object.entries(ROUND)).map(([v, [l]]) => `<option value="${v}"${Number(v) === (r.round ?? 1) ? ' selected' : ''}>${l}</option>`).join('')}</select></td>
       <td><button type="button" class="btn sm" data-x aria-label="규칙 삭제">×</button></td></tr>`;
-    const m = modal(`${def(k).label} 단가 규칙`, `<p style="margin:0">받는 협력사 단가 = 기준 업체 단가 × 비율. 기준 업체는 계약 구조에서 더 위 단계에 있을 때만 적용됩니다.${k === 'install' ? ' 기준 지역을 다른 지역으로 고르면 그 지역의 단가를 가져옵니다. 예) 지방권 설치팀 = 수도권 설치팀 × 100%' : ''}</p>
-      <div class="ct-region" role="group" aria-label="${k === 'install' ? '지역' : '단가 칸'}" style="padding:0"${cols.length < 2 ? ' hidden' : ''}>${cols.map(x => `<button type="button" class="btn sm" data-at="${x.key}">${esc(head(k, x))} <small></small></button>`).join('')}</div>
-      <div class="scroll-x"><table class="t ct-rules"><thead><tr><th>받는 협력사</th><th>기준 업체</th>${cols.length < 2 ? '' : `<th>기준 ${what}</th>`}<th>비율</th><th>끝수</th><th></th></tr></thead>${cols.map(x => `<tbody data-col="${x.key}">${(c.rules[k]?.[x.key] || []).map(r => row(r, x.key)).join('')}</tbody>`).join('')}</table></div>
-      <div style="display:flex;flex-wrap:wrap;gap:8px"><button type="button" class="btn sm" data-add>+ 규칙 추가</button><button type="button" class="btn sm" data-same${cols.length < 2 ? ' hidden' : ''}></button>${k !== 'install' && c.rules.install?.metro?.length ? '<button type="button" class="btn sm" data-from>설치비 규칙 가져오기</button>' : ''}</div>
+    const m = modal(`${def(k).label} 단가 규칙`, `<p style="margin:0">받는 협력사 단가 = 기준 업체 단가 × 비율. 기준 업체는 계약 구조에서 더 위 단계에 있을 때만 적용됩니다.${k === 'install' ? ' 기준 지역을 다른 지역으로 고르면 그 지역의 단가를 가져옵니다. 예) 지방권 설치팀 = 수도권 설치팀 × 100%' : ''}${split ? ' 줄의 구분에 적힌 이름으로 규칙을 찾습니다. 계단배송비는 구분이 "계단배송비"나 "양중비"인 줄에, 내림서비스와 층당 배송비는 그 단가 칸에 적용됩니다.' : ''}</p>
+      <div class="ct-region" role="group" aria-label="${k === 'install' ? '지역' : split ? '구분' : '단가 칸'}" style="padding:0"${kinds.length < 2 ? ' hidden' : ''}>${kinds.map(x => `<button type="button" class="btn sm" data-at="${x.key}">${esc(x.label)} <small></small></button>`).join('')}</div>
+      <div class="scroll-x"><table class="t ct-rules"><thead><tr><th>받는 협력사</th><th>기준 업체</th>${cols.length < 2 ? '' : `<th>기준 ${what}</th>`}<th>비율</th><th>끝수</th><th></th></tr></thead>${kinds.map(x => `<tbody data-col="${x.key}">${(c.rules[k]?.[x.key] || []).map(r => row(r, x.key)).join('')}</tbody>`).join('')}</table></div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px"><button type="button" class="btn sm" data-add>+ 규칙 추가</button><button type="button" class="btn sm" data-same${kinds.length < 2 ? ' hidden' : ''}></button>${k !== 'install' && c.rules.install?.metro?.length ? '<button type="button" class="btn sm" data-from>설치비 규칙 가져오기</button>' : ''}</div>
       <p class="sub" style="margin:0">모든 계약의 ${esc(def(k).label)}에 같이 씁니다. 이미 저장한 계약의 단가는 바뀌지 않습니다.</p>
       <datalist id="ct-rule-base">${opts([...new Set([c.contract_name, ...c.all_partners])].filter(Boolean))}</datalist>`,
       { wide: true, footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>저장</button>' });
-    const bodies = [...m.el.querySelectorAll('tbody')], name = key => head(k, cols.find(x => x.key === key));
+    const bodies = [...m.el.querySelectorAll('tbody')], name = key => kinds.find(x => x.key === key).label;
     const read = body => [...body.rows].map(tr => Object.fromEntries([...tr.querySelectorAll('[name]')].map(i => [i.name, i.name === 'round' ? Number(i.value) : i.value.trim()]))).filter(r => r.target || r.base || r.rate);
     const open = () => bodies.find(b => b.dataset.col === at);
     const sync = () => {
@@ -646,14 +660,14 @@ function detail(page, actions, c) {
         b.setAttribute('aria-pressed', String(b.dataset.at === at));
         b.querySelector('small').textContent = `${bodies.find(x => x.dataset.col === b.dataset.at).rows.length}개`;
       });
-      m.el.querySelector('[data-same]').textContent = `${name(at)} 규칙을 다른 ${what}에도 똑같이`;
+      m.el.querySelector('[data-same]').textContent = `${name(at)} 규칙을 다른 ${group}에도 똑같이`;
     };
     m.el.querySelectorAll('[data-at]').forEach(b => b.onclick = () => { at = b.dataset.at; sync(); });
     m.el.querySelector('[data-add]').onclick = () => { open().insertAdjacentHTML('beforeend', row({}, at)); sync(); open().lastElementChild.querySelector('input').focus(); };
     m.el.querySelector('[data-same]').onclick = () => {
       const from = read(open()), others = bodies.filter(b => b !== open());
       if (!confirm(`${others.map(b => name(b.dataset.col)).join('·')} 규칙을 지우고 ${name(at)} 규칙으로 바꿀까요? [저장]을 눌러야 반영됩니다.`)) return;
-      others.forEach(b => { b.innerHTML = from.filter(r => r.base_col !== b.dataset.col).map(r => row(r, b.dataset.col)).join(''); }); // 자기 지역을 기준으로 한 규칙은 뺌
+      others.forEach(b => { b.innerHTML = from.filter(r => r.base_col !== main(b.dataset.col)).map(r => row(r, b.dataset.col)).join(''); }); // 자기 지역을 기준으로 한 규칙은 뺌
       sync();
     };
     m.el.querySelector('[data-from]')?.addEventListener('click', () => { // 이미 적은 짝(받는 협력사·기준 업체)은 그대로 두고 없는 것만
