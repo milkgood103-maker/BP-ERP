@@ -222,6 +222,10 @@ $pl = $pc; $pl['items']['parcel'] = [['data' => ['settle' => 'A타입', 'fee' =>
 foreach ([['50', 1000], ['75', 1500], ['80', 1800], ['130', 2500]] as [$sz, $fee]) $pl['items']['parcel'][] = ['data' => ['settle' => '크기별', 'size' => $sz, 'fee' => $fee], 'subs' => []];
 $lr = fn($sz) => ['item' => '아무 상품', 'carrier' => '롯데택배', 'size' => $sz];
 check('계약의 정산등급이 타입 이름이면 저절로', [$top($go($lr('76'), $pt, 'parcel', $pl)), $top($go($lr('80'), $pt, 'parcel', $pl)), $go($lr('130'), $pt, 'parcel', $pl)['issues']] === [2000.0, 3000.0, ['item']]);
+// 견적 기준에서 가져온 줄: 정산등급은 타입, 세변합은 "이 크기까지" (v266)
+$pq = $pc; $pq['items']['parcel'] = [];
+foreach ([['S', 60, 1000], ['A', 80, 2000], ['B', 100, 3000]] as [$st, $sz, $fee]) $pq['items']['parcel'][] = ['data' => ['settle' => $st, 'size' => $sz, 'fee' => $fee], 'subs' => []];
+check('견적 기준에서 가져온 줄은 크기로 저절로 매칭', [$top($go($lr('59'), $pt, 'parcel', $pq)), $top($go($lr('60'), $pt, 'parcel', $pq)), $top($go($lr('76'), $pt, 'parcel', $pq)), $top($go($lr('80'), $pt, 'return', $pq))] === [1000.0, 2000.0, 2000.0, 3000.0]);
 $bySrc = fn(array $m) => fn(string $kind, string $sec, string $src) => $kind === 'item' ? ($m[$src] ?? null) : $pt($kind, $sec, $src);
 check('타입으로 이은 것 먼저, 예전에 숫자로 이은 것도 씀', [$top($go($lr('99'), $bySrc(['롯데택배 | B' => 'A타입', '롯데택배 | 99' => 'B']), 'parcel', $pl)), $top($go($lr('130'), $bySrc(['롯데택배 | 130' => 'B']), 'parcel', $pl))] === [2000.0, 3000.0]);
 $sz = $bySrc(['롯데택배 | A' => '크기별', '롯데택배 | B' => '크기별', '롯데택배 | D' => '크기별']);

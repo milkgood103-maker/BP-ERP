@@ -555,8 +555,9 @@ function detail(page, actions, c) {
     // 단가 규칙은 모든 항목에 (12-22 사용자)
     const hasRule = tiers.some((_, i) => keys.some(key => list.some(r => ruleAt(cur, key, i + 1, r)))) || (USUAL[cur] && tiers.length);
     const haul = cur === 'transport' && canEdit() && can('transport.amount.purchase') && tiers.length > 1 && list.length > 0;
-    const haulBtn = haul ? '<button type="button" class="btn sm" data-haul>수송 단가에서 가져오기</button>' : '';
-    const ruleBar = !edit && haul ? `<span class="ct-rule">${haulBtn}</span>` : edit && cost ? `<span class="ct-rule">${haulBtn}<button type="button" class="btn sm" data-rules>단가 규칙</button>${hasRule ? `<button type="button" class="btn sm" data-recalc>${recalcText()}</button>` : ''}</span>` : '';
+    const parcel = cur === 'parcel' && canEdit() && can('quote.cost');
+    const haulBtn = haul ? '<button type="button" class="btn sm" data-haul>수송 단가에서 가져오기</button>' : parcel ? '<button type="button" class="btn sm" data-parcel>견적 기준에서 가져오기</button>' : '';
+    const ruleBar = !edit && haulBtn ? `<span class="ct-rule">${haulBtn}</span>` : edit && cost ? `<span class="ct-rule">${haulBtn}<button type="button" class="btn sm" data-rules>단가 규칙</button>${hasRule ? `<button type="button" class="btn sm" data-recalc>${recalcText()}</button>` : ''}</span>` : '';
     const regionTabs = tabs || ruleBar ? `<div class="ct-region"${tabs ? ' role="group" aria-label="지역"' : ''}>${tabs}${ruleBar}</div>` : '';
     box.innerHTML = `${regionTabs}
       ${list.length ? `<div class="scroll-x"><table class="t ct-price${wide ? ' wide' : ''}"><thead>
@@ -571,6 +572,7 @@ function detail(page, actions, c) {
       <div class="card-b">${edit && USUAL[cur] && tiers.length ? `<div><button type="button" class="btn sm" data-usual>빈 칸을 기본값으로 채우기</button></div><span class="sub">${cur === 'delivery' ? '기본값: 1차는 고객사 청구율과 같고, 2차부터 출발 후 취소와 교환회수는 50%, 설치 후 회수는 150%까지입니다. 이동 설치는 직접 적어 주세요.' : '기본값: 양중비(계단배송비), 사다리차, 내림서비스는 모든 단계가 고객사 단가와 같습니다. 통행료 등 나머지는 직접 적어 주세요.'}</span>` : ''}${edit && cur === 'storage' ? '<span class="sub">반영평수는 파렛트 1개를 몇 평으로 청구할지 정한 값입니다 (예: 0.8). 보관비 정산에서 파렛트 수 × 반영평수 × 단가로 계산합니다. 정산 검증이나 매칭 관리에서 품목에 따로 적은 평수가 있으면 고객사 평수 대신 그 값을 씁니다. 협력사 칸은 고객사와 다를 때만 적으세요. 비우면 고객사와 같은 평수로 계산합니다. 평수가 다르면 손익률도 평수를 곱한 금액으로 계산합니다.</span>' : ''}${edit ? `<div><button type="button" class="btn sm" data-row${list.length >= 300 ? ' disabled' : ''}>+ 줄 추가</button></div>` : ''}${wide && edit && tiers.length < TIERS ? '<span class="sub">회색 칸은 협력사가 없는 단계입니다. 위 계약 구조에 협력사를 적으면 열립니다.</span>' : ''}${group ? `<span class="sub">${wide ? '손익의 금액은 한 건에 남는 돈,' : '금액 아래'} %는 손익률입니다. (주는 업체가 받는 단가 − 주는 단가) ÷ 받는 단가${edit ? ' · 엑셀에서 복사한 금액을 칸에 붙여 넣으면 여러 줄이 한 번에 들어갑니다' : ''}</span>` : edit ? `<span class="sub">위 계약 구조에 협력사를 적으면 하불 단가 칸이 생깁니다.${free ? ' 엑셀에서 복사한 표를 붙여 넣으면 여러 줄이 한 번에 들어갑니다.' : ''}</span>` : ''}</div>`;
     box.querySelectorAll('[data-region]').forEach(b => b.onclick = () => { region = b.dataset.region; drawPrices(); });
     box.querySelector('[data-haul]')?.addEventListener('click', () => haulPrices(chosen()).catch(fail));
+    box.querySelector('[data-parcel]')?.addEventListener('click', () => parcelPrices().catch(fail));
     if (!edit) return;
     box.querySelector('[data-usual]')?.addEventListener('click', () => {
       let done = 0;
@@ -751,6 +753,79 @@ function detail(page, actions, c) {
       touch(); m.close();
       if (opened) { draw(); page.querySelector('[data-prices]').scrollIntoView({ block: 'start' }); } else drawPrices();
       toast(`${next.length}칸을 넣었습니다. 확인하고 [저장]을 누르세요.`);
+    };
+  }
+
+  /** 택배비 단가를 견적 기준의 "택배 원가"에서 가져오기 (12-24 사용자). 적어 둔 줄은 정산등급이나 세변합으로 찾아 채우고, 없는 크기는 줄을 만듦.
+   *  택배사에 주는 원가라 그 택배사의 하불 칸에 넣고, 계약 구조에 없으면 협력사로 추가할지 고르게 함 */
+  async function parcelPrices() {
+    const k = 'parcel', { rows: prices } = await api('/contracts/parcel-prices');
+    if (!prices.length) { toast('견적 기준의 "택배 원가"에 등록된 단가가 없습니다. 견적 기준에서 먼저 등록해 주세요.', true); return; }
+    const tiers = tiersOf(k), couriers = [...new Set(prices.map(p => p.courier))], word = s => String(s ?? '').replace(/타입|\s/g, '').toUpperCase();
+    const own = r => free || r.added, has = tiers.length;
+    const m = modal('견적 기준에서 가져오기', `<p style="margin:0">견적 기준의 "택배 원가"를 크기별로 넣습니다. 부가세를 뺀 금액입니다.</p>
+      <div class="grid g2"><label class="field">택배사<select class="inp" name="courier">${couriers.map(x => `<option>${esc(x)}</option>`).join('')}</select></label>
+      <label class="field">넣을 칸<select class="inp" name="to"></select></label></div><div data-r></div>`,
+    { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>넣기</button>' });
+    const $ = q => m.el.querySelector(q), who = $('[name=courier]'), to = $('[name=to]'), box = $('[data-r]'), ok = $('[data-ok]');
+    /** 원가이므로 그 택배사가 있는 단계가 기본. 협력사가 하나도 없으면 1차로 추가, 다른 협력사만 있으면 고르게 함 */
+    const places = () => {
+      const at = tiers.findIndex(t => plainName(t) === plainName(who.value)) + 1, add = !at && has < TIERS, pick = at || (has ? '' : 1);
+      to.innerHTML = `${pick ? '' : '<option value="">선택하세요</option>'}${tiers.map((t, i) => `<option value="${i + 1}">${i + 1}차 ${esc(t)} 단가</option>`).join('')}${add ? `<option value="${has + 1}">${has + 1}차 ${esc(who.value)} (협력사 추가)</option>` : ''}<option value="0">고객사 단가</option>`;
+      to.value = String(pick);
+    };
+    const plan = () => {
+      const t = Number(to.value), mine = prices.filter(p => p.courier === who.value), others = new Set(prices.filter(p => p.courier !== who.value).map(p => word(p.settle)));
+      const out = { t, mine, fill: [], change: [], same: 0, bySize: 0, make: [] }, used = new Set();
+      c.items[k].filter(filled).forEach(r => {
+        const exact = mine.find(p => word(p.settle) === word(r.data.settle));
+        const p = exact || (n(r.data.size) && !others.has(word(r.data.settle)) ? mine.find(x => x.size >= n(r.data.size)) : null);
+        if (!p) return;
+        if (exact || (empty(r.data.settle) && empty(r.data.item))) used.add(p); else out.bySize++;
+        if (!t && !own(r)) return; // 견적에서 온 고객사 단가는 고정
+        const old = cell(r, 'fee', t);
+        if (empty(old)) out.fill.push([r, p]); else if (n(old) === p.price) out.same++; else out.change.push([r, p]);
+      });
+      out.make = mine.filter(p => !used.has(p));
+      return out;
+    };
+    const show = () => {
+      if (to.value === '') { ok.disabled = true; box.innerHTML = '<p class="sub" style="margin:0">택배사에 주는 단가이므로 어느 단계의 단가인지 골라 주세요.</p>'; return; }
+      const p = plan();
+      box.innerHTML = `<table class="t"><thead><tr><th>정산등급</th><th class="r">세변합(cm)</th><th class="r">단가</th></tr></thead><tbody>${p.mine.map(x => `<tr><td><b>${esc(x.settle)}</b></td><td class="r">${comma(x.size)}</td><td class="r">${comma(x.price)}</td></tr>`).join('')}</tbody></table>
+        ${p.t ? '' : '<p class="sub o" style="margin:10px 0 0">택배사에 주는 원가입니다. 고객사 단가에 넣으면 남는 금액이 없으니 넣은 뒤 청구할 금액으로 고쳐 주세요.</p>'}
+        ${p.make.length ? `<label class="chk" style="margin-top:10px;display:flex;gap:6px"><input type="checkbox" name="make"${p.bySize ? '' : ' checked'}> 크기별 줄 ${p.make.length}개 새로 만들기</label>` : ''}
+        ${p.fill.length ? `<p style="margin:10px 0 0">적어 둔 줄의 빈칸 ${p.fill.length}칸을 채웁니다.</p>` : ''}
+        ${p.change.length ? `<label class="chk" style="margin-top:10px;display:flex;gap:6px"><input type="checkbox" name="over"> 이미 적힌 단가 ${p.change.length}칸도 이 단가로 바꾸기</label>` : ''}
+        ${!p.make.length && !p.fill.length && !p.change.length ? '<p style="margin:10px 0 0">이미 모두 같은 단가입니다.</p>' : ''}
+        <p class="sub" style="margin:10px 0 0">${comma(p.mine.at(-1).size)}cm가 넘는 크기는 견적 기준에 없습니다. 필요하면 견적 기준에 추가한 뒤 다시 가져오세요.</p>`;
+      const sync = () => { ok.disabled = !(p.fill.length || box.querySelector('[name=make]')?.checked || box.querySelector('[name=over]')?.checked); };
+      box.querySelectorAll('input').forEach(x => { x.onchange = sync; });
+      sync();
+    };
+    who.onchange = () => { places(); show(); };
+    to.onchange = show;
+    places(); show();
+    ok.onclick = () => {
+      const p = plan(), make = box.querySelector('[name=make]')?.checked ? p.make : [], over = box.querySelector('[name=over]')?.checked ? p.change : [];
+      const list = c.items[k], keep = make.length ? list.filter(r => filled(r) || !own(r)) : list;
+      if (keep.length + make.length > 300) { toast('한 항목은 300줄까지 적을 수 있습니다.', true); return; }
+      const opened = !edit;
+      if (!edit) { edit = true; syncFollow(); }
+      const set = (r, x) => {
+        if (p.t) { setCell(r, 'fee', p.t, x.price); return; }
+        r.data.fee = x.price;
+        r.data.total = c.price_keys[k].reduce((a, key) => a + (n(r.data[key]) || 0), 0); // 청구합계 = 택배비 + 작업비 + 합포장비
+      };
+      const made = make.map(x => { const r = newRow(); r.data = { settle: x.settle, size: x.size }; return [r, x]; });
+      c.items[k] = [...keep, ...made.map(x => x[0])];
+      withRules(k, () => {
+        if (p.t > has) c.chains[k].tiers = [...tiers, who.value];
+        [...p.fill, ...over, ...made].forEach(([r, x]) => set(r, x));
+      });
+      touch(); m.close();
+      if (opened) { draw(); page.querySelector('[data-prices]').scrollIntoView({ block: 'start' }); } else { drawChains(); drawPrices(); }
+      toast(`${p.fill.length + over.length + made.length}칸을 넣었습니다. 확인하고 [${isNew ? '계약 등록' : '저장'}]을 누르세요.`);
     };
   }
 
