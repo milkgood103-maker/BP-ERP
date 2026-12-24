@@ -210,7 +210,8 @@ class Calc
             $lines = array_values(array_filter($lines, fn($it) => self::squash(self::feeName($it['data'])) === self::squash($saved)));
         }
         $claim = fn(array $it) => is_numeric($it['data']['claim'] ?? null) ? (float)$it['data']['claim'] : null;
-        if ($hits = array_filter($lines, fn($it) => ($c = $claim($it)) !== null && (abs($c - $v) < 1 || abs($c / 1.1 - $v) < 1))) {
+        // 같은 금액이 먼저, 없으면 부가세를 넣어 적은 행. 3,000과 3,300 행이 같이 있을 때 3,000은 3,000 행 (3,300 ÷ 1.1 = 3,000 과 겹치지 않게)
+        if ($hits = array_filter($lines, fn($it) => ($c = $claim($it)) !== null && abs($c - $v) < 1) ?: array_filter($lines, fn($it) => ($c = $claim($it)) !== null && abs($c / 1.1 - $v) < 1)) {
             $hits = array_map($of, array_values($hits));
             return count(array_unique(array_map(fn($h) => json_encode($h), $hits))) === 1 ? $hits[0] : null;
         }
