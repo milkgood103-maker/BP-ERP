@@ -120,7 +120,7 @@ async function list(page, actions) {
         <td class="r"><b>${won(s.summary.settled_total.supply)}</b><div class="sub">부가세 ${won(s.summary.settled_total.vat)}<br>합계 ${won(s.summary.settled_total.total)}</div></td><td>${statusPill(s)}<div class="sub">${esc(s.created_name || '')} ${esc(s.created_at.slice(5, 10))}</div></td>
         ${can('settle.edit') ? `<td>${s.status === 'confirmed' ? '<span class="sub" title="확정을 해제한 뒤 삭제할 수 있습니다">확정됨</span>' : `<button type="button" class="btn sm warn" data-del="${s.id}" aria-label="${esc(s.customer_list)} ${esc(catText(s))} 정산 삭제">삭제</button>`}</td>` : ''}</tr>`).join('')}</tbody></table></div>
         <div class="sub" style="padding:12px 16px;border-top:1px solid var(--line)">단계마다 받는 금액(공급가)과, 다음 단계에 주고 남는 손익입니다. "—"는 계약에 없거나 동급이라 일하지 않은 단계입니다. 확인할 주문과 제외한 주문은 금액에 들어 있지 않습니다.</div></section>`
-      : `<section class="card"><div class="empty">${ymText(r.ym)}에 만든 정산이 없습니다.${can('settle.edit') ? ' 위 [정산 만들기]를 눌러 카테고리를 정하고 원자료를 올리세요.' : ''}</div></section>`);
+      : `<section class="card"><div class="empty">${ymText(r.ym)}에 만든 정산이 없습니다.${can('settle.edit') ? ' 위 [정산 만들기]를 눌러 카테고리를 정하고 정산서를 등록하세요.' : ''}</div></section>`);
     page.querySelectorAll('[data-cat]').forEach(b => { b.onclick = () => { cat = b.dataset.cat; draw(); }; });
     bindSearch();
     page.querySelectorAll('[data-del]').forEach(b => { b.onclick = async e => {
@@ -147,13 +147,13 @@ async function upload(page, actions, [customer0, section0]) {
   const S = await api('/partner-settlements/setup'), CATS = Object.entries(S.sections);
   const st = { ym: ym || lastMonth(), cats: new Set(S.sections[section0] ? [section0] : []), partner: '', customer: S.customers.includes(customer0) ? customer0 : '', file: null, book: null, sheets: [], format: null, name: '', map: { ...S.customer_maps }, busy: false };
   actions.innerHTML = '<a class="btn" href="#/partner-settlements" style="text-decoration:none">목록</a>';
-  page.innerHTML = `<section class="card"><div class="card-h"><h2>1. 무엇을 정산할지 정하기</h2></div><div class="card-b">
-      <div class="field" role="group" aria-label="정산 카테고리">정산 카테고리 (필수, 여러 개 선택 가능)<div class="ps-cats">${CATS.map(([k, l]) => `<button type="button" class="btn" data-pick-cat="${k}" aria-pressed="${st.cats.has(k)}">${esc(l)}</button>`).join('')}</div></div>
+  page.innerHTML = `<section class="card"><div class="card-h"><h2>1. 정산 업무</h2></div><div class="card-b">
+      <div class="field" role="group" aria-label="정산 카테고리">정산 카테고리<div class="ps-cats">${CATS.map(([k, l]) => `<button type="button" class="btn" data-pick-cat="${k}" aria-pressed="${st.cats.has(k)}">${esc(l)}</button>`).join('')}</div></div>
       <div class="grid"><label class="field">정산월<input class="inp" type="month" data-ym value="${st.ym}"></label>
       <label class="field">고객사명<select class="inp" data-customer aria-label="고객사명">${nameOptions(S.customers, st.customer, '고객사명 입력 (비우면 파일의 고객사 열을 따름)')}</select></label></div>
       <span class="sub">고객사와 카테고리마다 정산이 한 건씩 만들어집니다. 고객사 청구 금액과 1~4차 협력사 지급 금액은 등록한 계약으로 계산합니다.</span></div></section>
     <div data-bills></div>
-    <section class="card"><div class="card-h"><h2>2. 원자료 올리기</h2><span class="sub" data-or></span></div><div class="card-b"><div class="grid">
+    <section class="card"><div class="card-h"><h2>2. 정산서 등록</h2><span class="sub" data-or></span></div><div class="card-b"><div class="grid">
       <label class="field">엑셀 파일<input class="inp" type="file" data-file accept=".xlsx,.csv" style="padding:7px"><span class="sub">탐색기에서 이 화면으로 끌어다 놓아도 됩니다</span></label>
       <label class="field">청구 협력사<select class="inp" data-partner aria-label="청구 협력사">${nameOptions(S.partners, '', '협력사명 입력 (모르면 비워 두기)')}</select><span class="sub" data-partner-note></span></label>
     </div><span class="sub">원본 파일은 저장하지 않습니다. 전화번호와 상세 주소도 저장하지 않고, 권역을 정하는 데 필요한 주소 앞부분만 남깁니다.</span></div></section>
