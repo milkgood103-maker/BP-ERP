@@ -2,6 +2,8 @@
 use App\Modules\Settlement\BillSource;
 use App\Modules\Settlement\CarrierBillController;
 use App\Modules\Settlement\DocumentController;
+use App\Modules\Settlement\ExtraController;
+use App\Modules\Settlement\FaultController;
 use App\Modules\Settlement\MapController;
 use App\Modules\Settlement\SettlementController;
 
@@ -52,3 +54,20 @@ $router->add('GET', "$d/view", [DocumentController::class, 'show'], 'settle.view
 $router->add('POST', "$d/lines", [DocumentController::class, 'addLine'], 'settle.edit');
 $router->add('DELETE', "$d/lines/{id}", [DocumentController::class, 'deleteLine'], 'settle.edit');
 $router->add('POST', "$d/logs", [DocumentController::class, 'log'], 'settle.view');
+
+// 정산운영: 귀책 관리, 추가 정산 관리
+$f = '/faults';
+$router->add('GET', $f, [FaultController::class, 'index'], 'fault.view');
+$router->add('GET', "$f/meta", [FaultController::class, 'meta'], 'fault.view');
+$router->add('POST', $f, [FaultController::class, 'store'], 'fault.edit');
+$router->add('PUT', "$f/{id}", [FaultController::class, 'update'], 'fault.edit');
+$router->add('DELETE', "$f/{id}", [FaultController::class, 'destroy'], 'fault.edit');
+$e = '/settlement-extras';
+$router->add('GET', $e, [ExtraController::class, 'index'], 'settle.view');
+$router->add('GET', "$e/meta", [ExtraController::class, 'meta'], 'settle.view');
+$router->add('POST', $e, [ExtraController::class, 'store'], 'settle.edit');
+$router->add('POST', "$e/apply", [ExtraController::class, 'apply'], 'settle.edit');
+$router->add('POST', "$e/fault/{id}", [ExtraController::class, 'fromFault'], 'settle.edit');
+$router->add('PUT', "$e/{id}", [ExtraController::class, 'update'], 'settle.edit');
+$router->add('DELETE', "$e/{id}", [ExtraController::class, 'destroy'], 'settle.edit');
+$router->add('POST', "$e/{id}/unapply", [ExtraController::class, 'unapply'], 'settle.edit');

@@ -16,6 +16,8 @@ import * as partnerSettlements from './pages/partner-settlements.js';
 import * as carrierBills from './pages/carrier-bills.js';
 import * as settlementMaps from './pages/settlement-maps.js';
 import * as settlementDocs from './pages/settlement-docs.js';
+import * as faults from './pages/faults.js';
+import * as settlementExtras from './pages/settlement-extras.js';
 import * as attendance from './pages/attendance.js';
 import * as punch from './pages/punch.js';
 import * as payroll from './pages/payroll.js';
@@ -36,6 +38,8 @@ import { bottomBar, clearDraft, inAndroidApp, isMobile, onModeChange, syncMobile
 
 const ROUTES = {
   dashboard: { page: dashboard, title: '대시보드', crumb: '홈' },
+  faults: { page: faults, title: '귀책 관리', crumb: '정산운영', perm: 'fault.view' },
+  'settlement-extras': { page: settlementExtras, title: '추가 정산 관리', crumb: '정산운영', perm: 'settle.view' },
   dispatch: { page: dispatch, title: '배차 관리', crumb: '수송관리', perm: 'transport.dispatch.view' },
   settlement: { page: settlement, title: '수송 정산', crumb: '수송관리', perm: 'transport.settlement.view' },
   analytics: { page: analytics, title: '손익 분석', crumb: '수송관리', perm: 'transport.settlement.view' },
@@ -90,6 +94,7 @@ function layout(current) {
   <nav class="side" aria-label="주 메뉴">
     <div class="brand"><img src="assets/img/symbol-reverse.svg" alt="BP프렌즈 로고"><div><b>BP프렌즈</b><small>ERP</small></div></div>
     <div class="nav nav-group">${navLink('dashboard', '대시보드', icon.dash, current)}${isMobile() || !u.internal ? navLink('punch', '출퇴근', icon.clock, current) : ''}</div>
+    ${u.internal && (canSee('faults') || canSee('settlement-extras')) ? `<div class="nav nav-group"><div class="nav-title">정산운영</div>${navLink('faults', '귀책 관리', icon.shield, current)}${navLink('settlement-extras', '추가 정산 관리', icon.wallet, current)}</div>` : ''}
     <div class="nav nav-group"><div class="nav-title">수송관리</div>
       ${navLink('dispatch', '배차 관리', icon.truck, current, '<span class="badge" data-sub-badge hidden></span>')}
       ${navLink('settlement', '수송 정산', icon.chart, current)}
