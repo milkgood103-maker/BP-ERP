@@ -27,6 +27,7 @@ $router->add('DELETE', "$t/dispatches/{id}", [DispatchController::class, 'destro
 
 // 거리·소요 시간 자동 계산
 $router->add('POST', "$t/route", [App\Modules\Transport\RouteController::class, 'calc'], 'transport.dispatch.edit');
+$router->add('POST', "$t/route/map", [App\Modules\Transport\RouteController::class, 'map'], 'transport.dispatch.view'); // 배차 창 지도 (내부 직원만)
 
 // 사진·인수증
 $router->add('POST', "$t/dispatches/{id}/attachments", [AttachmentController::class, 'store'], 'transport.attachment.upload');

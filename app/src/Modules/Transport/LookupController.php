@@ -29,6 +29,7 @@ class LookupController
             $out['extra_kinds'] = OptionController::names('extra'); // 추가비 항목 (경유비·회차비·대기비 등)
             $out['extra_markup'] = DispatchController::extraMarkup(); // 추가비 고객사 청구 = 협력사 지급 + 이 금액
             $out['route_enabled'] = RouteController::enabled();
+            $out['map_key'] = RouteController::mapKey(); // 배차 창 지도 (Client ID만, 비밀 키는 안 내보냄)
             // operator = 운영사 약칭 (배차 센터명 조회 목록에 함께 표시)
             $out['centers'] = Db::all('SELECT c.id, c.name, c.customer_id, c.address, c.address_detail, c.address_alt, c.sido, c.sigungu, c.dong, c.contact_name, c.contact_phone, c.memo,
                 COALESCE(o.short_name, o.name) AS operator FROM centers c LEFT JOIN partners o ON o.id = c.operator_id WHERE c.active = 1 ORDER BY c.name');
