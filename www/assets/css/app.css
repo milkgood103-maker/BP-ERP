@@ -248,8 +248,11 @@ pre.msg { white-space: pre-wrap; font-family: inherit; margin: 0; padding: 12px;
 .dmap { height: 240px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #f3f4f6; }
 .dispatch-pop .dmap { height: 220px; }
 .dmap { position: relative; }
+/* 지도는 배차 창 칸 맨 아래 실선까지 늘림 (12-24 사용자 "밑에 실선까지 맞추자"). 칸이 낮아도 220px 아래로는 안 줄어듦 */
+.dcols > .dcol:has(> .dmap:not([hidden])) { align-self: stretch; }
+.dcol > .dmap { flex: 1 0 220px; height: auto; min-height: 220px; }
 .dmap-note { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px; text-align: center; font-size: 12px; color: var(--muted, #6b7280); z-index: 5; pointer-events: none; }
-body.m .dmap { height: 200px; }
+body.m .dmap { flex: none; height: 200px; min-height: 0; }
 .map-pin { display: flex; align-items: center; gap: 4px; transform: translateY(0); white-space: nowrap; pointer-events: none; }
 .map-pin b { width: 22px; height: 22px; border-radius: 50%; color: #fff; font: 700 11px/22px sans-serif; text-align: center; border: 2px solid #fff; box-shadow: 0 1px 3px rgba(0,0,0,.35); }
 .map-pin span { background: rgba(255,255,255,.92); border-radius: 4px; padding: 1px 5px; font-size: 11px; color: #111; box-shadow: 0 1px 2px rgba(0,0,0,.2); max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
