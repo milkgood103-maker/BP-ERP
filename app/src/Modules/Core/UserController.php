@@ -78,10 +78,6 @@ class UserController
             throw new HttpException(403, '대표 계정은 대표만 수정할 수 있습니다.');
         }
         $data = $this->validate($req->input(), false, $id, $before);
-        // 자기 직급은 스스로 바꿀 수 없음 (12-22)
-        if ($id === Auth::id() && $data['role'] !== $before['role']) {
-            throw HttpException::validation(['role' => '본인 직급은 스스로 바꿀 수 없습니다.']);
-        }
         $data['updated_at'] = date('Y-m-d H:i:s');
         if ($id === Auth::id() && isset($data['active']) && !$data['active']) {
             throw HttpException::validation(['active' => '본인 계정은 비활성화할 수 없습니다.']);
@@ -169,10 +165,25 @@ class UserController
         if ($errors) {
             throw HttpException::validation($errors);
         }
-        // 대표 권한은 대표만 부여
-        if ($data['role'] === 'ceo' && Auth::user()['role'] !== 'ceo') {
+        self::assertRole((string)$data['role'], $id, $before['role'] ?? null);
+        return $data;
+    }
+
+    /**
+     * 직급을 바꿀 때의 규칙. [권한 관리]와 [직원 등록]이 같이 씀.
+     * 대표 계정은 대표만 고치고 본인 직급은 못 바꾸므로, 마지막 대표가 없어지는 일은 생기지 않음
+     */
+    public static function assertRole(string $role, int $id, ?string $before): void
+    {
+        $ceo = Auth::user()['role'] === 'ceo';
+        if ($before === 'ceo' && !$ceo) {
+            throw new HttpException(403, '대표 계정은 대표만 수정할 수 있습니다.');
+        }
+        if ($role === 'ceo' && !$ceo) {
             throw new HttpException(403, '대표 권한은 대표만 지정할 수 있습니다.');
         }
-        return $data;
+        if ($before !== null && $id === Auth::id() && $role !== $before) {
+            throw HttpException::validation(['role' => '본인 직급은 스스로 바꿀 수 없습니다.']);
+        }
     }
 }

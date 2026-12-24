@@ -36,6 +36,7 @@ class StaffController
         $this->assertReady();
         $labels = Auth::perm()['labels'];
         $profiles = $this->profiles();
+        $custom = Auth::overrides()['user'] ?? [];
         $items = $names = [];
         foreach (Db::all("SELECT u.*, c.name AS center_name FROM users u LEFT JOIN centers c ON c.id = u.center_id WHERE u.role NOT IN ('carrier', 'customer') ORDER BY u.active DESC, u.name, u.id") as $u) {
             $p = $profiles[(int)$u['id']] ?? null;
@@ -46,7 +47,7 @@ class StaffController
             $items[] = [
                 'id' => (int)$u['id'], 'name' => $u['name'], 'phone' => $u['phone'], 'role' => $u['role'], 'role_label' => $labels[$u['role']] ?? '직원',
                 'company' => Affiliation::shown($u['company']), 'center_id' => $u['center_id'], 'center_name' => $u['center_name'], 'attendance_name' => $u['attendance_name'],
-                'active' => (int)$u['active'], 'no_login' => (int)$u['no_login'], 'login_id' => $u['no_login'] ? null : $u['login_id'],
+                'active' => (int)$u['active'], 'no_login' => (int)$u['no_login'], 'login_id' => $u['no_login'] ? null : $u['login_id'], 'custom' => $u['role'] !== 'ceo' && isset($custom[(string)$u['id']]),
                 'emp_no' => $p ? $p['emp_no'] : $u['emp_no'], 'hired_on' => $p ? $p['hired_on'] : $u['hired_on'], 'left_on' => $p['left_on'] ?? null, 'payroll' => (bool)$p,
             ];
         }
@@ -84,7 +85,15 @@ class StaffController
         if (!$data['active']) {
             Db::query('DELETE FROM api_tokens WHERE user_id = ?', [$before['id']]);
         }
+        $role = [];
+        if (!$before['no_login'] && isset($data['role'])) {
+            $role = Audit::diff($before, ['role' => $data['role']]);
+            unset($data['role']);
+        }
         Audit::log('core', 'staff', (int)$before['id'], 'update', Audit::diff($before, $data));
+        if ($role) {
+            Audit::log('core', 'user', (int)$before['id'], 'update', $role); // 권한이 바뀌는 일이라 [권한 관리]와 같은 이력으로
+        }
         return ['ok' => true];
     }
 
@@ -173,8 +182,18 @@ class StaffController
         if ($data['center_id'] && !Db::value('SELECT id FROM centers WHERE id = ?', [$data['center_id']])) {
             $errors['center_id'] = '센터를 다시 골라 주세요.';
         }
-        // 직급: 계정이 있는 직원은 권한이 바뀌므로 [권한 관리]에서만
-        if (!$before || $before['no_login']) {
+        // 직급: 계정이 있는 직원은 권한이 바뀌므로 [권한 관리]와 같은 규칙으로만 (12-24 사용자). 보내지 않으면 그대로 둠
+        if ($before && !$before['no_login']) {
+            $role = Input::str($in, 'role', 20);
+            if ($role !== null && $role !== $before['role']) {
+                if (!isset(Auth::perm()['labels'][$role]) || in_array($role, ['carrier', 'customer'], true)) {
+                    $errors['role'] = '직급이 올바르지 않습니다.';
+                } else {
+                    UserController::assertRole($role, $id, $before['role']);
+                    $data['role'] = $role;
+                }
+            }
+        } else {
             $data['role'] = Input::str($in, 'role', 20) ?? Auth::WORKER;
             if (!isset(Auth::perm()['labels'][$data['role']]) || in_array($data['role'], ['ceo', 'carrier', 'customer'], true)) {
                 $errors['role'] = '직급이 올바르지 않습니다.';
