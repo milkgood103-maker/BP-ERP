@@ -755,7 +755,7 @@ class SettlementController
             $contract = $usable[0] ?? null;
             if (count($usable) > 1) { // 같은 기간 계약이 여럿이면 이 품목이 있는 계약
                 foreach ($usable as $c) {
-                    if (Calc::match($section, $data, $c['items'][$section] ?? [], $target('item', $section, Calc::source($raw, $data)))) {
+                    if (Calc::match($section, $data, $c['items'][$section] ?? [], Calc::linked($raw, $data, $target))) {
                         $contract = $c;
                         break;
                     }
@@ -1008,7 +1008,7 @@ class SettlementController
 
     private static function duplicates(array $s, array $rows): array
     {
-        $key = fn($r) => implode('|', [$r['customer_name'], $r['section'], $r['order_no'], Calc::squash(Calc::source($r['section'], $d = self::json($r['data']))), self::realNo($d) ? '' : $d['date'] ?? '', implode('|', array_map(fn($std, $raw) => $std ?? Calc::squash($raw), Calc::delivery($d), [$d['order_type'] ?? '', $d['status'] ?? '']))]);
+        $key = fn($r) => implode('|', [$r['customer_name'], $r['section'], $r['order_no'], Calc::squash(Calc::source($r['section'], $d = self::json($r['data']), true)), self::realNo($d) ? '' : $d['date'] ?? '', implode('|', array_map(fn($std, $raw) => $std ?? Calc::squash($raw), Calc::delivery($d), [$d['order_type'] ?? '', $d['status'] ?? '']))]);
         $seen = $out = [];
         foreach (Db::all('SELECT r.section, r.customer_name, r.order_no, r.data, s.ym FROM partner_settlement_rows r JOIN partner_settlements s ON s.id = r.settlement_id
             WHERE s.id <> ? AND COALESCE(r.resolve_as, \'\') <> \'exclude\' AND r.order_no IN (SELECT m.order_no FROM partner_settlement_rows m WHERE m.settlement_id = ? AND m.order_no IS NOT NULL)', [$s['id'], $s['id']]) as $r) {
@@ -1205,6 +1205,7 @@ class SettlementController
         $data = self::json($r['data']);
         return ['id' => (int)$r['id'], 'no' => (int)$r['sort'] + 1, 'order' => self::orderKey($r, $data), 'section' => $r['section'], 'customer' => $r['customer_name'], 'data' => (object)$data,
             'src' => Calc::source($r['section'], $data), 'delivery_src' => Calc::deliverySource($data),
+            'ptype' => Calc::base($r['section']) === 'parcel' ? Calc::parcelType($data['carrier'] ?? null, $data['size'] ?? null) : null,
             'bill_row' => $r['bill_row_id'] === null ? null : (int)$r['bill_row_id'], 'dispatch' => $r['dispatch_id'] === null ? null : (int)$r['dispatch_id'], 'resolve' => $r['resolve_as'], 'note' => $r['note'], 'calc' => $calc];
     }
 

@@ -212,6 +212,19 @@ foreach ([['80', 6000], ['120', 7000]] as [$sz, $fee]) $pg['items']['parcel'][] 
 $pm = fn(string $to) => fn(string $kind, string $sec, string $src) => $kind === 'item' ? $to : $pt($kind, $sec, $src);
 check('택배비도 정산등급은 품목에, 구분은 주문에', [$top($go(['item' => 'P-1'], $pm('소형'), 'parcel', $pg)), $top($go(['item' => 'P-1', 'msg' => '문앞배송'], $pm('소형'), 'parcel', $pg)), $top($go(['item' => '소형'], $pt, 'return', $pg)), ($go(['item' => 'P-1'], $pm('소형'), 'parcel', $pg))['base']] === [5000.0, 4000.0, 5000.0, '소형']);
 check('택배비 정산등급 안에서 세변합마다 단가가 다르면 세변합으로', [$top($go(['item' => 'P-2', 'size' => '120'], $pm('대형'), 'parcel', $pg)), $go(['item' => 'P-2'], $pm('대형'), 'parcel', $pg)['issues']] === [7000.0, ['twin']]);
+// 롯데택배 운임타입 (12-24 사용자): 60미만 S, 80미만 A, 100미만 B, 120미만 C, 140미만 D, 160미만 E, 165미만 E-1, 165이상 F
+$lt = fn($v, $who = '롯데택배') => Calc::parcelType($who, $v)['type'] ?? null;
+check('롯데 크기 → 타입 경계', array_map($lt, ['1', '59.9', '60', '76', '79.9', '80', '99', '100', '119', '120', '139', '140', '159.9', '160', '164.9', '165', '300']) === ['S', 'S', 'A', 'A', 'A', 'B', 'B', 'C', 'C', 'D', 'D', 'E', 'E', 'E-1', 'E-1', 'F', 'F']);
+check('글자 타입은 그대로, 없거나 0이면 확인', [$lt('b타입'), $lt('E1'), $lt('76 cm'), $lt('0'), $lt(''), $lt(null), Calc::parcelType('롯데택배', '76'), Calc::parcelType('한진택배', '76')] === ['B', 'E-1', 'A', null, null, null, ['type' => 'A', 'cm' => 76.0], null]);
+check('이을 때의 열쇠: 롯데는 타입, 한진은 그대로', [Calc::source('parcel', ['carrier' => '롯데택배', 'size' => '76']), Calc::source('return', ['carrier' => '롯데택배', 'size' => '76']), Calc::source('parcel', ['carrier' => '한진택배', 'size' => '76']), Calc::source('parcel', ['carrier' => '롯데택배', 'item' => '의자'])] === ['롯데택배 | A', '반품 | 롯데택배 | A', '한진택배 | 76', '롯데택배 | 의자']);
+$pl = $pc; $pl['items']['parcel'] = [['data' => ['settle' => 'A타입', 'fee' => 2000], 'subs' => []], ['data' => ['settle' => 'B', 'fee' => 3000], 'subs' => []]];
+foreach ([['50', 1000], ['75', 1500], ['80', 1800], ['130', 2500]] as [$sz, $fee]) $pl['items']['parcel'][] = ['data' => ['settle' => '크기별', 'size' => $sz, 'fee' => $fee], 'subs' => []];
+$lr = fn($sz) => ['item' => '아무 상품', 'carrier' => '롯데택배', 'size' => $sz];
+check('계약의 정산등급이 타입 이름이면 저절로', [$top($go($lr('76'), $pt, 'parcel', $pl)), $top($go($lr('80'), $pt, 'parcel', $pl)), $go($lr('130'), $pt, 'parcel', $pl)['issues']] === [2000.0, 3000.0, ['item']]);
+$bySrc = fn(array $m) => fn(string $kind, string $sec, string $src) => $kind === 'item' ? ($m[$src] ?? null) : $pt($kind, $sec, $src);
+check('타입으로 이은 것 먼저, 예전에 숫자로 이은 것도 씀', [$top($go($lr('99'), $bySrc(['롯데택배 | B' => 'A타입', '롯데택배 | 99' => 'B']), 'parcel', $pl)), $top($go($lr('130'), $bySrc(['롯데택배 | 130' => 'B']), 'parcel', $pl))] === [2000.0, 3000.0]);
+$sz = $bySrc(['롯데택배 | A' => '크기별', '롯데택배 | B' => '크기별', '롯데택배 | D' => '크기별']);
+check('세변합마다 단가가 다르면 같은 타입, 구간 경계의 숫자는 짐작하지 않음', [$top($go($lr('70'), $sz, 'parcel', $pl)), $top($go($lr('125'), $sz, 'parcel', $pl)), $go($lr('90'), $sz, 'parcel', $pl)['issues']] === [1500.0, 2500.0, ['twin']]);
 
 // 추가비 (12-24 사용자): 계단배송비·사다리차·통행료·내림서비스. 계약 항목과 매칭하거나 단계별 금액을 정함
 $xc = $sc; $xc['chains']['extra'] = $xc['chains']['install']; $xl = count($xc['chains']['install']['tiers']);

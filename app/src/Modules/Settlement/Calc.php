@@ -139,16 +139,68 @@ class Calc
         return null;
     }
 
-    /** 품목을 계약 줄과 이을 때의 열쇠 (settlement_maps.src) */
-    public static function source(string $section, array $row): string
+    /** 품목을 계약 줄과 이을 때의 열쇠 (settlement_maps.src). 롯데택배는 크기 숫자 대신 운임타입. asIs = 파일에 적힌 그대로 */
+    public static function source(string $section, array $row, bool $asIs = false): string
     {
         $return = $section === 'return' ? '반품' : ''; // 반품비는 같은 품목이어도 택배비와 다른 계약 줄일 수 있음
         $section = self::base($section);
         $keys = ['install' => ['item_code', 'item', 'type'], 'transport' => ['from', 'via', 'to', 'ton'], 'handling' => ['kind', 'load', 'size', 'item'], 'parcel' => ['item', 'size'], 'storage' => ['center', 'item'], 'etc' => ['item']][$section];
         if ($section === 'parcel' && isset($row['carrier'])) { // 택배사 정산서: 품목은 상품명이라 제각각이고, 운임은 택배사의 크기 타입으로 정해짐. 타입이 없으면 품목
             $keys = isset($row['size']) ? ['carrier', 'size'] : ['carrier', 'item'];
+            $row['size'] = ($asIs ? null : self::parcelType($row['carrier'], $row['size'] ?? null)['type'] ?? null) ?? $row['size'] ?? null;
         }
         return implode(' | ', array_filter(array_merge([$return], array_map(fn($k) => trim((string)($row[$k] ?? '')), $keys)), 'strlen'));
+    }
+
+    /** 이어 둔 계약 항목. 타입으로 이은 것이 먼저이고, 없으면 크기 숫자로 이어 둔 예전 것 */
+    public static function linked(string $raw, array $row, callable $target): ?string
+    {
+        $section = self::base($raw);
+        $old = self::source($raw, $row, true);
+        return $target('item', $section, $src = self::source($raw, $row)) ?? ($old !== $src ? $target('item', $section, $old) : null);
+    }
+
+    /** 롯데택배 운임타입 (12-24 사용자): [이 크기 미만, 타입]. 마지막 구간 이상은 F. 구간이 바뀌면 여기만 고침 */
+    private const LOTTE = [[60, 'S'], [80, 'A'], [100, 'B'], [120, 'C'], [140, 'D'], [160, 'E'], [165, 'E-1']];
+    private const LOTTE_MAX = 'F';
+
+    /**
+     * 롯데택배 줄의 운임타입과 크기(cm). 롯데가 아니면 null
+     * @return array{type:?string,cm:?float}|null type 이 null 이면 크기가 없거나 읽을 수 없어 사람이 확인할 것. S·A 같은 글자는 그대로
+     */
+    public static function parcelType(?string $carrier, $size): ?array
+    {
+        if (!preg_match('/롯데(택배|글로벌로지스)/u', self::plain($carrier))) {
+            return null;
+        }
+        $v = self::squash($size);
+        if (preg_match('/^(\d+(?:\.\d+)?)(?:cm|㎝)?$/u', $v, $m)) {
+            $cm = (float)$m[1];
+            return ['type' => $cm > 0 ? self::sizeType($cm) : null, 'cm' => $cm ?: null];
+        }
+        return ['type' => self::typeName($v) ?? ($v === '' ? null : trim((string)$size)), 'cm' => null];
+    }
+
+    private static function sizeType(float $cm): string
+    {
+        foreach (self::LOTTE as [$under, $type]) {
+            if ($cm < $under) {
+                return $type;
+            }
+        }
+        return self::LOTTE_MAX;
+    }
+
+    /** "A"·"a타입"·"롯데택배 E1" → 타입 이름. 타입이 아닌 글자는 null */
+    private static function typeName($v): ?string
+    {
+        return preg_match('/^(?:롯데(?:택배)?)?(s|a|b|c|d|e|e-?1|f)(?:타입|type)?$/u', self::squash($v), $m) ? (str_starts_with($m[1], 'e') && strlen($m[1]) > 1 ? 'E-1' : strtoupper($m[1])) : null;
+    }
+
+    /** 계약의 세변합이 이 타입인지. 60·80 같은 구간의 경계는 "까지"인지 "부터"인지 알 수 없어 짐작하지 않음 */
+    private static function sameType(?string $type, $size): bool
+    {
+        return $type !== null && is_numeric($size) && (float)$size > 0 && !in_array((float)$size, array_map(fn($x) => (float)$x[0], self::LOTTE), true) && self::sizeType((float)$size) === $type;
     }
 
     /** 계약 단가 줄의 이름표. 계약이 새로 바뀌어도 같은 줄을 찾게 번호 대신 내용으로 기억 */
@@ -296,6 +348,9 @@ class Calc
         if ($section === 'parcel' && ($sized = array_values(array_filter($family, fn($it) => self::squash($row['size'] ?? '') !== '' && self::squash($it['data']['size'] ?? '') === self::squash($row['size']))))) {
             $family = $sized; // 같은 정산등급에서 세변합마다 단가가 다른 택배비
         }
+        // 롯데택배: 똑같은 크기가 없으면 같은 타입의 세변합
+        $type = $section === 'parcel' && empty($sized) ? self::parcelType($row['carrier'] ?? null, $row['size'] ?? null)['type'] ?? null : null;
+        $family = ($type !== null ? array_values(array_filter($family, fn($it) => self::sameType($type, $it['data']['size'] ?? null))) : []) ?: $family;
         // 정산등급과 구분이 같은데 단가가 다른 줄: 이 품목으로 찾은 줄이 있으면 그 줄, 아니면 조용히 고르지 않음
         $prices = fn(array $list) => count(array_unique(array_map(fn($it) => json_encode([array_intersect_key($it['data'], self::REGIONS + ['fee' => 1, 'work' => 1, 'pack' => 1]), $it['subs']]), $list)));
         $twin = false;
@@ -404,7 +459,9 @@ class Calc
                 $in = fn($v) => (bool)array_filter($words, fn($w) => $eq($w, $v));
                 $rank = $in($d['load'] ?? '') && $in($d['basis'] ?? '') ? 0 : ($in($d['basis'] ?? '') ? 1 : null);
             } elseif ($section === 'parcel') {
-                $rank = $eq($row['item'] ?? '', $d['item'] ?? '') && (!isset($d['size']) || $eq($row['size'] ?? '', $d['size'])) ? 0 : ($eq($row['item'] ?? '', $d['settle'] ?? '') ? 1 : null);
+                $type = self::parcelType($row['carrier'] ?? null, $row['size'] ?? null)['type'] ?? null;
+                $rank = $type !== null && in_array($type, [self::typeName($d['settle'] ?? ''), self::typeName($d['item'] ?? '')], true) ? 0 // 계약의 정산등급이나 품목명이 타입 이름
+                    : ($eq($row['item'] ?? '', $d['item'] ?? '') && (!isset($d['size']) || $eq($row['size'] ?? '', $d['size'])) ? 0 : ($eq($row['item'] ?? '', $d['settle'] ?? '') ? 1 : null));
             } elseif ($section === 'storage' && count($items) === 1) {
                 $rank = 0;
             }
@@ -614,7 +671,7 @@ class Calc
                 $out['issues'][] = 'center';
             }
             // 청구율과 품목 단가는 서로 기다리지 않고 따로 찾음. 한쪽을 못 찾아도 다른 쪽은 보여 줌
-            $it = self::match($section, $row, $items, $target('item', $section, self::source($raw, $row)), $exact);
+            $it = self::match($section, $row, $items, self::linked($raw, $row, $target), $exact);
             if ($it) {
                 $out['base'] = self::baseLabel($section, $it['data']);
                 ['item' => $it, 'split' => $split, 'twin' => $twin] = self::pick($section, $row, $items, $it, $target, $exact);

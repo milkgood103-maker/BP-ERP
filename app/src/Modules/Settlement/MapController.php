@@ -54,7 +54,7 @@ class MapController
                     }
                 }
             }
-            $items[] = self::resolve($f, $section, $usable, $saved[$f['map']] ?? null, $pallets[$f['customer']] ?? []);
+            $items[] = self::resolve($f, $section, $usable, $saved[$f['map']] ?? $saved[$f['old'] ?? ''] ?? null, $pallets[$f['customer']] ?? []);
         }
         usort($items, fn($a, $b) => [$a['customer'], $a['section'], $a['src'], $a['data']->item_code ?? ''] <=> [$b['customer'], $b['section'], $b['src'], $b['data']->item_code ?? '']);
         return ['items' => $items, 'choices' => (object)array_map('array_keys', $choices), 'short' => (object)$short, 'sections' => SettlementController::SECTIONS, 'since' => $since];
@@ -192,19 +192,20 @@ class MapController
             }
             $list = [];
             if ($base !== 'etc' && Calc::priced($data)) { // 기타 정산·도급비는 계약 단가가 없음
-                $list[] = ['item', $r['section'], $base, Calc::source($r['section'], $data)];
+                $list[] = ['item', $r['section'], $base, Calc::source($r['section'], $data), Calc::source($r['section'], $data, true)];
             }
             if ($base === 'install' && $list) {
                 $list[] = ['delivery', 'delivery', 'delivery', Calc::deliverySource($data)];
             }
-            foreach ($list as [$kind, $section, $mapSection, $src]) {
+            foreach ($list as $one) {
+                [$kind, $section, $mapSection, $src] = $one;
                 $key = $map = "$kind|{$r['customer_name']}|$mapSection|" . SettlementController::hash($src);
                 if ($base === 'storage' && Calc::noClaim($data)) { // 적재 기준은 품목코드마다라, 이름이 같아도 코드가 다르면 따로 보여 줌
                     $key .= '|' . SettlementController::storageHash($data['item_code'] ?? null, $data['item'] ?? null);
                 }
                 $date = $data['date'] ?? date('Y-m-t', strtotime($s['ym'] . '-01'));
                 if (!isset($found[$key]) || $found[$key]['last'] < $s['ym'] || $found[$key]['date'] <= $date) {
-                    $found[$key] = ['map' => $map, 'kind' => $kind, 'customer' => $r['customer_name'], 'section' => $section, 'src' => $src, 'data' => $data, 'last' => $s['ym'], 'date' => $date] + ($found[$key] ?? ['orders' => 0, 'drafts' => 0]);
+                    $found[$key] = ['map' => $map, 'kind' => $kind, 'customer' => $r['customer_name'], 'section' => $section, 'src' => $src, 'data' => $data, 'last' => $s['ym'], 'date' => $date, 'old' => "$kind|{$r['customer_name']}|$mapSection|" . SettlementController::hash($one[4] ?? $src)] + ($found[$key] ?? ['orders' => 0, 'drafts' => 0]);
                 }
                 $orders[$key][$r['order_no'] ?: "#{$r['id']}"] = true;
             }
