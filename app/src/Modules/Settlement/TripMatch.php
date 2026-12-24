@@ -71,7 +71,7 @@ class TripMatch
                 'carrier' => $t['haul_name'] ?? $t['carrier_name'], 'cancelled' => $t['status'] === 'cancelled', 'linked' => isset($linked[$t['id']])], $trips)];
     }
 
-    /** 청구데이터 한 줄을 배차와 잇기 {row, dispatch: 배차 번호(id)} / 배차 없는 운행으로 {row, none: true} / 처음으로 {row} */
+    /** 청구데이터 한 줄을 배차와 잇기 {row, dispatch: 배차 번호(id)} / 배차 없는 운행으로 {row, none: true, sure: 두 번 들어갈 수 있다는 안내를 보고 확인함} / 처음으로 {row} */
     public function save(Request $req): array
     {
         self::guard();
@@ -79,7 +79,7 @@ class TripMatch
         $id = (int)($in['row'] ?? 0);
         $to = (int)($in['dispatch'] ?? 0);
         return Db::transaction(function () use ($in, $id, $to) {
-            $r = Db::one("SELECT r.id, r.bill_id, r.dispatch_no, r.trip_mark, b.side FROM carrier_bill_rows r JOIN carrier_bills b ON b.id = r.bill_id WHERE r.id = ? AND b.kind = 'transport' AND b.status = 'ready' AND r.excluded IS NULL FOR UPDATE", [$id]);
+            $r = Db::one("SELECT r.id, r.bill_id, r.dispatch_no, r.trip_mark, b.side, b.ym FROM carrier_bill_rows r JOIN carrier_bills b ON b.id = r.bill_id WHERE r.id = ? AND b.kind = 'transport' AND b.status = 'ready' AND r.excluded IS NULL FOR UPDATE", [$id]);
             if (!$r) {
                 throw new HttpException(409, '청구데이터가 바뀌었습니다. 새로 열어 확인해 주세요.');
             }
@@ -95,12 +95,37 @@ class TripMatch
                 $twice = (bool)Db::value('SELECT 1 FROM partner_settlement_rows x JOIN partner_settlement_rows y ON y.dispatch_id = ? AND y.id <> x.id WHERE x.bill_row_id = ? AND COALESCE(x.resolve_as, \'\') <> \'exclude\' AND COALESCE(y.resolve_as, \'\') <> \'exclude\' LIMIT 1', [$to, $id]);
             } else {
                 $none = !empty($in['none']);
+                if ($none && empty($in['sure']) && ($risk = self::risk($id, $r['ym']))) { // 저장하지 않고 먼저 알림
+                    return ['ok' => false, 'risk' => $risk];
+                }
                 // 파일에 적힌 배차번호는 지우지 않음. 여기서 이은 번호만 되돌림
                 Db::query('UPDATE carrier_bill_rows SET dispatch_no = ?, trip_mark = ? WHERE id = ?', [(int)$r['trip_mark'] === self::LINKED ? null : $r['dispatch_no'], $none ? self::NONE : 0, $id]);
             }
             Audit::log('settlement', 'carrier_bill', (int)$r['bill_id'], 'trip', ['row' => $id, 'dispatch' => $to ?: null, 'none' => !$to && !empty($in['none']), 'before' => $r['dispatch_no']]);
             return ['ok' => true, 'twice' => $twice];
         });
+    }
+
+    /**
+     * "배차 없는 운행"으로 바꾸면 같은 운송비가 두 번 들어갈 수 있는 배차: 지금 이어져 있는 배차, 그리고 비슷한 배차 가운데 이미 정산에 넣은 것
+     * @return array<int,array{no:string,date:string,from:string,to:string,ton:?string,linked:bool,yms:string[]}> yms = 이미 들어 있는 정산월
+     */
+    private static function risk(int $row, string $ym): array
+    {
+        $m = self::match($ym);
+        $s = $m['state'][$row] ?? ['dispatch' => null, 'cand' => []];
+        $ids = $s['dispatch'] !== null ? [$s['dispatch']] : $s['cand'];
+        $out = [];
+        foreach ($ids as $id) {
+            $t = $m['trips'][$id];
+            // 배차로 넣은 것과, 이 줄이 아닌 다른 줄(배차번호·청구데이터)로 넣은 것
+            $yms = array_column(Db::all("SELECT DISTINCT s.ym FROM partner_settlement_rows r JOIN partner_settlements s ON s.id = r.settlement_id LEFT JOIN carrier_bill_rows w ON w.id = r.bill_row_id
+                WHERE r.section = 'transport' AND COALESCE(r.resolve_as, '') <> 'exclude' AND (r.bill_row_id IS NULL OR r.bill_row_id <> ?) AND (r.dispatch_id = ? OR r.order_no = ? OR w.dispatch_no = ?) ORDER BY s.ym", [$row, $id, $t['no'], $t['no']]), 'ym');
+            if ($yms || ($s['dispatch'] !== null && $t['status'] !== 'cancelled' && !$t['fault'])) {
+                $out[] = ['no' => $t['no'], 'date' => $t['date'], 'from' => $t['from'], 'to' => $t['to'], 'ton' => $t['ton'], 'linked' => $s['dispatch'] !== null, 'yms' => $yms];
+            }
+        }
+        return $out;
     }
 
     /** 청구 줄에 배차번호를 적음. 고객사도 배차를 따름 @param array<int,int> $links 줄 번호 => 배차 id */

@@ -255,10 +255,20 @@ async function matchTrips(page, actions, month0) {
         <td class="wrap" style="min-width:140px">${x.rows.length ? `<span class="stack"><span>${esc(tripPlace(x) || '구간 없음')}</span><span class="sub">${esc([x.ton, x.no, x.rows.length > 1 && `${x.rows.length}줄 합계`, x.bill_ym !== r.ym && `${ymText(x.bill_ym)} 청구`].filter(Boolean).join(' · '))}</span></span>` : '<span class="sub">—</span>'}</td><td class="wrap" style="min-width:140px">${t ? tripCell(t) : '<span class="sub">—</span>'}</td>
         <td class="r">${x.billed == null ? '<span class="sub">—</span>' : won(x.billed)}</td><td class="r">${x.due == null ? '<span class="sub">—</span>' : won(x.due)}</td><td class="r">${gap == null ? '<span class="sub">—</span>' : gap ? `<b>${gap > 0 ? '+' : ''}${won(gap)}</b>` : '0'}</td>
         <td><span class="stack"><span><span class="pill ${x.none ? '' : c}" title="${esc(why)}">${x.none ? '배차 없는 운행으로 확인' : l}</span></span>${x.auto ? '<span class="sub">자동으로 이음</span>' : ''}</span></td>${edit ? `<td><span style="display:flex;flex-direction:column;gap:6px">${act(x)}</span></td>` : ''}</tr>`; }).join('')}</tbody></table></div>${list.length > MAX ? `<div class="card-b"><span class="sub">${won(list.length)}건 가운데 ${won(MAX)}건만 보입니다. 상태나 업체를 골라 좁혀 주세요.</span></div>` : ''}`;
-    const save = async body => { try { const x = await api('/carrier-bills/trips', { method: 'PUT', body }); if (x.twice) toast('이었습니다. 이 운행이 정산 검증에 이미 두 번 들어 있습니다. 한쪽을 [제외]해 주세요.', true); else toast('저장했습니다.'); await load(); return true; } catch (e) { toast(errText(e), true); return false; } };
+    const save = async body => { try { const x = await api('/carrier-bills/trips', { method: 'PUT', body }); if (x.risk) { if (await sure(x.risk)) return save({ ...body, sure: true }); await load(); return false; } if (x.twice) toast('이었습니다. 이 운행이 정산 검증에 이미 두 번 들어 있습니다. 한쪽을 [제외]해 주세요.', true); else toast('저장했습니다.'); await load(); return true; } catch (e) { toast(errText(e), true); return false; } };
     box.querySelectorAll('[data-none]').forEach(b => { b.onclick = () => { b.disabled = true; save({ row: Number(b.dataset.none), none: true }); }; });
     box.querySelectorAll('[data-undo]').forEach(b => { b.onclick = () => { b.disabled = true; save({ row: Number(b.dataset.undo) }); }; });
     box.querySelectorAll('[data-open]').forEach(b => { b.onclick = () => choose(r.items.find(x => x.rows[0] === Number(b.dataset.open)), save); });
+  }
+  /** "배차 없는 운행"으로 바꾸면 같은 운송비가 두 번 들어갈 수 있을 때 먼저 확인 */
+  function sure(risk) {
+    return new Promise(done => {
+      let ok = false;
+      const m = modal('운송비가 두 번 청구될 수 있습니다', `<div class="notice">배차 없는 운행으로 바꾸면 아래 배차와 이 청구데이터가 각각 정산에 들어갑니다. 같은 운행이면 바꾸지 마세요.</div>
+        <div class="scroll-x"><table class="t"><thead><tr><th>상차일</th><th>배차번호</th><th>구간</th><th>톤수</th><th>정산 검증</th></tr></thead><tbody>${risk.map(t => `<tr><td>${esc(t.date)}</td><td>${esc(t.no)}</td><td class="wrap">${esc(tripPlace(t))}</td><td>${esc(t.ton || '')}</td><td>${t.yms.length ? `<span class="pill orange">${esc(t.yms.map(ymText).join(', '))} 정산에 이미 있음</span>` : '<span class="sub">아직 안 넣음</span>'}</td></tr>`).join('')}</tbody></table></div>`,
+        { footer: '<button type="button" class="btn primary" data-close>그대로 두기</button><button type="button" class="btn warn" data-sure>다른 운행이 맞음</button>', onClose: () => done(ok) });
+      m.el.querySelector('[data-sure]').onclick = () => { ok = true; m.close(); };
+    });
   }
   /** 비슷한 배차를 먼저 보여 주고, 없으면 그 달 배차에서 찾음 */
   function choose(x, save) {
