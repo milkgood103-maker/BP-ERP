@@ -5,6 +5,7 @@ import { combo } from '../combo.js';
 import { api, can, esc, fail, icon, modal, nameOptions, options, pad, toast, won } from '../core.js';
 import { colName, makeStyledXlsx, readBook } from '../xlsx.js';
 import * as I from '../settle-import.js';
+import { editWords } from '../settle-words.js';
 import { bindSuggest, onePlace } from '../address.js';
 
 /** 처리해야 확정할 수 있는 것 */
@@ -12,6 +13,7 @@ const ISSUES = {
   contract: ['계약 없음', '이 고객사의 계약에서 이 정산 카테고리를 찾지 못했습니다'],
   worker: ['일한 협력사 선택', '계약의 협력사가 동급이라 실제로 일한 한 곳을 골라야 합니다'],
   item: ['단가 연결 필요', '원자료의 품목이 계약의 어느 단가인지 이어 주세요'],
+  split: ['구분 확인', '계약 단가가 세트·배송·등급구분으로 나뉘어 있는데, 이 주문이 어느 구분인지 알 수 없습니다. [구분 규칙]에서 찾을 말을 정하거나 [구분 선택]으로 직접 고르세요'],
   price: ['단가 없음', '계약에 단가가 비어 있는 단계가 있습니다'],
   rate: ['청구율 연결 필요', '주문유형·상태에 맞는 청구율을 이어 주세요'],
   region: ['권역 확인', '주소가 없어 권역을 정하지 못했습니다'],
@@ -24,6 +26,7 @@ const ISSUES = {
 };
 /** 원자료와 다른 점: 참고만 하고 정산 금액에는 영향 없음 */
 const NOTES = {
+  lacksplit: ['구분 단가 없음', '주문에 구분이 적혀 있지만 계약의 이 품목에는 그 구분의 단가가 없어 일반 단가로 계산했습니다'],
   unit: ['원자료 단가 다름', '원자료에 적힌 단가가 그 협력사의 계약 단가와 다릅니다'],
   ratio: ['원자료 청구율 다름', '원자료에 적힌 청구율이 그 협력사의 계약 청구율과 다릅니다'],
   diff: ['원자료 금액 다름', '원자료에 적힌 금액이 그 협력사의 계약 금액과 다릅니다'],
@@ -32,6 +35,7 @@ const NOTES = {
   math: ['원자료 계산 오류', '원자료 안에서 단가 × 수량 × 청구율이 금액과 다릅니다'],
 };
 const infoOf = k => ISSUES[k] || NOTES[k];
+const SPLITS = { set: '세트구분', ship: '배송구분', grade: '등급구분' };
 const RESOLVE = { contract: '계약대로', real: '실비로', manual: '금액 입력', exclude: '제외' };
 const RESOLVE_HINT = { contract: '중복 등 확인만 필요한 주문을 계약 금액 그대로 정산합니다', real: '계약에 없는 추가비나 기타 항목을 모든 단계에 원자료 금액 그대로 넣습니다', manual: '단계마다 금액을 직접 적습니다', exclude: '이 주문을 정산에서 뺍니다' };
 const STAGES = ['계약사', '1차 협력사', '2차 협력사', '3차 협력사', '4차 협력사'];
@@ -47,7 +51,7 @@ const statusPill = s => s.status === 'confirmed' ? '<span class="pill green">확
 const countOrders = rows => new Set(rows.map((r, i) => { const no = (r.data || r).order_no; return no ? `${r.customer}|${no}` : i; })).size;
 /** 검색 조건 (12-22 사용자: 추후 정산을 고치려면 검색이 필요). 띄어 쓴 낱말은 모두 들어 있어야 맞음 */
 const FIND = { all: '전체', recipient: '고객명', item: '품목명', order_no: '주문번호' };
-const findText = (d, k) => (k === 'all' ? [d.recipient, d.item, d.item_code, d.type, d.order_no, d.order_no2, d.from, d.to, d.note] : k === 'order_no' ? [d.order_no, d.order_no2] : k === 'item' ? [d.item, d.item_code, d.type] : [d[k]]).filter(Boolean).join(' ').toLowerCase();
+const findText = (d, k) => (k === 'all' ? [d.recipient, d.item, d.item_code, d.type, d.order_no, d.order_no2, d.from, d.to, d.note, d.msg, d.memo] : k === 'order_no' ? [d.order_no, d.order_no2] : k === 'item' ? [d.item, d.item_code, d.type] : [d[k]]).filter(Boolean).join(' ').toLowerCase();
 const findWords = q => q.toLowerCase().split(/\s+/).filter(Boolean);
 let ym = '', listFind = { in: 'all', q: '' };
 /** 정산 금액은 공급가액·부가세·합계 세 줄로 (12-22 사용자) */
@@ -156,7 +160,7 @@ async function upload(page, actions, [customer0, section0]) {
     <section class="card"><div class="card-h"><h2>2. 정산서 등록</h2><span class="sub" data-or></span></div><div class="card-b"><div class="grid">
       <label class="field">엑셀 파일<input class="inp" type="file" data-file accept=".xlsx,.csv" style="padding:7px"><span class="sub">탐색기에서 이 화면으로 끌어다 놓아도 됩니다</span></label>
       <label class="field">청구 협력사<select class="inp" data-partner aria-label="청구 협력사">${nameOptions(S.partners, '', '협력사명 입력 (모르면 비워 두기)')}</select><span class="sub" data-partner-note></span></label>
-    </div><span class="sub">원본 파일은 저장하지 않습니다. 전화번호와 상세 주소도 저장하지 않고, 권역을 정하는 데 필요한 주소 앞부분만 남깁니다.</span></div></section>
+    </div><span class="sub">원본 파일은 저장하지 않습니다. 전화번호와 상세 주소도 저장하지 않고, 권역을 정하는 데 필요한 주소 앞부분만 남깁니다. 배송메세지와 기사메모에 적힌 전화번호, 현관 비밀번호, 동·호수는 가려서 저장합니다.</span></div></section>
     <div data-body class="stack-cards"></div>`;
   const $ = q => page.querySelector(q), body = $('[data-body]');
   /** 양식 이름: 카테고리마다 따로 저장되게 */
@@ -392,7 +396,7 @@ async function detail(page, actions, id, from) {
   }
   /** 엑셀처럼 품목 단가와 청구율을 따로 묶음. 못 이은 것 → 다른 것 → 맞는 것 순서 */
   function groups(kind) {
-    const map = new Map(), rate = kind === 'rate', bad = rate ? ['rate', 'ratio'] : ['item', 'price', 'region', 'unit'];
+    const map = new Map(), rate = kind === 'rate', bad = rate ? ['rate', 'ratio'] : ['item', 'split', 'price', 'region', 'unit'];
     for (const r of s.rows) {
       if (rate ? r.section !== 'install' : NOPRICE.includes(r.section)) continue;
       const k = (rate ? rateKey : itemKey)(r);
@@ -408,11 +412,12 @@ async function detail(page, actions, id, from) {
   function guide(edit) {
     // 이미 처리한 줄은 남은 일로 세지 않음
     const count = (kind, is) => groups(kind).filter(g => g.rows.some(r => r.calc.settled == null && r.calc.issues.includes(is))).length, orders = f => countOrders(s.rows.filter(r => r.calc.settled == null && f(r)));
-    const none = orders(r => r.calc.issues.includes('contract')), left = s.summary.pending_orders, lostWorker = orders(r => r.calc.issues.includes('worker')), item = count('item', 'item'), rate = count('rate', 'rate'), needQty = orders(needPallet);
+    const none = orders(r => r.calc.issues.includes('contract')), left = s.summary.pending_orders, lostWorker = orders(r => r.calc.issues.includes('worker')), item = count('item', 'item'), rate = count('rate', 'rate'), needQty = orders(needPallet), noSplit = orders(r => r.calc.issues.includes('split'));
     const steps = [
       none && ['계약 확인', none, `계약을 찾지 못한 주문이 ${none}건 있습니다. ${s.rows.find(r => r.calc.issues.includes('contract') && r.calc.why)?.calc.why || '계약 조회에서 이 고객사의 계약을 확인해 주세요'}.`, 'rows', '주문 보기'],
       peerRows().length && ['일한 협력사 선택', lostWorker, `동급 협력사 가운데 누가 일했는지 정하지 않은 주문이 ${lostWorker}건 있습니다. 주문 목록 위에서 협력사를 골라 적용해 주세요.`, 'rows', '협력사 선택하기'],
       groups('item').length && ['품목 단가 매칭', item, `계약과 이어지지 않은 품목이 ${item}개 있습니다. 계약의 단가 항목을 골라 주세요.`, 'item', '품목 단가 잇기'],
+      s.rows.some(r => r.calc.split?.length) && ['구분 정하기', noSplit, `어느 구분의 단가인지 모르는 주문이 ${noSplit}건 있습니다. 고객명, 배송메세지, 기사메모에서 찾을 말을 정하면 자동으로 나뉩니다.`, 'words', '구분 규칙 정하기'],
       groups('rate').length && ['청구율 매칭', rate, `계약과 이어지지 않은 청구율이 ${rate}개 있습니다. 계약의 청구율 항목을 골라 주세요.`, 'rate', '청구율 잇기'],
       palletRows().length && ['보관 적재 기준', needQty, `센터나 적재 기준을 정하지 않은 품목이 ${needQty}개 있습니다. 센터를 선택하고 1파렛트 적재량과 파렛트당 평수를 적으면 재고로 보관료를 계산합니다.`, 'pallet', '적재 기준 적기'],
       ['확인할 주문 처리', left, `확인할 주문이 ${left}건 남았습니다. 주문을 고른 뒤 [계약대로], [실비로], [금액 입력], [제외] 중 하나를 누르면 됩니다.`, 'rows', '확인할 주문 보기'],
@@ -441,16 +446,29 @@ async function detail(page, actions, id, from) {
     if (!list.length) return `<section class="card"><div class="empty">${rate ? '청구율을 쓰는 설치비 주문이 없습니다.' : '계약 단가를 쓰는 주문이 없습니다.'}</div></section>`;
     return `<section class="card"><div class="card-h"><h2>${rate ? '청구율 매칭' : '품목 단가 매칭'}</h2><span class="sub">${rate ? '주문유형과 주문상태로 계약의 청구율을 찾습니다.' : '품목으로 계약의 단가 항목을, 주소로 권역을 찾습니다.'}${edit ? ' 한 번 이으면 다음 달 정산에도 그대로 적용됩니다' : ''}</span></div><div class="scroll-x"><table class="t ps"><thead><tr>${many ? '<th>고객사</th>' : ''}${rate ? '<th>원자료의 주문유형 · 주문상태</th><th>등록구분 · 배송구분</th>' : '<th>원자료의 품목</th>'}<th>주문건수</th><th>${rate ? '계약의 청구율 항목' : '계약의 단가 항목'}</th><th>단계별 계약 ${rate ? '청구율' : '단가'} (계약사 → 협력사)</th><th>원자료 ${rate ? '청구율' : '단가'}</th><th>확인 내용</th><th></th></tr></thead><tbody>
       ${list.map(g => {
-        const r = g.r, c = r.calc, d = r.data, sec = rate ? 'delivery' : r.section, src = rate ? r.delivery_src : r.src, choices = s.choices[`${r.customer}|${sec}`] || [], now = (rate ? c.rate_name : c.grade) || '';
+        const r = g.r, c = r.calc, d = r.data, sec = rate ? 'delivery' : r.section, src = rate ? r.delivery_src : r.src, choices = s.choices[`${r.customer}|${sec}`] || [], now = (rate ? c.rate_name : c.base ?? c.grade) || '';
         const what = rate ? `${esc(d.order_type || '(빈칸)')} · ${esc(d.status || '(빈칸)')}` : r.section === 'install' && d.item ? `<span class="stack"><span>${esc(d.item)}</span><span class="sub">${esc([d.item_code, d.type].filter(Boolean).join(' · '))}</span></span>` : `<span class="tag">${esc(s.sections[r.section])}</span> ${esc(src || '(품목 없음)')}`;
         const link = edit && src && choices.length ? `<select class="inp sm" data-link="${esc(JSON.stringify([rate ? 'delivery' : 'item', r.customer, sec, src]))}" aria-label="${esc(src)} 계약 항목" style="width:220px">${gradeOptions(choices, now, rate && !now && c.rate === 1 ? '청구율 항목 없음 (100%)' : now ? '자동으로 찾기' : '고르세요')}</select>`
           : esc(shortName(now)) || `<span class="sub">${!edit || !src ? '—' : rate && c.rate === 1 ? '계약에 청구율이 없어 100%' : '계약에 이 항목이 없습니다. 계약 조회에서 추가하세요'}</span>`;
         const cu = rate ? steps(g.rows, 'rate', pct) : byRegion(g, x => steps(x, 'unit', won)), qu = rate ? uniq(g.rows.map(x => x.calc.claim_rate), pct) : byRegion(g, x => uniq(x.map(y => y.calc.claim_unit), won));
         const none = '<span class="sub">없음</span>', cell = v => rate ? v || none : v ? `<span class="stack">${v}</span>` : none;
-        return `<tr>${many ? `<td>${esc(r.customer)}</td>` : ''}<td class="wrap" style="min-width:200px">${what}</td>${rate ? `<td>${stdText(r)}</td>` : ''}<td>${countText(g)}</td><td class="wrap">${link}</td><td class="wrap">${cell(cu)}</td><td>${cell(qu)}</td>
+        return `<tr>${many ? `<td>${esc(r.customer)}</td>` : ''}<td class="wrap" style="min-width:200px">${what}</td>${rate ? `<td>${stdText(r)}</td>` : ''}<td>${countText(g)}</td><td class="wrap">${link}${rate ? '' : splitCount(g, edit)}</td><td class="wrap">${cell(cu)}</td><td>${cell(qu)}</td>
           <td class="wrap">${Object.entries(g.issues).map(([i, hit]) => tagOf(i, ` ${countOrders(hit)}건`)).join(' ') || '<span class="pill green">연결됨</span>'}</td><td><button type="button" class="btn sm" data-only="${esc(g.k)}">주문 보기</button></td></tr>`;
       }).join('')}</tbody></table></div></section>`;
   }
+  /** 세트·배송·등급구분 (12-24 사용자): 품목이 아니라 주문마다 정해짐. 이름이 없으면 일반 */
+  const splitName = c => (c.split || []).some(x => x.value == null) ? '확인 필요' : (c.split || []).map(x => x.value).filter(Boolean).join(' · ') || '일반';
+  const splitWhy = c => (c.split || []).map(x => `${SPLITS[x.key]} ${x.value == null ? '모름' : x.value || '일반'}${x.from ? `: ${x.from}` : ''}`).join(' / ');
+  function splitCount(g, edit) {
+    const n = {};
+    g.rows.filter(r => r.calc.split?.length).forEach(r => { (n[splitName(r.calc)] ||= []).push(r); });
+    return Object.keys(n).length ? `<div class="sub" style="margin-top:4px">${Object.entries(n).map(([k, l]) => k === '확인 필요' ? `<b style="color:var(--orange)">${k} ${won(countOrders(l))}건</b>` : `${esc(k)} ${won(countOrders(l))}건`).join(', ')}${edit ? ` <button type="button" class="ct-link" data-words="${esc(JSON.stringify([g.r.customer, g.r.section]))}">구분 규칙</button>` : ''}</div>` : '';
+  }
+  /** 배송메세지·기사메모. 구분을 정한 말은 굵게 */
+  const memoText = r => [['msg', '배송메세지'], ['memo', '기사메모']].filter(([k]) => r.data[k]).map(([k, l]) => {
+    const words = (r.calc.split || []).flatMap(x => [...String(x.from || '').matchAll(/의 "([^"]+)"/g)].map(m => m[1])), re = words.length && new RegExp(`(${words.map(w => [...w.replace(/\s/g, '')].map(c => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s*')).join('|')})`, 'gi');
+    return `<span><span class="sub">${l}</span> ${re ? r.data[k].split(re).map((t, i) => i % 2 ? `<b class="ps-word">${esc(t)}</b>` : esc(t)).join('') : esc(r.data[k])}</span>`;
+  }).join('');
   /** 재고 수량으로 보관료를 계산하는 주문. 계약의 보관비 항목을 찾은 것만 */
   const palletRows = () => s.rows.filter(r => r.section === 'storage' && (r.calc.pallet || (r.calc.claim == null && r.calc.issues.includes('center'))));
   const needPallet = r => ['center', 'qty'].some(i => r.calc.issues.includes(i));
@@ -500,7 +518,7 @@ async function detail(page, actions, id, from) {
     const types = [...new Set(s.rows.map(typeOf).filter(Boolean))].sort();
     return `<form class="ps-find" data-find role="search">
         <select class="inp" name="in" aria-label="찾을 칸">${Object.entries(FIND).map(([k, l]) => `<option value="${k}"${find.in === k ? ' selected' : ''}>${l}</option>`).join('')}</select>
-        <input class="inp" name="q" type="search" maxlength="100" value="${esc(find.q)}" placeholder="고객명, 품목명, 주문번호" aria-label="검색어">
+        <input class="inp" name="q" type="search" maxlength="100" value="${esc(find.q)}" placeholder="고객명, 품목명, 주문번호, 메모" aria-label="검색어">
         <span class="ps-dates"><input class="inp" type="date" name="d1" value="${find.d1}" aria-label="시작 일자"> ~ <input class="inp" type="date" name="d2" value="${find.d2}" aria-label="끝 일자"></span>
         ${types.length > 1 ? `<select class="inp" name="type" aria-label="주문유형·상태"><option value="">모든 주문유형·상태</option>${types.map(t => `<option${find.type === t ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>` : ''}
         <button class="btn primary">검색</button>${finding() ? `<button type="button" class="btn" data-reset>초기화</button><span class="sub">검색 결과 ${won(countOrders(rows))}건 · 고객사 청구 ${won(rows.reduce((a, r) => a + (r.calc.settled || 0), 0))}원</span>` : ''}
@@ -519,11 +537,12 @@ async function detail(page, actions, id, from) {
         <div class="seg" aria-label="주문 보기">${[['open', '확인할 주문', m.pending_orders], ['done', '처리한 주문', handled], ['all', '전체', m.orders]].map(([k, l, c]) => `<button type="button" data-view="${k}" aria-pressed="${view === k}">${l} ${won(c)}건</button>`).join('')}</div>
         <select class="inp" data-issue aria-label="확인 내용" style="width:auto"><option value="">모든 확인 내용</option>${kinds.map(k => `<option value="${k}"${issue === k ? ' selected' : ''}>${infoOf(k)?.[0] || k} ${withIssue(k)}건</option>`).join('')}</select>
         ${only ? `<button type="button" class="btn sm" data-clear title="모든 주문 보기">${esc(only.k.split('\n').pop() || '(빈칸)')} ✕</button>` : ''}
-        ${edit ? `<div style="margin-left:auto;display:flex;gap:6px;align-items:center;flex-wrap:wrap"><span class="sub" data-picked></span>${Object.entries(RESOLVE).map(([k, l]) => `<button type="button" class="btn sm" data-bulk="${k}" title="${RESOLVE_HINT[k]}">${l}</button>`).join('')}${s.rows.some(r => r.section === 'storage') ? '<button type="button" class="btn sm" data-center-bulk>센터 선택</button>' : ''}<button type="button" class="btn sm" data-bulk="">처리 취소</button></div>` : ''}
-      </div>${workerBar(edit)}${findBar(rows)}<div class="scroll-x">${rows.length ? `<table class="t ps ps-rows"><thead><tr>${edit ? '<th><input type="checkbox" data-all aria-label="조건에 맞는 주문 모두 고르기" title="조건에 맞는 주문을 모두 고릅니다"></th>' : ''}<th>순번</th><th>일자</th>${many ? '<th>고객사</th>' : ''}<th>고객명</th><th>품목명</th><th class="r">수량</th><th>주문번호</th><th>계약 단가 항목</th>${levels.map(l => `<th class="r">${STAGES[l].replace(' 협력사', '')}${stageName(l)}</th>`).join('')}<th class="r">원자료</th><th>확인 내용</th><th>처리</th></tr></thead><tbody>${rows.slice(0, shown).map(r => rowHtml(r, edit, many, levels)).join('')}</tbody></table>
+        ${edit ? `<div style="margin-left:auto;display:flex;gap:6px;align-items:center;flex-wrap:wrap"><span class="sub" data-picked></span>${Object.entries(RESOLVE).map(([k, l]) => `<button type="button" class="btn sm" data-bulk="${k}" title="${RESOLVE_HINT[k]}">${l}</button>`).join('')}${s.rows.some(r => r.section === 'storage') ? '<button type="button" class="btn sm" data-center-bulk>센터 선택</button>' : ''}${s.rows.some(r => r.calc.split?.length) ? '<button type="button" class="btn sm" data-split-bulk>구분 선택</button><button type="button" class="btn sm" data-go="words">구분 규칙</button>' : ''}<button type="button" class="btn sm" data-bulk="">처리 취소</button></div>` : ''}
+      </div>${workerBar(edit)}${findBar(rows)}<div class="scroll-x">${rows.length ? `<table class="t ps ps-rows"><thead><tr>${edit ? '<th><input type="checkbox" data-all aria-label="조건에 맞는 주문 모두 고르기" title="조건에 맞는 주문을 모두 고릅니다"></th>' : ''}<th>순번</th><th>일자</th>${many ? '<th>고객사</th>' : ''}<th>고객명</th><th>품목명</th><th class="r">수량</th><th>주문번호</th>${hasMemo() ? '<th>배송메세지 · 기사메모</th>' : ''}<th>계약 단가 항목</th>${levels.map(l => `<th class="r">${STAGES[l].replace(' 협력사', '')}${stageName(l)}</th>`).join('')}<th class="r">원자료</th><th>확인 내용</th><th>처리</th></tr></thead><tbody>${rows.slice(0, shown).map(r => rowHtml(r, edit, many, levels)).join('')}</tbody></table>
         ${rows.length > shown ? `<div style="padding:14px;text-align:center"><button type="button" class="btn" data-more>${won(rows.length - shown)}개 더 보기</button></div>` : ''}`
         : `<div class="empty">${view === 'open' && !issue && !only && !finding() ? '확인할 주문이 없습니다. 모든 주문의 금액이 정해졌습니다. [전체]를 누르면 주문별 금액을 볼 수 있습니다.' : '조건에 맞는 주문이 없습니다.'}</div>`}</div></section>`;
   }
+  const hasMemo = () => s.rows.some(r => r.data.msg || r.data.memo);
   function rowHtml(r, edit, many, levels) {
     const d = r.data, c = r.calc, trip = r.section === 'transport';
     // 품목명 칸: 설치·택배는 품목, 운송은 구간, 나머지는 품목·구분과 규격 (12-22 사용자: 고객명·품목명·수량·주문번호를 나눔)
@@ -541,8 +560,8 @@ async function detail(page, actions, id, from) {
     return `<tr${picked.has(r.id) ? ' class="sel"' : ''}>${edit ? `<td><input type="checkbox" data-pick="${r.id}" aria-label="순번 ${r.no}"${picked.has(r.id) ? ' checked' : ''}></td>` : ''}<td>${r.no}</td><td>${esc(d.date?.slice(5) || '—')}${d.reg_date && d.reg_date !== d.date ? `<div class="sub">등록 ${esc(d.reg_date.slice(5))}</div>` : ''}</td>${many ? `<td>${esc(r.customer)}</td>` : ''}
       <td>${esc(d.recipient || '—')}</td>
       <td class="wrap" style="min-width:130px"><span class="stack"><span>${esc(name || '—')}</span>${more ? `<span class="sub">${esc(more)}</span>` : ''}${extras ? `<span class="sub">${extras}</span>` : ''}</span></td>
-      <td class="r">${qty}</td><td>${esc(d.order_no || '—')}</td>
-      <td class="wrap" style="min-width:104px"><span class="stack"><span>${esc(shortName(c.grade) || '—')}${linkBtn('item', r.src, r.section)}</span>${r.section === 'install' ? `<span class="sub">${edit ? `<select class="ps-region" data-region="${r.id}" aria-label="권역"><option value="">${d.region ? '주소대로' : REGIONS[c.region] || '권역 없음'}</option>${Object.entries(REGIONS).filter(([k]) => d.region === k || k !== c.region).map(([k, l]) => `<option value="${k}"${d.region === k ? ' selected' : ''}>${l}</option>`).join('')}</select>` : REGIONS[c.region] || ''}</span>` : ''}${r.section === 'install' ? `<span class="sub">${esc(c.rate_name || (c.rate === 1 ? '청구율 기본' : '청구율 모름'))} ${pct(c.rate)}${linkBtn('delivery', r.delivery_src, 'delivery')}</span>` : ''}${r.section === 'storage' && (edit || d.center) ? `<span>${centerPick(r, edit)}</span>` : ''}${r.section === 'storage' && c.claim == null && c.grade ? (d.stock != null ? `<span class="sub">청구 수량 ${c.qty == null ? '미입력' : `${dec(c.qty)}${esc(c.qty_unit || '')}`}</span><span class="sub">${typedQty(r) ? '적재 기준으로 계산한 값이 아님' : palletText(r)}</span>${edit ? '<button type="button" class="ct-link" data-go="pallet" style="align-self:flex-start">적재 기준 적기</button>' : ''}` : edit ? `<label class="sub">청구 수량${c.qty_unit ? `(${esc(c.qty_unit)})` : ''} <input class="inp sm" data-qty="${r.id}" inputmode="decimal" value="${d.qty ?? ''}" placeholder="${c.qty ?? '자동'}" style="display:inline-block;width:76px"></label>` : `<span class="sub">청구 수량 ${won(c.qty)}${esc(c.qty_unit || '')}</span>`) : ''}</span></td>
+      <td class="r">${qty}</td><td>${esc(d.order_no || '—')}</td>${hasMemo() ? `<td class="wrap" style="min-width:150px"><span class="stack">${memoText(r) || '<span class="sub">—</span>'}</span></td>` : ''}
+      <td class="wrap" style="min-width:104px"><span class="stack"><span>${esc(shortName(c.grade) || '—')}${linkBtn('item', r.src, r.section)}</span>${c.split?.length ? `<span class="sub"${c.split.some(x => x.value == null) ? ' style="color:var(--orange)"' : ''}>${esc(splitWhy(c))}</span>` : ''}${r.section === 'install' ? `<span class="sub">${edit ? `<select class="ps-region" data-region="${r.id}" aria-label="권역"><option value="">${d.region ? '주소대로' : REGIONS[c.region] || '권역 없음'}</option>${Object.entries(REGIONS).filter(([k]) => d.region === k || k !== c.region).map(([k, l]) => `<option value="${k}"${d.region === k ? ' selected' : ''}>${l}</option>`).join('')}</select>` : REGIONS[c.region] || ''}</span>` : ''}${r.section === 'install' ? `<span class="sub">${esc(c.rate_name || (c.rate === 1 ? '청구율 기본' : '청구율 모름'))} ${pct(c.rate)}${linkBtn('delivery', r.delivery_src, 'delivery')}</span>` : ''}${r.section === 'storage' && (edit || d.center) ? `<span>${centerPick(r, edit)}</span>` : ''}${r.section === 'storage' && c.claim == null && c.grade ? (d.stock != null ? `<span class="sub">청구 수량 ${c.qty == null ? '미입력' : `${dec(c.qty)}${esc(c.qty_unit || '')}`}</span><span class="sub">${typedQty(r) ? '적재 기준으로 계산한 값이 아님' : palletText(r)}</span>${edit ? '<button type="button" class="ct-link" data-go="pallet" style="align-self:flex-start">적재 기준 적기</button>' : ''}` : edit ? `<label class="sub">청구 수량${c.qty_unit ? `(${esc(c.qty_unit)})` : ''} <input class="inp sm" data-qty="${r.id}" inputmode="decimal" value="${d.qty ?? ''}" placeholder="${c.qty ?? '자동'}" style="display:inline-block;width:76px"></label>` : `<span class="sub">청구 수량 ${won(c.qty)}${esc(c.qty_unit || '')}</span>`) : ''}</span></td>
       ${levels.map(amount).join('')}<td class="r">${c.claim == null ? '<span class="sub">금액 없음</span>' : `<span class="sub">${won(c.claim)}</span>`}</td>
       <td class="wrap" style="min-width:84px">${[...c.issues, ...c.notes, ...(r.source ? [r.source] : [])].map(i => tagOf(i)).join(' ') || '<span class="pill green">계약대로</span>'}${c.dup ? `<div class="sub">${esc(c.dup)}</div>` : ''}${c.issues.length ? whyText(c) : ''}</td>
       <td>${r.resolve ? `<span class="stack"><span class="pill navy">${RESOLVE[r.resolve] || '청구대로'}</span></span>` : c.settled == null && s.status !== 'confirmed' ? '<span class="sub">처리 전</span>' : ''}${edit && (r.resolve || r.note || c.issues.length) ? `<input class="inp sm" data-note="${r.id}" maxlength="300" placeholder="메모" aria-label="순번 ${r.no} 메모" value="${esc(r.note || '')}" style="display:block;margin-top:6px;width:110px">` : r.note ? `<div class="sub">${esc(r.note)}</div>` : ''}</td></tr>`;
@@ -552,7 +571,10 @@ async function detail(page, actions, id, from) {
     const each = (q, f) => page.querySelectorAll(q).forEach(f), put = b => act(() => api(`/partner-settlements/${id}/rows`, { method: 'PUT', body: b }));
     const count = () => { const el = page.querySelector('[data-picked]'); if (!el) return; el.textContent = picked.size ? `${won(countOrders(s.rows.filter(r => picked.has(r.id))))}건 선택` : '주문을 골라 처리하세요'; each('[data-bulk]', b => { b.disabled = !picked.size; }); each('[data-worker-go]', b => { b.textContent = picked.size ? '고른 주문에 적용' : '모든 주문에 적용'; }); };
     each('[data-tab]', b => { b.onclick = () => { tab = b.dataset.tab; draw(); }; });
-    each('[data-go]', b => { b.onclick = () => { tab = b.dataset.go; view = 'open'; issue = ''; only = null; find = { ...NOFIND }; shown = PAGE; picked.clear(); draw(); page.querySelector('[data-tab]').scrollIntoView({ block: 'start', behavior: 'smooth' }); }; });
+    each('[data-words]', b => { b.onclick = () => words(...JSON.parse(b.dataset.words)); });
+    each('[data-go="words"]', b => { b.onclick = () => { const r = s.rows.find(x => x.calc.issues.includes('split')) || s.rows.find(x => x.calc.split?.length); words(r.customer, r.section); }; });
+    each('[data-split-bulk]', b => { b.onclick = () => pickSplit(s.rows.filter(r => picked.has(r.id)), put); });
+    each('[data-go]:not([data-go="words"])', b => { b.onclick = () => { tab = b.dataset.go; view = 'open'; issue = ''; only = null; find = { ...NOFIND }; shown = PAGE; picked.clear(); draw(); page.querySelector('[data-tab]').scrollIntoView({ block: 'start', behavior: 'smooth' }); }; });
     each('[data-only]', b => { b.onclick = () => { only = { kind: tab, k: b.dataset.only }; tab = 'rows'; view = 'all'; issue = ''; find = { ...NOFIND }; shown = PAGE; picked.clear(); draw(); }; });
     each('[data-src]', b => { b.onclick = () => { tab = 'rows'; view = 'all'; issue = b.dataset.src; only = null; find = { ...NOFIND }; shown = PAGE; picked.clear(); draw(); }; });
     each('[data-clear]', b => { b.onclick = () => { only = null; picked.clear(); draw(); }; });
@@ -642,12 +664,28 @@ async function detail(page, actions, id, from) {
 
   /** 자동으로 찾은 단가나 청구율이 틀렸을 때 바꾸기. 둘은 따로 이음. 같은 표기의 다른 줄에도 함께 적용 */
   function relink(r, kind) {
-    const rate = kind === 'delivery', section = rate ? 'delivery' : r.section, src = rate ? r.delivery_src : r.src, now = (rate ? r.calc.rate_name : r.calc.grade) || '';
+    const rate = kind === 'delivery', section = rate ? 'delivery' : r.section, src = rate ? r.delivery_src : r.src, now = (rate ? r.calc.rate_name : r.calc.base ?? r.calc.grade) || '';
     const m = modal(rate ? '청구율 연결' : '품목 단가 연결', `<div class="grid" style="grid-template-columns:1fr"><label class="field">${esc(src)}<select class="inp" data-k>${gradeOptions(s.choices[`${r.customer}|${section}`] || [], now, '자동으로 찾기')}</select></label>
       <span class="sub">같은 표기의 모든 주문과 다음 달 정산에도 적용됩니다.</span></div>`, { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>저장</button>' });
     m.el.querySelector('[data-ok]').onclick = async () => {
       const target = m.el.querySelector('[data-k]').value;
       if (target === now || await act(() => api(`/partner-settlements/${id}/map`, { method: 'POST', body: { kind, customer: r.customer, section, src, target } }))) m.close();
+    };
+  }
+
+  const words = (customer, section) => editWords(customer, section, s.sections[section], () => load().catch(fail));
+  /** 고른 주문의 세트·배송·등급구분을 직접 정함. 규칙보다 먼저 */
+  async function pickSplit(rows, put) {
+    const list = rows.filter(r => r.calc.split?.length), first = list[0];
+    if (!first) { toast('구분을 정할 주문을 먼저 체크해 주세요. 구분에 따라 단가가 나뉜 품목만 고를 수 있습니다.', true); return; }
+    if (list.some(r => r.customer !== first.customer || r.section !== first.section)) { toast('고객사가 다른 주문은 따로 골라 주세요.', true); return; }
+    let w;
+    try { w = await api('/settlement-maps/words', { query: { customer: first.customer, section: first.section } }); } catch (e) { fail(e); return; }
+    const m = modal('구분 선택', `<div class="grid" style="grid-template-columns:1fr">${w.keys.map(k => { const now = new Set(list.map(r => r.data.pick?.[k.key] || '')); return `<label class="field">${esc(k.label)}<select class="inp" data-k="${k.key}">${now.size > 1 ? '<option value="keep" selected>바꾸지 않음</option>' : ''}${[['', '규칙대로 자동'], ['-', '일반 (구분 없음)'], ...k.values.map(v => [v.value, v.value])].map(([v, l]) => `<option value="${esc(v)}"${now.size === 1 && now.has(v) ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`; }).join('')}
+      <span class="sub">고른 주문 ${won(countOrders(list))}건에만 적용됩니다.</span></div>`, { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>적용</button>' });
+    m.el.querySelector('[data-ok]').onclick = async () => {
+      const pick = Object.fromEntries([...m.el.querySelectorAll('[data-k]')].filter(x => x.value !== 'keep').map(x => [x.dataset.k, x.value]));
+      if (await put({ ids: list.map(r => r.id), pick })) { m.close(); picked.clear(); draw(); }
     };
   }
 
@@ -669,9 +707,9 @@ async function detail(page, actions, id, from) {
   function exportRows() {
     const levels = [...new Set(s.rows.flatMap(r => r.calc.levels.map(l => l.level)))].sort();
     const h = v => ({ v, s: 'head' }), t = v => ({ v: v ?? '', s: 'cell' }), n = v => ({ v: v ?? '', s: 'num' });
-    const out = [[{ v: `${s.customer_list} ${ymText(s.ym)} ${catName()} 단계별 정산 내역 (내부용)`, s: 'bold' }], [], ['순번', '카테고리', '일자', '등록일', '고객사', '고객명', '주문번호', '품목·구간', '수량', '계약 단가 항목', '청구율', ...levels.flatMap(l => [`${STAGES[l]}`, '금액']), '원자료 금액', '확인 내용', '처리', '메모'].map(h),
-      ...s.rows.map(r => { const d = r.data, c = r.calc, off = r.resolve === 'exclude'; return [n(r.no), t(s.sections[r.section]), t(d.date), t(d.reg_date), t(r.customer), t(d.recipient), t(d.order_no), t(r.src), n(c.qty ?? d.qty), t(c.grade), t(r.section === 'install' ? pct(c.rate) : ''), ...levels.flatMap(l => { const x = c.levels.find(y => y.level === l); return [t(x?.name), n(off ? 0 : x?.amount)]; }), n(c.claim), t([...c.issues, ...c.notes].map(i => infoOf(i)?.[0] || i).join(', ')), t(RESOLVE[r.resolve]), t(r.note)]; })];
-    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(makeStyledXlsx(out, { sheet: '단계별 정산', widths: [6, 11, 12, 12, 14, 12, 20, 34, 8, 26, 9, ...levels.flatMap(() => [14, 12]), 12, 24, 12, 24], landscape: true })), download: `${s.customer_list}_${s.ym}_${catName()}_단계별정산_내부용.xlsx` });
+    const out = [[{ v: `${s.customer_list} ${ymText(s.ym)} ${catName()} 단계별 정산 내역 (내부용)`, s: 'bold' }], [], ['순번', '카테고리', '일자', '등록일', '고객사', '고객명', '주문번호', '품목·구간', '수량', '배송메세지', '기사메모', '계약 단가 항목', '구분', '청구율', ...levels.flatMap(l => [`${STAGES[l]}`, '금액']), '원자료 금액', '확인 내용', '처리', '메모'].map(h),
+      ...s.rows.map(r => { const d = r.data, c = r.calc, off = r.resolve === 'exclude'; return [n(r.no), t(s.sections[r.section]), t(d.date), t(d.reg_date), t(r.customer), t(d.recipient), t(d.order_no), t(r.src), n(c.qty ?? d.qty), t(d.msg), t(d.memo), t(c.grade), t(c.split?.length ? splitWhy(c) : ''), t(r.section === 'install' ? pct(c.rate) : ''), ...levels.flatMap(l => { const x = c.levels.find(y => y.level === l); return [t(x?.name), n(off ? 0 : x?.amount)]; }), n(c.claim), t([...c.issues, ...c.notes].map(i => infoOf(i)?.[0] || i).join(', ')), t(RESOLVE[r.resolve]), t(r.note)]; })];
+    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(makeStyledXlsx(out, { sheet: '단계별 정산', widths: [6, 11, 12, 12, 14, 12, 20, 34, 8, 30, 30, 26, 26, 9, ...levels.flatMap(() => [14, 12]), 12, 24, 12, 24], landscape: true })), download: `${s.customer_list}_${s.ym}_${catName()}_단계별정산_내부용.xlsx` });
     a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
   await load();

@@ -32,6 +32,7 @@ class ContractController
     /** 계약에만 있는 칸 (엑셀 계약단가 "정산 항목", 12-22 사용자). 견적에는 없고 계약에서 적음 */
     private const GRADE_COLS = [
         'install' => [['set', '세트구분', 'text', 'print'], ['ship', '배송구분', 'text', 'print'], ['grade', '등급구분', 'text', 'print'], ['settle', '정산등급', 'text', 'print']],
+        'parcel' => [['set', '세트구분', 'text', 'print'], ['ship', '배송구분', 'text', 'print'], ['grade', '등급구분', 'text', 'print']], // 엑셀 "택배 단가 정산 항목"의 구분 칸 (12-24 사용자)
         // 센터마다 보관 단가가 다르면 줄을 나눠 적음. 비우면 모든 센터 (12-22 사용자)
         // 반영평수 = 파렛트 1개를 몇 평으로 청구할지 (12-24 사용자, 엑셀 계약단가 "반영평수"). 보관비 정산이 씀
         'storage' => [['center', '센터', 'text', 'print'], ['area', '반영평수', 'num', 'print']],
@@ -229,7 +230,7 @@ class ContractController
             $n = 0;
             foreach (Db::all('SELECT section, data, subs FROM contract_items WHERE contract_id = ? ORDER BY section, sort, id', [$same['id']]) as $r) {
                 $data = self::json($r['data']);
-                if (isset($data[self::ADDED]) && in_array($r['section'], $sections, true) && (($data['center'] ?? '') !== '' || !isset($quoted[$r['section']][self::rowKey($r['section'], $data)]))) {
+                if (isset($data[self::ADDED]) && in_array($r['section'], $sections, true) && (implode('', array_intersect_key($data, ['center' => 1, 'set' => 1, 'ship' => 1, 'grade' => 1])) !== '' || !isset($quoted[$r['section']][self::rowKey($r['section'], $data)]))) {
                     unset($data[self::ADDED]);
                     $items[$r['section']][] = ['id' => --$n, 'data' => (object)$data, 'subs' => (object)self::json($r['subs']), 'added' => true];
                 }
@@ -863,7 +864,7 @@ class ContractController
     private static function gradeWords(): array
     {
         $out = ['set' => ['세트' => 1], 'ship' => ['설치' => 1, '단순배송' => 1], 'grade' => [], 'settle' => []];
-        foreach (Db::all("SELECT data FROM contract_items WHERE section = 'install' ORDER BY id DESC LIMIT 3000") as $r) {
+        foreach (Db::all("SELECT data FROM contract_items WHERE section IN ('install', 'parcel') ORDER BY id DESC LIMIT 3000") as $r) {
             $data = self::json($r['data']);
             foreach ($out as $k => $_) {
                 if (($data[$k] ?? '') !== '') {

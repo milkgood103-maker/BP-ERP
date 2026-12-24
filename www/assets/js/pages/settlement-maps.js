@@ -1,5 +1,6 @@
 // 정산관리 > 매칭 관리 (12-23 사용자: 품목매칭·등록구분·배송구분이 매칭된 것을 확인하고 싶다)
 // 고객사 전체의 연결을 한 화면에서 보고 고침. 확정한 정산의 금액은 바뀌지 않음
+import { editWords } from '../settle-words.js';
 import { api, can, esc, fail, modal, options, toast, won } from '../core.js';
 
 const TABS = { item: '품목 매칭', delivery: '등록구분·배송구분' };
@@ -25,8 +26,9 @@ export async function render(page) {
   const inFilter = x => (!find.customer || x.customer === find.customer) && (!find.section || x.section === find.section) && find.q.toLowerCase().split(/\s+/).filter(Boolean).every(w => text(x).includes(w));
   const inState = (x, k) => !k || (k === 'todo' ? todo(x) : k === 'pallet' ? x.pallet?.missing : x.state === k);
 
-  const priceText = x => x.price.map(([name, v]) => `<span>${name ? `${esc(name)} ` : ''}<b>${v == null ? '없음' : v === 'real' ? '실비' : x.kind === 'delivery' ? `${+v.toFixed(1)}%` : `${won(v)}원`}</b></span>`).join('') || '<span class="sub">—</span>';
-  const targetText = x => x.target ? `<b>${esc(shortName(x.target))}</b>` : x.state === 'auto' ? '<span class="sub">계약에 청구율이 없어 100%</span>' : '<span class="sub">—</span>';
+  const priceText = x => x.kinds.length ? x.kinds.map(k => `<span class="sub">${esc(k.name || '일반')}</span>${prices(x, k.price)}`).join('') : prices(x, x.price) || '<span class="sub">—</span>';
+  const prices = (x, list) => list.map(([name, v]) => `<span>${name ? `${esc(name)} ` : ''}<b>${v == null ? '없음' : v === 'real' ? '실비' : x.kind === 'delivery' ? `${+v.toFixed(1)}%` : `${won(v)}원`}</b></span>`).join('');
+  const targetText = x => x.target ? `<b>${esc(shortName(x.target))}</b>${x.kinds.length ? `<div class="sub">구분 ${x.kinds.map(k => esc(k.name || '일반')).join(', ')}${edit ? ` <button type="button" class="ct-link" data-words="${esc(JSON.stringify([x.customer, x.section]))}">구분 규칙</button>` : ''}</div>` : ''}` : x.state === 'auto' ? '<span class="sub">계약에 청구율이 없어 100%</span>' : '<span class="sub">—</span>';
   const stateText = x => { const [label, color, hint] = STATES[x.state]; return `<span class="stack"><span><span class="pill ${color}" title="${esc(hint)}">${label}</span></span>${x.state === 'saved' && x.by ? `<span class="sub">${esc(x.by)} ${esc(x.at.slice(0, 10))}</span>` : x.state === 'lost' ? `<span class="sub">이전 연결: ${esc(shortName(x.saved))}</span>` : ''}</span>`; };
   const useText = x => x.orders ? `<span class="stack"><span>${won(x.orders)}건</span><span class="sub">${ymText(x.last)}</span></span>` : '<span class="sub">최근 주문 없음</span>';
   const choicesOf = x => r.choices[`${x.customer}|${x.section}`] || [];
@@ -84,6 +86,7 @@ export async function render(page) {
         });
       };
     });
+    page.querySelectorAll('[data-words]').forEach(b => { b.onclick = () => { const [customer, section] = JSON.parse(b.dataset.words); editWords(customer, section, r.sections[section], () => reload().catch(fail)); }; });
     page.querySelectorAll('[data-edit]').forEach(b => { b.onclick = () => change(rows[b.dataset.edit]); });
   }
 

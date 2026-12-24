@@ -140,5 +140,34 @@ $old = Calc::upgrade(['claim' => 65000.0, 'settled' => 65000.0, 'issues' => [], 
 check('예전에 확정한 줄: 협력사 지급액은 확정한 금액, 고객사 금액이 정산 금액', $old['settled'] === 100000.0 && $amounts($old)[3] === 65000.0);
 check('착불비는 1.1 로 나눠 뺌', Calc::totals(1000000, 110000) === ['supply' => 900000.0, 'vat' => 90000.0, 'total' => 990000.0]);
 
+// 세트·배송·등급구분 (12-24 사용자): 품목은 정산등급까지만 잇고, 구분은 주문에 적힌 말로 정함
+$row = fn(string $settle, int $v, array $more = []) => ['data' => ['settle' => $settle, 'metro' => $v] + $more, 'subs' => ['metro' => [$v - 10000, $v - 20000, $v - 20000]]];
+$sc = $with('seq', ['가', '나', '다']);
+$sc['chains']['delivery'] = $sc['chains']['install'];
+$sc['items']['install'] = [$row('본체', 100000), $row('본체', 50000, ['ship' => ' 단순배송 ']), $row('사은품', 10000), $row('의자', 30000), $row('의자', 20000, ['set' => '세트'])];
+$rules = fn(array $map) => fn(string $kind, string $sec, string $src) => $map["$kind|$sec|$src"] ?? null;
+$word = json_encode(['in' => ['recipient', 'msg', 'memo'], 'words' => ['단순배송', '문앞배송']], JSON_UNESCAPED_UNICODE);
+$dt = $rules(['word|install|ship | 단순배송' => $word, 'wordnone|install|ship' => '-']);
+$go = fn(array $row, callable $t, string $section = 'install', ?array $use = null) => Calc::row($section, $row + ['address' => '서울 강서구'], null, $use ?? $sc, $t);
+$top = fn(array $r) => $r['levels'][0]['amount'] ?? null;
+check('구분만 다른 줄은 품목으로 하나로 이어지고, 규칙이 없으면 확인할 주문', ($r = $go(['item' => '본체'], $none))['issues'] === ['split'] && $r['base'] === '본체' && $top($r) === null);
+check('고객명·배송메세지·기사메모 어디든 말이 있으면 단순배송 (띄어쓰기 무시)', array_map($top, [$go(['item' => '본체', 'recipient' => '홍길동(단순배송)'], $dt), $go(['item' => '본체', 'msg' => '문앞 배송 부탁'], $dt), $go(['item' => '본체', 'memo' => '단순배송'], $dt)]) === [50000.0, 50000.0, 50000.0]);
+check('말이 없으면 정한 대로 일반 단가, 고르지 않은 칸(비고)은 보지 않음', [$top($go(['item' => '본체'], $dt)), $top($go(['item' => '본체', 'note' => '단순배송'], $dt))] === [100000.0, 100000.0]);
+$old = fn(string $kind, string $sec, string $src) => $kind === 'item' ? '본체 · 단순배송' : $dt($kind, $sec, $src);
+check('전에 "본체 · 단순배송"으로 이어 둔 품목도 주문마다 구분을 찾음', [$top($go(['item' => 'X-1'], $old)), $top($go(['item' => 'X-1', 'memo' => '문앞배송'], $old))] === [100000.0, 50000.0]);
+$r = $go(['item' => '사은품', 'memo' => '단순배송'], $dt);
+check('계약에 그 구분 단가가 없는 품목은 일반 단가로 하고 알림. 말이 없어도 묻지 않음', $top($r) === 10000.0 && $r['notes'] === ['lacksplit'] && !$go(['item' => '사은품'], $none)['issues']);
+check('직접 고른 구분이 규칙보다 먼저, 원자료의 구분 칸이 그다음', [$top($go(['item' => '본체', 'memo' => '단순배송', 'pick' => ['ship' => '-']], $dt)), $top($go(['item' => '본체', 'ship' => '단순 배송'], $dt)), $go(['item' => '본체', 'ship' => '야간배송'], $dt)['issues']] === [100000.0, 50000.0, ['split']]);
+check('세트구분도 같은 방식', [$top($go(['item' => '의자', 'set' => '세트'], $dt)), $go(['item' => '의자'], $dt)['issues']] === [20000.0, ['split']]);
+$two = $sc; $two['items']['install'][] = $row('본체', 70000, ['ship' => '택배배송']);
+$t2 = $rules(['word|install|ship | 단순배송' => $word, 'word|install|ship | 택배배송' => '{"in":["memo"],"words":["택배"]}', 'wordnone|install|ship' => '-']);
+check('두 구분의 말이 함께 있으면 확인할 주문', [$go(['item' => '본체', 'memo' => '택배로 단순배송'], $t2, 'install', $two)['issues'], $top($go(['item' => '본체', 'memo' => '택배'], $t2, 'install', $two))] === [['split'], 70000.0]);
+$sets = $sc; $sets['items']['install'][0]['data']['ship'] = '설치';
+check('일반 단가가 빈칸이 아니라 "설치"로 적힌 계약', $top($go(['item' => '본체'], $dt, 'install', $sets)) === 100000.0);
+$pc = $sc; $pc['chains']['parcel'] = $pc['chains']['install'];
+$pc['items']['parcel'] = [['data' => ['item' => '본체', 'fee' => 9000], 'subs' => []], ['data' => ['item' => '본체', 'ship' => '단순배송', 'fee' => 5000], 'subs' => []]];
+$pt = $rules(['word|parcel|ship | 단순배송' => $word, 'wordnone|parcel|ship' => '-']);
+check('택배비·반품비도 같은 방식', [$top($go(['item' => '본체', 'msg' => '문앞배송'], $pt, 'parcel', $pc)), $top($go(['item' => '본체'], $pt, 'return', $pc))] === [5000.0, 9000.0]);
+
 echo $fail ? "실패 $fail\n" : "모두 통과\n";
 exit($fail ? 1 : 0);

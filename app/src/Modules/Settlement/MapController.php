@@ -46,10 +46,11 @@ class MapController
             $usable = SettlementController::usable($contracts[$f['customer']] ?? [], $f['kind'] === 'delivery' ? 'install' : $section, $f['date']);
             foreach ($usable as $c) {
                 foreach ($c['items'][$section] ?? [] as $it) {
-                    $label = Calc::label($section, $it['data']);
+                    $data = Calc::splits($section) ? array_diff_key($it['data'], Calc::SPLITS) : $it['data'];
+                    $label = Calc::label($section, $data);
                     if ($label !== '') {
                         $choices["{$f['customer']}|{$f['section']}"][$label] = true;
-                        $short[$label] = Calc::short($section, $it['data']);
+                        $short[$label] = Calc::short($section, $data);
                     }
                 }
             }
@@ -99,6 +100,73 @@ class MapController
             Audit::log('settlement', 'settlement_map', 0, 'storage_items', ['customer' => $customer, 'items' => array_values($save)]);
         });
         return ['ok' => true];
+    }
+
+    /** 세트·배송·등급구분 규칙 (12-24 사용자: 고객명·배송메세지·기사메모에 적힌 말로 구분을 정함). 고객사와 카테고리마다 따로 ?customer=&section= */
+    public function words(Request $req): array
+    {
+        SettlementController::guard();
+        $customer = (string)trim((string)$req->query('customer', ''));
+        $section = Calc::base((string)$req->query('section', ''));
+        $items = array_merge([], ...array_map(fn($c) => $c['items'][$section] ?? [], SettlementController::contracts([$customer])[$customer] ?? []));
+        $keys = [];
+        foreach (Calc::splits($section) ? Calc::SPLITS : [] as $k => $label) {
+            $all = Calc::splitValues($items, $k);
+            if (count($all) < 2) {
+                continue;
+            }
+            $values = [];
+            foreach (array_diff_key($all, ['' => 1]) as $v) {
+                $rule = json_decode((string)self::rule('word', $customer, $section, Calc::wordSource($k, $v)), true);
+                $values[] = ['value' => $v, 'in' => $rule['in'] ?? [], 'words' => $rule['words'] ?? []];
+            }
+            $keys[] = ['key' => $k, 'label' => $label, 'values' => $values, 'none' => self::rule('wordnone', $customer, $section, $k)];
+        }
+        return ['customer' => $customer, 'section' => $section, 'keys' => $keys, 'fields' => Calc::WORD_FIELDS];
+    }
+
+    /** {customer, section, keys: [{key, none, values: [{value, in[], words[]}]}]}. 말을 비우면 그 규칙을 지움. none: '' 확인할 주문으로 / '-' 일반 / 구분 값 */
+    public function saveWords(Request $req): array
+    {
+        SettlementController::guard();
+        $in = $req->input();
+        $customer = (string)Input::str($in, 'customer', 100);
+        $section = Calc::base((string)($in['section'] ?? ''));
+        $save = [];
+        foreach (is_array($in['keys'] ?? null) ? $in['keys'] : [] as $k) {
+            $key = (string)($k['key'] ?? '');
+            if (!isset(Calc::SPLITS[$key]) || !Calc::splits($section) || $customer === '') {
+                throw HttpException::validation(['keys' => '구분을 다시 골라 주세요.']);
+            }
+            foreach (is_array($k['values'] ?? null) ? $k['values'] : [] as $v) {
+                $value = trim((string)($v['value'] ?? ''));
+                $words = array_values(array_unique(array_filter(array_map(fn($w) => is_string($w) ? trim($w) : '', is_array($v['words'] ?? null) ? $v['words'] : []), 'strlen')));
+                $fields = array_values(array_intersect(array_keys(Calc::WORD_FIELDS), is_array($v['in'] ?? null) ? $v['in'] : []));
+                $json = json_encode(['in' => $fields, 'words' => $words], JSON_UNESCAPED_UNICODE);
+                if ($value === '' || mb_strlen($value) > 100 || mb_strlen($json) > 700) {
+                    throw HttpException::validation(['words' => '찾을 말이 너무 많습니다. 줄여서 적어 주세요.']);
+                }
+                if ($words && !$fields) {
+                    throw HttpException::validation(['words' => "\"$value\"을(를) 찾아볼 칸을 하나 이상 고르세요."]);
+                }
+                $save[] = ['word', Calc::wordSource($key, $value), $words ? $json : ''];
+            }
+            $save[] = ['wordnone', $key, (string)Input::str($k, 'none', 100)];
+        }
+        Db::transaction(function () use ($customer, $section, $save) {
+            self::touchDrafts($customer);
+            foreach ($save as [$kind, $src, $target]) {
+                SettlementController::saveMap($kind, $customer, $section, $src, $target);
+            }
+            Audit::log('settlement', 'settlement_map', 0, 'words', ['customer' => $customer, 'section' => $section, 'rules' => $save]);
+        });
+        return ['ok' => true];
+    }
+
+    private static function rule(string $kind, string $customer, string $section, string $src): ?string
+    {
+        $v = Db::value('SELECT target FROM settlement_maps WHERE kind = ? AND customer_name = ? AND section = ? AND src_hash = ?', [$kind, $customer, $section, SettlementController::hash($src)]);
+        return $v === null || $v === false ? null : (string)$v;
     }
 
     /** 같은 고객사의 확인 중인 정산을 열어 둔 사람이 예전 금액으로 확정하지 않게 판 번호를 올림 */
@@ -153,6 +221,7 @@ class MapController
         $rate = $f['kind'] === 'delivery';
         $std = $rate && $data !== null ? Calc::delivery($data) : null;
         $hit = null;
+        $list = [];
         foreach ($usable as $c) {
             $list = $c['items'][$section] ?? [];
             $hit = $rate ? Calc::deliveryItem($std ?? [null, null], $list, $target) : Calc::match($section, $data ?? [], $list, $target);
@@ -160,7 +229,13 @@ class MapController
                 break;
             }
         }
-        $label = $hit ? Calc::label($section, $hit['data']) : null;
+        $label = $hit ? Calc::baseLabel($section, $hit['data']) : null;
+        $kinds = []; // 같은 항목이 세트·배송·등급구분으로 나뉘어 있으면 구분마다의 단가
+        foreach ($hit && Calc::splits($section) ? $list : [] as $it) {
+            if (Calc::baseLabel($section, $it['data']) === $label) {
+                $kinds[] = ['name' => implode(' · ', array_filter(array_map(fn($k) => trim((string)($it['data'][$k] ?? '')), array_keys(Calc::SPLITS)), 'strlen')), 'price' => Calc::prices($section, $it)];
+            }
+        }
         $plain = $rate && !$hit && $std === ['설치', '배송완료']; // 계약에 청구율이 없으면 설치·배송완료는 100%
         $pallet = null;
         if ($section === 'storage' && $data !== null && Calc::noClaim($data)) { // 재고 수량으로 계산하는 보관비
@@ -170,10 +245,10 @@ class MapController
             $pallet = ['per_plt' => $p['per_plt'] ?? null, 'area' => $p['area'] ?? null, 'contract_area' => $area, 'unit' => $unit, 'missing' => $unit !== '개' && (empty($p['per_plt']) || ($unit === '평' && empty($p['area']) && empty($area)))];
         }
         return ['pallet' => $pallet, 'kind' => $f['kind'], 'customer' => $f['customer'], 'section' => $f['section'], 'src' => $f['src'], 'data' => (object)array_intersect_key($data ?? [], array_flip(['item', 'item_code', 'type', 'order_type', 'status', 'center'])),
-            'std' => $std, 'target' => $label, 'price' => $hit ? Calc::prices($section, $hit) : ($plain && $usable ? [['', 100.0]] : []),
+            'std' => $std, 'target' => $label, 'kinds' => count($kinds) > 1 ? $kinds : [], 'price' => $hit ? Calc::prices($section, $hit) : ($plain && $usable ? [['', 100.0]] : []),
             'state' => match (true) {
                 !$usable => 'contract',
-                $target !== null && $label === $target => 'saved',
+                $target !== null && ($label === $target || in_array($target, array_map(fn($it) => Calc::label($section, $it['data']), $list), true)) => 'saved', // v238 까지는 구분까지 붙은 이름으로 저장함
                 $target !== null => 'lost',
                 $hit !== null || $plain => 'auto',
                 default => 'none',

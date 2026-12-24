@@ -23,7 +23,7 @@ use App\Modules\Quote\QuoteController;
 class SettlementController
 {
     public const SECTIONS = ['install' => '설치비', 'parcel' => '택배비', 'return' => '반품비', 'transport' => '운송비', 'storage' => '보관비', 'handling' => '입출고비', 'etc' => '기타 정산', 'labor' => '도급비'];
-    private const TEXT = ['date', 'reg_date', 'order_no', 'order_no2', 'recipient', 'address', 'item_code', 'item', 'type', 'order_type', 'status', 'center', 'team', 'from', 'to', 'ton', 'kind', 'load', 'size', 'note', 'sheet'];
+    private const TEXT = ['date', 'reg_date', 'order_no', 'order_no2', 'recipient', 'address', 'item_code', 'item', 'type', 'order_type', 'status', 'center', 'team', 'from', 'to', 'ton', 'kind', 'load', 'size', 'note', 'msg', 'memo', 'set', 'ship', 'grade', 'sheet'];
     private const NUM = ['qty', 'rate', 'unit', 'amount', 'cod', 'days', 'ladder', 'lift', 'lower', 'toll', 'region_fee', 'bs', 'other', 'stock', 'per_plt', 'no_amount'];
     private const RESOLVE = ['contract', 'real', 'manual', 'exclude'];
     private const MAX_ROWS = 5000;
@@ -266,7 +266,9 @@ class SettlementController
         $short = [];
         foreach (self::contracts(array_values(array_unique(array_column($r['rows'], 'customer')))) as $list) {
             foreach (array_merge(...array_map(fn($c) => $c['items']['install'] ?? [], $list)) as $it) {
-                $short[Calc::label('install', $it['data'])] = Calc::short('install', $it['data']);
+                foreach ([$it['data'], array_diff_key($it['data'], Calc::SPLITS)] as $d) {
+                    $short[Calc::label('install', $d)] = Calc::short('install', $d);
+                }
             }
         }
         $storage = in_array('storage', array_column($r['rows'], 'section'), true);
@@ -322,7 +324,7 @@ class SettlementController
         return $r;
     }
 
-    /** 주문 처리·권역·메모·보관 청구 수량·보관 센터·일한 협력사 {ids, resolve?, manual?, note?, region?, qty?, center?, worker?}. 보낸 칸만 바꿈 */
+    /** 주문 처리·권역·메모·보관 청구 수량·보관 센터·일한 협력사 {ids, resolve?, manual?, note?, region?, qty?, center?, worker?, pick?: {set|ship|grade: 값, '-' 일반, '' 자동}}. 보낸 칸만 바꿈 */
     public function updateRows(Request $req): array
     {
         self::guard();
@@ -348,6 +350,13 @@ class SettlementController
             throw HttpException::validation(['qty' => '청구 수량은 0 이상의 숫자로 적어 주세요.']);
         }
         $worker = array_key_exists('worker', $in) ? (string)Input::str($in, 'worker', 100) : null;
+        $pick = [];
+        foreach (is_array($in['pick'] ?? null) ? $in['pick'] : [] as $k => $v) {
+            if (!isset(Calc::SPLITS[$k]) || !is_string($v) || mb_strlen($v) > 100) {
+                throw HttpException::validation(['pick' => '구분을 다시 골라 주세요.']);
+            }
+            $pick[$k] = trim($v);
+        }
         $manual = [];
         foreach ($resolve === 'manual' && is_array($in['manual'] ?? null) ? $in['manual'] : [] as $k => $v) {
             $v = is_scalar($v) ? str_replace([',', ' '], '', (string)$v) : '';
@@ -356,7 +365,7 @@ class SettlementController
             }
             $manual[(int)$k] = round((float)$v, 2);
         }
-        Db::transaction(function () use ($req, $in, $ids, $resolve, $manual, $region, $qty, $center, $worker) {
+        Db::transaction(function () use ($req, $in, $ids, $resolve, $manual, $region, $qty, $center, $worker, $pick) {
             $s = self::draft($req->id());
             $rows = array_filter(self::rows((int)$s['id']), fn($r) => in_array((int)$r['id'], $ids, true));
             if (count($rows) !== count($ids)) {
@@ -387,15 +396,20 @@ class SettlementController
                         $data += $v === '' ? [] : [$k => $k === 'qty' ? $qty : $v];
                     }
                 }
+                if ($pick) {
+                    $mine = array_filter($pick + ($data['pick'] ?? []), 'strlen');
+                    unset($data['pick']);
+                    $data += $mine ? ['pick' => $mine] : [];
+                }
                 if ($data != $old) {
                     $set['data'] = json_encode((object)$data, JSON_UNESCAPED_UNICODE);
                 }
                 if ($d = Audit::diff($r, $set)) {
                     Db::update('partner_settlement_rows', $set, (int)$r['id']);
-                    $log[$r['id']] = isset($d['data']) ? array_filter(['region' => $region, 'qty' => $qty, 'center' => $center, 'worker' => $worker, 'manual' => $manual ?: null], fn($x) => $x !== null) + array_diff_key($d, ['data' => 1]) : $d;
+                    $log[$r['id']] = isset($d['data']) ? array_filter(['region' => $region, 'qty' => $qty, 'center' => $center, 'worker' => $worker, 'pick' => $pick ?: null, 'manual' => $manual ?: null], fn($x) => $x !== null) + array_diff_key($d, ['data' => 1]) : $d;
                 }
             }
-            if ($resolve || $worker) { // 고친 결과로 금액이 정해지는지 확인. 안 되면 되돌림
+            if ($resolve || $worker || $pick) { // 고친 결과로 금액이 정해지는지 확인. 안 되면 되돌림
                 foreach (self::evaluate($s)['rows'] as $r) {
                     if (!in_array($r['id'], $ids, true)) {
                         continue;
@@ -403,9 +417,16 @@ class SettlementController
                     if ($worker && !in_array(Calc::plain($worker), array_map(fn($p) => Calc::plain($p['name']), $r['calc']['peers']), true)) {
                         throw HttpException::validation(['worker' => "순번 {$r['no']}: 계약의 동급 협력사가 아닙니다."]);
                     }
+                    foreach ($pick as $k => $v) { // 계약에 없는 구분은 고를 수 없음
+                        $of = array_column($r['calc']['split'] ?? [], null, 'key')[$k] ?? null;
+                        if ($v !== '' && (!$of || $of['lack'])) {
+                            throw HttpException::validation(['pick' => "순번 {$r['no']}: 계약의 이 품목에는 " . Calc::SPLITS[$k] . ($v === '-' ? ' 일반' : " \"$v\"") . ' 단가가 없습니다.']);
+                        }
+                    }
                     if ($resolve && $r['calc']['settled'] === null) {
                         throw HttpException::validation(['resolve' => "순번 {$r['no']}: " . match (true) {
                             in_array('worker', $r['calc']['issues'], true) => '동급 협력사 가운데 일한 곳을 먼저 골라 주세요.',
+                            $resolve === 'contract' && in_array('split', $r['calc']['issues'], true) => '세트·배송·등급구분을 먼저 정해 주세요.',
                             !$r['calc']['levels'] => '쓸 수 있는 계약이 없어 단계를 알 수 없습니다. 계약을 먼저 등록하거나 [제외]를 눌러 주세요.',
                             $resolve === 'manual' => '모든 단계의 금액을 적어 주세요.',
                             $resolve === 'real' => '계약 단가를 모르는 단계가 있습니다. 계약 단가를 먼저 이어 주세요.',
@@ -627,7 +648,7 @@ class SettlementController
             foreach ($usable as $c) {
                 foreach ([$section, 'delivery'] as $sec) {
                     if ($sec === $section || $section === 'install') {
-                        $choices["$customer|" . ($sec === $section ? $raw : $sec)][$c['id']] ??= array_map(fn($it) => Calc::label($sec, $it['data']), $c['items'][$sec] ?? []);
+                        $choices["$customer|" . ($sec === $section ? $raw : $sec)][$c['id']] ??= array_map(fn($it) => Calc::baseLabel($sec, $it['data']), $c['items'][$sec] ?? []);
                     }
                 }
             }
@@ -832,9 +853,11 @@ class SettlementController
             $v = is_scalar($r[$k] ?? null) ? trim(preg_replace('/\s+/u', ' ', (string)$r[$k])) : '';
             if ($k === 'address') {
                 $v = implode(' ', array_slice(explode(' ', $v), 0, 3));
+            } elseif (in_array($k, ['msg', 'memo', 'note'], true)) {
+                $v = self::mask($v);
             }
             if ($v !== '') {
-                $out[$k] = mb_substr($v, 0, $k === 'order_no' ? 100 : 200);
+                $out[$k] = mb_substr($v, 0, $k === 'order_no' ? 100 : ($k === 'msg' || $k === 'memo' ? 500 : 200));
             }
         }
         foreach (['date', 'reg_date'] as $k) {
@@ -853,6 +876,15 @@ class SettlementController
             $out[$k] = round((float)$v, 4) + 0;
         }
         return $out;
+    }
+
+    /** 배송메세지·기사메모에 섞여 있는 전화번호, 현관 비밀번호, 동·호수를 가림. 화면(settle-import.js mask)에서도 보내기 전에 가림 */
+    public static function mask(string $v): string
+    {
+        $v = preg_replace('/(?<!\d)(?:\+?82[-. ]?0?|0)(?:1[016789]|2|[3-6]\d|70|50\d)[-.) ]*\d{3,4}[-. ]*\d{4}(?!\d)/u', '***', $v);
+        $v = preg_replace('/((?:비번|비밀번호|패스워드|현관|출입|공동|경비|열쇠|도어락|번호키)[^\d#*]{0,12})[\d#*][\d#* ]{2,}/u', '$1***', $v);
+        $v = preg_replace('/[#*]\s*\d{3,}[#*]?|\d{3,}\s*[#*]/u', '***', $v);
+        return preg_replace('/\d+\s*동\s*\d+\s*호|\d{2,}\s*호(?![가-힣])/u', '***', $v);
     }
 
     /** 저장할 양식 {name, config} */
