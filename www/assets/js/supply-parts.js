@@ -1,4 +1,4 @@
-// 비품 구매(pages/supplies.js)와 휴대폰 비품 도착 등록(pages/supply-arrive.js)이 같이 쓰는 것: 배송 상태, 도착 사진, 도착 등록 창 (12-24 사용자)
+// 비품 구매(pages/supplies.js)와 휴대폰 비품 도착 등록(pages/supply-arrive.js)이 같이 쓰는 것: 배송 상태, 도착 사진, 구매 사진, 도착 등록 창 (12-24 사용자)
 import { api, esc, fail, formData, icon, md, mdhm, modal, num, showErrors, toast, today } from './core.js';
 
 export const MAX_PHOTOS = 4;
@@ -33,13 +33,13 @@ export function trackLog(r) {
 
 // ───────── 사진 ─────────
 const cache = new Map();
-async function photoUrl(id) {
+export async function photoUrl(id) {
   if (!cache.has(id)) cache.set(id, URL.createObjectURL(await (await api(`/supplies/photos/${id}`, { raw: true })).blob()));
   return cache.get(id);
 }
 function zoom(src) {
   const box = document.createElement('div');
-  box.className = 'lightbox'; box.innerHTML = `<img src="${src}" alt="도착 사진 크게 보기">`;
+  box.className = 'lightbox'; box.innerHTML = `<img src="${src}" alt="사진 크게 보기">`;
   box.onclick = () => box.remove();
   document.body.append(box);
 }
@@ -55,26 +55,56 @@ function pickMore(input, room, done) {
     if (room() > 0 && ok.length) done(ok.slice(0, room()));
   };
 }
-/** 저장된 사진 보기·지우기, add 면 더하기도 */
-export function photoGrid(box, x, { manage, add }) {
+/** 아직 안 올린 사진 칸: 고르기, 끌어다 놓기(drop-file.js), 화면 캡처 붙여넣기(Ctrl+V). saved = 이미 저장된 장수 */
+export function stagePhotos(box, { saved, label, onChange }) {
+  const files = [], room = () => MAX_PHOTOS - saved() - files.length;
+  box.innerHTML = `<div class="files" data-new></div><label class="btn" data-pick style="align-self:flex-start">${icon.plus}<span></span>${PICK}</label>`;
+  const pick = box.querySelector('[data-pick]'), list = box.querySelector('[data-new]');
   const draw = () => {
-    box.innerHTML = x.photos.length || add ? `<div class="files">${x.photos.map(p => `<div class="file" data-p="${p.id}"><span>…</span>${manage || p.mine ? `<button type="button" class="x" data-x="${p.id}" aria-label="사진 지우기">×</button>` : ''}</div>`).join('')}</div>
-      ${add && x.photos.length < MAX_PHOTOS ? `<label class="btn sm" style="align-self:flex-start;margin-top:8px">${icon.plus}사진 추가 (${x.photos.length}/${MAX_PHOTOS})${PICK}</label>` : ''}` : '';
-    for (const p of x.photos) photoUrl(p.id).then(src => {
-      const img = Object.assign(document.createElement('img'), { src, alt: '도착 사진' });
+    list.innerHTML = files.map((p, i) => `<div class="file"><img src="${p.src}" alt="올릴 사진 ${i + 1}"><button type="button" class="x" data-i="${i}" aria-label="사진 빼기">×</button></div>`).join('');
+    list.hidden = !files.length;
+    list.querySelectorAll('img').forEach(img => { img.onclick = () => zoom(img.src); });
+    list.querySelectorAll('[data-i]').forEach(b => { b.onclick = () => { URL.revokeObjectURL(files.splice(Number(b.dataset.i), 1)[0].src); draw(); }; });
+    pick.hidden = room() <= 0;
+    pick.querySelector('span').textContent = `${label} (${MAX_PHOTOS - room()}/${MAX_PHOTOS})`;
+  };
+  const input = pick.querySelector('input');
+  pickMore(input, room, more => { files.push(...more.map(file => ({ file, src: URL.createObjectURL(file) }))); onChange(); draw(); });
+  const paste = e => {
+    if (!box.isConnected) { document.removeEventListener('paste', paste); return; }
+    const got = [...(e.clipboardData?.files || [])].filter(f => f.type.startsWith('image/'));
+    // 엑셀 칸을 복사하면 글자와 그림이 같이 옴: 글자 칸에서는 글자를 붙여넣음
+    if (!got.length || (e.target.closest?.('input, textarea') && e.clipboardData.getData('text/plain'))) return;
+    e.preventDefault();
+    const data = new DataTransfer();
+    got.forEach(f => data.items.add(f));
+    input.files = data.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  document.addEventListener('paste', paste);
+  draw();
+  return { files, draw, done: () => { document.removeEventListener('paste', paste); files.forEach(p => URL.revokeObjectURL(p.src)); } };
+}
+/** 저장된 사진 보기·지우기, add 면 더하기도. key: photos 도착 사진 / buy_photos 구매 사진 */
+export function photoGrid(box, x, { manage, add, key = 'photos', onChange }) {
+  const draw = () => {
+    box.innerHTML = x[key].length || add ? `<div class="files">${x[key].map(p => `<div class="file" data-p="${p.id}"><span>…</span>${manage || p.mine ? `<button type="button" class="x" data-x="${p.id}" aria-label="사진 지우기">×</button>` : ''}</div>`).join('')}</div>
+      ${add && x[key].length < MAX_PHOTOS ? `<label class="btn sm" style="align-self:flex-start;margin-top:8px">${icon.plus}사진 추가 (${x[key].length}/${MAX_PHOTOS})${PICK}</label>` : ''}` : '';
+    for (const p of x[key]) photoUrl(p.id).then(src => {
+      const img = Object.assign(document.createElement('img'), { src, alt: key === 'photos' ? '도착 사진' : '구매 사진' });
       img.onclick = () => zoom(src);
       box.querySelector(`[data-p="${p.id}"] span`)?.replaceWith(img);
     }).catch(() => { const el = box.querySelector(`[data-p="${p.id}"] span`); if (el) el.textContent = '열지 못함'; });
     box.querySelectorAll('[data-x]').forEach(b => { b.onclick = async () => {
       if (!confirm('이 사진을 지울까요? 되돌릴 수 없습니다.')) return;
-      try { x.photos = (await api(`/supplies/photos/${b.dataset.x}`, { method: 'DELETE' })).photos; draw(); } catch (e) { fail(e); }
+      try { x[key] = (await api(`/supplies/photos/${b.dataset.x}`, { method: 'DELETE' })).photos; draw(); onChange?.(); } catch (e) { fail(e); }
     }; });
     const input = box.querySelector('input[type=file]');
-    if (input) pickMore(input, () => MAX_PHOTOS - x.photos.length, async files => {
+    if (input) pickMore(input, () => MAX_PHOTOS - x[key].length, async files => {
       const body = new FormData();
       files.forEach(p => body.append('files[]', p, p.name));
       input.closest('label').style.pointerEvents = 'none';
-      try { x.photos = (await api(`/supplies/${x.id}/photos`, { method: 'POST', body })).photos; toast('사진을 올렸습니다.'); } catch (e) { fail(e); }
+      try { x[key] = (await api(`/supplies/${x.id}/photos`, { method: 'POST', body })).photos; toast('사진을 올렸습니다.'); } catch (e) { fail(e); }
       draw();
     });
   };
@@ -84,7 +114,7 @@ export function photoGrid(box, x, { manage, add }) {
 // ───────── 도착 등록 ─────────
 /** 도착일·받은 수량·사진. 이미 도착한 줄이면 고치기 */
 export function arriveModal(x, { carriers, manage, onDone }) {
-  const edit = x.status === 'arrived', files = [];
+  const edit = x.status === 'arrived';
   let dirty = false;
   const m = modal(edit ? `${x.item} 도착 내용 고치기` : `${x.item} 도착 등록`, `<form style="display:contents">
       <span class="sub">${esc(x.center)} · 신청 ${esc(x.asked_by)}${x.bought_on ? ` · ${day(x.bought_on)} 구매` : ''} ${esc(x.shop || '')}${x.note ? ` · ${esc(x.note)}` : ''}${x.carrier ? `<br>${trackLink(x, carriers)}` : ''}</span>
@@ -92,29 +122,20 @@ export function arriveModal(x, { carriers, manage, onDone }) {
         <label class="field">받은 수량 (낱개)<input class="inp num" name="arrived_qty" inputmode="numeric" value="${esc(x.arrived_qty ?? x.buy_qty ?? '')}"></label></div>
       <span class="sub" data-diff></span>
       <label class="field">도착 비고<input class="inp" name="arrive_note" maxlength="500" placeholder="예: 1박스 파손, 나머지는 내일 도착" value="${esc(x.arrive_note || '')}"></label>
-      <div class="field"><span>사진 (${MAX_PHOTOS}장까지)</span><div data-old style="display:flex;flex-direction:column"></div><div class="files" data-new></div>
-        <label class="btn" data-pick style="align-self:flex-start">${icon.plus}<span></span>${PICK}</label></div></form>`,
-  { canClose: () => !dirty || confirm('적은 내용을 저장하지 않고 닫을까요?'), onClose: () => files.forEach(p => URL.revokeObjectURL(p.src)),
+      <div class="field"><span>사진 (${MAX_PHOTOS}장까지)</span><div data-old style="display:flex;flex-direction:column"></div><div data-stage style="display:flex;flex-direction:column;gap:8px"></div></div></form>`,
+  { canClose: () => !dirty || confirm('적은 내용을 저장하지 않고 닫을까요?'), onClose: () => shots.done(),
     footer: `<button type="button" class="btn" data-close>닫기</button><button type="button" class="btn primary" data-ok>${edit ? '저장' : '도착 등록'}</button>` });
-  const form = m.el.querySelector('form'), qty = form.elements.arrived_qty, ok = m.el.querySelector('[data-ok]'), pick = m.el.querySelector('[data-pick]');
-  const room = () => MAX_PHOTOS - x.photos.length - files.length;
+  const form = m.el.querySelector('form'), qty = form.elements.arrived_qty, ok = m.el.querySelector('[data-ok]');
+  const shots = stagePhotos(m.el.querySelector('[data-stage]'), { saved: () => x.photos.length, label: '사진 찍기 · 고르기', onChange: () => { dirty = true; } }), { files } = shots;
   const diff = () => {
     const el = m.el.querySelector('[data-diff]'), n = qty.value === '' || x.buy_qty == null ? 0 : Number(qty.value.replace(/\D/g, '')) - x.buy_qty;
     el.classList.toggle('o', !!n);
     el.textContent = x.buy_qty == null ? '' : n ? `구매 수량 ${num(x.buy_qty)}개보다 ${num(Math.abs(n))}개 ${n < 0 ? '적습니다' : '많습니다'}.` : `구매 수량 ${num(x.buy_qty)}개`;
   };
-  const draw = () => {
-    m.el.querySelector('[data-new]').innerHTML = files.map((p, i) => `<div class="file"><img src="${p.src}" alt="올릴 사진 ${i + 1}"><button type="button" class="x" data-i="${i}" aria-label="사진 빼기">×</button></div>`).join('');
-    m.el.querySelectorAll('[data-new] img').forEach(img => { img.onclick = () => zoom(img.src); });
-    m.el.querySelectorAll('[data-i]').forEach(b => { b.onclick = () => { URL.revokeObjectURL(files.splice(Number(b.dataset.i), 1)[0].src); draw(); }; });
-    pick.hidden = room() <= 0;
-    pick.querySelector('span').textContent = `사진 찍기 · 고르기 (${MAX_PHOTOS - room()}/${MAX_PHOTOS})`;
-  };
-  if (x.photos.length) photoGrid(m.el.querySelector('[data-old]'), x, { manage });
-  pickMore(pick.querySelector('input'), room, list => { dirty = true; files.push(...list.map(file => ({ file, src: URL.createObjectURL(file) }))); draw(); });
+  if (x.photos.length) photoGrid(m.el.querySelector('[data-old]'), x, { manage, onChange: shots.draw });
   form.addEventListener('input', e => { if (e.target.type !== 'file') dirty = true; });
   qty.addEventListener('input', diff);
-  diff(); draw();
+  diff();
   const send = async () => {
     if (ok.disabled) return;
     const body = new FormData(), label = ok.textContent;

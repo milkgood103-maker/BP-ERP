@@ -9,18 +9,18 @@ use App\Core\HttpException;
 use App\Core\Parts;
 use App\Modules\Transport\AttachmentController;
 
-/** 비품 도착 사진 (12-24 사용자: 한 건에 4장). 웹에서 바로 열 수 없는 storage 에 두고, 보기는 권한을 확인한 뒤 서버가 보냄 */
+/** 비품 도착 사진(arrive)과 구매 화면 캡처(buy). 12-24 사용자: 종류마다 한 건에 4장. 웹에서 바로 열 수 없는 storage 에 두고, 보기는 권한을 확인한 뒤 서버가 보냄 */
 class Photos
 {
     public const MAX = 4;
     private const TYPES = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
 
     /** @param int[] $ids @return array<int, list<array>> 요청 번호별 사진 */
-    public static function of(array $ids): array
+    public static function of(array $ids, string $kind = 'arrive'): array
     {
         $out = [];
         foreach (array_chunk($ids, 500) as $some) {
-            foreach (Db::all('SELECT id, request_id, uploaded_by FROM supply_photos WHERE request_id IN (' . implode(',', array_fill(0, count($some), '?')) . ') ORDER BY id', $some) as $p) {
+            foreach (Db::all('SELECT id, request_id, uploaded_by FROM supply_photos WHERE request_id IN (' . implode(',', array_fill(0, count($some), '?')) . ') AND kind = ? ORDER BY id', [...$some, $kind]) as $p) {
                 $out[(int)$p['request_id']][] = ['id' => (int)$p['id'], 'mine' => (int)$p['uploaded_by'] === Auth::id()];
             }
         }
@@ -28,7 +28,7 @@ class Photos
     }
 
     /** 올린 파일을 확인하고 제자리에 둠. 표에는 아직 안 적음 @return list<array{stored_name:string,mime:string,size_bytes:int}> */
-    public static function take(array $files): array
+    public static function take(array $files, string $kind = 'arrive'): array
     {
         if (count($files) > self::MAX) {
             throw HttpException::validation(['files' => '사진은 ' . self::MAX . '장까지 올릴 수 있습니다.']);
@@ -50,7 +50,7 @@ class Photos
                     throw new HttpException(500, '사진 저장에 실패했습니다.');
                 }
                 $saved[] = ['stored_name' => $name, 'mime' => $types[$i], 'size_bytes' => 0];
-                AttachmentController::shrinkImage($path, $types[$i]);
+                AttachmentController::shrinkImage($path, $types[$i], $kind === 'buy' ? 4000 : 2000); // 길게 캡처한 화면은 글자가 읽히게 더 크게 둠
                 clearstatcache(true, $path);
                 $saved[$i]['size_bytes'] = (int)filesize($path);
             }
@@ -62,13 +62,13 @@ class Photos
     }
 
     /** 요청 줄을 잠근 상태에서 부름 */
-    public static function add(int $requestId, array $saved): void
+    public static function add(int $requestId, array $saved, string $kind = 'arrive'): void
     {
-        if ($saved && (int)Db::value('SELECT COUNT(*) FROM supply_photos WHERE request_id = ?', [$requestId]) + count($saved) > self::MAX) {
+        if ($saved && (int)Db::value('SELECT COUNT(*) FROM supply_photos WHERE request_id = ? AND kind = ?', [$requestId, $kind]) + count($saved) > self::MAX) {
             throw HttpException::validation(['files' => '사진은 한 건에 ' . self::MAX . '장까지 올릴 수 있습니다.']);
         }
         foreach ($saved as $s) {
-            Db::insert('supply_photos', $s + ['request_id' => $requestId, 'uploaded_by' => Auth::id()]);
+            Db::insert('supply_photos', $s + ['request_id' => $requestId, 'kind' => $kind, 'uploaded_by' => Auth::id()]);
         }
     }
 

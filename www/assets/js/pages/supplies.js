@@ -4,7 +4,8 @@ import { api, can, esc, fail, formData, icon, md, modal, num, options, showError
 import { isMobile } from '../mobile.js';
 import { copyText } from '../share.js';
 import { bindSignature, signatureField } from '../signature.js';
-import { arriveModal, askTrack, canAsk, photoGrid, trackLink, trackLog, trackPill } from '../supply-parts.js';
+import { receiptModal } from '../supply-receipt.js';
+import { arriveModal, askTrack, canAsk, photoGrid, stagePhotos, trackLink, trackLog, trackPill } from '../supply-parts.js';
 import { download, makeStyledXlsx } from '../xlsx.js';
 
 export const OWN = 'BP프렌즈';
@@ -79,7 +80,7 @@ export async function render(page, actions) {
       ${r.items.length === 2000 ? '<span class="sub">2,000줄까지만 보입니다. 기간을 줄여 주세요.</span>' : ''}`;
     const get = el => r.items.find(x => x.id === Number(el.dataset.id));
     box.querySelectorAll('[data-row]').forEach(el => { el.onclick = e => { if (!e.target.closest('a, [data-do]')) detail(get(el)); }; });
-    box.querySelectorAll('[data-do]').forEach(b => { b.onclick = () => ({ buy, arrive, track, ship })[b.dataset.do](get(b), b); });
+    box.querySelectorAll('[data-do]').forEach(b => { b.onclick = () => ({ buy, arrive, track, ship, receipt: receiptModal })[b.dataset.do](get(b), b); });
   }
 
   const act = x => x.status === 'wait' && manage ? `<button type="button" class="btn sm" data-do="buy" data-id="${x.id}">구매 입력</button>`
@@ -137,7 +138,7 @@ export async function render(page, actions) {
       ${bought ? `<th>구매</th><th class="r">수량</th>${cost ? '<th class="r">금액</th><th class="r">배송비</th><th class="r">합계</th>' : ''}<th>구매 주기</th><th>배송</th><th>도착</th>` : f.tab === 'rejected' ? '<th>이유</th>' : '<th>구매 주기</th>'}<th></th></tr></thead><tbody>
       ${r.items.map(x => `<tr class="click" data-row data-id="${x.id}"><td><div class="stack">${pill(x)}${age(x)}${mailed(x)}</div></td><td><div class="stack"><span>${day(x.asked_on)}</span><span class="sub">${esc(x.asked_by)}</span></div></td><td>${esc(x.center)}<br>${x.own_bill ? `<span class="sub">${OWN}</span>` : `<b style="color:var(--navy)">${esc(x.bill)}</b>`}</td>
         <td class="wrap"><b>${esc(x.item)}</b>${link(x)}${x.note ? `<div class="sub">${esc(x.note)}</div>` : ''}${where(x)}</td><td class="r">${num(x.qty)}</td>
-        ${bought ? `<td><div class="stack"><span>${day(x.bought_on)}</span><span class="sub">${x.status === 'wait' ? '' : esc(x.shop || '')}</span></div></td><td class="r">${num(x.buy_qty)}</td>
+        ${bought ? `<td><div class="stack"><span>${day(x.bought_on)}</span><span class="sub">${x.status === 'wait' ? '' : esc(x.shop || '')}</span>${manage && x.price != null && (!x.own_bill || x.buy_photos.length) ? `<button type="button" class="btn sm link" data-do="receipt" data-id="${x.id}">영수증</button>` : ''}</div></td><td class="r">${num(x.buy_qty)}</td>
           ${cost ? `<td class="r">${x.price == null ? '' : won(x.price)}</td><td class="r">${x.price == null ? '' : won(x.shipping)}</td><td class="r"><b>${x.amount == null ? '' : won(x.amount)}</b>${x.unit ? `<div class="sub">개당 ${num(x.unit)}</div>` : ''}</td>` : ''}
           <td>${cycle(x)}</td><td><div class="stack">${trackLink(x, meta.carriers, '<br>')}${trackPill(x)}${x.carrier ? `<div class="sup-links">${ask1(x, 'link')}${shipBtn(x, 'link')}</div>` : shipBtn(x)}</div></td>
           <td><div class="stack"><span>${day(x.arrived_on)}</span><span class="sub">${took(x)}</span>${short(x)}${shots(x)}</div></td>` : f.tab === 'rejected' ? `<td class="wrap">${esc(x.buy_note || '')}</td>` : `<td>${cycle(x)}</td>`}
@@ -312,9 +313,10 @@ export async function render(page, actions) {
       ${x.amount == null ? '' : kv('금액', `${won(x.price)}원`) + kv('배송비', `${won(x.shipping)}원`) + kv('합계', `<b>${won(x.amount)}원</b>${x.unit ? ` <span class="sub">개당 ${num(x.unit)}원</span>` : ''}`)}
       ${kv('구매 주기', cycle(x, ' '))}${kv('주문번호', esc(x.order_no || ''))}${kv('배송', x.carrier ? `${trackLink(x, meta.carriers)} ${trackPill(x)}` : '')}
       ${kv('도착', x.status === 'arrived' ? `${day(x.arrived_on) || '날짜 모름'}${x.arrived_qty == null || short(x) ? '' : ` · ${num(x.arrived_qty)}개`}${x.arrived_by ? ` · ${esc(x.arrived_by)}` : ''} ${short(x)}` : '')}${kv('도착 비고', esc(x.arrive_note || ''))}${kv('걸린 날', took(x))}${kv(x.status === 'rejected' ? '이유' : '구매 비고', esc(x.buy_note || ''))}</div>
-      <div data-log></div><div data-photos style="display:flex;flex-direction:column"></div>
-      <div class="m-acts">${canAsk(x, r.tracker) ? '<button type="button" class="btn sm" data-ask>배송 조회</button>' : ''}${x.status === 'wait' && !isMobile() ? b('mail', '승인 요청 메일', ' sm') : ''}${manage && ['bought', 'arrived'].includes(x.status) ? b('ship', x.carrier ? '택배 고치기' : '택배사 선택', ' sm') : ''}${manage && x.status === 'arrived' && x.bought_on ? b('arrive', '도착 내용 고치기', ' sm') : ''}${editable ? b('edit', '요청 고치기', ' sm') : ''}${manage && x.status !== 'wait' ? b('undo', x.status === 'arrived' && x.bought_on ? '도착 취소' : '구매대기로 되돌리기', ' sm') : ''}${editable && ['wait', 'rejected'].includes(x.status) ? b('del', '지우기', ' sm') : ''}</div>`,
+      <div data-log></div>${x.buy_photos.length ? '<div><span class="sub">구매 사진</span><div data-buys style="display:flex;flex-direction:column"></div></div>' : ''}<div data-photos style="display:flex;flex-direction:column"></div>
+      <div class="m-acts">${canAsk(x, r.tracker) ? '<button type="button" class="btn sm" data-ask>배송 조회</button>' : ''}${manage && x.price != null ? b('receipt', '간이 영수증', ' sm') : ''}${x.status === 'wait' && !isMobile() ? b('mail', '승인 요청 메일', ' sm') : ''}${manage && ['bought', 'arrived'].includes(x.status) ? b('ship', x.carrier ? '택배 고치기' : '택배사 선택', ' sm') : ''}${manage && x.status === 'arrived' && x.bought_on ? b('arrive', '도착 내용 고치기', ' sm') : ''}${editable ? b('edit', '요청 고치기', ' sm') : ''}${manage && x.status !== 'wait' ? b('undo', x.status === 'arrived' && x.bought_on ? '도착 취소' : '구매대기로 되돌리기', ' sm') : ''}${editable && ['wait', 'rejected'].includes(x.status) ? b('del', '지우기', ' sm') : ''}</div>`,
     { footer: `<button type="button" class="btn" data-close>닫기</button>${manage && x.status === 'wait' ? b('no', '승인취소') : ''}${manage && x.status !== 'rejected' ? b('buy', x.status === 'wait' ? '구매 입력' : '구매 내역 고치기', x.status === 'wait' ? ' primary' : '') : ''}${x.status === 'bought' ? b('arrive', '도착', ' primary') : ''}` });
+    if (x.buy_photos.length) photoGrid(m.el.querySelector('[data-buys]'), x, { manage, key: 'buy_photos' });
     photoGrid(m.el.querySelector('[data-photos]'), x, { manage, add: x.status === 'arrived' });
     const log = m.el.querySelector('[data-log]');
     if (x.track_at) api(`/supplies/${x.id}/track`).then(t => { log.innerHTML = trackLog(t); }).catch(() => {});
@@ -323,8 +325,8 @@ export async function render(page, actions) {
       try { const t = await askTrack(x); r.tracker = t.tracker; log.innerHTML = trackLog(t); draw(); } catch (err) { fail(err); }
       e.target.disabled = false;
     });
-    const go = { mail: () => mail([x.id]), edit, buy, arrive, ship, no: reject,
-      undo: () => { if (x.status !== 'bought' || confirm('적어 둔 구매 내역(구매일·금액·운송장번호)이 지워집니다. 되돌릴까요?')) quick(`/supplies/${x.id}/undo`, 'POST', '되돌렸습니다.'); },
+    const go = { receipt: receiptModal, mail: () => mail([x.id]), edit, buy, arrive, ship, no: reject,
+      undo: () => { if (x.status !== 'bought' || confirm('적어 둔 구매 내역(구매일·금액·운송장번호·구매 사진)이 지워집니다. 되돌릴까요?')) quick(`/supplies/${x.id}/undo`, 'POST', '되돌렸습니다.'); },
       del: () => { if (confirm('이 요청을 지울까요?')) quick(`/supplies/${x.id}`, 'DELETE', '지웠습니다.'); } };
     m.el.querySelectorAll('[data-a]').forEach(el => { el.onclick = () => { m.close(); go[el.dataset.a](x); }; });
   }
@@ -349,7 +351,9 @@ export async function render(page, actions) {
         <div class="field">합계 (금액 + 배송비)<div class="ct-v" data-sum></div></div></div>
       <label class="field">쇼핑몰 주문번호<input class="inp" name="order_no" maxlength="50" autocomplete="off" placeholder="적어 두면 같은 주문의 운송장번호를 한 번에 넣을 수 있음" value="${esc(x.order_no || '')}"></label>
       <label class="field">구매 비고<input class="inp" name="buy_note" maxlength="500" value="${esc(x.buy_note || '')}"></label>
-      <datalist id="sup-shops">${names(meta, 'shop').map(s => `<option value="${esc(s)}">`).join('')}</datalist></form>`, { footer: FOOT() }), form = m.el.querySelector('form');
+      <div class="field"><span>구매 사진 (4장까지)</span><div data-old style="display:flex;flex-direction:column"></div><div data-stage style="display:flex;flex-direction:column;gap:8px"></div>
+        <span class="sub" style="font-weight:400">구매 화면을 캡처(윈도우 키 + Shift + S)한 뒤 이 창에서 Ctrl+V를 누르세요. 고객사에 내는 영수증에 함께 나가니 비밀번호, 집 주소, 카드번호가 보이지 않는지 확인해 주세요.</span></div>
+      <datalist id="sup-shops">${names(meta, 'shop').map(s => `<option value="${esc(s)}">`).join('')}</datalist></form>`, { footer: FOOT(), onClose: () => shots.done() }), form = m.el.querySelector('form');
     const val = k => Number(form.elements[k].value.replace(/\D/g, '')) || 0;
     const sum = () => {
       const total = val('price') + val('shipping'), unit = val('buy_qty') ? Math.ceil(total / val('buy_qty')) : 0, was = x.status === 'wait' ? last?.unit : null, diff = unit && was ? Math.round((unit / was - 1) * 100) : 0;
@@ -359,7 +363,14 @@ export async function render(page, actions) {
     form.elements.shop.addEventListener('input', shop); shop();
     for (const k of ['price', 'shipping', 'buy_qty']) form.elements[k].addEventListener('input', e => { const n = e.target.value.replace(/\D/g, ''); e.target.value = n && Number(n).toLocaleString('ko-KR'); sum(); });
     sum();
-    submit(m, form, async () => { await api(`/supplies/${x.id}/buy`, { method: 'POST', body: formData(form) }); m.close(); await again('구매 내역을 저장했습니다.'); });
+    const shots = stagePhotos(m.el.querySelector('[data-stage]'), { saved: () => x.buy_photos.length, label: '사진 고르기', onChange: () => {} });
+    if (x.buy_photos.length) photoGrid(m.el.querySelector('[data-old]'), x, { manage, key: 'buy_photos', onChange: shots.draw });
+    submit(m, form, async () => {
+      const body = new FormData();
+      for (const [k, v] of Object.entries(formData(form))) if (k) body.append(k, v);
+      shots.files.forEach(p => body.append('files[]', p.file, p.file.name));
+      await api(`/supplies/${x.id}/buy`, { method: 'POST', body }); m.close(); await again('구매 내역을 저장했습니다.');
+    });
   }
   function arrive(x) {
     arriveModal(x, { carriers: meta.carriers, manage, onDone: again });

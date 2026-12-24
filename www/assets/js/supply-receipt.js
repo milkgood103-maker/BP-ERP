@@ -1,0 +1,98 @@
+// 고객사 제출용 간이 영수증 (12-24 사용자): 주문번호가 같은 구매를 묶고 구매 사진을 옆에 붙여, 화면에서 캡처하거나 그림으로 복사해 보냄.
+// 크기는 A4 의 6분의 1(105 x 99mm)이고 인쇄·PDF 는 쓰지 않음. 공급자는 당사이고 쇼핑몰은 구매처로만 적음
+import { api, esc, fail, modal, num, options, toast, today, won } from './core.js';
+import { combo } from './combo.js';
+import { isMobile } from './mobile.js';
+import { loadHtml2pdf } from './pages/quotes.js';
+import { photoUrl } from './supply-parts.js';
+import { download } from './xlsx.js';
+
+const OWN = 'BP프렌즈';
+const plain = s => String(s || '').replace(/\(주\)|㈜|주식회사|\s/g, '').toLowerCase();
+const dots = s => s ? s.replace(/-/g, '.') : '';
+
+export async function receiptModal(x) {
+  let d;
+  try { d = await api(`/supplies/${x.id}/receipt`); } catch (e) { fail(e); return; }
+  const me = d.items.find(i => i.id === x.id), own = d.partners.find(p => p.id === d.from_id) || d.partners.find(p => [p.short, p.name].some(n => plain(n) === plain(OWN)));
+  const same = i => i.price != null && i.customer_id === me.customer_id && i.bill_name === me.bill_name; // 다른 고객사 것은 처음에 빼 둠
+  const shots = d.items.flatMap(i => i.buy_photos.map(p => ({ ...p, row: i.id })));
+  const customer = d.partners.find(p => p.customer_id && p.customer_id === me.customer_id);
+  const label = p => p.short === p.name ? p.name : `${p.name} (${p.short})`;
+  const names = d.partners.map(p => ({ id: p.id, name: label(p) }));
+  const other = !customer && !me.own_bill ? me.bill : ''; // 거래처에 없는 고객사 이름
+  const m = modal('고객사 제출용 간이 영수증', `<div class="rc-wrap"><div class="rc" data-paper></div></div>
+    <form class="rc-opt"><div class="grid g2"><label class="field">받는 고객사<select class="inp" name="to"><option value="">선택</option>${other ? `<option value="other" selected>${esc(other)} (거래처에 없음)</option>` : ''}${options(names, customer?.id)}</select></label>
+      <label class="field">공급자 (당사)<select class="inp" name="from">${options(names, own?.id, { empty: '선택' })}</select></label></div>
+      <div data-warn></div>
+      ${d.items.length > 1 ? `<div class="field"><span>같은 주문번호의 품목</span>${d.items.map(i => `<label class="m-row" style="font-weight:400"><input type="checkbox" data-row="${i.id}"${same(i) || i.id === x.id ? ' checked' : ''}${i.price == null ? ' disabled' : ''}><span class="m-grow">${esc(i.item)} ${num(i.buy_qty)}개 <span class="sub">${esc(i.center)} · ${esc(i.bill)}${i.price == null ? ' · 금액 없음' : ''}</span></span></label>`).join('')}</div>` : ''}
+      ${shots.length > 1 ? `<div class="field"><span>넣을 구매 사진</span><div class="m-row" style="flex-wrap:wrap">${shots.map((p, n) => `<label class="m-row" style="font-weight:400;flex:none"><input type="checkbox" data-shot="${p.id}"${same(d.items.find(i => i.id === p.row)) ? ' checked' : ''}>사진 ${n + 1}</label>`).join('')}</div></div>` : ''}
+      <span class="sub">보내기 전에 사진에 비밀번호, 집 주소, 카드번호가 보이지 않는지 확인해 주세요. 세금계산서를 대신하는 문서는 아닙니다.</span></form>`,
+  { footer: `<button type="button" class="btn" data-close>닫기</button>${isMobile() ? '' : '<button type="button" class="btn" data-save>이미지 저장</button>'}<button type="button" class="btn primary" data-copy>${isMobile() ? '이미지 저장' : '이미지 복사'}</button>` });
+  m.el.classList.add('rc-modal');
+  const $ = q => m.el.querySelector(q), paper = $('[data-paper]'), el = $('form').elements;
+  const chosen = (key, list) => { const boxes = [...m.el.querySelectorAll(`[data-${key}]`)]; return boxes.length ? list.filter(v => boxes.some(b => b.checked && Number(b.dataset[key]) === v.id)) : list; };
+  const partner = k => d.partners.find(p => p.id === Number(el[k].value));
+  let ready = Promise.resolve();
+
+  function draw() {
+    const from = partner('from') || {}, to = el.to.value === 'other' ? other : partner('to')?.name || '', rows = chosen('row', d.items), pics = chosen('shot', shots).slice(0, 4);
+    const ship = rows.reduce((a, i) => a + i.shipping, 0), total = rows.reduce((a, i) => a + i.amount, 0), unit = i => Math.ceil(i.price / i.buy_qty);
+    const days = [...new Set(rows.map(i => i.bought_on))].filter(Boolean).sort();
+    paper.classList.toggle('solo', !pics.length);
+    paper.innerHTML = `<div class="rc-doc"><h3>간이 영수증</h3>
+        <div class="rc-to"><b>${esc(to) || '&nbsp;'}</b> 귀하<span>작성일 ${dots(today())}</span></div>
+        <table class="rc-from"><tbody><tr><th rowspan="4">공<br>급<br>자</th><th>사업자번호</th><td colspan="3">${esc(from.biz_no || '')}</td></tr>
+          <tr><th>상호</th><td>${esc(from.name || '')}</td><th>성명</th><td>${esc(from.ceo_name || '')}</td></tr>
+          <tr><th>주소</th><td colspan="3">${esc(from.address || '')}</td></tr>
+          <tr><th>업태</th><td>${esc(from.biz_type || '')}</td><th>종목</th><td>${esc(from.biz_item || '')}</td></tr></tbody></table>
+        <table class="rc-items"><thead><tr><th>품목</th><th>수량</th><th>단가</th><th>금액</th></tr></thead><tbody>
+          ${rows.map(i => `<tr><td>${esc(i.item)}</td><td class="r">${num(i.buy_qty)}</td><td class="r">${won(unit(i))}</td><td class="r">${won(i.price)}</td></tr>`).join('')}
+          ${ship ? `<tr><td>배송비</td><td></td><td></td><td class="r">${won(ship)}</td></tr>` : ''}</tbody>
+          <tfoot><tr><th>합계</th><td colspan="3" class="r">₩ ${won(total)}</td></tr></tfoot></table>
+        <dl><dt>주문번호</dt><dd>${esc(me.order_no || '-')}</dd><dt>구매일</dt><dd>${esc(days.map(dots).join(', '))}</dd><dt>구매처</dt><dd>${esc(me.shop || '')}</dd></dl>
+        <p>${rows.some(i => i.price % i.buy_qty) ? '단가는 원 아래를 올린 값입니다. ' : ''}위 금액을 영수(청구)함.</p></div>
+      ${pics.length ? `<div class="rc-pics n${pics.length}">${pics.map(p => `<div data-pic="${p.id}"></div>`).join('')}</div>` : ''}`;
+    ready = Promise.all(pics.map(async p => {
+      const img = new Image();
+      img.alt = '구매 사진'; img.src = await photoUrl(p.id);
+      await img.decode();
+      paper.querySelector(`[data-pic="${p.id}"]`)?.replaceChildren(img);
+    }));
+    ready.catch(() => toast('구매 사진을 열지 못했습니다.', true));
+    const miss = [['사업자번호', 'biz_no'], ['대표자명', 'ceo_name'], ['주소', 'address'], ['업태', 'biz_type'], ['종목', 'biz_item']].filter(([, k]) => !from[k]).map(k => k[0]);
+    const warn = [!el.from.value ? '공급자(당사)를 골라 주세요. 한 번 고르면 다음부터 그대로 나옵니다. 목록에 없으면 <a href="#/partners">거래처 관리</a>에 당사를 등록해 주세요.' : miss.length ? `거래처 관리에서 ${esc(from.name)}의 ${miss.join(', ')}을(를) 채우면 영수증에 나옵니다.` : '',
+      !el.to.value && '받는 고객사를 골라 주세요.', !me.order_no && '주문번호가 없습니다. [구매 내역 고치기]에서 적으면 영수증에 나오고, 같은 주문의 품목이 함께 묶입니다.',
+      !shots.length && '구매 사진이 없습니다. [구매 내역 고치기]에서 캡처한 화면을 붙여넣어 주세요.', !rows.length && '영수증에 넣을 품목을 골라 주세요.'].filter(Boolean);
+    $('[data-warn]').innerHTML = warn.length ? `<div class="notice" style="display:block">${warn.join('<br>')}</div>` : '';
+  }
+  /** 보이는 영수증과 사진을 한 장의 그림으로 */
+  async function picture() {
+    if (!el.to.value || !el.from.value || !chosen('row', d.items).length) throw new Error('받는 고객사와 공급자, 품목을 먼저 골라 주세요.');
+    await ready;
+    const html2pdf = await loadHtml2pdf(), w = paper.offsetWidth, h = paper.offsetHeight;
+    const canvas = await html2pdf().set({ margin: 0, html2canvas: { scale: 3, backgroundColor: '#ffffff', logging: false }, jsPDF: { unit: 'px', format: [w, h], orientation: w > h ? 'landscape' : 'portrait', hotfixes: ['px_scaling'] } }).from(paper).toCanvas().get('canvas');
+    return new Promise((ok, no) => canvas.toBlob(b => b ? ok(b) : no(new Error('그림을 만들지 못했습니다.')), 'image/png'));
+  }
+  const fileName = () => `간이영수증_${partner('to')?.name || other}_${me.order_no || me.bought_on}.png`.replace(/[\\/:*?"<>|]/g, ' ');
+  const run = (btn, fn) => async () => { if (btn.disabled) return; btn.disabled = true; try { await fn(); } catch (e) { fail(e); } btn.disabled = false; };
+  const save = async () => { download(await picture(), fileName()); toast('이미지를 저장했습니다.'); };
+  const copy = async () => {
+    if (isMobile() || !navigator.clipboard?.write) return save();
+    const made = picture(); // 사파리는 누른 순간에 복사를 시작해야 해서 만들고 있는 그림을 그대로 넘김
+    made.catch(() => {});
+    try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': made })]); } catch { download(await made, fileName()); toast('복사할 수 없어 이미지 파일로 저장했습니다.'); return; }
+    toast('이미지를 복사했습니다. 카톡이나 메일에 Ctrl+V로 붙여넣으세요.');
+  };
+  $('[data-copy]').onclick = run($('[data-copy]'), copy);
+  if ($('[data-save]')) $('[data-save]').onclick = run($('[data-save]'), save);
+  $('form').onsubmit = e => e.preventDefault();
+  $('form').addEventListener('change', async e => {
+    if (e.target.dataset.shot && chosen('shot', shots).length > 4) { e.target.checked = false; toast('사진은 4장까지 넣을 수 있습니다.', true); }
+    draw();
+    if (e.target === el.from && el.from.value) try { await api('/supplies/receipt-from', { method: 'POST', body: { partner_id: el.from.value } }); } catch (err) { fail(err); }
+  });
+  $('[data-warn]').addEventListener('click', e => { if (e.target.closest('a')) m.close(); });
+  draw();
+  for (const k of ['to', 'from']) combo(el[k], { placeholder: '이름을 적어 찾기' });
+}

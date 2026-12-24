@@ -128,13 +128,12 @@ class AttachmentController
     }
 
     /** 휴대폰 원본 사진은 커서 긴 변 2000px 로 줄여 저장 (GD 있을 때만). 비품 도착 사진도 씀 */
-    public static function shrinkImage(string $path, string $mime): void
+    public static function shrinkImage(string $path, string $mime, int $max = 2000): void
     {
         if (!function_exists('imagecreatefromjpeg') || !in_array($mime, ['image/jpeg', 'image/png'], true)) {
             return;
         }
         [$w, $h] = @getimagesize($path) ?: [0, 0];
-        $max = 2000;
         if ($w <= $max && $h <= $max) {
             return;
         }

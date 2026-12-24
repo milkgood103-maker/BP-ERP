@@ -17,6 +17,8 @@ $router->add('POST', '/supplies/{id}/arrive', [SupplyController::class, 'arrive'
 $router->add('POST', '/supplies/{id}/photos', [SupplyController::class, 'addPhotos'], 'supply.request');
 $router->add('GET', '/supplies/photos/{id}', [SupplyController::class, 'photo'], 'supply.request');
 $router->add('DELETE', '/supplies/photos/{id}', [SupplyController::class, 'deletePhoto'], 'supply.request');
+$router->add('GET', '/supplies/{id}/receipt', [SupplyController::class, 'receipt'], 'supply.manage');
+$router->add('POST', '/supplies/receipt-from', [SupplyController::class, 'saveReceiptFrom'], 'supply.manage');
 $router->add('GET', '/supplies/{id}/ship', [SupplyController::class, 'shipWith'], 'supply.manage');
 $router->add('POST', '/supplies/{id}/ship', [SupplyController::class, 'ship'], 'supply.manage');
 $router->add('GET', '/supplies/{id}/track', [SupplyController::class, 'trackLog'], 'supply.request');
