@@ -71,7 +71,7 @@ $c = $cmp($rows)['list'];
 check('원자료는 준 업체의 단계와만 비교, 다른 단계는 없음', array_keys($c) === [$k]);
 check('오차 = 원자료 − 확정, 둘 다 착불비를 뺀 공급가', $c[$k]['claim'] === 83000.0 && $c[$k]['amount'] === 65000.0 && $c[$k]['diff'] === 18000.0 && $c[$k]['no_claim'] === 1);
 ['reasons' => $w, 'orders' => $o] = Documents::causes($c[$k]['rows'], $c[$k]['diff']);
-check('까닭: 제외 9,000 + 추가비 한 번 7,000 + 단가 다름 2,000 = 오차', array_column($w, 'amount', 'key') === ['exclude' => 9000.0, 'once' => 7000.0, 'unit' => 2000.0]);
+check('까닭: 제외 9,000 + 추가비 한 번 7,000 + 단가 오차 2,000 = 오차', array_column($w, 'amount', 'key') === ['exclude' => 9000.0, 'once' => 7000.0, 'unit' => 2000.0]);
 check('본체·하체는 한 주문', count($o) === 2 && array_column($o, 'diff', 'order_no')['C1'] === 9000.0);
 $pair = function (array $a, array $b) use ($row, $lv, $cmp, $k) { // [원자료 단가, 원자료 추가비, 계약 단가, 계약 추가비]
     $mk = fn($n, $x) => $row(['order_no' => 'D1', 'data' => ['item' => $n, 'unit' => $x[0], 'amount' => $x[0]] + $x[1], 'calc' => ['v' => 2, 'claim' => (float)($x[0] + array_sum($x[1])), 'settled' => 1.0, 'extras' => array_map(fn($e, $v) => ['key' => $e, 'claim' => $v], array_keys($x[1]), $x[1]),

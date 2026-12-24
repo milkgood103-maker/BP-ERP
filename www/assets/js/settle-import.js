@@ -30,13 +30,13 @@ export const FIELDS = {
     ['qty', '수량', ['수량']], ['unit', '단가', ['상하차비단가', '단가']], ['amount', '금액', ['합계금액', '금액', '상하차비합계', '합계', '상하차비']], MSG, MEMO, REST],
   storage: [['center', '센터', ['센터', '센터명', '보관센터', '창고명', '물류센터']], ['date', '입고일', ['입고일', '시작일', ...DATE]], ['customer', '고객사', CUSTOMER], ['days', '추가 사용일', ['추가사용일', '사용일수', '일수']], ['qty', '평수·파렛트 수', ['사용평수', '평수', 'PLT수량', 'PLT']], ['stock', '재고 수량', ['실사수량', '재고수량', '당월재고', '양품', '수량']], ['per_plt', '1파렛트 적재량', ['적재량']], ['unit', '단가', ['창고비단가', '보관비단가', '보관단가', '단가', '임대료']], ['amount', '금액', ['창고비합계', '보관비합계', '합계금액', '금액', '합계', '창고비', '보관비']], ['item_code', '품목코드', ['품목코드', '상품코드', '코드']], ['item', '구분·품목명', ['구분', '품목명', '품목', '센터', '코드명']], ['note', '비고', NOTE]],
   parcel: [['date', '일자', ['집하일', '발송일', ...DATE]], REG, ['customer', '고객사', CUSTOMER], ['order_no', '운송장번호', ['운송장번호', '송장번호', '주문번호']], ['recipient', '받는 분', ['수하인명', '고객명', '수취인', '받는분']], ['address', '주소', ['주소', '수하인주소']], ['item', '품목명', ['품목명', '상품명', '품목']], ['size', '세변합·운임타입', ['세변합', 'BCR합계', '운임타입']],
-    ['qty', '수량', ['박스수량', '수량']], ['rate', '청구율', ['청구율']], ['unit', '단가', ['택배단가', '기본운임', '단가']], ['amount', '금액', ['택배비합계', '운임합계', '합계금액', '금액', '합계', '운임']], MSG, MEMO, REST, ...SPLIT],
+    ['qty', '수량', ['박스수량', '수량']], ['rate', '청구율', ['청구율']], ['unit', '단가', ['택배단가', '기본운임', '단가']], ['amount', '금액', ['택배비합계', '운임합계', '합계금액', '금액', '합계', '운임']], ['other', '기타비용 (금액에 든 제주·도서 추가 운임)', ['기타운임계', '기타운임']], ['levy', '기타비용에서 뺄 사회적합의금', ['사회적합의금']], MSG, MEMO, REST, ...SPLIT],
   etc: [['date', '일자', DATE], REG, ['customer', '고객사', CUSTOMER], ['item', '내용', ['품목', '항목', '내용', '적요', '구분'], true], ['qty', '수량', ['수량']], ['unit', '단가', ['단가']], ['amount', '금액', ['합계금액', '공급가', '금액', '합계'], true], ['note', '비고', NOTE]],
 };
 // 칸이 같은 카테고리
 FIELDS.return = FIELDS.parcel;
 FIELDS.labor = FIELDS.etc;
-const NUM = new Set(['qty', 'rate', 'unit', 'amount', 'cod', 'days', 'ladder', 'lift', 'lower', 'toll', 'region_fee', 'bs', 'other', 'stock', 'per_plt']);
+const NUM = new Set(['qty', 'rate', 'unit', 'amount', 'cod', 'days', 'ladder', 'lift', 'lower', 'toll', 'region_fee', 'bs', 'other', 'levy', 'stock', 'per_plt']);
 export const EXTRA_KEYS = ['region_fee', 'ladder', 'lift', 'lower', 'toll', 'bs', 'other'];
 
 export const squash = v => String(v ?? '').replace(/\s+/g, '').toLowerCase();
@@ -220,6 +220,12 @@ export function extract(sheet, customer = '') {
     }
     if (r.order_no && sheet.section === 'install') r.order_no = orderNo(r);
     if (r.rate > 10) r.rate /= 100; // 100 = 100%
+    if (FIELDS[sheet.section] === FIELDS.parcel && r.other != null) { // 금액에는 추가 운임이 들어 있으므로 나눔. 롯데의 사회적합의금은 모든 줄에 있어 정산단가에 둠
+      r.other = Math.round((r.other - (r.levy || 0)) * 100) / 100;
+      if (r.amount == null && r.unit != null) r.amount = Math.round(r.unit * (r.qty ?? 1) * (r.rate ?? 1) * 100) / 100;
+      else r.amount = Math.round(((r.amount || 0) - r.other) * 100) / 100;
+    }
+    delete r.levy;
     const money = ['amount', 'unit', 'cod', ...EXTRA_KEYS].some(k => r[k]);
     const named = { install: r.order_no || r.item || r.recipient, transport: r.date || r.from || r.to || r.ton, handling: r.date || r.item || r.kind || r.unit, storage: r.date || r.unit || r.days || (none && (r.item || r.item_code) && (r.stock ?? r.qty) != null), parcel: r.order_no || r.item, etc: r.item || r.date }[{ return: 'parcel', labor: 'etc' }[sheet.section] || sheet.section];
     if (!named || (!money && !none && !['install', 'parcel', 'return'].includes(sheet.section))) return;

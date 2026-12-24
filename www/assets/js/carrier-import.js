@@ -11,7 +11,7 @@ export const FIELDS = {
     ['date', '집하일·발송일', ['집하일자', '집하일', '발송일', '발송일자', '접수일', '일자']], ['order_no', '주문번호', ['고객주문번호', '주문번호', '출하번호', '반품전운송장']],
     ['recipient', '받는 분', ['수하인명', '받는분', '수취인', '수령인']], ['address', '주소', ['수하인주소', '주소', '배송지']], ['item', '품목', ['상품명', '품명', '품목명', '화물명', '내품1']],
     ['size', '운임타입', ['운임타입', '타입']], ['cm', '세변합 (cm)', ['박스합계', '세변합', '세변합cm', '세변합(cm)', '삼변합']], ['qty', '수량', ['수량합계', '수량', '박스수량']], ['amount', '금액 (추가 운임 포함)', ['운임합계', '택배비합계', '합계금액', '금액', '운임', '택배비'], true],
-    ['extra', '금액에 더할 추가비', ['백변금']], ['note', '비고', ['비고', '메모']], // 특기사항·배송메시지는 현관 비밀번호가 들어 있을 수 있어 읽지 않음
+    ['extra', '금액에 더할 추가비', ['백변금']], ['fee', '그중 기타비용 (제주·도서 추가 운임)', ['기타운임계', '기타운임']], ['levy', '기타비용에서 뺄 사회적합의금', ['사회적합의금']], ['note', '비고', ['비고', '메모']], // 특기사항·배송메시지는 현관 비밀번호가 들어 있을 수 있어 읽지 않음
   ],
   transport: [
     ['date', '상차일', ['상차일', '상차일자', '배차일', '배차일자', '운행일', '일자', '날짜'], true], ['customer', '고객사', ['고객사', '고객사명', '계약처', '거래처', '거래처명'], true],
@@ -162,7 +162,7 @@ export function extract(sheets, kind) {
         const v = get(k);
         if (v === '') continue;
         if (k === 'date') { const d = cellDate(v); if (d) r.date = d; else bad.push(`${s.name} ${line}행 ${label}: ${v}`); }
-        else if (['amount', 'extra', 'qty'].includes(k)) { const n = cellNum(v); if (n == null) bad.push(`${s.name} ${line}행 ${label}: ${v}`); else r[k] = n; }
+        else if (['amount', 'extra', 'fee', 'levy', 'qty'].includes(k)) { const n = cellNum(v); if (n == null) bad.push(`${s.name} ${line}행 ${label}: ${v}`); else r[k] = n; }
         else if (k === 'cm') { const n = cellNum(v.replace(/(cm|㎝)$/i, '')); if (n > 0) r.cm = n; } // 못 읽어도 금액과 상관없어 알리지 않음
         else if (k === 'address') r.address = v.split(/\s+/).slice(0, 3).join(' '); // 상세 주소는 서버로 보내지 않음
         else if (v !== '0') r[k] = v; // 빈칸 대신 0 이 적힌 글자 칸
@@ -170,7 +170,10 @@ export function extract(sheets, kind) {
       r.ref_no = r.ref_no && refOf(r.ref_no);
       r.amount ||= 0;
       if (kind === 'parcel') {
-        if (r.extra) r.amount += r.extra; // 택배의 추가비 열은 금액에 들어 있지 않은 것만 지정
+        const fee = r.fee == null ? 0 : r.fee - (r.levy || 0); // 금액에 이미 든 추가 운임. 롯데의 사회적합의금은 모든 줄에 있어 정산단가에 둠
+        delete r.fee; delete r.levy;
+        if (r.extra) r.amount += r.extra; // 백변금처럼 금액에 들어 있지 않은 것
+        if (fee) r.extra = (r.extra || 0) + fee;
         if (!r.size && boxes.length) r.size = boxes.filter(([, j]) => cellNum(cells[j + (j >= c.ref_no ? shift : 0)])).map(x => x[0]).join('+');
         if (!r.size && r.cm) r.size = String(r.cm); // 타입 없이 세변합만 있는 파일
       } else {
@@ -222,7 +225,7 @@ export function applyConfig(book, config) {
       // 지난번에는 없던 배차번호·청구처·세변합 열이 새로 생기면 바로 읽음
       const now = s.cols, part = fit.part;
       s.cols = Object.fromEntries(Object.entries(fit.cols).map(([k, h]) => [k, keys.indexOf(h)]));
-      for (const k of ['dispatch_no', 'bill_raw', 'cm']) if (now[k] != null && s.cols[k] == null && !Object.values(s.cols).includes(now[k])) s.cols[k] = now[k];
+      for (const k of ['dispatch_no', 'bill_raw', 'cm', 'fee', 'levy']) if (now[k] != null && s.cols[k] == null && !Object.values(s.cols).includes(now[k])) s.cols[k] = now[k];
       if (part?.mode === 'col') { const at = part.head ? keys.indexOf(part.head) : part.col; if (at >= 0) s.part = { ...partByCol(s, at, part), set: 1 }; }
       else if (part && (same || like(fit))) s.part = { mode: part.mode, set: 1 };
     }

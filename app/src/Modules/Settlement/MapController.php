@@ -26,8 +26,9 @@ class MapController
         $since = date('Y-m', strtotime(date('Y-m-01') . ' -' . (self::MONTHS - 1) . ' months'));
         $found = [];
         $centers = array_flip(CenterController::labels(true));
+        $byType = array_flip(array_column(Db::all("SELECT customer_name FROM settlement_maps WHERE kind = 'bytype' AND target = '1'"), 'customer_name'));
         foreach (Db::all('SELECT id, ym, status, partner_name FROM partner_settlements WHERE ym >= ? ORDER BY ym, id', [$since]) as $s) {
-            self::collect($s, $centers, $found);
+            self::collect($s, $centers, $byType, $found);
         }
         $saved = [];
         foreach (Db::all("SELECT m.*, u.name AS by_name FROM settlement_maps m LEFT JOIN users u ON u.id = m.updated_by WHERE m.kind IN ('item', 'delivery', 'bytype')") as $m) {
@@ -56,9 +57,6 @@ class MapController
                         $short[$label] = Calc::splits($section) ? $label : Calc::short($section, $data);
                     }
                 }
-            }
-            if ($section === 'parcel' && isset($saved["bytype|{$f['customer']}|parcel|" . SettlementController::hash('type')]) && $f['data'] !== null) {
-                $f['data']['by_type'] = true;
             }
             if ($section === 'parcel' && $usable) {
                 $names[$f['customer']] ??= Calc::gradeNames($usable[0]['items']['parcel'] ?? []);
@@ -190,7 +188,7 @@ class MapController
     }
 
     /** 정산 한 건의 줄에서 품목과 주문유형·상태를 모음. 뒤에 나온(최근) 줄의 내용으로 계약을 찾음 */
-    private static function collect(array $s, array $centers, array &$found): void
+    private static function collect(array $s, array $centers, array $byType, array &$found): void
     {
         $orders = [];
         foreach (Db::all('SELECT id, section, customer_name, order_no, data FROM partner_settlement_rows WHERE settlement_id = ? ORDER BY sort, id', [$s['id']]) as $r) {
@@ -199,11 +197,14 @@ class MapController
             if ($base === 'parcel' && !isset($data['carrier']) && !isset($data['side']) && Calc::parcelType($s['partner_name'], null)) { // 정산 검증과 같음
                 $data = ['carrier' => $s['partner_name'], 'no_carrier' => 1] + $data;
             }
+            if ($base === 'parcel' && isset($byType[$r['customer_name']])) {
+                $data['by_type'] = true;
+            }
             if ($base === 'storage' && !isset($centers[$data['center'] ?? ''])) { // 정산 검증과 같음: 센터 등록에 없는 이름은 버림
                 unset($data['center']);
             }
             $list = [];
-            if ($base !== 'etc' && Calc::priced($data)) { // 기타 정산·도급비는 계약 단가가 없음
+            if ($base !== 'etc' && Calc::priced($data) && !isset($data['base'])) { // 정산등급을 직접 고른 주문은 매칭과 따로. 기타 정산·도급비는 계약 단가가 없음
                 $list[] = ['item', $r['section'], $base, Calc::source($r['section'], $data), Calc::source($r['section'], $data, true)];
             }
             if ($base === 'install' && $list) {

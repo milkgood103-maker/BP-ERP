@@ -79,7 +79,7 @@ class Documents
     }
 
     /** 원자료 금액과 확정 금액이 다른 까닭 */
-    public const REASONS = ['exclude' => '정산에서 제외', 'dup' => '중복이라 제외', 'once' => '추가비를 주문당 한 번만 반영', 'manual' => '금액을 직접 정함', 'rate' => '청구율 다름', 'unit' => '단가 다름', 'none' => '정산 금액 없음', 'other' => '계약 금액과 다름'];
+    public const REASONS = ['exclude' => '정산에서 제외', 'dup' => '중복이라 제외', 'once' => '추가비를 주문당 한 번만 반영', 'manual' => '금액을 직접 정함', 'rate' => '청구율 다름', 'unit' => '단가 오차', 'none' => '정산 금액 없음', 'other' => '계약 금액과 다름'];
 
     /** 이 가운데 품목 금액(단가)이 다른 까닭. 한 주문에는 하나만 남음 */
     public const PRICE = ['rate', 'unit', 'other', 'manual'];
@@ -260,7 +260,7 @@ class Documents
         $orders = array_values(array_filter($orders, fn($o) => $o['why']));
         foreach ($orders as $o) {
             foreach ($o['why'] as $k => $v) {
-                $reasons[$k] ??= ['key' => $k, 'name' => self::REASONS[$k] ?? (Calc::EXTRA_CATS[substr($k, 6)] ?? Calc::EXTRAS[substr($k, 6)] ?? '추가비') . ' 다름', 'orders' => 0, 'amount' => 0.0];
+                $reasons[$k] ??= ['key' => $k, 'name' => self::REASONS[$k] ?? (Calc::cats('parcel')[substr($k, 6)] ?? Calc::EXTRAS[substr($k, 6)] ?? '추가비') . ' 다름', 'orders' => 0, 'amount' => 0.0];
                 $reasons[$k]['orders']++;
                 $reasons[$k]['amount'] += $v;
             }

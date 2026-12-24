@@ -23,6 +23,8 @@ class Calc
     public const EXTRAS = ['ladder' => '사다리차', 'lift' => '양중비', 'lower' => '내림서비스', 'toll' => '통행료', 'region_fee' => '권역비', 'bs' => 'BS비용', 'other' => '기타비용'];
     /** 정산에서 쓰는 추가비 종류 (12-24 사용자 "계단배송비 사다리차 통행료 내림서비스 카테고리로 해"). 양중비는 계단배송비. 나머지 열의 금액은 미분류로 보여 주고 이 가운데 하나로 정함 */
     public const EXTRA_CATS = ['lift' => '계단배송비', 'ladder' => '사다리차', 'toll' => '통행료', 'lower' => '내림서비스'];
+    /** 택배비의 추가비 종류: 제주·도서 추가 운임처럼 정산단가에 들지 않는 금액 (12-24 사용자 "정산단가와 기타비용을 나누었으면") */
+    public const PARCEL_CATS = ['other' => '기타비용'];
     private const EXTRA_WORDS = ['ladder' => '사다리', 'lift' => '양중|계단', 'lower' => '내림', 'toll' => '통행료', 'region_fee' => '권역', 'bs' => 'bs', 'other' => '기타'];
     /** 같은 단가 항목을 다시 나누는 계약 칸 (설치비·택배비). 품목이 아니라 주문마다 다르므로 품목 연결과 따로 정함 (12-24 사용자) */
     public const SPLITS = ['set' => '세트구분', 'ship' => '배송구분', 'grade' => '등급구분'];
@@ -144,6 +146,9 @@ class Calc
     {
         $return = $section === 'return' ? '반품' : ''; // 반품비는 같은 품목이어도 택배비와 다른 계약 줄일 수 있음
         $section = self::base($section);
+        if (!$asIs && $section === 'parcel' && !empty($row['by_type']) && ($type = self::rowType($row)) !== null) { // 운임타입으로 매칭하는 고객사는 품목번호·택배사로 나누지 않음 (12-24 사용자 "운임타입만 가져와")
+            return ($return !== '' ? "$return | " : '') . $type;
+        }
         $keys = ['install' => ['item_code', 'item', 'type'], 'transport' => ['from', 'via', 'to', 'ton'], 'handling' => ['kind', 'load', 'size', 'item'], 'parcel' => ['item', 'size'], 'storage' => ['center', 'item'], 'etc' => ['item']][$section];
         if ($section === 'parcel' && isset($row['carrier'])) { // 택배사 정산서: 품목은 상품명이라 제각각이고, 운임은 택배사의 크기 타입으로 정해짐. 타입이 없으면 품목
             $keys = isset($row['size']) ? ['carrier', 'size'] : ['carrier', 'item'];
@@ -152,10 +157,57 @@ class Calc
         return implode(' | ', array_filter(array_merge([$return], array_map(fn($k) => trim((string)($row[$k] ?? '')), $keys)), 'strlen'));
     }
 
+    /** 이 카테고리에서 고를 수 있는 추가비 종류 @return array<string,string> */
+    public static function cats(string $section): array
+    {
+        return self::base($section) === 'parcel' ? self::PARCEL_CATS + self::EXTRA_CATS : self::EXTRA_CATS;
+    }
+
+    /** 계약 택배비 표에 적은 기타비용 줄의 이름 (정산등급이나 품목명에 "기타비용"이 든 줄). 기타비용 줄이 아니면 null */
+    public static function feeName(array $data): ?string
+    {
+        foreach (['settle', 'item'] as $k) {
+            if (str_contains(self::squash($data[$k] ?? ''), '기타비용')) {
+                return trim((string)(trim((string)($data['settle'] ?? '')) !== '' ? $data['settle'] : $data['item']));
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 택배비의 기타비용을 계약의 기타비용 줄과 매칭 (12-24 사용자 "이것도 정산등급을 설정해서 매칭"). 단계별 금액은 그 줄의 고객사 단가와 하불 단가.
+     * 담당자가 골라 둔 줄 → 원자료를 준 협력사(모르면 아래 단계부터)의 금액이 같은 줄. 금액이 같은 줄이 여럿이고 단계별 금액이 다르면 고르지 않음
+     * @return array{label:string,levels:array}|null
+     */
+    private static function fee(array $lines, float $v, ?int $ref, array $path, ?string $saved): ?array
+    {
+        $of = fn(array $it) => ['label' => (string)self::feeName($it['data']), 'levels' => array_map(fn($p) => $p === 'real' ? $v : $p, array_combine($path, array_map(fn($k) => self::price($it, self::UNIT['parcel'], $k), $path)))];
+        $one = function (array $its) use ($of): ?array {
+            $hits = array_map($of, $its);
+            return $hits && count(array_unique(array_map(fn($h) => json_encode($h['levels']), $hits))) === 1 ? $hits[0] : null;
+        };
+        $at = fn(array $its, int $k) => array_values(array_filter($its, fn($it) => is_float($p = self::price($it, self::UNIT['parcel'], $k)) && abs($p - $v) < 1));
+        if ($saved !== null) {
+            $lines = array_values(array_filter($lines, fn($it) => self::squash(self::feeName($it['data'])) === self::squash($saved)));
+        }
+        foreach ($ref !== null ? [$ref] : array_reverse($path) as $k) {
+            if ($hits = $at($lines, $k)) {
+                return $one($hits);
+            }
+        }
+        return $saved !== null ? $one($lines) : null; // 금액이 달라도 고른 줄의 계약 금액으로
+    }
+
     /** 이어 둔 계약 항목. 타입으로 이은 것이 먼저이고, 없으면 크기 숫자로 이어 둔 예전 것 */
     public static function linked(string $raw, array $row, callable $target): ?string
     {
+        if (isset($row['base'])) { // 이 주문에만 직접 고른 정산등급 (12-24 사용자 "단가 다른 주문에서도 정산등급을 수정")
+            return (string)$row['base'];
+        }
         $section = self::base($raw);
+        if (!empty($row['by_type']) && $section === 'parcel' && self::rowType($row) !== null) { // 전에 품목번호마다 이어 둔 것은 쓰지 않음
+            return $target('item', $section, self::source($raw, $row));
+        }
         $old = self::source($raw, $row, true);
         // no_carrier = 파일에 택배사가 없어 청구 협력사로 채운 줄. 전에는 택배사 없이 이어 두었음
         $older = empty($row['no_carrier']) ? $old : self::source($raw, array_diff_key($row, ['carrier' => 1]), true);
@@ -744,6 +796,9 @@ class Calc
             }
             // 청구율과 품목 단가는 서로 기다리지 않고 따로 찾음. 한쪽을 못 찾아도 다른 쪽은 보여 줌
             $it = self::match($section, $row, $items, self::linked($raw, $row, $target), $exact);
+            if ($it && isset($row['base']) && self::baseLabel($section, $it['data']) !== $row['base']) {
+                $it = null; // 직접 고른 정산등급이 계약에서 없어짐. 다른 등급으로 조용히 계산하지 않음
+            }
             if ($it) {
                 $out['base'] = self::baseLabel($section, $it['data']);
                 ['item' => $it, 'split' => $split, 'twin' => $twin] = self::pick($section, $row, $items, $it, $target, $exact);
@@ -811,6 +866,7 @@ class Calc
         $ref = in_array($ref, $path, true) ? $ref : null;
         // 추가비: 원자료의 금액과 같은 계약 줄을 찾음 (엑셀 "추가비등급"과 같은 방식)
         $known = $base;
+        $cats = self::cats($section);
         foreach (self::EXTRAS as $k => $name) {
             $v = (float)($row[$k] ?? 0);
             if ($v == 0.0) {
@@ -821,9 +877,10 @@ class Calc
             $once = $fix ? null : $row['once'][$k] ?? null;
             $many = $fix ? null : $row['many'][$k] ?? null;
             $hit = $once ? ['label' => "순번 {$once}에 한 번만 넣음", 'levels' => array_fill_keys($path, 0.0)] : ($many ? null : ($fix ? ['label' => empty($fix['none']) ? '직접 정함' : '추가비 없음', 'levels' => array_replace(array_fill_keys($path, null), array_intersect_key(array_map('floatval', $fix['levels']), array_flip($path)))]
-                : self::extra($contract, $k, $v, $ref, $names, $path, $target('extra', $section, self::extraSource($k, $v)), $out['base'] ?? null)));
+                : ($section === 'parcel' && $k === 'other' ? self::fee($contract['items']['fee'] ?? [], $v, $ref, $path, $target('extra', $section, self::extraSource($k, $v))) : null)
+                    ?? self::extra($contract, $k, $v, $ref, $names, $path, $target('extra', $section, self::extraSource($k, $v)), $out['base'] ?? null)));
             $as = $fix['as'] ?? $k;
-            if (!$fix && !$once && $hit && !isset(self::EXTRA_CATS[$k])) { // 미분류 금액을 계약 항목과 매칭했으면 그 항목의 종류로. 같은 종류가 이 주문에 이미 있으면 그대로 둠
+            if (!$fix && !$once && $hit && !isset($cats[$k])) { // 미분류 금액을 계약 항목과 매칭했으면 그 항목의 종류로. 같은 종류가 이 주문에 이미 있으면 그대로 둠
                 foreach (['lift' => '계단|양중'] + self::EXTRA_WORDS as $c => $word) {
                     if (isset(self::EXTRA_CATS[$c]) && preg_match("/$word/u", $hit['label']) && (float)($row[$c] ?? 0) == 0.0 && !isset($extras[$path[0]][$c])) {
                         $as = $c;
@@ -831,7 +888,7 @@ class Calc
                     }
                 }
             }
-            $out['extras'][] = ['key' => $k, 'name' => self::EXTRA_CATS[$k] ?? $name, 'as' => $as, 'as_name' => self::EXTRA_CATS[$as] ?? null, 'claim' => $v, 'src' => self::extraSource($k, $v), 'found' => (bool)$hit, 'label' => $hit['label'] ?? null]
+            $out['extras'][] = ['key' => $k, 'name' => $cats[$k] ?? $name, 'as' => $as, 'as_name' => $cats[$as] ?? null, 'claim' => $v, 'src' => self::extraSource($k, $v), 'found' => (bool)$hit, 'label' => $hit['label'] ?? null]
                 + ($once ? ['once' => $once] : []) + ($many ? ['many' => $many] : []) + ($fix ? ['by' => $fix['by'] ?? null, 'at' => $fix['at'] ?? null, 'none' => !empty($fix['none'])] : []);
             foreach ($path as $l) {
                 $e = $hit ? $hit['levels'][$l] : null;

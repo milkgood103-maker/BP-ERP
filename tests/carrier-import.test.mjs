@@ -1,3 +1,4 @@
+import * as I from '../www/assets/js/settle-import.js';
 // 실행: node tests/carrier-import.test.mjs  (업체·금액·운송장번호는 모두 지어낸 값)
 import * as C from '../www/assets/js/carrier-import.js';
 
@@ -79,4 +80,11 @@ const old = JSON.parse(JSON.stringify(kept)); delete old.sheets[0].part;
 const auto = C.toConfig('parcel', C.guessBook([nov]).sheets, true), dec = mixed('12월 발송', [['510000000031', '2026-12-02', '한빛식품', '김하나', '반품', '3300']]);
 check('직접 정하지 않은 시트는 달마다 다시 짐작', C.extract(C.applyConfig([dec], auto).sheets, 'parcel').rows[0].is_return, 1);
 check('나누기 전에 저장한 지정도 그대로 씀', C.applyConfig([nov], old).sheets[0].part.mode, 'parcel');
+
+// 기타비용 (12-24 사용자): 금액에 든 추가 운임을 나누고 합계는 그대로. 롯데의 사회적합의금은 정산단가에 둠
+const far = (head, row) => [{ name: '발송', rows: [['운송장번호', '집하일자', '송하인명', '수하인명', '운임타입', '주소', ...head], ['510000000041', '2026-11-02', '한빛식품', '김하나', 'A', '제주 제주시 한천로 22', ...row]] }];
+const hanjin = far(['금액', '기타운임'], ['5050', '3000']), lotte = far(['기본운임', '기타운임계', '운임합계', '사회적합의금', '기타운임'], ['1900', '3170', '5070', '170', '0']);
+check('청구데이터의 기타비용', [hanjin, lotte].map(b => { const r = C.extract(C.guessBook(b).sheets, 'parcel').rows[0]; return [r.amount, r.extra, 'fee' in r, 'levy' in r]; }), [[5050, 3000, false, false], [5070, 3000, false, false]]);
+const read = b => { const s = { ...b[0], header: 0 }; I.setSection(s, 'parcel'); const r = I.extract(s).rows[0]; return [r.amount, r.other, I.supplyOf([r]), 'levy' in r]; };
+check('정산 원자료의 기타비용', [read(hanjin), read(lotte), read(far(['금액', '기타운임'], ['2050', '0']))], [[2050, 3000, 5050, false], [2070, 3000, 5070, false], [2050, 0, 2050, false]]);
 process.exit(bad ? 1 : 0);

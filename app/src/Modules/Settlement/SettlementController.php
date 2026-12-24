@@ -299,9 +299,12 @@ class SettlementController
                 $extras[$customer][Calc::label('extra', $it['data'])] ??= Calc::extraPrice($it);
                 $extraShort[Calc::label('extra', $it['data'])] = Calc::short('extra', $it['data']);
             }
+            foreach (array_merge(...array_map(fn($c) => $c['items']['fee'] ?? [], $list)) as $it) {
+                $extras[$customer][Calc::feeName($it['data'])] ??= Calc::prices('parcel', $it)[0][1];
+            }
         }
         $storage = in_array('storage', array_column($r['rows'], 'section'), true);
-        return self::head($s) + $r + ['short' => (object)$short, 'rates' => (object)$rates, 'extra_prices' => (object)$extras, 'extra_short' => (object)$extraShort, 'extra_kinds' => Calc::EXTRA_CATS, 'centers' => $storage ? CenterController::options() : [], 'sections' => self::SECTIONS, 'regions' => Calc::REGIONS];
+        return self::head($s) + $r + ['short' => (object)$short, 'rates' => (object)$rates, 'extra_prices' => (object)$extras, 'extra_short' => (object)$extraShort, 'extra_kinds' => array_filter(array_map(fn($x) => Calc::base($x['section']), $r['rows']), fn($x) => $x === 'parcel') ? Calc::cats('parcel') : Calc::EXTRA_CATS, 'centers' => $storage ? CenterController::options() : [], 'sections' => self::SECTIONS, 'regions' => Calc::REGIONS];
     }
 
     /**
@@ -354,7 +357,7 @@ class SettlementController
     }
 
     /** 주문 처리·권역·메모·보관 청구 수량·보관 센터·일한 협력사 {ids, resolve?, manual?, note?, region?, qty?, center?, worker?, pick?: {set|ship|grade: 값, '-' 일반, '' 자동},
-     * dup?: 'ok' 중복 아님 | 'drop' 중복이라 제외 | '' 되돌리기, extra?: {key, as?, levels?, none?, undo?} 추가비의 종류와 단계별 금액}. 보낸 칸만 바꿈 */
+     * base?: 이 주문에만 쓸 정산등급('' 자동), dup?: 'ok' 중복 아님 | 'drop' 중복이라 제외 | '' 되돌리기, extra?: {key, as?, levels?, none?, undo?} 추가비의 종류와 단계별 금액}. 보낸 칸만 바꿈 */
     public function updateRows(Request $req): array
     {
         self::guard();
@@ -380,6 +383,7 @@ class SettlementController
             throw HttpException::validation(['qty' => '청구 수량은 0 이상의 숫자로 적어 주세요.']);
         }
         $worker = array_key_exists('worker', $in) ? (string)Input::str($in, 'worker', 100) : null;
+        $base = array_key_exists('base', $in) ? (string)Input::str($in, 'base', 700) : null;
         $pick = [];
         foreach (is_array($in['pick'] ?? null) ? $in['pick'] : [] as $k => $v) {
             if (!isset(Calc::SPLITS[$k]) || !is_string($v) || mb_strlen($v) > 100) {
@@ -401,7 +405,7 @@ class SettlementController
         }
         $extra = isset($in['extra']) ? self::extraInput(is_array($in['extra']) ? $in['extra'] : []) : null;
         $stamp = ['by' => Auth::user()['name'] ?? '', 'at' => date('Y-m-d H:i')];
-        Db::transaction(function () use ($req, $in, $ids, $resolve, $manual, $region, $qty, $center, $worker, $pick, $dup, $extra, $stamp) {
+        Db::transaction(function () use ($req, $in, $ids, $resolve, $manual, $region, $qty, $center, $worker, $base, $pick, $dup, $extra, $stamp) {
             $s = self::draft($req->id());
             $rows = array_filter(self::rows((int)$s['id']), fn($r) => in_array((int)$r['id'], $ids, true));
             if (count($rows) !== count($ids)) {
@@ -450,7 +454,7 @@ class SettlementController
                 if (array_key_exists('note', $in)) {
                     $set['note'] = Input::str($in, 'note', 300);
                 }
-                foreach (['region' => $region, 'qty' => array_key_exists('qty', $in) ? (string)$qty : null, 'center' => $center, 'worker' => $worker] as $k => $v) {
+                foreach (['region' => $region, 'qty' => array_key_exists('qty', $in) ? (string)$qty : null, 'center' => $center, 'worker' => $worker, 'base' => $base] as $k => $v) {
                     if ($v !== null) {
                         unset($data[$k]);
                         $data += $v === '' ? [] : [$k => $k === 'qty' ? $qty : $v];
@@ -466,16 +470,19 @@ class SettlementController
                 }
                 if ($d = Audit::diff($r, $set)) {
                     Db::update('partner_settlement_rows', $set, (int)$r['id']);
-                    $log[$r['id']] = isset($d['data']) ? array_filter(['region' => $region, 'qty' => $qty, 'center' => $center, 'worker' => $worker, 'pick' => $pick ?: null, 'manual' => $manual ?: null, 'dup' => $dup, 'extra' => $extra], fn($x) => $x !== null) + array_diff_key($d, ['data' => 1]) : $d;
+                    $log[$r['id']] = isset($d['data']) ? array_filter(['region' => $region, 'qty' => $qty, 'center' => $center, 'worker' => $worker, 'base' => $base, 'pick' => $pick ?: null, 'manual' => $manual ?: null, 'dup' => $dup, 'extra' => $extra], fn($x) => $x !== null) + array_diff_key($d, ['data' => 1]) : $d;
                 }
             }
-            if ($resolve || $worker || $pick || ($extra && !$extra['undo'])) { // 고친 결과로 금액이 정해지는지 확인. 안 되면 되돌림
+            if ($resolve || $worker || $base || $pick || ($extra && !$extra['undo'])) { // 고친 결과로 금액이 정해지는지 확인. 안 되면 되돌림
                 foreach (self::evaluate($s)['rows'] as $r) {
                     if (!in_array($r['id'], $ids, true)) {
                         continue;
                     }
                     if ($worker && !in_array(Calc::plain($worker), array_map(fn($p) => Calc::plain($p['name']), $r['calc']['peers']), true)) {
                         throw HttpException::validation(['worker' => "순번 {$r['no']}: 계약의 동급 협력사가 아닙니다."]);
+                    }
+                    if ($base && ($r['calc']['base'] ?? $r['calc']['grade'] ?? null) !== $base) {
+                        throw HttpException::validation(['base' => "순번 {$r['no']}: 계약에 없는 정산등급입니다. 새로 열어 다시 골라 주세요."]);
                     }
                     if ($extra && !$r['calc']['levels']) {
                         throw HttpException::validation(['extra' => "순번 {$r['no']}: 쓸 수 있는 계약이나 일한 협력사가 정해지지 않아 단계를 알 수 없습니다. 먼저 정해 주세요."]);
@@ -518,7 +525,7 @@ class SettlementController
     {
         $key = (string)($x['key'] ?? '');
         $as = (string)($x['as'] ?? $key);
-        if (!isset(Calc::EXTRAS[$key]) || (!isset(Calc::EXTRA_CATS[$as]) && empty($x['none']) && empty($x['undo']))) {
+        if (!isset(Calc::EXTRAS[$key]) || (!isset(Calc::cats('parcel')[$as]) && empty($x['none']) && empty($x['undo']))) {
             throw HttpException::validation(['extra' => '추가비 종류를 골라 주세요.']);
         }
         $out = ['key' => $key, 'as' => $as, 'levels' => [], 'none' => !empty($x['none']), 'undo' => !empty($x['undo'])];
@@ -546,9 +553,12 @@ class SettlementController
         $fix = $data['fix'] ?? [];
         unset($data['fix'], $fix[$key]);
         if (!$extra['undo']) {
+            if (!$extra['none'] && !isset(Calc::cats($r['section'])[$as])) {
+                throw HttpException::validation(['extra' => "순번 $no: 추가비 종류를 골라 주세요."]);
+            }
             foreach (array_keys(Calc::EXTRAS) as $k) { // 같은 종류가 두 번이면 정산서에서 나눌 수 없음
                 if ($k !== $key && (float)($data[$k] ?? 0) != 0.0 && ($fix[$k]['as'] ?? $k) === $as) {
-                    throw HttpException::validation(['extra' => "순번 $no: 이 주문에는 " . (Calc::EXTRA_CATS[$as] ?? Calc::EXTRAS[$as]) . ' 금액이 이미 있습니다. 다른 종류를 골라 주세요.']);
+                    throw HttpException::validation(['extra' => "순번 $no: 이 주문에는 " . (Calc::cats($r['section'])[$as] ?? Calc::EXTRAS[$as]) . ' 금액이 이미 있습니다. 다른 종류를 골라 주세요.']);
                 }
             }
             $fix[$key] = ['as' => $as, 'levels' => (object)($extra['none'] ? array_fill(0, 5, 0) : $extra['levels']), 'none' => $extra['none']] + $stamp;
@@ -801,7 +811,7 @@ class SettlementController
             foreach ($usable as $c) {
                 foreach ([$section, 'delivery', 'extra'] as $sec) {
                     if ($sec !== 'delivery' || $section === 'install') {
-                        $choices["$customer|" . ($sec === $section ? $raw : $sec)][$c['id']] ??= array_map(fn($it) => Calc::baseLabel($sec, $it['data']), $c['items'][$sec] ?? []);
+                        $choices["$customer|" . ($sec === $section ? $raw : $sec)][$c['id']] ??= array_merge($sec === 'extra' && $section === 'parcel' ? array_map(fn($it) => Calc::feeName($it['data']), $c['items']['fee'] ?? []) : [], array_map(fn($it) => Calc::baseLabel($sec, $it['data']), $c['items'][$sec] ?? []));
                     }
                 }
             }
@@ -965,7 +975,7 @@ class SettlementController
     }
 
     /**
-     * 본체·하체로 나뉜 줄은 한 주문이라 (12-24 사용자), 줄마다 원자료와 달라도 주문 합계가 같으면 "단가 다름·금액 다름"을 붙이지 않음.
+     * 본체·하체로 나뉜 줄은 한 주문이라 (12-24 사용자), 줄마다 원자료와 달라도 주문 합계가 같으면 "단가 오차·금액 다름"을 붙이지 않음.
      * 추가비가 종류마다 다르거나 품목 금액과 추가비가 서로 상쇄된 주문은 그대로 둠
      */
     private static function orderNotes(array $rows): array
@@ -1129,7 +1139,9 @@ class SettlementController
                 'tiers' => array_values(array_filter([$s['tier1_name'], $s['tier2_name'], $s['tier3_name'], $s['tier4_name']], fn($x) => $x !== null))];
         }
         foreach (Db::all("SELECT contract_id, section, data, subs FROM contract_items WHERE contract_id IN ($ids) ORDER BY sort, id") as $r) {
-            $list[(int)$r['contract_id']]['items'][$r['section']][] = ['data' => match (true) {
+            // 택배비 표의 기타비용 줄은 정산단가가 아니므로 따로 (12-24 사용자)
+            $sec = $r['section'] === 'parcel' && Calc::feeName(self::json($r['data'])) !== null ? 'fee' : $r['section'];
+            $list[(int)$r['contract_id']]['items'][$sec][] = ['data' => match (true) {
                 Calc::splits($r['section']) => Calc::specSplit(self::json($r['data'])),
                 $r['section'] === 'delivery' => Calc::plainRate(self::json($r['data'])),
                 default => self::json($r['data']),
@@ -1292,7 +1304,7 @@ class SettlementController
             $type = $type ? $type + ['need' => $type['type'] === null] : ['type' => $size === '' || is_numeric($size) ? null : $size, 'cm' => $cm, 'need' => $byType && ($size === '' || is_numeric($size))];
         }
         return ['id' => (int)$r['id'], 'no' => (int)$r['sort'] + 1, 'order' => self::orderKey($r, $data), 'section' => $r['section'], 'customer' => $r['customer_name'], 'data' => (object)$data,
-            'src' => Calc::source($r['section'], $data), 'delivery_src' => Calc::deliverySource($data),
+            'src' => Calc::source($r['section'], $data + ['by_type' => $byType]), 'delivery_src' => Calc::deliverySource($data),
             'ptype' => $type,
             'bill_row' => $r['bill_row_id'] === null ? null : (int)$r['bill_row_id'], 'dispatch' => $r['dispatch_id'] === null ? null : (int)$r['dispatch_id'], 'resolve' => $r['resolve_as'], 'note' => $r['note'], 'calc' => $calc];
     }

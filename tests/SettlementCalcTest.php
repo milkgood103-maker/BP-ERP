@@ -233,6 +233,18 @@ $hj = fn($sz, $by = true) => ['carrier' => '한진택배', 'size' => $sz, 'by_ty
 check('운임타입으로 정산등급 매칭: 켠 고객사만, 숫자는 짐작하지 않음', [$top($go($hj('S'), $pt, 'parcel', $bt)), $top($go($hj('A'), $pt, 'parcel', $bt)), $top($go(['size' => 'B', 'by_type' => true], $pt, 'return', $bt)), $go($hj('76'), $pt, 'parcel', $bt)['issues'], $go($hj('A', false), $pt, 'parcel', $bt)['issues']] === [2164.0, 2300.0, 2700.0, ['item'], ['item']]);
 check('정산등급 이름은 세변합-운임타입-계약단가', Calc::gradeNames(array_merge($bt['items']['parcel'], [['data' => ['settle' => 'C 120', 'size' => '120']], ['data' => ['settle' => '소형', 'fee' => 100]], ['data' => ['settle' => 'E-1', 'size' => 165, 'fee' => 5000]], ['data' => ['settle' => 'E-1', 'size' => 165, 'fee' => 4000, 'ship' => '단순배송']]])) === ['60-S-2164' => '60-S-2164', 'A 80' => '80-A-2300', 'B' => '100-B-2700', 'B · 100' => '100-B-2700', 'C 120' => '120-C', 'E-1' => '165-E-1', 'E-1 · 165' => '165-E-1-5000', 'E-1 · 165 · 단순배송' => '165-E-1-4000 · 단순배송']);
 check('원자료 금액을 1.1로 나눔', Calc::claim(Calc::withoutVat(['amount' => 2050, 'other' => 110, 'qty' => 1])) === 1963.64);
+// 택배비의 기타비용(제주·도서): 계약 택배비 표의 "기타비용" 줄과 매칭, 단계마다 그 줄의 단가 (12-24 사용자)
+$fee = ['items' => ['fee' => [['data' => ['settle' => '기타비용 제주', 'fee' => 2800], 'subs' => ['fee' => [2750, 2727]]], ['data' => ['settle' => '기타비용 도서', 'fee' => 5000], 'subs' => ['fee' => [4900, 4545]]]]] + $bt['items'],
+    'chains' => ['parcel' => ['structure' => 'seq', 'tiers' => ['가물류', '나택배']]]] + $bt;
+$fr = fn($v, $more = [], $map = null) => $go(['size' => 'A', 'by_type' => true, 'amount' => 1864, 'other' => $v] + $more, $map ?? $pt, 'parcel', $fee);
+$ex = fn($c) => array_map(fn($l) => $l['extras']['other'] ?? null, $c['levels']);
+check('기타비용은 금액이 같은 계약 줄의 단계별 단가로', [$ex($fr(2727.27)), $ex($fr(4545.45)), $fr(2727.27)['extras'][0]['label'], $fr(2727.27)['extras'][0]['as_name']] === [[2800.0, 2750.0, 2727.0], [5000.0, 4900.0, 4545.0], '기타비용 제주', '기타비용']);
+check('계약에 없는 기타비용은 확인할 주문', in_array('extra', $fr(1300)['issues'], true) && $ex($fr(1300)) === [null, null, null]);
+check('담당자가 고른 기타비용 줄은 금액이 달라도 그 줄로', $ex($fr(1300, [], fn($k, $s, $src) => $k === 'extra' && $src === '기타비용 | 1300' ? '기타비용 제주' : null)) === [2800.0, 2750.0, 2727.0]);
+check('기타비용 줄 이름', [Calc::feeName(['settle' => '기타비용 제주']), Calc::feeName(['item' => '기타 비용']), Calc::feeName(['settle' => 'A', 'item' => '박스'])] === ['기타비용 제주', '기타 비용', null]);
+check('직접 고른 정산등급은 그 주문만, 계약에 없으면 확인', [$go(['size' => 'A', 'by_type' => true, 'base' => 'B'], $pt, 'parcel', $bt)['base'], $go(['size' => 'A', 'by_type' => true, 'base' => '없는 등급'], $pt, 'parcel', $bt)['issues']] === ['B', ['item']]);
+check('운임타입으로 매칭하는 고객사는 품목번호 없이 타입만', [Calc::source('parcel', ['item' => '100200', 'size' => 'A', 'by_type' => true]), Calc::source('return', ['item' => '100200', 'size' => 'a', 'carrier' => '한진택배', 'by_type' => true]), Calc::source('parcel', ['item' => '100200', 'size' => 'A']), Calc::source('parcel', ['item' => '100200', 'size' => '', 'by_type' => true])] === ['A', '반품 | A', '100200 | A', '100200']);
+check('품목번호마다 이어 둔 것보다 운임타입', $go(['item' => '100200', 'size' => 'A', 'by_type' => true], fn($k, $s, $src) => $src === '100200 | A' ? 'B' : null, 'parcel', $bt)['base'] === 'A 80');
 $bySrc = fn(array $m) => fn(string $kind, string $sec, string $src) => $kind === 'item' ? ($m[$src] ?? null) : $pt($kind, $sec, $src);
 check('타입으로 이은 것 먼저, 예전에 숫자로 이은 것도 씀', [$top($go($lr('99'), $bySrc(['롯데택배 | B' => 'A타입', '롯데택배 | 99' => 'B']), 'parcel', $pl)), $top($go($lr('130'), $bySrc(['롯데택배 | 130' => 'B']), 'parcel', $pl))] === [2000.0, 3000.0]);
 $sz = $bySrc(['롯데택배 | A' => '크기별', '롯데택배 | B' => '크기별', '롯데택배 | D' => '크기별']);
