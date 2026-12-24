@@ -21,6 +21,8 @@ $router->add('GET', '/supplies/{id}/ship', [SupplyController::class, 'shipWith']
 $router->add('POST', '/supplies/{id}/ship', [SupplyController::class, 'ship'], 'supply.manage');
 $router->add('GET', '/supplies/{id}/track', [SupplyController::class, 'trackLog'], 'supply.request');
 $router->add('POST', '/supplies/{id}/track', [SupplyController::class, 'track'], 'supply.request');
+$router->add('POST', '/supplies/mail', [SupplyController::class, 'mail'], 'supply.request');
+$router->add('POST', '/supplies/mail-to', [SupplyController::class, 'saveMailTo'], 'supply.manage');
 $router->add('POST', '/supplies/tracker', [SupplyController::class, 'saveTracker'], 'supply.login');
 $router->add('POST', '/supplies/{id}/reject', [SupplyController::class, 'reject'], 'supply.manage');
 $router->add('POST', '/supplies/{id}/undo', [SupplyController::class, 'undo'], 'supply.manage');

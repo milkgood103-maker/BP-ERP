@@ -3,6 +3,7 @@ import { combo } from '../combo.js';
 import { api, can, esc, fail, formData, icon, md, modal, num, options, showErrors, state, today, toast, won } from '../core.js';
 import { isMobile } from '../mobile.js';
 import { copyText } from '../share.js';
+import { bindSignature, signatureField } from '../signature.js';
 import { arriveModal, askTrack, canAsk, photoGrid, trackLink, trackLog, trackPill } from '../supply-parts.js';
 import { download, makeStyledXlsx } from '../xlsx.js';
 
@@ -24,10 +25,11 @@ export async function render(page, actions) {
   const manage = can('supply.manage'), login = can('supply.login');
   let meta = await api('/supplies/meta'), r, seq = 0;
 
-  actions.innerHTML = `${manage && !isMobile() ? `<button type="button" class="btn" data-options>품목·센터</button><button type="button" class="btn" data-excel>${icon.down}엑셀</button>` : ''}
+  actions.innerHTML = `${manage && !isMobile() ? `<button type="button" class="btn" data-options>품목·센터</button><button type="button" class="btn" data-excel>${icon.down}엑셀</button>` : ''}${isMobile() ? '' : '<button type="button" class="btn" data-mail>승인 요청 메일</button>'}
     <button type="button" class="btn${isMobile() ? '' : ' primary'}" data-new>${icon.plus}비품 요청</button>`;
   const on = (sel, fn) => actions.querySelector(sel)?.addEventListener('click', fn);
   on('[data-new]', () => ask());
+  on('[data-mail]', () => mail());
   on('[data-options]', optionsModal);
   on('[data-excel]', excel);
 
@@ -125,6 +127,7 @@ export async function render(page, actions) {
   const where = x => x.status === 'wait' && x.shop ? `<div class="sub">${esc(x.shop)}</div>` : '';
   const pill = x => `<span class="pill ${STAGE[x.stage][1]}">${STAGE[x.stage][0]}</span>`;
   const age = x => x.wait_days == null ? '' : `<span class="sub${x.wait_days >= LATE ? ' o' : ''}">${x.wait_days ? `${x.wait_days}일째` : '오늘 요청'}</span>`;
+  const mailed = x => x.status === 'wait' && x.mail_at ? `<span class="sub" title="${esc(x.mail_by || '')} ${esc(x.mail_at.slice(0, 16))}">승인 메일 ${day(x.mail_at.slice(0, 10))}</span>` : '';
   const took = x => [x.buy_days != null && `구매 ${x.buy_days}일`, x.ship_days != null && `배송 ${x.ship_days}일`].filter(Boolean).join(' · ');
 
   function table() {
@@ -132,7 +135,7 @@ export async function render(page, actions) {
     const cost = manage && bought;
     return `<div class="scroll-x"><table class="t sup-l"><thead><tr><th>상태</th><th>요청일</th><th>센터<br>청구처</th><th>품목</th><th class="r">요청</th>
       ${bought ? `<th>구매</th><th class="r">수량</th>${cost ? '<th class="r">금액</th><th class="r">배송비</th><th class="r">합계</th>' : ''}<th>구매 주기</th><th>배송</th><th>도착</th>` : f.tab === 'rejected' ? '<th>이유</th>' : '<th>구매 주기</th>'}<th></th></tr></thead><tbody>
-      ${r.items.map(x => `<tr class="click" data-row data-id="${x.id}"><td><div class="stack">${pill(x)}${age(x)}</div></td><td><div class="stack"><span>${day(x.asked_on)}</span><span class="sub">${esc(x.asked_by)}</span></div></td><td>${esc(x.center)}<br>${x.own_bill ? `<span class="sub">${OWN}</span>` : `<b style="color:var(--navy)">${esc(x.bill)}</b>`}</td>
+      ${r.items.map(x => `<tr class="click" data-row data-id="${x.id}"><td><div class="stack">${pill(x)}${age(x)}${mailed(x)}</div></td><td><div class="stack"><span>${day(x.asked_on)}</span><span class="sub">${esc(x.asked_by)}</span></div></td><td>${esc(x.center)}<br>${x.own_bill ? `<span class="sub">${OWN}</span>` : `<b style="color:var(--navy)">${esc(x.bill)}</b>`}</td>
         <td class="wrap"><b>${esc(x.item)}</b>${link(x)}${x.note ? `<div class="sub">${esc(x.note)}</div>` : ''}${where(x)}</td><td class="r">${num(x.qty)}</td>
         ${bought ? `<td><div class="stack"><span>${day(x.bought_on)}</span><span class="sub">${x.status === 'wait' ? '' : esc(x.shop || '')}</span></div></td><td class="r">${num(x.buy_qty)}</td>
           ${cost ? `<td class="r">${x.price == null ? '' : won(x.price)}</td><td class="r">${x.price == null ? '' : won(x.shipping)}</td><td class="r"><b>${x.amount == null ? '' : won(x.amount)}</b>${x.unit ? `<div class="sub">개당 ${num(x.unit)}</div>` : ''}</td>` : ''}
@@ -143,7 +146,7 @@ export async function render(page, actions) {
   }
   function card(x) {
     return `<div class="m-card" data-row data-id="${x.id}"><span class="m-row"><b class="m-cust">${esc(x.item)}${x.qty ? ` · ${num(x.qty)}개` : ''}</b>${age(x)}${pill(x)}</span>
-      ${x.note || x.url ? `<span class="sub">${esc(x.note || '')}${link(x)}</span>` : ''}${where(x)}
+      ${x.note || x.url ? `<span class="sub">${esc(x.note || '')}${link(x)}</span>` : ''}${where(x)}${mailed(x)}
       <span class="sub">${day(x.asked_on)} · ${esc(x.center)} · ${esc(x.asked_by)}${x.own_bill ? '' : ` · 청구 ${esc(x.bill)}`}</span>
       ${x.bought_on || x.price != null ? `<span class="m-row sub"><span class="m-grow">${day(x.bought_on)} ${esc(x.shop || '')} ${x.buy_qty ? `${num(x.buy_qty)}개` : ''}${x.arrived_on ? ` · ${day(x.arrived_on)} 도착` : ''}</span></span>` : ''}${x.amount == null ? '' : `<span class="m-row"><span class="m-grow sub">금액 ${won(x.price)} + 배송비 ${won(x.shipping)}</span><span>합계 <b>${won(x.amount)}원</b></span></span>`}
       ${cycle(x) ? `<span class="sub">${x.bought_on && x.prev_on ? '구매 주기 ' : ''}${cycle(x, ' · ')}</span>` : ''}${x.carrier ? `<span class="m-row"><span class="m-grow">${trackLink(x, meta.carriers)}</span>${trackPill(x)}</span>` : ''}${short(x)}${shots(x)}
@@ -202,9 +205,9 @@ export async function render(page, actions) {
   }
 
   function ask() {
-    let dirty = false;
+    let dirty = false, then = false;
     const m = modal('비품 요청', `<form style="display:contents">${headForm()}<div data-lines style="display:flex;flex-direction:column;gap:12px"></div><button type="button" class="btn sm" data-add style="align-self:flex-start">${icon.plus}품목 추가</button></form>`,
-      { wide: true, canClose: () => !dirty || confirm('적은 내용을 저장하지 않고 닫을까요?'), footer: '<button type="button" class="btn" data-close>닫기</button><button type="button" class="btn primary" data-ok>요청</button>' });
+      { wide: true, canClose: () => !dirty || confirm('적은 내용을 저장하지 않고 닫을까요?'), footer: `<button type="button" class="btn" data-close>닫기</button>${isMobile() ? '' : '<button type="button" class="btn" data-then>요청하고 승인 메일 쓰기</button>'}<button type="button" class="btn primary" data-ok>요청</button>` });
     const form = m.el.querySelector('form'), lines = m.el.querySelector('[data-lines]'), center = form.elements.center;
     combo(form.elements.customer_id, { placeholder: '고객사 이름을 적어 찾기' });
     form.addEventListener('input', () => { dirty = true; });
@@ -223,10 +226,66 @@ export async function render(page, actions) {
     submit(m, form, async () => {
       const head = {}, list = [...lines.children].map(el => Object.fromEntries([...el.querySelectorAll('[name]')].map(i => [i.name, i.value])));
       for (const k of ['asked_on', 'center', 'customer_id']) if (form.elements[k]) head[k] = form.elements[k].value;
-      await api('/supplies', { method: 'POST', body: { ...head, lines: list } });
+      const { ids } = await api('/supplies', { method: 'POST', body: { ...head, lines: list } });
       dirty = false; m.close();
       if (!manage) f.tab = '';
       await again(`비품 ${list.length}건을 요청했습니다.`);
+      if (then) mail(ids);
+    });
+    m.el.querySelector('[data-then]')?.addEventListener('click', async () => { then = true; await m.el.querySelector('[data-ok]').onclick(); then = false; });
+  }
+
+  // ───────── 승인 요청 메일 ─────────
+  /** 아래 문장과 번호는 12-24 사용자가 준 양식. 무엇을 신청하는지 알 수 있게 품목명만 더함 */
+  const mailText = list => {
+    const one = x => [['요청일', x.asked_on], ['신청자', x.asked_by], ['센터명', x.center], ['품목명', x.item], ['수량', x.qty == null ? '-' : num(x.qty)], ['비고', x.note || '-']].map(([k, v], i) => `${i + 1}. ${k} : ${v}`).join('\n');
+    return `항상 업무 협조에 감사드립니다.\n\n${list.map((x, i) => (list.length > 1 ? `[비품 ${i + 1}]\n` : '') + one(x)).join('\n\n')}\n\n상기와 같이 비품 신청을 진행하오니 이에 승인을 요청드립니다.`;
+  };
+  const mailTitle = list => `비품 신청 승인 요청의 건${list.length ? ` (${list[0].item}${list.length > 1 ? ` 외 ${list.length - 1}건` : ''})` : ''}`;
+  /** 견적서와 같은 방식: 메일 파일(.eml)을 내려받아 아웃룩에서 보냄. ids 를 안 주면 내 요청 가운데 아직 메일을 만들지 않은 것 */
+  async function mail(ids) {
+    let all;
+    try { all = (await api('/supplies', { query: { status: 'wait' } })).items; } catch (e) { fail(e); return; }
+    if (!all.length) return toast('구매대기인 비품이 없습니다.', true);
+    const first = x => ids ? ids.includes(x.id) : x.mine && !x.mail_at;
+    all.sort((a, b) => first(b) - first(a));
+    const m = modal('비품 신청 승인 요청 메일', `<form style="display:contents"><div class="field"><span>승인을 요청할 비품 <span class="sub" data-n></span></span><div class="sup-pick">${all.map(x => `<label class="m-row" style="font-weight:400"><input type="checkbox" data-id="${x.id}"${first(x) ? ' checked' : ''}><span class="m-grow">${esc(x.item)}${x.qty ? ` ${num(x.qty)}개` : ''} <span class="sub">${day(x.asked_on)} · ${esc(x.center)} · ${esc(x.asked_by)}</span></span>${mailed(x)}</label>`).join('')}</div></div>
+      <label class="field">받는 사람 (여러 명은 쉼표로)<input class="inp" name="to" maxlength="1000" autocomplete="off" placeholder="승인하는 분의 이메일" value="${esc(meta.mail_to)}"></label>
+      ${manage ? '<button type="button" class="btn sm" data-keep style="align-self:flex-start">기본 받는 사람으로 저장</button>' : ''}
+      <label class="field">제목<input class="inp" name="subject" maxlength="200"></label>
+      <label class="field">본문<textarea class="inp" name="text" rows="12" style="height:auto"></textarea></label>
+      ${signatureField}
+      <span class="sub">[메일 만들기]를 누르면 메일 파일이 내려받아집니다. 열면 아웃룩에 새 메일이 열리고, [보내기]를 눌러야 나갑니다.</span></form>`,
+    { wide: true, footer: FOOT('메일 만들기') });
+    const form = m.el.querySelector('form'), el = form.elements, signed = bindSignature(m.el);
+    const chosen = () => { const on = [...form.querySelectorAll('[data-id]:checked')].map(c => Number(c.dataset.id)); return all.filter(x => on.includes(x.id)); };
+    let made = {}; // 자동으로 채운 제목·본문. 손으로 고쳤는지 알아보는 데 씀
+    const fill = () => {
+      const list = chosen(), now = { subject: mailTitle(list), text: mailText(list) };
+      for (const k in now) if (made[k] === undefined || el[k].value === made[k]) el[k].value = now[k];
+      made = { subject: made.subject === undefined || el.subject.value === now.subject ? now.subject : made.subject, text: now.text };
+      m.el.querySelector('[data-n]').textContent = `${list.length}건 고름`;
+    };
+    fill();
+    form.querySelectorAll('[data-id]').forEach(c => { c.onchange = () => {
+      if (el.text.value !== made.text) {
+        if (!confirm('고른 비품에 맞춰 본문을 새로 만듭니다. 고쳐 쓴 본문은 지워집니다. 계속할까요?')) { c.checked = !c.checked; return; }
+        el.text.value = made.text;
+      }
+      fill();
+    }; });
+    form.querySelector('[data-keep]')?.addEventListener('click', async () => {
+      try { meta.mail_to = el.to.value = (await api('/supplies/mail-to', { method: 'POST', body: { to: el.to.value } })).mail_to; toast(meta.mail_to ? '기본 받는 사람으로 저장했습니다.' : '기본 받는 사람을 비웠습니다.'); } catch (e) { showErrors(form, e); }
+    });
+    submit(m, form, async () => {
+      const list = chosen(), ok = m.el.querySelector('[data-ok]');
+      if (list.length && !el.to.value.trim() && !confirm('받는 사람이 없습니다. 아웃룩에서 직접 적을까요?')) { ok.disabled = false; return; }
+      const { eml } = await import('./quotes.js');
+      const file = await eml({ to: el.to.value.split(/[,;\s]+/).filter(Boolean), subject: el.subject.value.trim() || mailTitle(list), text: await signed(el.text.value), files: [] });
+      await api('/supplies/mail', { method: 'POST', body: { ids: list.map(x => x.id), to: el.to.value } });
+      download(file, `비품신청_승인요청_${today()}.eml`);
+      m.close();
+      await again('메일 파일을 내려받았습니다. 열면 아웃룩에 새 메일이 열립니다.');
     });
   }
 
@@ -254,7 +313,7 @@ export async function render(page, actions) {
       ${kv('구매 주기', cycle(x, ' '))}${kv('주문번호', esc(x.order_no || ''))}${kv('배송', x.carrier ? `${trackLink(x, meta.carriers)} ${trackPill(x)}` : '')}
       ${kv('도착', x.status === 'arrived' ? `${day(x.arrived_on) || '날짜 모름'}${x.arrived_qty == null || short(x) ? '' : ` · ${num(x.arrived_qty)}개`}${x.arrived_by ? ` · ${esc(x.arrived_by)}` : ''} ${short(x)}` : '')}${kv('도착 비고', esc(x.arrive_note || ''))}${kv('걸린 날', took(x))}${kv(x.status === 'rejected' ? '이유' : '구매 비고', esc(x.buy_note || ''))}</div>
       <div data-log></div><div data-photos style="display:flex;flex-direction:column"></div>
-      <div class="m-acts">${canAsk(x, r.tracker) ? '<button type="button" class="btn sm" data-ask>배송 조회</button>' : ''}${manage && ['bought', 'arrived'].includes(x.status) ? b('ship', x.carrier ? '택배 고치기' : '택배사 선택', ' sm') : ''}${manage && x.status === 'arrived' && x.bought_on ? b('arrive', '도착 내용 고치기', ' sm') : ''}${editable ? b('edit', '요청 고치기', ' sm') : ''}${manage && x.status !== 'wait' ? b('undo', x.status === 'arrived' && x.bought_on ? '도착 취소' : '구매대기로 되돌리기', ' sm') : ''}${editable && ['wait', 'rejected'].includes(x.status) ? b('del', '지우기', ' sm') : ''}</div>`,
+      <div class="m-acts">${canAsk(x, r.tracker) ? '<button type="button" class="btn sm" data-ask>배송 조회</button>' : ''}${x.status === 'wait' && !isMobile() ? b('mail', '승인 요청 메일', ' sm') : ''}${manage && ['bought', 'arrived'].includes(x.status) ? b('ship', x.carrier ? '택배 고치기' : '택배사 선택', ' sm') : ''}${manage && x.status === 'arrived' && x.bought_on ? b('arrive', '도착 내용 고치기', ' sm') : ''}${editable ? b('edit', '요청 고치기', ' sm') : ''}${manage && x.status !== 'wait' ? b('undo', x.status === 'arrived' && x.bought_on ? '도착 취소' : '구매대기로 되돌리기', ' sm') : ''}${editable && ['wait', 'rejected'].includes(x.status) ? b('del', '지우기', ' sm') : ''}</div>`,
     { footer: `<button type="button" class="btn" data-close>닫기</button>${manage && x.status === 'wait' ? b('no', '승인취소') : ''}${manage && x.status !== 'rejected' ? b('buy', x.status === 'wait' ? '구매 입력' : '구매 내역 고치기', x.status === 'wait' ? ' primary' : '') : ''}${x.status === 'bought' ? b('arrive', '도착', ' primary') : ''}` });
     photoGrid(m.el.querySelector('[data-photos]'), x, { manage, add: x.status === 'arrived' });
     const log = m.el.querySelector('[data-log]');
@@ -264,7 +323,7 @@ export async function render(page, actions) {
       try { const t = await askTrack(x); r.tracker = t.tracker; log.innerHTML = trackLog(t); draw(); } catch (err) { fail(err); }
       e.target.disabled = false;
     });
-    const go = { edit, buy, arrive, ship, no: reject,
+    const go = { mail: () => mail([x.id]), edit, buy, arrive, ship, no: reject,
       undo: () => { if (x.status !== 'bought' || confirm('적어 둔 구매 내역(구매일·금액·운송장번호)이 지워집니다. 되돌릴까요?')) quick(`/supplies/${x.id}/undo`, 'POST', '되돌렸습니다.'); },
       del: () => { if (confirm('이 요청을 지울까요?')) quick(`/supplies/${x.id}`, 'DELETE', '지웠습니다.'); } };
     m.el.querySelectorAll('[data-a]').forEach(el => { el.onclick = () => { m.close(); go[el.dataset.a](x); }; });

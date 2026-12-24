@@ -88,6 +88,7 @@ class SupplyController
             'customers' => array_map(fn($c) => ['id' => (int)$c['id'], 'name' => $c['name']], Db::all('SELECT id, name FROM customers WHERE active = 1 ORDER BY name')),
             'carriers' => array_map(fn($k, $c) => ['id' => $k, 'name' => $c[0]], array_keys(Tracking::CARRIERS), Tracking::CARRIERS),
             'tracker' => Tracking::status(),
+            'mail_to' => (string)Db::value('SELECT mail_to FROM supply_mail WHERE id = 1'),
             'bills' => array_column(Db::all('SELECT DISTINCT ' . self::BILL . ' AS b ' . self::FROM . ' WHERE r.customer_id IS NOT NULL OR r.bill_name IS NOT NULL ORDER BY b'), 'b'),
             'last' => (object)$last,
             'open' => Db::all("SELECT id, center, item, asked_on, asked_by, IF(status = 'wait', 'wait', IF(carrier IS NULL, 'ordered', 'shipping')) AS stage FROM supply_requests WHERE status IN ('wait', 'bought') ORDER BY asked_on"),
@@ -267,6 +268,47 @@ class SupplyController
     }
 
     /** 배송 조회 인증키 등록·지우기. 키는 돌려주지 않고 이력에도 남기지 않음 */
+    /** 승인 요청 메일을 만들었다고 적어 둠 (12-24 사용자). 보내는 것은 아웃룩에서 하므로 실제로 보냈는지는 알 수 없음 */
+    public function mail(Request $req): array
+    {
+        $in = $req->input();
+        $ids = array_values(array_unique(array_map('intval', is_array($in['ids'] ?? null) ? $in['ids'] : [])));
+        if (!$ids || count($ids) > 100) {
+            throw new HttpException(422, $ids ? '한 번에 100건까지 고를 수 있습니다.' : '승인을 요청할 비품을 골라 주세요.');
+        }
+        $to = $this->emails((string)($in['to'] ?? ''));
+        Db::transaction(function () use ($ids, $to) {
+            foreach ($ids as $id) {
+                $r = Db::one('SELECT * FROM supply_requests WHERE id = ? FOR UPDATE', [$id]) ?? ['status' => ''];
+                $this->must($r, ['wait']);
+                Db::update('supply_requests', ['mail_at' => date('Y-m-d H:i:s'), 'mail_by' => Auth::user()['name']], $id);
+                Audit::log('supply', 'request', $id, 'mail', ['to' => $to]);
+            }
+        });
+        return ['count' => count($ids)];
+    }
+
+    /** 승인 요청 메일의 기본 받는 사람 */
+    public function saveMailTo(Request $req): array
+    {
+        $to = $this->emails((string)$req->get('to', ''));
+        if (strlen($to) > 1000) {
+            throw HttpException::validation(['to' => '이메일 주소가 너무 많습니다.']);
+        }
+        Db::query('INSERT INTO supply_mail (id, mail_to) VALUES (1, ?) ON DUPLICATE KEY UPDATE mail_to = VALUES(mail_to)', [$to]);
+        Audit::log('supply', 'mail_to', 1, 'update', ['to' => $to]);
+        return ['mail_to' => $to];
+    }
+
+    private function emails(string $text): string
+    {
+        $list = preg_split('/[,;\s]+/', $text, -1, PREG_SPLIT_NO_EMPTY);
+        if ($bad = array_filter($list, fn($x) => !filter_var($x, FILTER_VALIDATE_EMAIL))) {
+            throw HttpException::validation(['to' => '이메일 주소를 확인해 주세요: ' . implode(', ', $bad)]);
+        }
+        return implode(', ', array_unique($list));
+    }
+
     public function saveTracker(Request $req): array
     {
         $key = trim((string)$req->get('api_key', ''));
@@ -441,7 +483,7 @@ class SupplyController
     private function view(array $r, bool $money): array
     {
         $out = ['id' => (int)$r['id'], 'own_bill' => $r['customer_id'] === null && $r['bill_name'] === null, 'mine' => (int)$r['user_id'] === Auth::id() || (int)$r['created_by'] === Auth::id()];
-        foreach (['asked_on', 'center', 'asked_by', 'bill', 'bill_name', 'item', 'note', 'url', 'status', 'bought_on', 'shop', 'buy_note', 'arrived_on', 'arrived_by', 'arrive_note', 'order_no', 'carrier', 'tracking_no'] as $k) {
+        foreach (['asked_on', 'center', 'asked_by', 'bill', 'bill_name', 'item', 'note', 'url', 'status', 'bought_on', 'shop', 'buy_note', 'arrived_on', 'arrived_by', 'arrive_note', 'order_no', 'carrier', 'tracking_no', 'mail_at', 'mail_by'] as $k) {
             $out[$k] = $r[$k];
         }
         foreach (['user_id', 'customer_id', 'qty', 'buy_qty', 'arrived_qty'] as $k) {
