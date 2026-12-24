@@ -54,7 +54,7 @@ const countOrders = rows => new Set(rows.map((r, i) => { const no = (r.data || r
 /** 주문마다 배송메세지·기사메모가 있는 카테고리 */
 const MEMO_SECTIONS = ['install', 'parcel', 'return'];
 const FIND = { all: '전체', recipient: '고객명', item: '품목명', order_no: '주문번호' };
-const findText = (d, k) => (k === 'all' ? [d.recipient, d.item, d.item_code, d.type, d.order_no, d.order_no2, d.from, d.to, d.note, d.msg, d.memo] : k === 'order_no' ? [d.order_no, d.order_no2] : k === 'item' ? [d.item, d.item_code, d.type] : [d[k]]).filter(Boolean).join(' ').toLowerCase();
+const findText = (d, k) => (k === 'all' ? [d.recipient, d.addr || d.address, d.item, d.item_code, d.type, d.order_no, d.order_no2, d.from, d.to, d.note, d.msg, d.memo] : k === 'order_no' ? [d.order_no, d.order_no2] : k === 'item' ? [d.item, d.item_code, d.type] : [d[k]]).filter(Boolean).join(' ').toLowerCase();
 const findWords = q => q.toLowerCase().split(/\s+/).filter(Boolean);
 let ym = '', listFind = { in: 'all', q: '' };
 /** 정산 금액은 공급가액·부가세·합계 세 줄로 (12-22 사용자) */
@@ -568,7 +568,7 @@ async function detail(page, actions, id, from) {
       return `<td class="r">${r.resolve === 'exclude' ? '<span class="sub">제외</span>' : x.amount == null ? `<span class="tag o">${c.blank.includes(x.name) ? '단가 없음' : '모름'}</span>` : `<b>${won(Math.round(x.amount))}</b>`}${how && (c.qty ?? d.qty ?? 1) != 1 || x.rate != null && x.rate !== 1 || x.amount == null && how ? `<div class="sub">${how}</div>` : ''}</td>`;
     };
     return `<tr${picked.has(r.id) ? ' class="sel"' : ''}>${edit ? `<td><input type="checkbox" data-pick="${r.id}" aria-label="순번 ${r.no}"${picked.has(r.id) ? ' checked' : ''}></td>` : ''}<td>${r.no}</td><td>${esc(d.date?.slice(5) || '—')}${d.reg_date && d.reg_date !== d.date ? `<div class="sub">등록 ${esc(d.reg_date.slice(5))}</div>` : ''}</td>${many ? `<td>${esc(r.customer)}</td>` : ''}
-      <td>${esc(d.recipient || '—')}</td>
+      <td><span class="stack"><button type="button" class="ct-link" data-order="${r.id}" title="주소와 메모 보기">${esc(d.recipient || '상세')}</button>${d.address ? `<span class="sub">${esc(d.address.split(' ').slice(0, 2).join(' '))}</span>` : ''}</span></td>
       <td class="wrap" style="min-width:130px"><span class="stack"><span>${esc(name || '—')}</span>${more ? `<span class="sub">${esc(more)}</span>` : ''}${extras ? `<span class="sub">${extras}</span>` : ''}</span></td>
       <td class="r">${qty}</td><td>${esc(d.order_no || '—')}</td>${hasMemo() ? `<td class="wrap" style="min-width:150px"><span class="stack">${memoText(r) || '<span class="sub">—</span>'}</span></td>` : ''}${hasCod() ? `<td class="r">${codText(d)}</td>` : ''}
       <td class="wrap" style="min-width:104px"><span class="stack"><span>${esc(shortName(c.grade) || '—')}${linkBtn('item', r.src, r.section)}</span>${c.split?.length ? `<span class="sub"${c.split.some(x => x.value == null) ? ' style="color:var(--orange)"' : ''}>${esc(splitWhy(c))}</span>` : ''}${r.section === 'install' ? `<span class="sub">${edit ? `<select class="ps-region" data-region="${r.id}" aria-label="권역"><option value="">${d.region ? '주소대로' : REGIONS[c.region] || '권역 없음'}</option>${Object.entries(REGIONS).filter(([k]) => d.region === k || k !== c.region).map(([k, l]) => `<option value="${k}"${d.region === k ? ' selected' : ''}>${l}</option>`).join('')}</select>` : REGIONS[c.region] || ''}</span>` : ''}${r.section === 'install' ? `<span class="sub">${esc(c.rate_name || (c.rate === 1 ? '청구율 기본' : '청구율 모름'))} ${pct(c.rate)}${linkBtn('delivery', r.delivery_src, 'delivery')}</span>` : ''}${r.section === 'storage' && (edit || d.center) ? `<span>${centerPick(r, edit)}</span>` : ''}${r.section === 'storage' && c.claim == null && c.grade ? (d.stock != null ? `<span class="sub">청구 수량 ${c.qty == null ? '미입력' : `${dec(c.qty)}${esc(c.qty_unit || '')}`}</span><span class="sub">${typedQty(r) ? '적재 기준으로 계산한 값이 아님' : palletText(r)}</span>${edit ? '<button type="button" class="ct-link" data-go="pallet" style="align-self:flex-start">적재 기준 적기</button>' : ''}` : edit ? `<label class="sub">청구 수량${c.qty_unit ? `(${esc(c.qty_unit)})` : ''} <input class="inp sm" data-qty="${r.id}" inputmode="decimal" value="${d.qty ?? ''}" placeholder="${c.qty ?? '자동'}" style="display:inline-block;width:76px"></label>` : `<span class="sub">청구 수량 ${won(c.qty)}${esc(c.qty_unit || '')}</span>`) : ''}</span></td>
@@ -657,6 +657,7 @@ async function detail(page, actions, id, from) {
     each('[data-qty-clear]', b => { b.onclick = () => put({ ids: [Number(b.dataset.qtyClear)], qty: '' }); });
     each('[data-qty]', el => { el.onchange = () => put({ ids: [Number(el.dataset.qty)], qty: el.value.trim() }); });
     each('[data-note]', el => { el.onchange = () => put({ ids: [Number(el.dataset.note)], note: el.value }); });
+    each('[data-order]', b => { b.onclick = () => orderInfo(s.rows.find(r => r.id === Number(b.dataset.order))); });
     each('[data-relink]', b => { b.onclick = () => relink(s.rows.find(r => r.id === Number(b.dataset.relink)), b.dataset.kind); });
     each('[data-link]', el => { el.onchange = () => { const [kind, customer, section, src] = JSON.parse(el.dataset.link); act(() => api(`/partner-settlements/${id}/map`, { method: 'POST', body: { kind, customer, section, src, target: el.value } })); }; });
     count();
@@ -670,6 +671,22 @@ async function detail(page, actions, id, from) {
       const text = on ? `고객사 청구 공급가 ${won(s.summary.settled_total.supply)}원으로 확정할까요?\n${s.summary.stages.filter(x => x.level).map(x => `${STAGES[x.level]} ${x.name} ${won(x.supply)}원`).join('\n')}\n확정하면 나중에 계약 단가가 바뀌어도 이 금액은 그대로입니다.` : '확정을 해제할까요? 지금 계약 단가로 다시 계산합니다.';
       if (confirm(text)) act(() => api(`/partner-settlements/${id}/confirm`, { method: 'POST', body: { confirmed: on, version: s.version } })).then(ok => ok && toast(on ? '확정했습니다.' : '확정을 해제했습니다.'));
     });
+  }
+
+  /** 주문 한 건의 주소·메모·착불·단가 (12-24 사용자 "주문건의 주소를 볼수 있는 화면"). 주소는 이 화면에만 나오고 문서와 엑셀에는 넣지 않음 */
+  function orderInfo(r) {
+    const d = r.data, c = r.calc, off = r.resolve === 'exclude';
+    const addr = d.addr || d.address ? `<b>${esc(d.addr || d.address)}</b>${d.addr || r.bill_row ? '' : '<div class="sub">번지까지 보려면 파일을 다시 올려 주세요</div>'}` : '<span class="sub">원자료에 주소가 없습니다</span>';
+    const memo = MEMO_SECTIONS.includes(r.section) ? [['배송메세지', esc(d.msg || '') || '—'], ['기사메모', esc(d.memo || '') || '—']] : [];
+    const list = [
+      ...(r.section === 'transport' || r.section === 'storage' ? [] : [['주소', addr]]), ...(r.section === 'install' ? [['권역', esc(REGIONS[c.region] || '모름')]] : []), ...memo,
+      ...(r.section === 'install' ? [['착불', codText(d)]] : []), ['비고', esc(d.note || '')],
+      ['주문번호', esc([...new Set([d.order_no, d.order_no2].filter(Boolean))].join(' / '))], ['일자', esc([d.date, d.reg_date && d.reg_date !== d.date && `등록 ${d.reg_date}`].filter(Boolean).join(' · '))],
+      ['품목', esc([d.item, d.item_code, d.type].filter(Boolean).join(' · '))], ['수량', d.qty == null ? '' : won(d.qty)], ['주문유형 · 상태', esc(typeOf(r))],
+      ['계약 단가 항목', c.grade ? `${esc(shortName(c.grade))}${c.split?.length ? `<div class="sub">${esc(splitWhy(c))}</div>` : ''}` : ''], ...(r.section === 'install' ? [['청구율', `${esc(c.rate_name || '')} ${pct(c.rate)}`.trim()]] : []),
+      ...c.levels.map(l => [`${STAGES[l.level]} ${esc(l.name)}`, off ? '제외' : l.amount == null ? '모름' : `${won(Math.round(l.amount))}원`]), ['원자료 금액', c.claim == null ? '' : `${won(c.claim)}원`],
+    ].filter(x => x[1]);
+    modal(`순번 ${r.no}${d.recipient ? ` · ${d.recipient}` : ''}`, `<table class="t ps-order"><tbody>${list.map(([k, v]) => `<tr><th style="width:150px;text-align:left">${k}</th><td class="wrap">${v}</td></tr>`).join('')}</tbody></table>`, { footer: '<button type="button" class="btn" data-close>닫기</button>' });
   }
 
   /** 자동으로 찾은 단가나 청구율이 틀렸을 때 바꾸기. 둘은 따로 이음. 같은 표기의 다른 줄에도 함께 적용 */

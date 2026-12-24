@@ -72,6 +72,13 @@ export const mask = v => v
   .replace(/[#*]\s*\d{3,}[#*]?|\d{3,}\s*[#*]/g, '***')
   .replace(/\d+\s*동\s*\d+\s*호|\d{2,}\s*호(?![가-힣])/g, '***');
 
+/** 화면에서 보는 주소: 도로명·지번의 번호까지만. 동·호수와 건물 이름은 서버로 보내지 않음 (서버 SettlementController::street 와 같음) */
+export const street = raw => {
+  const v = raw.trim().replace(/\s+/g, ' ');
+  const m = /^.*?(?:로|길|(?<=[가-힣])(?<!\s[가나다라마바사아자차])동|리|가|읍|면) ?(?:지하 ?|산 ?)?\d+(?:-\d+)?(?:번지)?(?=[ ,(]|$)/.exec(v);
+  return mask(m ? m[0] : v.split(' ').slice(0, 3).join(' '));
+};
+
 /** 주문번호 칸에 휴대폰 번호를 적는 업체가 있음. 전화번호는 저장하지 않으므로 다른 주문번호 → 고객명과 뒤 네 자리로 바꿈 (서버 SettlementController::orderNo 와 같음) */
 export const isPhone = v => /^(\+?82[-. ]?)?0?1[016789][-. ]?\d{3,4}[-. ]?\d{4}$/.test(v) && /^(\+|0|82)|[-. ]/.test(v);
 const orderNo = r => !isPhone(r.order_no) ? r.order_no : r.order_no2 && !isPhone(r.order_no2) ? r.order_no2 : `${r.recipient || ''} ${r.order_no.slice(-4)}`.trim();
@@ -198,6 +205,7 @@ export function extract(sheet, customer = '') {
       else if (key === 'cod' && cellNum(raw) == null && !/\d/.test(raw)) r.cod_text = mask(raw).slice(0, 50); // 금액 없이 "착불"이라고만 적는 업체
       else if (NUM.has(key)) { const n = cellNum(raw); if (n == null) wrong.push([label, raw]); else r[key] = n; }
       else r[key] = ['msg', 'memo', 'note'].includes(key) ? mask(raw.replace(/\s+/g, ' ')) : key === 'address' ? raw.split(/\s+/).slice(0, 3).join(' ') : raw; // 상세 주소는 서버로 보내지 않음
+      if (key === 'address') r.addr = street(raw);
     }
     if (r.order_no && sheet.section === 'install') r.order_no = orderNo(r);
     if (r.rate > 10) r.rate /= 100; // 100 = 100%

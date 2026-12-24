@@ -23,7 +23,7 @@ use App\Modules\Quote\QuoteController;
 class SettlementController
 {
     public const SECTIONS = ['install' => '설치비', 'parcel' => '택배비', 'return' => '반품비', 'transport' => '운송비', 'storage' => '보관비', 'handling' => '입출고비', 'etc' => '기타 정산', 'labor' => '도급비'];
-    private const TEXT = ['date', 'reg_date', 'order_no', 'order_no2', 'recipient', 'address', 'item_code', 'item', 'type', 'order_type', 'status', 'center', 'team', 'from', 'to', 'ton', 'kind', 'load', 'size', 'note', 'msg', 'memo', 'cod_text', 'set', 'ship', 'grade', 'sheet'];
+    private const TEXT = ['date', 'reg_date', 'order_no', 'order_no2', 'recipient', 'address', 'addr', 'item_code', 'item', 'type', 'order_type', 'status', 'center', 'team', 'from', 'to', 'ton', 'kind', 'load', 'size', 'note', 'msg', 'memo', 'cod_text', 'set', 'ship', 'grade', 'sheet'];
     private const NUM = ['qty', 'rate', 'unit', 'amount', 'cod', 'days', 'ladder', 'lift', 'lower', 'toll', 'region_fee', 'bs', 'other', 'stock', 'per_plt', 'no_amount'];
     private const RESOLVE = ['contract', 'real', 'manual', 'exclude'];
     private const MAX_ROWS = 5000;
@@ -886,6 +886,8 @@ class SettlementController
             $v = is_scalar($r[$k] ?? null) ? trim(preg_replace('/\s+/u', ' ', (string)$r[$k])) : '';
             if ($k === 'address') {
                 $v = implode(' ', array_slice(explode(' ', $v), 0, 3));
+            } elseif ($k === 'addr') {
+                $v = self::street($v);
             } elseif (in_array($k, ['msg', 'memo', 'note'], true)) {
                 $v = self::mask($v);
             }
@@ -931,6 +933,17 @@ class SettlementController
         $v = preg_replace('/((?:비번|비밀번호|패스워드|현관|출입|공동|경비|열쇠|도어락|번호키)[^\d#*]{0,12})[\d#*][\d#* ]{2,}/u', '$1***', $v);
         $v = preg_replace('/[#*]\s*\d{3,}[#*]?|\d{3,}\s*[#*]/u', '***', $v);
         return preg_replace('/\d+\s*동\s*\d+\s*호|\d{2,}\s*호(?![가-힣])/u', '***', $v);
+    }
+
+    /**
+     * 정산 검증 화면에서만 보는 주소 (12-24 사용자). 도로명·지번의 번호까지만 남기고 그 뒤의 동·호수·건물 이름은 저장하지 않음. 번호를 못 찾으면 앞 세 마디 (settle-import.js street 와 같음)
+     * 문서와 권역에는 앞 세 마디인 address 를 그대로 씀
+     */
+    public static function street(string $v): string
+    {
+        $v = trim(preg_replace('/\s+/u', ' ', $v));
+        $hit = preg_match('/^.*?(?:로|길|(?<=[가-힣])(?<!\s[가나다라마바사아자차])동|리|가|읍|면) ?(?:지하 ?|산 ?)?\d+(?:-\d+)?(?:번지)?(?=[ ,(]|$)/u', $v, $m);
+        return self::mask($hit ? $m[0] : implode(' ', array_slice(explode(' ', $v), 0, 3)));
     }
 
     /** 저장할 양식 {name, config} */
