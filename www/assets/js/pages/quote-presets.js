@@ -8,7 +8,8 @@ const NOTE = {
   pallet: '보관비를 적을 때 직원이 보는 평수·보관료 환산표입니다.', parcel: '견적 택배비에 세변합을 적으면 그 크기까지의 공급가액이 자동으로 들어갑니다. 롯데의 운임타입은 구간(60 미만 S, 80 미만 A …)대로 채워지고, 다른 택배사는 직접 적습니다. 집화수수료 = (부가합계 − 제외금액) × 수수료율, 택배원가 = (부가합계 − 집화수수료) ÷ 1.1입니다.',
 };
 /** 택배 원가를 적는 동안 보여 주는 계산. 저장된 줄의 계산은 PresetController::parcelAmounts. 식을 바꾸면 두 곳을 함께 */
-const parcelAmounts = (total, deduct, rate) => { const fee = Math.max(0, total - deduct) * rate / 100; return { fee: Math.round(fee), cost: Math.round((total - fee) / 1.1) }; };
+const toWon = v => Math.round(Math.round(v * 1e6) / 1e6); // 163.5 가 163.4999… 로 계산되는 소수 오차를 지우고 원 단위로 (서버와 같게)
+const parcelAmounts = (total, deduct, rate) => { const fee = Math.max(0, total - deduct) * rate / 100; return { fee: toWon(fee), cost: toWon((total - fee) / 1.1) }; };
 const FREE = ['title', 'remark']; // 금액이 없는 기준은 견적 등록 권한만 있으면 고침
 
 export async function render(page, actions) {

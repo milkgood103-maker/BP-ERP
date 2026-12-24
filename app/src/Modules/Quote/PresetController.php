@@ -29,8 +29,9 @@ class PresetController
         $deduct = $d['deduct'] ?? self::PARCEL_DEDUCT;
         $supply = $total === null ? null : (int)round($total / 1.1);
         $fee = $total === null || !isset($d['rate']) ? null : max(0, $total - $deduct) * $d['rate'] / 100;
-        // 중간에 반올림하지 않고 마지막에만 원 단위로
-        return ['supply' => $supply, 'fee' => $fee === null ? null : (int)round($fee), 'cost' => $total === null ? null : (int)round(($total - (float)$fee) / 1.1), 'deduct' => $deduct];
+        // 중간에 반올림하지 않고 마지막에만 원 단위로. 163.5 가 163.4999… 로 계산되는 소수 오차는 먼저 지움 (화면 parcelAmounts 와 같게, PHP 판에 따라 round 가 다르지 않게)
+        $won = fn(float $v): int => (int)round(round($v, 6));
+        return ['supply' => $supply, 'fee' => $fee === null ? null : $won($fee), 'cost' => $total === null ? null : $won(($total - (float)$fee) / 1.1), 'deduct' => $deduct];
     }
 
     public static function all(bool $cost): array

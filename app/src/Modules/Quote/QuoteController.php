@@ -29,8 +29,9 @@ class QuoteController
             'sections' => Sections::describe(Sections::SECTIONS, $cost),
             'preset_kinds' => Sections::describe(Sections::PRESETS, $cost),
             'presets' => PresetController::all($cost),
-            'parcel_deduct' => PresetController::PARCEL_DEDUCT,
-            'lotte_types' => ['under' => Calc::LOTTE, 'max' => Calc::LOTTE_MAX], // 택배 원가 창에서 세변합을 적으면 운임타입을 채움
+            // 택배 원가 창에서 세변합을 적으면 운임타입을 채움. 택배 원가는 원가 권한만 보므로 그 밖엔 보내지 않음
+            'parcel_deduct' => $cost ? PresetController::PARCEL_DEDUCT : null,
+            'lotte_types' => $cost ? ['under' => Calc::LOTTE, 'max' => Calc::LOTTE_MAX] : null,
             'headers' => (object)Sections::labels(PresetController::headers(), $cost),
             'titles' => self::titles(),
             'statuses' => self::STATUSES,
