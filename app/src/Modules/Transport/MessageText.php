@@ -68,10 +68,7 @@ class MessageText
         if ($audience !== 'driver' && ($d['plate_no'] || $d['driver_name'])) {
             $extra[] = '* 차량 : ' . trim(($d['plate_no'] ?? '') . ($d['driver_name'] ? ' ' . $d['driver_name'] . ' 기사' : '')) . ($d['driver_phone'] ? ' / ' . $d['driver_phone'] : '');
         }
-        // 협력사 문구의 운임: 받는 곳이 수송협력사면 수송 운임만 (1차 단가는 안 보임)
-        if ($audience === 'carrier' && ($amt = DispatchController::linkAmount($d))) {
-            $extra[] = '* 운임 : ' . number_format($amt) . '원';
-        }
+        // 운임은 문구에 넣지 않음 (12-26 사용자: 카톡으로 보낼 때 운임 정보 안 뜨게). 입력 링크 화면의 안내 단가는 따로
         if (trim((string)($d['dispatch_note'] ?? '')) !== '') {
             $extra[] = '* 비고 : ' . trim((string)$d['dispatch_note']);
         }

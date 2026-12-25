@@ -36,8 +36,8 @@ class DispatchController
      */
     public const NO_CAR_SQL = "(d.status IN ('waiting','assigned') AND (d.plate_no IS NULL OR d.plate_no = '')
         AND IF(d.load_now = 1, GREATEST(d.created_at, d.load_at), d.load_at) + INTERVAL 1 HOUR < NOW())";
-    /** 상차 대기로 바뀐 뒤 30분이 지나도 완료가 안 됨 (12-21 사용자 요청, 목록 맨 위) */
-    public const STUCK_SQL = "(d.status = 'assigned' AND COALESCE(d.assigned_at, d.updated_at, d.created_at) + INTERVAL 30 MINUTE < NOW())";
+    /** 상차 대기로 바뀐 뒤 30분이 지나도 완료가 안 됨 (12-21 사용자 요청, 목록 맨 위). 상차일 전에는 띄우지 않고 상차일 당일부터 (12-26 사용자) */
+    public const STUCK_SQL = "(d.status = 'assigned' AND d.load_at < CURDATE() + INTERVAL 1 DAY AND COALESCE(d.assigned_at, d.updated_at, d.created_at) + INTERVAL 30 MINUTE < NOW())";
     /** 목록 맨 위로 올릴 배차 */
     public const TOP_SQL = '(' . self::NO_CAR_SQL . ' OR ' . self::STUCK_SQL . ')';
     /** 도착 예정이 하차 기한보다 늦음 */
