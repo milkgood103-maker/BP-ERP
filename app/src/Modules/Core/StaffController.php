@@ -49,7 +49,7 @@ class StaffController
                 'company' => Affiliation::shown($u['company']), 'center_id' => $u['center_id'], 'center_name' => $u['center_name'], 'attendance_name' => $u['attendance_name'],
                 'active' => (int)$u['active'], 'no_login' => (int)$u['no_login'], 'login_id' => $u['no_login'] ? null : $u['login_id'], 'custom' => $u['role'] !== 'ceo' && isset($custom[(string)$u['id']]),
                 'emp_no' => $p ? $p['emp_no'] : $u['emp_no'], 'hired_on' => $p ? $p['hired_on'] : $u['hired_on'], 'left_on' => $p['left_on'] ?? null, 'payroll' => (bool)$p,
-            ];
+            ] + MailProfile::of($u);
         }
         // 직급 순 (12-23 사용자): 권한표에 적은 순서. 퇴사는 뒤로, 같은 직급은 이름 순
         $rank = array_flip(array_keys($labels));
@@ -160,7 +160,7 @@ class StaffController
             'name' => trim(preg_replace('/\s+/u', ' ', (string)Input::str($in, 'name', 50))),
             'phone' => Input::str($in, 'phone', 30), 'company' => Affiliation::kept(Input::str($in, 'company', 100), $before['company'] ?? null), 'center_id' => Input::int($in, 'center_id'),
             'attendance_name' => Input::str($in, 'attendance_name', 80), 'active' => $before && array_key_exists('active', $in) ? Input::bool($in, 'active') : (int)($before['active'] ?? 1),
-        ];
+        ] + MailProfile::clean($in);
         $errors = [];
         if (mb_strlen($data['name']) < 2) {
             $errors['name'] = '이름을 적어 주세요.';

@@ -1,6 +1,7 @@
 // 직원 등록 (12-23 사용자): 가입 전에 직원을 먼저 등록하고, 가입하면 [권한 관리]에서 확인하고 연결. 급여·주민번호는 급여 관리에서
 import { addCompany, companiesModal } from '../companies.js';
 import { api, bindPhone, can, esc, fail, formData, icon, lookups, modal, nameOptions, options, phoneNo, showErrors, state, toast, today } from '../core.js';
+import { profileFields } from '../signature.js';
 
 /** 근무연수 (12-23 사용자). 입사한 날부터 오늘까지, 퇴사일이 있으면 그날까지 일한 것으로 셈. 예) 2024-09-18 → 2026-12-23 = 2년 3개월 5일 */
 export function tenure(from, left, now = today()) {
@@ -77,6 +78,7 @@ export async function render(page, actions) {
       <label class="field">센터<select class="inp" name="center_id">${options(L.centers, u.center_id, { empty: '—' })}</select></label>
       <label class="field">근태 관리 이름<input class="inp" name="attendance_name" maxlength="80" value="${esc(u.attendance_name || '')}" placeholder="비우면 이름과 같음"></label>
       ${u.id ? `<label class="field">재직 상태<select class="inp" name="active"><option value="1">재직</option><option value="0"${u.active ? '' : ' selected'}>퇴사${joined ? ' (로그인 차단)' : ''}</option></select></label>` : ''}</div>
+      <details${u.mail_bp || u.mail_chunil || u.chunil_title || u.chunil_dept ? ' open' : ''}><summary style="cursor:pointer;font-weight:600;padding:4px 0">메일 서명에 넣을 정보</summary><div class="grid g2" style="margin-top:8px">${profileFields(u)}</div></details>
       <span class="sub">근태 관리 이름은 출퇴근 설문에 적는 이름과 같아야 근무일수가 이어집니다.${u.payroll ? ' 사원번호와 입사일은 급여 관리에서 바꿉니다.' : ''}${joined ? ' 비밀번호는 권한 관리에서 바꿉니다.' : ' 직원이 나중에 앱에서 가입하면 권한 관리에서 확인하고 이 직원과 연결합니다.'}</span><div class="notice" data-role-note role="status" hidden></div></form>`,
     { footer: `${u.id && u.no_login && !u.payroll ? '<button type="button" class="btn" data-del style="margin-right:auto">삭제</button>' : ''}${u.id && can('payroll.manage') ? '<a class="btn" href="#/payroll/staff" data-pay>급여 설정으로</a>' : ''}<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>저장</button>` });
     const f = m.el.querySelector('[data-f]');

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Core;
 
+use App\Core\Audit;
 use App\Core\Auth;
 use App\Core\Db;
 use App\Core\HttpException;
@@ -46,27 +47,35 @@ class AuthController
         return ['ok' => true];
     }
 
-    /** 내 메일 서명. 저장한 적이 없으면 이름·직급·연락처로 만든 처음 값 */
+    /** 메일 창의 서명: 전에 직접 쓴 글(없으면 빈 글)과 로고 서명에 들어갈 내 정보 */
     public function signature(Request $req): array
     {
         $this->internalOnly();
-        $u = Auth::publicUser(Auth::user());
-        $row = Db::one('SELECT body FROM mail_signatures WHERE user_id = ?', [$u['id']]);
-        if ($row) {
-            return ['body' => $row['body'], 'saved' => true];
-        }
-        $lines = ['BP프렌즈', $u['name'] . ' ' . $u['role_label'], $u['phone'] ? '연락처 ' . $u['phone'] : ''];
-        return ['body' => implode("\n", array_filter($lines)), 'saved' => false];
+        $u = Auth::user();
+        return [
+            'body' => (string)Db::value('SELECT body FROM mail_signatures WHERE user_id = ?', [$u['id']]),
+            'me' => ['name' => $u['name'], 'title' => Auth::publicUser($u)['role_label'], 'phone' => $u['phone']] + MailProfile::of($u),
+        ];
     }
 
+    /** 보낸 것만 저장: body 직접 쓴 글, 그 밖에는 내 서명 정보 */
     public function saveSignature(Request $req): array
     {
         $this->internalOnly();
-        $body = rtrim(str_replace("\r\n", "\n", (string)($req->input()['body'] ?? '')));
-        if (mb_strlen($body) > 2000) {
-            throw HttpException::validation(['body' => '서명은 2,000자까지 저장할 수 있습니다.']);
+        $in = $req->input();
+        $data = MailProfile::clean($in);
+        if (array_key_exists('body', $in)) {
+            $body = rtrim(str_replace("\r\n", "\n", (string)$in['body']));
+            if (mb_strlen($body) > 2000) {
+                throw HttpException::validation(['body' => '서명은 2,000자까지 저장할 수 있습니다.']);
+            }
+            Db::query('INSERT INTO mail_signatures (user_id, body, updated_at) VALUES (?, ?, NOW()) ON DUPLICATE KEY UPDATE body = VALUES(body), updated_at = NOW()', [Auth::id(), $body]);
         }
-        Db::query('INSERT INTO mail_signatures (user_id, body, updated_at) VALUES (?, ?, NOW()) ON DUPLICATE KEY UPDATE body = VALUES(body), updated_at = NOW()', [Auth::id(), $body]);
+        if ($data) {
+            $u = Auth::user();
+            Db::update('users', $data + ['updated_at' => date('Y-m-d H:i:s')], (int)$u['id']);
+            Audit::log('core', 'staff', (int)$u['id'], 'update', Audit::diff($u, $data));
+        }
         return ['ok' => true];
     }
 

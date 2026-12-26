@@ -298,7 +298,7 @@ async function detail(page, actions, key) {
       <label class="field">본문<textarea class="inp" data-text rows="12" style="height:auto">안녕하세요. ${esc(state.user.name)}입니다.\n\n${ymText(d.ym)} ${esc(d.customer_info.name)} ${what}를 첨부와 같이 보내 드립니다.\n\n- 정산월 : ${ymText(d.ym)}\n- 공급가액 : ${won(d.supply)}원 (VAT 별도)\n- 합계금액 : ${won(d.total)}원 (VAT 포함)\n\n확인하시고 문의 사항이 있으시면 회신 부탁드립니다.\n감사합니다.</textarea></label>
       ${signatureField}
       <span class="sub">[메일 만들기]를 누르면 엑셀이 첨부된 메일 파일이 내려받아집니다. 열면 아웃룩에 새 메일이 열리고, [보내기]를 눌러야 나갑니다.</span></div>`,
-    { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>메일 만들기</button>' });
+    { wide: true, footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>메일 만들기</button>' });
     const signed = bindSignature(m.el);
     const $ = q => m.el.querySelector(q), ok = $('[data-ok]');
     ok.onclick = async () => {
@@ -310,7 +310,7 @@ async function detail(page, actions, key) {
       try {
         // 거래명세서·정산서는 엑셀만 첨부, PDF 는 쓰지 않음 (12-22 사용자 "안써", "필요없어")
         const files = [{ name: `${base()}.xlsx`, type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', blob: xlsxBlob() }];
-        download(await eml({ to, subject: $('[data-subject]').value.trim() || subject, text: await signed($('[data-text]').value), files }), `${base()}_메일.eml`);
+        download(await eml({ to, subject: $('[data-subject]').value.trim() || subject, ...await signed($('[data-text]').value), files }), `${base()}_메일.eml`);
         await api('/settlement-docs/logs', { method: 'POST', body: { ...key, to, files: `${what} 엑셀`, supply: d.supply } });
         m.close(); await load();
         toast('메일 파일을 내려받았습니다. 열면 아웃룩에 첨부된 새 메일이 열립니다.');

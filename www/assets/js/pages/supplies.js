@@ -282,7 +282,7 @@ export async function render(page, actions) {
       const list = chosen(), ok = m.el.querySelector('[data-ok]');
       if (list.length && !el.to.value.trim() && !confirm('받는 사람이 없습니다. 아웃룩에서 직접 적을까요?')) { ok.disabled = false; return; }
       const { eml } = await import('./quotes.js');
-      const file = await eml({ to: el.to.value.split(/[,;\s]+/).filter(Boolean), subject: el.subject.value.trim() || mailTitle(list), text: await signed(el.text.value), files: [] });
+      const file = await eml({ to: el.to.value.split(/[,;\s]+/).filter(Boolean), subject: el.subject.value.trim() || mailTitle(list), ...await signed(el.text.value), files: [] });
       await api('/supplies/mail', { method: 'POST', body: { ids: list.map(x => x.id), to: el.to.value } });
       download(file, `비품신청_승인요청_${today()}.eml`);
       m.close();

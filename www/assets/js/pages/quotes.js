@@ -538,7 +538,7 @@ async function editor(page, actions, idText) {
       <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn primary" data-k="pdf">PDF</button><button type="button" class="btn primary" data-k="xlsx">엑셀</button><button type="button" class="btn" data-k="both">PDF + 엑셀</button></div>
       <p class="sub" style="margin:14px 0 0;font-size:12.5px">고르면 메일 파일이 내려받아집니다. 내려받은 파일을 열면 아웃룩에 받는 사람·제목·본문·첨부가 들어간 새 메일이 열리고, [보내기]만 누르면 됩니다.<br>처음 한 번, 브라우저 다운로드 목록에서 이 파일의 [⋯] → "이 유형의 파일 항상 열기"를 고르면 다음부터 아웃룩이 바로 열립니다.</p>
       <div style="margin-top:14px">${signatureField}</div>`,
-    { footer: '<button type="button" class="btn" data-close>취소</button>' });
+    { wide: true, footer: '<button type="button" class="btn" data-close>취소</button>' });
     const signed = bindSignature(m.el);
     m.el.querySelectorAll('[data-k]').forEach(b => b.onclick = async () => {
       if (b.disabled) return;
@@ -550,7 +550,7 @@ async function editor(page, actions, idText) {
         if (k !== 'pdf') files.push({ name: `${fileBase()}.xlsx`, type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', blob: xlsxBlob() });
         const subject = `${official(meta, q.customer_name)} ${q.title} 송부 件`.replace(/\s+/g, " ");
         const text = `안녕하세요 ${state.user.name}입니다.\n\n요청하신 내용을 기반으로 견적서를 첨부와 같이 송부드립니다.\n검토 부탁드리며 문의 사항이 있으시면 편하게 회신 부탁드립니다.\n\n감사합니다.`;
-        download(await eml({ to: q.emails || [], subject, text: await signed(text), files }), `${fileBase()}_메일.eml`);
+        download(await eml({ to: q.emails || [], subject, ...await signed(text), files }), `${fileBase()}_메일.eml`);
         m.close();
         toast('메일 파일을 내려받았습니다. 열면 아웃룩에 첨부된 새 메일이 열립니다.');
       } catch (e) { fail(e); m.el.querySelectorAll('[data-k]').forEach(x => { x.disabled = false; }); b.textContent = { pdf: 'PDF', xlsx: '엑셀', both: 'PDF + 엑셀' }[b.dataset.k]; }
@@ -668,23 +668,28 @@ export function sheetRows(q, meta) {
 }
 
 /** 메일 본문: 맑은 고딕 9pt (12-22 사용자). 글자만 보내면 글꼴을 정할 수 없어 HTML 로 만듦. 아웃룩이 바깥 글꼴을 잇지 않으므로 줄마다 적음 */
-export function mailHtml(text) {
+export function mailHtml(text, sign = '') {
   const font = "font-family:'맑은 고딕','Malgun Gothic',sans-serif;font-size:9.0pt";
   return `<html><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8"><style>body, p.MsoNormal, td, th { ${font}; } p.MsoNormal { margin: 0; }</style></head><body lang="KO" style="${font}">`
-    + text.split(/\r?\n/).map(l => `<p class="MsoNormal" style="margin:0;${font}"><span style="${font}">${l.trim() ? esc(l) : '&nbsp;'}</span></p>`).join('\r\n') + '</body></html>';
+    + text.split(/\r?\n/).map(l => `<p class="MsoNormal" style="margin:0;${font}"><span style="${font}">${l.trim() ? esc(l) : '&nbsp;'}</span></p>`).join('\r\n') + sign + '</body></html>';
 }
 
-/** 보내기 전 메일(.eml, MIME). X-Unsent: 1 이면 아웃룩이 새 메일 작성 창으로 엶 */
-export async function eml({ to, subject, text, files }) {
+/** sign: 로고가 든 서명 { html, images } (signature.js). 로고는 본문과 한 묶음(multipart/related)으로 넣어 첨부 목록에 나오지 않게 함.
+ *  보내기 전 메일(.eml, MIME). X-Unsent: 1 이면 아웃룩이 새 메일 작성 창으로 엶 */
+export async function eml({ to, subject, text, sign, files }) {
   const b64 = async blob => { const u8 = new Uint8Array(await blob.arrayBuffer()); let bin = ''; for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode(...u8.subarray(i, i + 0x8000)); return btoa(bin).replace(/.{76}/g, '$&\r\n'); };
   const utf8b64 = t => btoa(String.fromCharCode(...new TextEncoder().encode(t)));
   const word = t => `=?UTF-8?B?${utf8b64(t)}?=`; // 한글 머리글(RFC 2047)
   const bd = `----=_BP_${Date.now().toString(36)}`;
+  const rel = `${bd}_rel`, images = sign?.images || [];
+  const body = ['Content-Type: text/html; charset="UTF-8"', 'Content-Transfer-Encoding: base64', '', await b64(new Blob([mailHtml(text, sign?.html)])), ''];
   const head = [
     'MIME-Version: 1.0', 'X-Unsent: 1', `To: ${to.filter(e => /^[^\s@<>,;:"()\[\]\\]+@[^\s@<>,;:"()\[\]\\]+$/.test(e)).join(', ')}`, `Subject: ${word(subject)}`,
     `Content-Type: multipart/mixed; boundary="${bd}"`, '',
-    `--${bd}`, 'Content-Type: text/html; charset="UTF-8"', 'Content-Transfer-Encoding: base64', '', (await b64(new Blob([mailHtml(text)]))), '',
+    `--${bd}`, ...(images.length ? [`Content-Type: multipart/related; type="text/html"; boundary="${rel}"`, '', `--${rel}`, ...body] : body),
   ];
+  for (const i of images) head.push(`--${rel}`, `Content-Type: image/png; name="${i.name}"`, 'Content-Transfer-Encoding: base64', `Content-ID: <${i.cid}>`, `Content-Disposition: inline; filename="${i.name}"`, '', await b64(i.blob), '');
+  if (images.length) head.push(`--${rel}--`, '');
   for (const f of files) {
     const enc = encodeURIComponent(f.name).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
     head.push(`--${bd}`, `Content-Type: ${f.type}; name="${word(f.name)}"`, 'Content-Transfer-Encoding: base64',
