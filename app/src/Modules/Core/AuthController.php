@@ -61,14 +61,22 @@ class AuthController
         return ['ok' => true];
     }
 
+    /** 대표 계정의 서명 직함은 "대표" 대신 명함처럼 (12-26 사용자). 천일택배 직책은 직접 적은 값이 먼저 */
+    private const CEO_SIGN = ['title' => '수석 매니저', 'chunil_title' => '부장 / 팀장'];
+
     /** 메일 창의 서명: 전에 직접 쓴 글(없으면 빈 글)과 로고 서명에 들어갈 내 정보 */
     public function signature(Request $req): array
     {
         $this->internalOnly();
         $u = Auth::user();
+        $me = ['name' => $u['name'], 'title' => Auth::publicUser($u)['role_label'], 'phone' => $u['phone']] + MailProfile::of($u);
+        if ($u['role'] === 'ceo') {
+            $me['title'] = self::CEO_SIGN['title'];
+            $me['chunil_title'] = $me['chunil_title'] ?: self::CEO_SIGN['chunil_title'];
+        }
         return [
             'body' => (string)Db::value('SELECT body FROM mail_signatures WHERE user_id = ?', [$u['id']]),
-            'me' => ['name' => $u['name'], 'title' => Auth::publicUser($u)['role_label'], 'phone' => $u['phone']] + MailProfile::of($u),
+            'me' => $me,
         ];
     }
 
