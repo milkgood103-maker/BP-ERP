@@ -1,7 +1,8 @@
 // 도급 관리 (12-23 사용자): 도급사마다 단가테이블 → 달마다 근태로 공급가액 계산 → 확정. 계산은 모두 서버(Modules/Outsource/Calc.php)
-import { api, esc, fail, formData, icon, modal, nameOptions, options, showErrors, today, toast, won } from '../core.js';
+import { api, esc, fail, formData, icon, modal, nameOptions, options, showErrors, toast, won } from '../core.js';
 import { colName, download, makeFormBook, readBook } from '../xlsx.js';
 import { comma, liveComma } from './quotes.js';
+import { settleMonth } from '../settle-import.js';
 import { once } from '../payslip.js';
 
 const TABS = [['bill', '월 정산'], ['rates', '단가테이블']];
@@ -12,13 +13,12 @@ const OWN = ['base', 'hourly', 'holiday', 'fee']; // 사람마다 다르게 적�
 const PCT = [['ot_x', '연장 배수', '배'], ['night_x', '심야 배수', '배'], ['health', '건강보험', '%'], ['care', '요양보험 (건강보험의)', '%'], ['pension', '국민연금', '%'], ['accident', '산재보험', '%'], ['employ', '고용보험', '%'], ['vat', '부가세', '%']];
 const n = v => Number(v || 0).toLocaleString('ko-KR', { maximumFractionDigits: 2 });
 const w = v => won(Math.round(v || 0));
-const lastMonth = () => { const [y, m] = today().split('-').map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`; };
 const ymText = s => `${s.slice(0, 4)}년 ${Number(s.slice(5))}월`;
 
 export async function render(page, actions, [tab = 'bill', firmId, month]) {
   const firms = await api('/outsource/firms');
   const f = firms.items.find(x => String(x.id) === firmId) || firms.items[0];
-  const ym = /^\d{4}-\d\d$/.test(month || '') ? month : lastMonth();
+  const ym = /^\d{4}-\d\d$/.test(month || '') ? month : settleMonth();
   const go = (t = tab, id = f?.id, m = ym) => { const h = `#/outsource/${t}/${id}/${m}`; if (location.hash === h) render(page, actions, [t, String(id), m]).catch(fail); else location.hash = h; };
   const firmForm = x => firmModal(firms, x, id => go(tab, id));
   if (!f) {

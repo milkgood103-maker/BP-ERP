@@ -4,6 +4,7 @@ import { api, can, esc, fail, icon, modal, nameOptions, pad, state, toast, today
 import { download, makeFormBook } from '../xlsx.js';
 import { billSheet, detailSheets, forExcel, pages, settleSheet, splitColumns, stockSheet, withVat, wrapMemo } from '../settlement-sheets.js';
 import { bindSignature, signatureField } from '../signature.js';
+import { settleMonth } from '../settle-import.js';
 import { eml } from './quotes.js';
 
 const CATS = { install: '설치비', parcel: '택배비', return: '반품비', transport: '운송비', storage: '보관비', handling: '입출고비', etc: '기타 정산', labor: '도급비' };
@@ -26,7 +27,7 @@ export async function render(page, actions, rest) {
 
 /* ---------- 목록 ---------- */
 async function list(page, actions) {
-  ym ||= lastMonth();
+  ym ||= settleMonth();
   let all = await api('/settlement-docs', { query: { ym } }), waiting = [], r, pending; // r, pending = 고른 고객사의 것만. 문서가 고객사마다 따로라 금액은 바뀌지 않음
   const names = d => [d.customer_list, ...String(d.customer_list || '').split(/,\s*/)];
   const choose = () => {

@@ -5,7 +5,7 @@ import { api, can, esc, fail, icon, modal, pad, toast, won } from '../core.js';
 import { colName, download, readBook } from '../xlsx.js';
 import * as C from '../carrier-import.js';
 import { combo } from '../combo.js';
-import { payName, plain } from '../settle-import.js';
+import { payName, plain, settleMonth } from '../settle-import.js';
 
 const HANJIN_URL = 'https://focus.hanjin.com/login'; // 한진택배 (12-23 사용자). 링크만이고 자료는 주고받지 않음
 const OWN = '당사 부담 (고객사 청구 안 함)';
@@ -30,7 +30,7 @@ export async function render(page, actions, rest) {
 
 /* ---------- 목록: 정산서별 · 고객사별 ---------- */
 async function list(page, actions) {
-  ym ||= month(1);
+  ym ||= settleMonth();
   let r = await api('/carrier-bills', { query: { ym } });
   const months = [...new Set([ym, month(0), month(1), ...r.months])].sort().reverse();
   actions.innerHTML = `<select class="inp" data-ym aria-label="정산월" style="width:auto">${months.map(m => `<option value="${m}"${m === ym ? ' selected' : ''}>${ymText(m)}</option>`).join('')}</select>
@@ -259,7 +259,7 @@ const TRIP = {
 const tripPlace = x => [x.from, x.via, x.to].filter(Boolean).join(' → ');
 async function matchTrips(page, actions, month0) {
   if (/^20\d\d-\d\d$/.test(month0 || '')) ym = month0;
-  ym ||= month(1);
+  ym ||= settleMonth();
   const edit = can('settle.edit'), f = { side: '', state: '', party: '', q: '' };
   let r;
   const months = [...new Set([ym, ...Array.from({ length: 13 }, (_, i) => month(i))])].sort().reverse();
@@ -401,7 +401,7 @@ async function detail(page, actions, id) {
 /* ---------- 정산서 올리기 ---------- */
 async function upload(page, actions) {
   const S = await api('/carrier-bills/setup');
-  const st = { ym: month(1), side: 'buy', sidePicked: false, carrier: '', auto: false, vat: false, file: '', book: null, kind: '', sheets: [], busy: false };
+  const st = { ym: settleMonth(), side: 'buy', sidePicked: false, carrier: '', auto: false, vat: false, file: '', book: null, kind: '', sheets: [], busy: false };
   actions.innerHTML = link('#/carrier-bills', '목록');
   page.innerHTML = `<section class="card"><div class="card-h"><h2>1. 정산서 고르기</h2></div><div class="card-b"><label class="drop-box"><b>정산서 엑셀 파일을 여기에 끌어다 놓으세요</b><span class="sub">눌러서 골라도 됩니다 · .xlsx, .csv</span><input type="file" data-file accept=".xlsx,.csv" aria-label="정산서 엑셀 파일"></label><div class="grid">
       <label class="field">정산월<input class="inp" type="month" data-ym value="${st.ym}"></label>
