@@ -131,7 +131,7 @@ export function detailSummary(v, places) {
       ${kv('도착 예정', esc(mdhm(v.eta_at, v.load_at)))}
       ${kv('실제 도착', esc(mdhm(v.arrived_at)))}
       ${kv('협력사', esc([v.carrier_name, v.haul_carrier_name].filter(Boolean).join(' → ')))}
-      ${kv('차량번호', esc(v.plate_no))}${kv('입차 예정', esc(mdhm(v.entry_at)))}
+      ${kv('차량번호', esc(v.plate_no))}${kv('입차 예정', v.entry_at ? esc(mdhm(v.entry_at)) : '<span class="sub">아직 없음</span>')}
       ${v.driver_name || v.driver_phone ? kv('기사', call(v.driver_name, v.driver_phone)) : ''}
       ${kv('배차 비고', esc(v.dispatch_note))}${kv('차량 비고', esc(v.vehicle_note))}${kv('협력사 비고', esc(v.carrier_note))}${kv('메모', esc(v.memo))}
     </div>
