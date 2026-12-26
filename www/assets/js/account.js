@@ -1,5 +1,6 @@
 // 앱 회원가입, 동의 문구, 비밀번호 바꾸기 (12-22 사용자: 아이디 = 휴대폰번호, 비밀번호 숫자 4자리부터, 매니저 이상은 8자 이상 섞어서)
 import { api, bindPhone, formData, modal, showErrors, state, toast } from './core.js';
+import { bpMailField } from './signature.js';
 import { savedId, savedPassword, saveLogin } from './remember.js';
 
 const STAFF = ['ceo', 'lead', 'senior', 'manager'];
@@ -53,11 +54,11 @@ export function passwordModal() {
   m.el.querySelector('[data-ok]').onclick = go;
 }
 
-/** 매니저 이상인데 비밀번호가 규칙에 안 맞을 때: 바꾸기 전에는 이 화면과 출퇴근만 열림 */
+/** 매니저 이상인데 비밀번호가 규칙에 안 맞을 때 (매니저로 바뀐 직후 등). 회사 메일 주소도 함께 받음 (12-26 사용자): 바꾸기 전에는 이 화면과 출퇴근만 열림 */
 export function mustChangeView(app, done, logout) {
-  app.innerHTML = `<div class="login"><div class="login-in"><form><h1>비밀번호를 바꿔 주세요</h1>
-    <p style="margin:0;line-height:1.6">${state.user.role_label} 계정은 거래처와 금액을 볼 수 있어 더 안전한 비밀번호가 필요합니다. 바꾸면 바로 메뉴가 열립니다.</p>
-    ${passwordFields()}<button class="btn primary lg">바꾸고 시작하기</button>
+  app.innerHTML = `<div class="login"><div class="login-in"><form><h1>비밀번호·메일 주소 정하기</h1>
+    <p style="margin:0;line-height:1.6">${state.user.role_label} 계정은 거래처와 금액을 볼 수 있어 더 안전한 비밀번호가 필요합니다. 메일 주소는 거래처에 보내는 메일의 서명에 들어갑니다. 저장하면 바로 메뉴가 열립니다.</p>
+    ${passwordFields()}${bpMailField(state.user.mail_bp, ' required')}<button class="btn primary lg">저장하고 시작하기</button>
     ${state.user.can_punch ? '<a class="btn lg" href="#/punch">출퇴근만 먼저 찍기</a>' : ''}<button type="button" class="btn link" data-out>로그아웃</button></form></div></div>`;
   const f = app.querySelector('form');
   f.current.focus();

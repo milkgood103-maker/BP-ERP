@@ -6,11 +6,11 @@ const { eml } = await import('../www/assets/js/pages/quotes.js');
 
 let bad = 0;
 const check = (name, ok) => { if (!ok) bad++; console.log(`${ok ? 'PASS' : 'FAIL'} ${name}`); };
-const me = { name: '가<상', title: '매니저', phone: '010-0000-0000', mail_bp: 'a@example.com', mail_chunil: null, chunil_title: null, chunil_dept: null };
+const me = { name: '가<상', title: '매니저', phone: '010-0000-0000', mail_bp: 'a@example.com', mail_chunil: null, chunil_title: null };
 const src = k => `cid:sign-${k}@bpfriends`, bp = signHtml('bp', me, src), chunil = signHtml('chunil', me, src);
 check('이름의 꺾쇠는 글자로', bp.includes('가&lt;상') && !bp.includes('가<상'));
 check('BP프렌즈 부서는 모두 운영본부', bp.includes('운영본부 | 매니저'));
-check('천일택배 고정 번호', ['1800-0977', '070-7166-1273', '031-460-2213'].every(x => chunil.includes(x)));
+check('천일택배 고정 부서와 번호', ['특송사업부 / 특화사업팀', '1800-0977', '070-7166-1273', '031-460-2213'].every(x => chunil.includes(x)));
 check('없는 정보는 빈 줄 없이 빠짐', !/null|undefined/.test(bp + chunil));
 
 const png = new Blob([new Uint8Array([1, 2, 3])]), files = [{ name: '정산서.xlsx', type: 'application/x', blob: png }];

@@ -236,6 +236,7 @@ class Auth
             'partner_id' => $u['partner_id'] !== null ? (int)$u['partner_id'] : null,
             'center_id' => $u['center_id'] !== null ? (int)$u['center_id'] : null,
             'phone' => $u['phone'],
+            'mail_bp' => $u['mail_bp'] ?? null,
             'internal' => self::isInternal($u),
             'permissions' => self::mustChangePassword($u) ? [] : self::permissionsFor($u['role'], (int)$u['id']),
             'can_punch' => LoginGuard::ready() && (self::isInternal($u) || $u['role'] === self::WORKER),

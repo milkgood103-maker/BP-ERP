@@ -11,14 +11,14 @@ const lines = rows => `<table ${TABLE} style="border-collapse:collapse">${rows.f
 const big = name => `<b style="${FONT};font-size:13.0pt;color:#111111;letter-spacing:1.5pt">${esc(name)}</b>`;
 const label = (k, v, color) => cell(k, `font-weight:bold;color:${color};padding-right:9px`) + cell(v);
 
-/** 서명 HTML. src(그림 이름) = 그림 주소: 화면에서는 파일, 메일에서는 cid. 비어 있는 정보는 줄을 빼고, 고정된 칸은 회사 공통 */
+/** 서명 HTML. src(그림 이름) = 그림 주소: 화면에서는 파일, 메일에서는 cid. 비어 있는 정보는 줄을 빼고, 부서·주소·대표번호는 모든 직원이 같음 */
 export function signHtml(kind, me, src) {
   const img = k => `<img src="${src(k)}" alt="${IMG[k][0]}" width="${IMG[k][1]}" height="${IMG[k][2]}" border="0" style="display:block;width:${IMG[k][1]}px;height:${IMG[k][2]}px">`;
   const one = (v, css) => v ? cell(esc(v), css) : '';
   if (kind === 'chunil') {
     const left = lines([
-      cell(`${me.chunil_title ? `${esc(me.chunil_title)} &nbsp;` : ''}${big(me.name)}`, `line-height:18.0pt${me.chunil_dept ? '' : ';padding-bottom:10px'}`),
-      one(me.chunil_dept, 'color:#595959;padding-bottom:10px'), one(me.phone), one(me.mail_chunil), one(me.mail_bp),
+      cell(`${me.chunil_title ? `${esc(me.chunil_title)} &nbsp;` : ''}${big(me.name)}`, 'line-height:18.0pt'),
+      cell('특송사업부 / 특화사업팀', 'color:#595959;padding-bottom:10px'), one(me.phone), one(me.mail_chunil), one(me.mail_bp),
     ]);
     const right = lines([cell('경기도 용인시 처인구 원삼면'), cell('맹리로 39', 'padding-bottom:10px')])
       + lines([label('TEL', '1800-0977', '#8A5200'), label('', '070-7166-1273', '#8A5200'), label('FAX', '031-460-2213', '#8A5200')]);
@@ -32,9 +32,12 @@ export function signHtml(kind, me, src) {
   return `<table ${TABLE} width="540" style="border-collapse:collapse;width:540px"><tr>${cell(img('bp'), `padding-right:24px;border-right:2px solid ${navy}`, ' width="194" valign="middle"')}${cell(info, 'padding-left:24px', ' valign="top"')}</tr></table>`;
 }
 
-const FIELDS = [['mail_bp', 'BP프렌즈 메일 주소', 150, 'hong@bpfriends.co.kr', 'bp'], ['mail_chunil', '천일택배 메일 주소', 150, 'hong@chunil.co.kr', 'chunil'], ['chunil_title', '천일택배 직책', 60, '예: 부장 / 팀장', 'chunil'], ['chunil_dept', '천일택배 부서', 100, '예: 특송사업부 / 특화사업팀', 'chunil']];
+const FIELDS = [['mail_bp', 'BP프렌즈 메일 주소', 150, '', 'bp'], ['mail_chunil', '천일택배 메일 주소', 150, 'hong@chunil.co.kr', 'chunil'], ['chunil_title', '천일택배 직책', 60, '예: 부장 / 팀장', 'chunil']];
+const DOMAIN = '@bpfriends.co.kr'; // BP프렌즈 메일은 도메인 고정, 앞부분만 적음 (12-26 사용자). 서버 MailProfile.php 와 같은 규칙
+const full = v => v && !v.includes('@') ? v + DOMAIN : v;
+export const bpMailField = (value, attr = '') => `<label class="field">BP프렌즈 메일 주소<span style="display:flex;align-items:center;gap:6px"><input class="inp" name="mail_bp" maxlength="150" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="hong" value="${esc((value || '').replace(DOMAIN, ''))}" style="flex:1;min-width:0"${attr}><span style="flex:none;font-weight:400">${DOMAIN}</span></span></label>`;
 /** 서명에 들어가는 직원 정보 칸. 직원 등록은 메일 주소만, 메일 창은 모두 */
-export const profileFields = (u, only) => FIELDS.filter(f => !only || only.includes(f[0])).map(([k, l, max, hint]) => `<label class="field">${l}<input class="inp" name="${k}" maxlength="${max}" autocomplete="off" placeholder="${hint}" value="${esc(u[k] || '')}"></label>`).join('');
+export const profileFields = (u, only) => FIELDS.filter(f => !only || only.includes(f[0])).map(([k, l, max, hint]) => k === 'mail_bp' ? bpMailField(u[k]) : `<label class="field">${l}<input class="inp" name="${k}" maxlength="${max}" autocomplete="off" placeholder="${hint}" value="${esc(u[k] || '')}"></label>`).join('');
 
 const file = k => `assets/img/sign/${k}.png`;
 
@@ -73,7 +76,7 @@ export function bindSignature(root) {
     b.disabled = true;
     try {
       await api('/auth/signature', { method: 'PUT', body });
-      Object.assign(me, body);
+      Object.assign(me, body, { mail_bp: full(body.mail_bp).toLowerCase() });
       box.querySelectorAll('.err').forEach(x => x.remove());
       box.querySelectorAll('.has-err').forEach(x => x.classList.remove('has-err'));
       $('[data-sign-edit]').hidden = true;

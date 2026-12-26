@@ -43,7 +43,16 @@ class AuthController
         if ($error) {
             throw HttpException::validation(['new' => $error]);
         }
+        // 매니저 이상이 되어 비밀번호를 새로 정할 때는 회사 메일 주소도 받음 (12-26 사용자)
+        $mail = Auth::mustChangePassword($u) ? MailProfile::clean(['mail_bp' => $in['mail_bp'] ?? $u['mail_bp'] ?? null]) : [];
+        if ($mail && $mail['mail_bp'] === null) {
+            throw HttpException::validation(['mail_bp' => '회사 메일 주소를 적어 주세요.']);
+        }
         Db::query('UPDATE users SET password_hash = ?, updated_at = NOW()' . (array_key_exists('weak_password', $u) ? ', weak_password = ' . (Password::strong($new) ? 0 : 1) : '') . ' WHERE id = ?', [password_hash($new, PASSWORD_DEFAULT), $u['id']]);
+        if ($mail) {
+            Db::update('users', $mail, (int)$u['id']);
+            Audit::log('core', 'staff', (int)$u['id'], 'update', Audit::diff($u, $mail));
+        }
         return ['ok' => true];
     }
 
