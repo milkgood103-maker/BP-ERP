@@ -424,7 +424,6 @@ async function openPanel(page, id, editing = false, prefill = null) {
           ${nowField('load_at', 'load_now', '상차 일시', '즉시 상차', v.load_at, v.load_now, '', dis, editable)}
           ${nowField('requested_arrival_at', 'unload_now', '하차 일시', '즉시 하차', v.requested_arrival_at, v.unload_now, auto, dis, editable)}
         </div>
-        <div class="grid g2"><label class="field" title="차량이 상차지에 들어가는 예정 시각 (협력사가 링크로 입력, 12-26 사용자)">입차 예정 시간 <span class="sub" style="font-weight:400">상차지</span><input class="inp" type="datetime-local" name="entry_at" value="${esc(toLocalInput(v.entry_at))}" ${dis}></label></div>
         <div class="grid g2">
           <label class="field">운송 거리${auto}<span class="unit-wrap"><input class="inp num" name="distance_km" inputmode="decimal" value="${esc(v.distance_km ?? '')}" ${dis}><i>km</i></span></label>
           <label class="field">예상 소요 시간${auto}<input class="inp" data-eta-text placeholder="예: 3시간 20분" ${dis}><input type="hidden" name="eta_at" value="${esc(toLocalInput(v.eta_at))}"></label>
@@ -463,12 +462,13 @@ async function openPanel(page, id, editing = false, prefill = null) {
         <label class="field">기사명<input class="inp" name="driver_name" value="${esc(v.driver_name)}" ${dis}></label>
         <label class="field">기사 연락처<input class="inp" name="driver_phone" inputmode="tel" value="${esc(v.driver_phone)}" ${dis}></label>
       </div>
-      <div class="grid" style="grid-template-columns:repeat(auto-fit, minmax(150px, 1fr))">
-        ${showSale ? `<label class="field" data-sale-wrap>고객사 운임 (안내 단가)${commaInput('sale_amount', v.sale_amount, dis)}</label>` : ''}
+      <div class="grid g3">
+        <label class="field" style="grid-column:span 2;white-space:nowrap" title="상차지 입차 예정 시각 (협력사가 링크로 입력)">입차 예정 시간<input class="inp" type="datetime-local" name="entry_at" value="${esc(toLocalInput(v.entry_at))}" ${dis}></label>
+        ${state.user.internal ? `<label class="field">비고<input class="inp" name="vehicle_note" maxlength="300" value="${esc(v.vehicle_note)}" ${dis}></label>` : ''}
+        ${showSale ? `<label class="field" data-sale-wrap hidden>고객사 운임 (안내 단가)${commaInput('sale_amount', v.sale_amount, dis)}</label>` : ''}
         ${showSale && state.user.internal ? `<label class="field" title="다른 고객사가 같은 구간을 문의할 때 안내하는 단가 (내부 직원만, 정산에는 안 들어감)">목표단가 (내부)${commaInput('target_amount', v.target_amount, dis)}</label>` : ''}
         ${showBuy ? `<label class="field">운임 단가 (협력사 지급)${commaInput('purchase_amount', v.purchase_amount, dis)}</label>` : ''}
         ${showBuy && state.user.internal ? '<div class="field" data-pnl style="grid-column:1/-1"></div>' : ''}
-        ${state.user.internal ? `<label class="field">비고<input class="inp" name="vehicle_note" maxlength="300" value="${esc(v.vehicle_note)}" ${dis}></label>` : ''}
         ${v.carrier_note ? `<div class="field">협력사 비고 <span class="sub" style="font-weight:400;white-space:pre-wrap">${esc(v.carrier_note)}</span></div>` : ''}
       </div>
       ${v.carrier_submitted_at ? `<span class="sub">협력사 링크 입력: ${esc(mdhm(v.carrier_submitted_at))}</span>` : ''}
@@ -620,7 +620,7 @@ async function openPanel(page, id, editing = false, prefill = null) {
     const fault = form.billing_type.value === 'company_fault';
     panel.querySelectorAll('[data-bt]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.bt === form.billing_type.value)));
     panel.querySelector('[data-bill-customer]').hidden = fault;
-    panel.querySelector('[data-sale-wrap]').hidden = fault; // 당사 귀책이면 고객사 운임 없음
+    // 고객사 운임 칸은 화면에서 숨김(12-26 사용자: 입차 예정 시간 자리). 값·자동 입력·정산은 그대로
     panel.querySelector('[data-bill-fault]').hidden = !fault;
     const split = panel.querySelector('[data-split]').checked;
     panel.querySelector('[data-split-box]').hidden = !split;
