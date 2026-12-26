@@ -307,7 +307,8 @@ $sum = fn(array $r) => [$r['claim'], array_column($r['levels'], 'amount'), array
 check('신용 100%: 단가와 기타비용이 한 번씩만', $sum($pays('발지신용')) === [5027.27, array_column($pays(null)['levels'], 'amount'), [1.0, 1.0, 1.0], [], []] && $pays('발지신용')['levels'][0]['amount'] === 5100.0 && $pays('발지신용')['levels'][2]['amount'] === 4818.0 && $pays('발지 신용')['pay']['label'] === '신용');
 check('착불 0%: 모든 단계와 기타비용이 0원, 단가 오차도 없음', $sum($r = $pays('착불')) === [0.0, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [], []] && $r['extras'] === [] && $r['pay'] === ['raw' => '착불', 'label' => '착불', 'rate' => 0.0, 'file' => 5027.27] && Calc::settle($r, null)['settled'] === 0.0);
 check('착불은 계약에 없는 타입이나 기타비용이어도 확인할 것이 없음', $pays('착불', '한진택배', ['x' => 1])['issues'] === [] && Calc::row('parcel', ['size' => 'Z', 'by_type' => true, 'amount' => 100, 'other' => 77, 'pay' => '착불'], '한진택배', $fee, $pt)['issues'] === []);
-check('정하지 않은 값은 100%로 두고 알림', $sum($pays('CD')) === [5027.27, array_column($pays(null)['levels'], 'amount'), [null, null, null], [], ['payterm']] && $pays('CD')['pay']['label'] === null);
+check('정하지 않은 값은 100%로 두고 알림', $sum($pays('CX')) === [5027.27, array_column($pays(null)['levels'], 'amount'), [null, null, null], [], ['payterm']] && $pays('CX')['pay']['label'] === null);
+check('한진 코드 CD·CT는 모두 신용 100%', array_map(fn($x) => [$pays($x)['pay']['label'], $pays($x)['pay']['rate'], $pays($x)['notes']], ['CD', 'CT', 'ct']) === array_fill(0, 3, ['신용', 1.0, []]));
 check('다른 택배사는 지불조건이 있어도 그대로', array_diff_key($pays('착불', '롯데택배'), ['claim_unit' => 1]) === array_diff_key($pays(null, '롯데택배'), ['claim_unit' => 1]) && !isset($pays('착불', '경동택배')['pay']));
 check('파일을 준 곳을 모르면 주문의 청구 협력사로', $pays('착불', '', ['worker' => '한진택배'])['pay']['rate'] === 0.0);
 check('착불이어도 직접 적은 금액은 그대로', Calc::settle($pays('착불'), 'manual', ['manual' => [0 => 1000, 1 => 900, 2 => 800]])['settled'] === 1000.0);
