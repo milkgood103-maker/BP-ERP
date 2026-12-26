@@ -45,23 +45,25 @@ export function settleSheet({ customer, from, ym, groups, cod, supply, vat, tota
   put(sh, 'C4', customer, { fit: 1 }); put(sh, 'I4', `${ym}-01`, { date: 1 }); put(sh, 'O4', from, { fit: 1 });
   /** 한쪽 표의 줄 [양식 줄, 내역 이름, 금액]. 양식에 없는 내역은 그 구분의 끝에 줄을 더함 */
   const side = defs => defs.map(([key, a, b, tail]) => {
-    const { items, subtotal, total: sum } = g(key), size = b - a + 1;
-    const list = items.map((it, i) => ({ from: i < size ? a + i : b, name: it.name, amount: it.amount, more: i >= size }));
-    return { key, list, tail: tail.map((from, i) => ({ from, amount: key === 'install' ? [subtotal, -cod, sum][i] : subtotal })) };
+    const { items } = g(key), size = b - a + 1;
+    const list = items.map((it, i) => ({ from: i < size ? a + i : b, name: it.name, amounts: it.amounts, more: i >= size }));
+    const subs = [0, 1, 2].map(i => list.reduce((n, x) => n + x.amounts[i], 0));
+    return { key, list, tail: tail.map((from, i) => ({ from, amounts: key === 'install' ? [subs, cod.map(v => -v || 0), subs.map((v, k) => v - cod[k])][i] : subs })) };
   });
   const L = side(LEFT), R = side(RIGHT), len = x => x.reduce((n, p) => n + p.list.length + p.tail.length, 0), rows = Math.max(len(L), len(R)), add = rows - 19;
   const end = {}; // 구분 → 합계 줄
   const place = (parts, col) => {
     const three = (line, f) => { for (let c = col + 2; c < col + 5; c++) line[c].fx = f(colName(c - 1)); }; // 청구금액 세 칸
-    for (let k = len(parts); k < rows; k++) { const p = parts.at(-1); p.list.push({ from: p.list.at(-1).from, name: '', amount: '', more: true }); }
+    /** 청구금액 1·2·3열 = 세부 시트 1·2·3. 양식의 2·3열에는 가운데 맞춤인 칸이 있어 금액이 있으면 오른쪽으로 */
+    const fill = (line, amounts) => [0, 1, 2].forEach(i => { const x = line[col + 2 + i]; x.v = amounts ? amounts[i] : ''; if (x.v && x.s.h) x.s = { ...x.s, h: undefined }; });
+    for (let k = len(parts); k < rows; k++) { const p = parts.at(-1); p.list.push({ from: p.list.at(-1).from, name: '', more: true }); }
     let r = 8;
     for (const x of parts.flatMap(p => [...p.list, ...p.tail.map((t, i) => ({ ...t, part: p, i }))])) {
       const line = sh.cells[r] = r in sh.cells && col > 2 ? sh.cells[r] : [...(sh.cells[r] || [])];
       for (let c = col; c < col + 5; c++) line[c] = { ...form[x.from][c] };
       if (x.more) { line[col].v = ''; for (let c = col; c < col + 5; c++) line[c].s = { ...line[c].s, bd: (line[c].s.bd || '----').replace(/^(..)./, '$1-') }; }
       if (x.name !== undefined) line[col + 1].v = x.name;
-      line[col + 2].v = x.amount; // 엑셀은 계약이 여러 벌일 때 칸 세 개를 씀. ERP 는 고객사의 계약이 하나라 첫 칸
-      if (x.amount !== '') { line[col + 3].v = 0; line[col + 4].v = 0; }
+      fill(line, x.amounts);
       if (x.part) {
         const { key, list } = x.part, a = r - x.i - list.length, b = r - x.i - 1;
         if (key !== 'install' || x.i === 0) three(line, c => `SUM(${c}${a}:${c}${b})`);
@@ -72,7 +74,7 @@ export function settleSheet({ customer, from, ym, groups, cod, supply, vat, tota
     }
     const line = sh.cells[r] = r === 27 || col > 2 ? sh.cells[r] : [];
     for (let c = col; c < col + 5; c++) line[c] = { ...form[27][c] };
-    line[col + 2].v = parts.reduce((n, p) => n + p.tail.at(-1).amount, 0); line[col + 3].v = 0; line[col + 4].v = 0;
+    fill(line, [0, 1, 2].map(i => parts.reduce((n, p) => n + p.tail.at(-1).amounts[i], 0)));
     three(line, c => parts.map(p => `${c}${end[p.key]}`).join('+'));
   };
   const right = form.map(r => r && r.slice(14)); // 요약·비고(N~P)는 제자리에 둠
@@ -96,11 +98,10 @@ const one = x => x.qty ?? 1;
 const load = x => [x.kind, x.size].filter(Boolean).join(' ');
 /** 카테고리 → [양식, 첫 자료 줄, 칸, 합계 칸]. ERP 에 저장하지 않는 칸(전화번호·메모 등)은 비워 둠 */
 const REG = x => x.reg_date || x.date; // 양식의 등록일. 따로 지정한 등록일이 없으면 일자
-const payItem = x => x.pay && x.rate === 0 ? [x.item, `(${x.pay})`].filter(Boolean).join(' ') : x.item; // 청구율 0%인 까닭 (12-26 사용자)
 const DETAIL = {
   install: ['설치비', 5, { C: 'reg_date', D: 'date', E: 'recipient', H: 'address', K: 'order_no2', L: 'order_no', M: 'order_type', N: 'status', O: x => x.item || x.type, P: 'cod', Q: 'extra_names', R: 'extra', S: 'region', T: one, U: x => x.manual ? '' : x.rate ?? 1, V: 'unit', W: 'amount' }, 'PRTVW'],
-  parcel: ['택배비', 5, { B: REG, C: 'recipient', E: 'address', F: 'carrier', G: 'order_no', H: payItem, I: one, J: 'size', K: 'extra', L: () => 1, M: x => x.manual ? '' : x.rate ?? 1, N: x => x.amount - (x.extra || 0) - PLUS(x, '작업비') - PLUS(x, '합포장비'), O: x => PLUS(x, '작업비'), P: x => PLUS(x, '합포장비'), Q: 'amount' }, 'IKLNOPQ', { H2: '합계' }],
-  return: ['반품비', 5, { B: REG, C: 'recipient', E: 'address', F: 'carrier', G: 'order_no2', H: 'order_no', I: payItem, J: one, K: 'extra', L: () => 1, M: x => x.manual ? '' : x.rate ?? 1, O: x => x.amount - (x.extra || 0) - PLUS(x, '작업비') - PLUS(x, '합포장비'), P: x => PLUS(x, '작업비'), Q: x => PLUS(x, '합포장비'), R: 'amount' }, 'JKLNOPQR'],
+  parcel: ['택배비', 5, { B: REG, C: 'recipient', E: 'address', F: 'carrier', G: 'order_no', H: 'item', I: one, J: 'size', K: 'extra', L: () => 1, M: x => x.manual ? '' : x.rate ?? 1, N: x => x.amount - (x.extra || 0) - PLUS(x, '작업비') - PLUS(x, '합포장비'), O: x => PLUS(x, '작업비'), P: x => PLUS(x, '합포장비'), Q: 'amount' }, 'IKLNOPQ', { H2: '합계' }],
+  return: ['반품비', 5, { B: REG, C: 'recipient', E: 'address', F: 'carrier', G: 'order_no2', H: 'order_no', I: 'item', J: one, K: 'extra', L: () => 1, M: x => x.manual ? '' : x.rate ?? 1, O: x => x.amount - (x.extra || 0) - PLUS(x, '작업비') - PLUS(x, '합포장비'), P: x => PLUS(x, '작업비'), Q: x => PLUS(x, '합포장비'), R: 'amount' }, 'JKLNOPQR'],
   transport: ['운송비', 5, { C: 'date', D: 'from', E: 'via', F: 'to', G: x => x.ton || x.item, H: x => x.amount - (x.extra || 0), I: 'extra_names', J: 'extra', K: 'amount' }, 'HJK'],
   storage: ['보관비', 5, { C: 'item_code', D: 'item', E: 'stock', G: 'per_plt', H: x => x.plt ?? (x.qty_unit === 'PLT' ? x.charge_qty : ''), I: x => !x.qty_unit || x.qty_unit === '평' ? x.charge_qty ?? x.qty : '', J: 'unit', K: 'amount' }, 'EFHIK'],
   handling: ['입출고비', 6, { C: REG, D: 'center', E: 'item', G: one, H: 'load', I: load, J: 'unit', K: x => x.amount - (x.extra || 0), M: 'extra_names', O: 'extra', P: 'extra', Q: 'amount' }, 'KLPQ'],
@@ -116,7 +117,7 @@ const COURIERS = [/한진/, /롯데/, /대한통운|cj/i, /로젠/, /경동/, /�
 const courierNo = n => { const i = COURIERS.findIndex(x => x.test(n)); return i < 0 ? COURIERS.length : i; };
 /**
  * 세부 시트로 나눌 묶음 [{ rows, carrier, source }]. 택배비·반품비는 택배사마다 (12-24 사용자: 한진·롯데면 택배비1·택배비2), 그 안에서 원자료의 시트마다.
- * 택배사를 모르는 줄은 그 뒤에, 직접 추가한 항목은 마지막 묶음에 넣음. carrier 는 택배사가 둘 이상일 때만 적음
+ * 택배사를 모르는 줄은 그 뒤에, 직접 추가한 항목은 마지막 묶음에 넣음. carrier 는 택배사가 둘 이상일 때만
  */
 export function splitParts(key, list) {
   const named = ['parcel', 'return'].includes(key) ? x => x.carrier || '' : () => '', auto = list.filter(x => !x.manual), added = list.filter(x => x.manual);
@@ -127,31 +128,43 @@ export function splitParts(key, list) {
   parts.at(-1).rows = [...parts.at(-1).rows, ...added];
   return parts;
 }
-/** 택배사가 둘 이상이면 정산서의 내역도 택배비1·택배비2 로 나눔. 번호는 세부 시트와 같고 더하면 전과 같은 금액 */
-export function splitItems(key, items, list) {
-  const parts = splitParts(key, list);
-  if (!parts.some(p => p.carrier)) return items;
-  return items.flatMap(it => {
-    const v = parts.map(p => Math.round(p.rows.reduce((a, x) => a + (x.items?.[it.name] || 0), 0)));
-    if (!v.some(Boolean)) return [it];
-    v[v.reduce((b, x, i) => Math.abs(x) > Math.abs(v[b]) ? i : b, 0)] += it.amount - v.reduce((a, x) => a + x, 0); // 원 단위 반올림
-    return v.map((amount, i) => ({ name: `${it.name}${i + 1}`, amount })).filter(x => x.amount);
-  });
-}
 /**
- * 카테고리 세부 정산서. 원자료의 시트가 여러 장이면 설치비1, 설치비2 로 나눔 (12-24 사용자). 한 장이면 번호 없음.
+ * 카테고리의 세부 시트 [{ name, rows, source }]. 원자료의 시트가 여러 장이면 설치비1, 설치비2 로 나눔 (12-24 사용자). 한 장이면 번호 없음.
  * 재고가 여러 센터면 보관비는 센터마다 한 장 (양식에 센터 칸이 없음). 직접 추가한 항목은 마지막 장에 넣음.
  * 원래 시트 이름(source)은 협력사 이름이 들어 있을 수 있어 화면에만 보이고 문서에는 넣지 않음
  */
-export function detailSheets(key, label, list) {
+function sheetsOf(key, label, list) {
   const parts = splitParts(key, list);
   const centers = key === 'storage' && new Set(list.map(x => x.center || '')).size > 1;
   return parts.flatMap(({ rows, carrier, source: from }, i) => {
     const name = parts.length > 1 ? `${label}${i + 1}` : label, source = parts.length > 1 && !(carrier && !from) ? from || '시트 이름 없음' : '';
-    return (centers ? groupBy(rows, x => x.center || '') : [[null, rows]]).map(([c, some]) => Object.assign(detail(key, c === null ? name : `${name}(${(c || '센터 없음').replace(/[\\/?*[\]:]/g, ' ')})`.slice(0, 31), some, carrier), { source }));
+    return (centers ? groupBy(rows, x => x.center || '') : [[null, rows]]).map(([c, some]) => ({ name: c === null ? name : `${name}(${(c || '센터 없음').replace(/[\\/?*[\]:]/g, ' ')})`.slice(0, 31), rows: some, source }));
   });
 }
-function detail(key, sheet, list, carrier = '') {
+/** 카테고리 세부 정산서 */
+export const detailSheets = (key, label, list) => sheetsOf(key, label, list).map(p => Object.assign(detail(key, p.name, p.rows), { source: p.source }));
+
+/** 정산서의 청구금액은 세 칸 */
+const COLS = 3;
+const colOf = i => Math.min(i, COLS - 1);
+/** 금액 하나를 세 칸으로. 원 단위로 반올림한 차이는 가장 큰 칸에서 맞추므로 세 칸을 더하면 늘 total */
+function spread(total, parts, pick) {
+  const v = Array(COLS).fill(0);
+  parts.forEach((p, i) => { v[colOf(i)] += p.rows.reduce((a, x) => a + pick(x), 0); });
+  const out = v.map(x => Math.round(x) || 0);
+  out[out.reduce((b, x, i) => Math.abs(x) > Math.abs(out[b]) ? i : b, 0)] += total - out.reduce((a, x) => a + x, 0);
+  return out;
+}
+/**
+ * 정산서의 내역은 양식대로 두고, 세부 시트가 여러 장이면 1·2·3번 시트의 금액을 청구금액 1·2·3열에 넣음 (12-26 사용자, 모든 구분).
+ * 한 장이면 1열만. 문서에는 양식에 없는 표시를 더하지 않음 (12-26 사용자). 네 장 이상이면 3열에 세 번째부터 모두 더함
+ * @return {{ items: { name, amounts }[], cod: number[] }} cod = 착불비 공급가
+ */
+export function splitColumns(key, items, list, cod = 0) {
+  const parts = sheetsOf(key, '', list);
+  return { items: items.map(it => ({ name: it.name, amounts: spread(it.amount, parts, x => x.items?.[it.name] || 0) })), cod: spread(cod, parts, x => (x.cod || 0) / 1.1) };
+}
+function detail(key, sheet, list) {
   const [name, first, cols, sums, fixed] = DETAIL[key], sh = start(name, sheet), base = sh.cells[first], get = (x, f) => typeof f === 'function' ? f(x) : x[f];
   const no = name === '택배비' || name === '반품비' ? 1 : 2, total = {}, col = k => ref(`${k}1`)[1], [to, terms] = ROW_SUM[key] || [];
   list.forEach((x, i) => {
@@ -176,7 +189,6 @@ function detail(key, sheet, list, carrier = '') {
   });
   for (const k of sums) calc(sh, `${k}2`, `SUM(${k}${first}:${k}${first + Math.max(list.length, 1) - 1})`, total[k] || 0, { fit: 1 });
   for (const [a, v] of Object.entries(fixed || {})) put(sh, a, v);
-  if (carrier) put(sh, 'B2', `${sheet} (${carrier})`, { b: 1, sz: 12 }); // 어느 택배사의 시트인지
   return Object.assign(sh, { landscape: true, head: first - 1 });
 }
 
