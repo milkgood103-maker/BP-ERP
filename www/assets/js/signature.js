@@ -33,8 +33,8 @@ export function signHtml(kind, me, src) {
 }
 
 const FIELDS = [['mail_bp', 'BP프렌즈 메일 주소', 150, 'hong@bpfriends.co.kr', 'bp'], ['mail_chunil', '천일택배 메일 주소', 150, 'hong@chunil.co.kr', 'chunil'], ['chunil_title', '천일택배 직책', 60, '예: 부장 / 팀장', 'chunil'], ['chunil_dept', '천일택배 부서', 100, '예: 특송사업부 / 특화사업팀', 'chunil']];
-/** 서명에 들어가는 직원 정보 칸 (직원 등록과 메일 창이 같이 씀) */
-export const profileFields = u => FIELDS.map(([k, l, max, hint]) => `<label class="field">${l}<input class="inp" name="${k}" maxlength="${max}" autocomplete="off" placeholder="${hint}" value="${esc(u[k] || '')}"></label>`).join('');
+/** 서명에 들어가는 직원 정보 칸. 직원 등록은 메일 주소만, 메일 창은 모두 */
+export const profileFields = (u, only) => FIELDS.filter(f => !only || only.includes(f[0])).map(([k, l, max, hint]) => `<label class="field">${l}<input class="inp" name="${k}" maxlength="${max}" autocomplete="off" placeholder="${hint}" value="${esc(u[k] || '')}"></label>`).join('');
 
 const file = k => `assets/img/sign/${k}.png`;
 

@@ -78,11 +78,21 @@ export async function render(page, actions) {
       <label class="field">센터<select class="inp" name="center_id">${options(L.centers, u.center_id, { empty: '—' })}</select></label>
       <label class="field">근태 관리 이름<input class="inp" name="attendance_name" maxlength="80" value="${esc(u.attendance_name || '')}" placeholder="비우면 이름과 같음"></label>
       ${u.id ? `<label class="field">재직 상태<select class="inp" name="active"><option value="1">재직</option><option value="0"${u.active ? '' : ' selected'}>퇴사${joined ? ' (로그인 차단)' : ''}</option></select></label>` : ''}</div>
-      <details${u.mail_bp || u.mail_chunil || u.chunil_title || u.chunil_dept ? ' open' : ''}><summary style="cursor:pointer;font-weight:600;padding:4px 0">메일 서명에 넣을 정보</summary><div class="grid g2" style="margin-top:8px">${profileFields(u)}</div></details>
+      <fieldset data-mail-info style="border:0;margin:0;padding:0;min-width:0;display:grid;gap:8px"><b>메일 주소 (정규직)</b><div class="grid g2">${profileFields(u, ['mail_bp', 'mail_chunil'])}</div><span class="sub">메일 서명에 들어갑니다. BP프렌즈 서명의 부서는 모두 "운영본부", 직책은 위의 직급으로 자동으로 나옵니다.</span></fieldset>
+      <span class="sub" data-mail-none>메일 주소는 정규직만 적습니다. ${u.regular === false ? '이 직원은 급여 설정이 임시직(3.3%)입니다.' : '직급을 매니저 이상으로 고르면 칸이 나옵니다.'}</span>
       <span class="sub">근태 관리 이름은 출퇴근 설문에 적는 이름과 같아야 근무일수가 이어집니다.${u.payroll ? ' 사원번호와 입사일은 급여 관리에서 바꿉니다.' : ''}${joined ? ' 비밀번호는 권한 관리에서 바꿉니다.' : ' 직원이 나중에 앱에서 가입하면 권한 관리에서 확인하고 이 직원과 연결합니다.'}</span><div class="notice" data-role-note role="status" hidden></div></form>`,
     { footer: `${u.id && u.no_login && !u.payroll ? '<button type="button" class="btn" data-del style="margin-right:auto">삭제</button>' : ''}${u.id && can('payroll.manage') ? '<a class="btn" href="#/payroll/staff" data-pay>급여 설정으로</a>' : ''}<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>저장</button>` });
     const f = m.el.querySelector('[data-f]');
     bindPhone(f.phone);
+    // 메일 주소는 정규직만, 직책은 직급을 쓰고 부서는 모두 운영본부라 칸이 없음 (12-26 사용자). 급여 설정이 있으면 그 구분, 없으면 매니저 이상을 정규직으로 봄. 감춘 칸은 보내지 않아 적어 둔 값이 지워지지 않음
+    const mailInfo = () => {
+      const regular = u.regular ?? !['worker', 'temp'].includes(fixed ? u.role : f.role.value);
+      m.el.querySelector('[data-mail-info]').hidden = m.el.querySelector('[data-mail-info]').disabled = !regular;
+      f.querySelectorAll('[data-mail-info] input').forEach(x => { x.disabled = !regular; });
+      m.el.querySelector('[data-mail-none]').hidden = regular;
+    };
+    mailInfo();
+    f.role.addEventListener('change', mailInfo);
     // 직급을 바꾸면 저장하기 전에 무엇이 달라지는지 알림
     const changed = () => joined && !fixed && f.role.value !== u.role;
     if (joined && !fixed) f.role.onchange = () => {

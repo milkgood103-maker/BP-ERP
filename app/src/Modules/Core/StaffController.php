@@ -49,6 +49,7 @@ class StaffController
                 'company' => Affiliation::shown($u['company']), 'center_id' => $u['center_id'], 'center_name' => $u['center_name'], 'attendance_name' => $u['attendance_name'],
                 'active' => (int)$u['active'], 'no_login' => (int)$u['no_login'], 'login_id' => $u['no_login'] ? null : $u['login_id'], 'custom' => $u['role'] !== 'ceo' && isset($custom[(string)$u['id']]),
                 'emp_no' => $p ? $p['emp_no'] : $u['emp_no'], 'hired_on' => $p ? $p['hired_on'] : $u['hired_on'], 'left_on' => $p['left_on'] ?? null, 'payroll' => (bool)$p,
+                'regular' => $p ? $p['regular'] : null, // 급여 설정의 정규직·임시직. 설정이 없으면 화면이 직급으로 봄
             ] + MailProfile::of($u);
         }
         // 직급 순 (12-23 사용자): 권한표에 적은 순서. 퇴사는 뒤로, 같은 직급은 이름 순
@@ -234,7 +235,7 @@ class StaffController
         return $u;
     }
 
-    /** 직원마다 오늘 적용되는 급여 설정에서 사원번호·입사일·퇴사일만. 금액과 지급처는 이 화면으로 보내지 않음 @return array<int, array> */
+    /** 직원마다 오늘 적용되는 급여 설정에서 사원번호·입사일·퇴사일과 정규직인지만. 금액과 지급처는 이 화면으로 보내지 않음 @return array<int, array> */
     private function profiles(): array
     {
         static $out = null;
@@ -243,7 +244,7 @@ class StaffController
             foreach (Db::all('SELECT user_id, effective_on, data FROM payroll_profiles ORDER BY effective_on') as $r) {
                 if (!isset($out[(int)$r['user_id']]) || $r['effective_on'] <= date('Y-m-d')) {
                     $d = json_decode($r['data'], true);
-                    $out[(int)$r['user_id']] = ['emp_no' => $d['emp_no'] ?? null, 'hired_on' => $d['hired_on'] ?? null, 'left_on' => $d['left_on'] ?? null];
+                    $out[(int)$r['user_id']] = ['emp_no' => $d['emp_no'] ?? null, 'hired_on' => $d['hired_on'] ?? null, 'left_on' => $d['left_on'] ?? null, 'regular' => ($d['kind'] ?? 'regular') === 'regular'];
                 }
             }
         }
