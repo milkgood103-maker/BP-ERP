@@ -293,7 +293,7 @@ async function upload(page, actions, [customer0, section0]) {
     const split = CATS.map(([k]) => [k, parts.filter(p => p.rows.some(r => r.section === k))]).filter(x => x[1].length > 1), docName = k => k === 'etc' ? '기타청구' : S.sections[k];
     const raws = [...new Set(rows.map(r => r.customer))], lost = raws.filter(c => !erpName(c));
     const need = [st.customer ? '' : '고객사명', st.partner ? '' : '청구 협력사명'].filter(Boolean), parcels = rows.filter(r => I.FIELDS[r.section] === I.FIELDS.parcel), pays = {};
-    for (const r of parcels) if (r.pay) pays[r.pay] = (pays[r.pay] || 0) + 1;
+    for (const r of parcels) if (r.pay) { const k = I.payName(r.pay, st.partner); pays[k] = (pays[k] || 0) + 1; }
     const noPays = parcels.filter(r => !r.pay).length, paid = Object.entries(pays).map(([k, n]) => `${k} ${won(n)}건`).join(', ');
     // 청구율은 택배사 이름과 지불조건으로 정하므로 올리기 전에 보여 줌 (12-26 사용자)
     const payNote = !parcels.length ? '' : (paid ? `<div class="notice navy">지불조건: ${esc(paid)}</div>` : '')
@@ -536,7 +536,7 @@ async function detail(page, actions, id, from) {
     const p = r.calc.pay, raw = p?.raw ?? r.data.pay;
     if (!isParcel(r)) return '<span class="sub">—</span>';
     if (p?.label) return `<span class="pill ${p.rate === 0 ? 'orange' : 'green'}">${esc(p.label)} ${pct(p.rate)}</span>`;
-    return raw ? `<span class="stack"><span class="tag o">${esc(raw)}</span><span class="sub">청구율 미정</span></span>` : '<span class="sub">지불조건 없음</span>';
+    return raw ? `<span class="stack"><span class="tag o">${esc(I.payName(raw))}</span><span class="sub">청구율 미정</span></span>` : '<span class="sub">지불조건 없음</span>';
   };
   const claimName = () => s.rows.some(isParcel) ? '원자료 청구단가' : '원자료';
   /** 택배비는 정산단가와 기타비용(제주·도서 추가 운임)을 나눠 보여 줌 (12-24 사용자) */

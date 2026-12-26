@@ -5,7 +5,7 @@ import { api, can, esc, fail, icon, modal, pad, toast, won } from '../core.js';
 import { colName, download, readBook } from '../xlsx.js';
 import * as C from '../carrier-import.js';
 import { combo } from '../combo.js';
-import { plain } from '../settle-import.js';
+import { payName, plain } from '../settle-import.js';
 
 const HANJIN_URL = 'https://focus.hanjin.com/login'; // 한진택배 (12-23 사용자). 링크만이고 자료는 주고받지 않음
 const OWN = '당사 부담 (고객사 청구 안 함)';
@@ -219,7 +219,7 @@ function rowsCard(box, base, opt = {}) {
 }
 const dispatchCell = ({ dispatch_no: no, dispatch: m }) => `<span class="stack"><span>${m.id && can('transport.dispatch.view') ? `<a href="#/dispatch/${m.id}">${esc(no)}</a>` : esc(no)}</span><span><span class="pill ${DISPATCH[m.state][0]}">${DISPATCH[m.state][1]}</span></span>${m.state === 'diff' && m.due != null ? `<span class="sub">배차 ${won(Math.round(m.due))} · 청구 ${won(m.billed)}</span>` : ''}</span>`;
 /** 지불조건과 청구율 (12-26 사용자: 한진·롯데 신용 100%, 착불 0%). 정하지 않은 값은 파일에 적힌 그대로 */
-const payCell = p => !p ? '' : p.label ? `<span class="stack"><b>${esc(p.label)}</b><span class="sub">${p.rate * 100}%</span></span>` : `<span class="stack"><span class="pill orange">${esc(p.raw)}</span><span class="sub">미정 · 100%</span></span>`;
+const payCell = p => !p ? '' : p.label ? `<span class="stack"><b>${esc(p.label)}</b><span class="sub">${p.rate * 100}%</span></span>` : `<span class="stack"><span class="pill orange">${esc(payName(p.raw))}</span><span class="sub">미정 · 100%</span></span>`;
 /** 택배 운임타입 (12-24 사용자: 세변합과 나란히). 롯데는 크기로 정하고, 크기가 없으면 짐작하지 않음. 파일의 타입이 구간과 다르면 아래에 알림 */
 const typeCell = x => {
   const p = x.ptype;

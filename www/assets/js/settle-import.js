@@ -132,6 +132,8 @@ export function guessHeader(section, rows) {
 
 /** 지불조건에 적히는 말. 머리글이 낯선 파일은 값으로 열을 찾음 */
 const PAY_WORD = /^((발지|착지)?신용|착불|착지불|선불|현불|c[dt])$/;
+/** 화면에 보일 지불조건 (12-26 사용자: 발지신용은 신용으로, 한진의 코드 CD·CT도 신용). 저장은 파일의 글자 그대로, 청구율은 서버 Calc::PAY */
+export const payName = (raw, courier = '') => /^(발지)?신용$/.test(squash(raw)) || (/한진/.test(courier) && /^c[dt]$/.test(squash(raw))) ? '신용' : raw;
 /** 지불조건 열: 머리글로 찾은 열에 값이 있으면 그 열, 아니면 적힌 값이 거의 모두 신용·착불인 열. 없으면 null */
 export function payColumn(rows, guess) {
   const values = i => rows.map(r => squash(r[i])).filter(Boolean);
