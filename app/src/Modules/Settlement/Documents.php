@@ -339,11 +339,15 @@ class Documents
             $items[$main] = ($items[$main] ?? 0) + $amount - array_sum($items);
         }
         $region = $calc['region'] ?? null;
+        // 롯데택배의 크기는 파일의 세변합 숫자 대신 변환한 운임타입 (12-26 사용자). 직접 올린 파일에는 줄마다 택배사가 없으므로 이 줄의 택배사를 찾아서 정함
+        $parcel = $section === 'parcel' || $section === 'return';
+        $courier = !$parcel ? null : (isset($data['carrier']) ? self::nationwide((string)$data['carrier']) ?? $data['carrier'] : self::courier($r));
+        $type = $parcel ? Calc::parcelType($courier, $data['size'] ?? null) : null;
         return [
             'settlement_id' => $r['settlement_id'], 'own' => $last, 'claimed' => $claimed, 'group' => $group, 'amount' => $amount, 'items' => $items,
             'cod' => $group === 'install' ? (float)($data['cod'] ?? 0) : 0.0,
             'dup' => !$old || ($r['order_no'] ?? null) === null ? null : implode('|', [$section, Calc::waybill($section, $r['order_no']), Calc::squash(Calc::source($section, $data, true)), Calc::squash(($data['order_type'] ?? '') . '|' . ($data['status'] ?? ''))]),
-            'detail' => (($type = $section === 'parcel' || $section === 'return' ? Calc::parcelType($data['carrier'] ?? null, $data['size'] ?? null)['type'] ?? null : null) !== null ? ['size' => $type] : []) + array_intersect_key($data, array_flip(self::DETAIL)) + ['settlement' => $r['settlement_id'], 'form' => $items ? array_key_last($items) : null, 'items' => $items, 'carrier' => $group === 'parcel' || $group === 'return' ? (isset($data['carrier']) ? self::nationwide((string)$data['carrier']) ?? $data['carrier'] : self::courier($r)) : null,
+            'detail' => ($type ? ['size' => $type['type']] : []) + array_intersect_key($data, array_flip(self::DETAIL)) + ['settlement' => $r['settlement_id'], 'form' => $items ? array_key_last($items) : null, 'items' => $items, 'carrier' => $courier,
                 'extra_names' => implode(', ', array_intersect_key(Calc::EXTRAS, $extras)), 'plt' => $calc['pallet']['plt'] ?? null, 'per_plt' => $calc['pallet']['per_plt'] ?? null, 'qty_unit' => $calc['qty_unit'] ?? null] + [
                 'region' => $region ? Calc::REGIONS[$region] : null, 'cod' => $group === 'install' ? ($data['cod'] ?? null) : null, 'extra' => array_sum($extras) ?: null,
                 'unit' => $claimed ? ($data['unit'] ?? null) : ($level['unit'] ?? null), 'rate' => $claimed && !isset($calc['pay']['rate']) ? ($data['rate'] ?? $level['rate'] ?? null) : ($level['rate'] ?? null), 'pay' => $calc['pay']['label'] ?? null,

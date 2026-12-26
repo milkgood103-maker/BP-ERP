@@ -125,5 +125,8 @@ check('계약 단가를 올리거나 버려 적었어도 같은 단가', $net(23
 check('진짜로 1원 넘게 다르면 그대로 오차', $net(2380, 0, 2165, 0)['orders'][0]['why'] === ['other' => -1.0] && $net(2380, 0, 2162, 0)['orders'][0]['diff'] === 2.0 && $net(2380, 3000, 2064, 2727)['orders'][0]['why'] === ['other' => 100.0]);
 check('기타비용만 다르면 기타비용만', array_keys($net(2350, 3000, 2136, 2700)['orders'][0]['why']) === ['extra:other']);
 check('부가세 별도 파일은 1원 차이도 오차', $net(2137, 0, 2136, 0, 1, false)['orders'][0]['diff'] === 1.0);
+$size = fn(string $partner, $v, array $d = []) => $doc(Documents::collect([$row(['partner_name' => $partner, 'section' => 'parcel', 'data' => ['size' => $v] + $d, 'calc' => ['v' => 2, 'settled' => 80.0, 'levels' => [$lv(0, '계약택배', 100.0), $lv(1, $partner, 80.0)]]])]), '계약택배', 'customer')['rows'][0]['detail']['size'];
+check('롯데택배는 직접 올린 파일도 세변합 대신 운임타입', $size('롯데택배', '76') === 'A' && $size('롯데택배', '59.5') === 'S' && $size('롯데택배', '164') === 'E-1' && $size('가물류', '100', ['worker' => '롯데택배']) === 'C' && $size('롯데택배', 'B') === 'B' && $size('롯데택배', '0') === null);
+check('다른 택배사는 파일에 적힌 그대로', $size('한진택배', 'A') === 'A' && $size('경동택배', '76') === '76');
 echo $fail ? "실패 $fail\n" : "모두 통과\n";
 exit($fail ? 1 : 0);

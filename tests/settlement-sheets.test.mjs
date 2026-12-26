@@ -58,5 +58,8 @@ const odd = make({ parcel: [p('한진택배', 0.5), p('롯데택배', 0.5), p('�
 check('원 단위 반올림이 있어도 세 칸의 합 = 내역 금액', [three(odd.sh, 'C', '택배비').reduce((a, x) => a + x, 0), wrong(odd.sh)], [2, []]);
 check('양식에 없는 내역은 줄을 더하고 열도 나눔', [three(make({ etc: [s('가', '주차비', 700), s('나', '주차비', 300)] }).sh, 'I', '주차비', 'JKL')], [[700, 300, 0]]);
 check('정산비고: 적은 줄 그대로, 긴 줄은 여섯 줄 안에서 나눔', [wrapMemo(''), wrapMemo('가\n\n나'), wrapMemo('가나다 '.repeat(20)).length, wrapMemo('가'.repeat(500), 5).length, wrapMemo('가'.repeat(500)).join('')], [[], ['가', '', '나'], 3, 5, '가'.repeat(500)]);
+const heads = Object.entries({ ...all, install: [s('가', '설치수수료', 1)], parcel: [p('한진택배', 1)], return: [p('한진택배', 1)] }).flatMap(([k, l]) => detailSheets(k, k, l));
+check('세부 시트의 4행 머리글은 모두 위쪽 테두리가 있음', heads.filter(h => h.cells[4].some(c => c && c.s.bd?.[2] !== 't')).map(h => h.sheet), []);
+check('택배비 시트의 칸 이름은 운임타입', at(heads.find(h => h.sheet.startsWith('parcel')), 'J4').v, '운임타입');
 console.log(bad ? `실패 ${bad}` : '모두 통과');
 process.exit(bad ? 1 : 0);

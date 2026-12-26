@@ -181,6 +181,7 @@ export function splitColumns(key, items, list, cod = 0) {
 }
 function detail(key, sheet, list) {
   const [name, first, cols, sums] = DETAIL[key], sh = start(name, sheet), base = sh.cells[first], get = (x, f) => typeof f === 'function' ? f(x) : x[f];
+  sh.cells[4].forEach((c, i) => { if (c) sh.cells[4][i] = { ...c, s: { ...c.s, bd: (c.s.bd || '----').replace(/^(..)-/, '$1t') } }; }); // 양식의 4행 머리글에는 위쪽 테두리가 없는 칸이 있음 (12-26 사용자)
   const no = name === '택배비' || name === '반품비' ? 1 : 2, total = {}, col = k => ref(`${k}1`)[1], [to, terms] = ROW_SUM[key] || [];
   list.forEach((x, i) => {
     const row = sh.cells[first + i] = base.map(c => c && { v: '', s: { ...c.s, fit: 1 } });
