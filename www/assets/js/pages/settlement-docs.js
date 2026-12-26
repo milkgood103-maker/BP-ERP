@@ -2,7 +2,7 @@
 // 확정한 정산 → 고객사용(계약사 이름) 거래명세서·정산서, 협력사용 정산서. 양식은 사용자 엑셀의 "거래명세서"·"정산서" 시트
 import { api, can, esc, fail, icon, modal, nameOptions, pad, state, toast, today, won } from '../core.js';
 import { download, makeFormBook } from '../xlsx.js';
-import { billSheet, detailSheets, forExcel, pages, settleSheet, splitColumns, stockSheet, withVat } from '../settlement-sheets.js';
+import { billSheet, detailSheets, forExcel, pages, settleSheet, splitColumns, stockSheet, withVat, wrapMemo } from '../settlement-sheets.js';
 import { bindSignature, signatureField } from '../signature.js';
 import { eml } from './quotes.js';
 
@@ -15,7 +15,7 @@ const errText = e => Object.values(e.fields || {}).join(' ') || e.message;
 const LEVEL = l => l === 0 ? '계약사' : `${l}차 협력사`;
 const sign = v => `${v > 0 ? '+' : ''}${won(v)}`;
 const link = (ym, d) => `#/settlement-docs/${ym}/${d.role}/${encodeURIComponent(d.customer)}/${encodeURIComponent(d.party)}`;
-let ym = '';
+let ym = '', cust = ''; // 목록에서 고른 정산월, 고객사(비우면 전체)
 
 export async function render(page, actions, rest) {
   if (!can('contract.cost')) { page.innerHTML = '<section class="card"><div class="empty">정산서 출력을 보려면 "계약 하불 단가·손익 보기" 권한도 있어야 합니다. 대표에게 요청하세요.</div></section>'; return; }
@@ -27,14 +27,28 @@ export async function render(page, actions, rest) {
 /* ---------- 목록 ---------- */
 async function list(page, actions) {
   ym ||= lastMonth();
-  let r = await api('/settlement-docs', { query: { ym } }), pending = [];
+  let all = await api('/settlement-docs', { query: { ym } }), waiting = [], r, pending; // r, pending = 고른 고객사의 것만. 문서가 고객사마다 따로라 금액은 바뀌지 않음
+  const names = d => [d.customer_list, ...String(d.customer_list || '').split(/,\s*/)];
+  const choose = () => {
+    const mine = x => !cust || x.customer === cust;
+    r = { ...all, items: all.items.filter(mine), others: all.others.filter(mine), missing: Object.fromEntries(Object.entries(all.missing).filter(([c]) => mine({ customer: c }))), drafts: all.drafts.filter(d => !cust || names(d).includes(cust)), hidden: cust ? 0 : all.hidden };
+    pending = waiting.filter(mine);
+  };
   /** 청구데이터 가운데 아직 확정하지 않은 금액. 줄이 많으면 오래 걸려 표를 먼저 보이고 나중에 붙임 */
-  const loadPending = async () => { const at = ym; try { const { items } = await api('/settlement-docs/pending', { query: { ym: at } }); if (at === ym) { pending = items; if (items.length && page.isConnected && location.hash.startsWith('#/settlement-docs') && !location.hash.split('/')[3]) draw(); } } catch (e) { fail(e); } };
-  const reload = async () => { r = await api('/settlement-docs', { query: { ym } }); draw(); };
-  const months = [...new Set([ym, thisMonth(), lastMonth(), ...r.months])].sort().reverse();
+  const loadPending = async () => { const at = ym; try { const { items } = await api('/settlement-docs/pending', { query: { ym: at } }); if (at === ym) { waiting = items; if (items.length && page.isConnected && location.hash.startsWith('#/settlement-docs') && !location.hash.split('/')[3]) draw(); } } catch (e) { fail(e); } };
+  const reload = async () => { all = await api('/settlement-docs', { query: { ym } }); draw(); };
+  const months = [...new Set([ym, thisMonth(), lastMonth(), ...all.months])].sort().reverse();
   actions.innerHTML = `<select class="inp" data-ym aria-label="정산월" style="width:auto">${months.map(m => `<option value="${m}"${m === ym ? ' selected' : ''}>${ymText(m)}</option>`).join('')}</select>
+    <select class="inp" data-cust aria-label="고객사" style="width:auto;max-width:220px"></select>
     ${can('settle.edit') ? `<button type="button" class="btn" data-new title="확정한 정산 없이 항목을 직접 적어 만듭니다">${icon.plus}직접 만들기</button>` : ''}`;
-  actions.querySelector('[data-ym]').onchange = async e => { ym = e.target.value; pending = []; try { await reload(); loadPending(); } catch (err) { fail(err); } };
+  actions.querySelector('[data-ym]').onchange = async e => { ym = e.target.value; waiting = []; try { await reload(); loadPending(); } catch (err) { fail(err); } };
+  const pick = actions.querySelector('[data-cust]');
+  pick.onchange = () => { cust = pick.value; draw(); };
+  /** 그 정산월에 정산이나 청구데이터가 있는 고객사. 고른 고객사는 달을 바꿔도 남겨 둠 */
+  const customers = () => {
+    const list = [...new Set([...all.items, ...all.others, ...waiting].map(x => x.customer).concat(Object.keys(all.missing), all.drafts.flatMap(d => names(d).slice(1)), cust).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ko'));
+    pick.innerHTML = `<option value="">고객사 전체</option>${list.map(n => `<option value="${esc(n)}"${n === cust ? ' selected' : ''}>${esc(n)}</option>`).join('')}`;
+  };
   actions.querySelector('[data-new]')?.addEventListener('click', create);
   /** 카테고리별 금액 표 (12-22 사용자). 칸이 많아 그 달에 금액이 없는 카테고리는 빼고 아래에 이름만 적음 */
   function table() {
@@ -95,11 +109,12 @@ async function list(page, actions) {
     } catch (e) { fail(e); }
   }
   function draw() {
+    choose(); customers();
     const missing = Object.entries(r.missing);
     page.innerHTML = `${r.drafts.length ? `<div class="notice">확정하지 않은 정산 ${r.drafts.length}건은 금액에 들어 있지 않습니다: ${r.drafts.map(d => `<a href="#/partner-settlements/${d.id}">${esc(d.customer_list)}${d.category ? ` ${esc(CATS[d.category])}` : ''}</a>`).join(', ')}. 정산 검증에서 확정하면 들어갑니다.</div>` : ''}
       ${missing.length ? `<div class="notice">고객사에 청구할 금액을 알 수 없는 주문이 있어 고객사 문서에서 빠졌습니다: ${missing.map(([c, n]) => `${esc(c)} ${won(n)}건`).join(', ')}. 문서를 열어 [항목 추가]로 넣어 주세요.</div>` : ''}
       ${r.items.length || r.others.length ? table()
-      : `<section class="card"><div class="empty">${ymText(ym)}에 확정한 정산이 없습니다. 정산 검증에서 정산을 확정하면 여기에 문서가 생깁니다.</div></section>`}${pendingCard()}`;
+      : `<section class="card"><div class="empty">${ymText(ym)}에 ${cust ? `${esc(cust)}의 ` : ''}확정한 정산이 없습니다. 정산 검증에서 정산을 확정하면 여기에 문서가 생깁니다.</div></section>`}${pendingCard()}`;
     page.querySelectorAll('[data-cmp]').forEach(b => { b.onclick = e => { e.stopPropagation(); const at = b.dataset.cmp, i = at.slice(1); causes(at[0] === 'd' ? r.items[i].compare : r.others[i]); }; b.onkeydown = e => e.stopPropagation(); });
     page.querySelectorAll('[data-i]').forEach(tr => {
       tr.onclick = () => { location.hash = link(ym, r.items[tr.dataset.i]); };
@@ -110,7 +125,7 @@ async function list(page, actions) {
   async function create() {
     try {
       const S = await api('/partner-settlements/setup');
-      const m = modal('직접 만들기', `<div class="grid" style="grid-template-columns:1fr"><label class="field">고객사<select class="inp" data-c>${nameOptions(S.customers, '', '선택')}</select></label>
+      const m = modal('직접 만들기', `<div class="grid" style="grid-template-columns:1fr"><label class="field">고객사<select class="inp" data-c>${nameOptions(S.customers, cust, '선택')}</select></label>
         <label class="field">문서<select class="inp" data-r><option value="customer">고객사에 보낼 거래명세서·정산서</option><option value="partner">협력사에 보낼 정산서</option></select></label>
         <label class="field">공급자 (계약사 또는 협력사)<input class="inp" data-p list="sd-party" maxlength="100"><datalist id="sd-party">${[...new Set([...r.items.map(x => x.party), ...S.partners])].map(n => `<option value="${esc(n)}">`).join('')}</datalist></label></div>`,
       { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>만들기</button>' });
@@ -135,7 +150,7 @@ async function detail(page, actions, key) {
   const guardDocs = () => { if (!sheets().length) throw new Error('내보낼 문서를 하나 이상 고르세요.'); };
 
   function draw() {
-    actions.innerHTML = `<a class="btn" href="#/settlement-docs/${d.ym}" style="text-decoration:none">목록</a><button type="button" class="btn" data-xlsx>${icon.down}엑셀</button><button type="button" class="btn" data-print>인쇄</button><button type="button" class="btn primary" data-mail>메일 쓰기</button>`;
+    actions.innerHTML = `<a class="btn" href="#/settlement-docs/${d.ym}" style="text-decoration:none">목록</a><button type="button" class="btn" data-xlsx>${icon.down}엑셀</button><button type="button" class="btn" data-print>인쇄</button>${can('settle.edit') ? '<button type="button" class="btn" data-memo>정산비고</button>' : ''}<button type="button" class="btn primary" data-mail>메일 쓰기</button>`;
     const info = [['사업자번호', 'biz_no'], ['대표자명', 'ceo_name'], ['주소', 'address'], ['업태', 'biz_type'], ['종목', 'biz_item']].filter(([, k]) => !d.from[k]).map(x => x[0]);
     page.innerHTML = `<section class="card no-print"><div class="card-h" style="border-bottom:0"><h2>${esc(d.customer)} · ${ymText(d.ym)}</h2><span class="sub">${d.customer_info.name !== d.customer ? `문서에 적히는 상호명 ${esc(d.customer_info.name)} · ` : ''}공급자 ${esc(d.party)}${d.sources.length ? ` · 정산 ${d.sources.map(s => `<a href="#/partner-settlements/${s.id}">${esc(CATS[s.category] || s.file_name || '열기')}</a>`).join(', ')}` : ''}</span></div>
       <div style="padding:0 20px 16px;display:flex;flex-wrap:wrap;gap:16px;align-items:center"><label class="ck"><input type="checkbox" data-show="bill"${show.bill ? ' checked' : ''}> 거래명세서</label><label class="ck"><input type="checkbox" data-show="sheet"${show.sheet ? ' checked' : ''}> 정산서</label><label class="ck"><input type="checkbox" data-show="detail"${show.detail ? ' checked' : ''}> 세부 정산서${details().length ? ` (${esc(details().map(x => x.sheet).join(', '))})` : ''}</label><label class="ck"><input type="checkbox" data-show="stock"${show.stock && d.stock.items.length ? ' checked' : ''}${d.stock.items.length ? '' : ' disabled'}> 재고확인증${d.stock.items.length ? '' : ' <span class="sub">(재고 수량이 있는 보관비가 없음)</span>'}</label><label class="ck">작성일 <input class="inp sm" type="date" data-date value="${date}" style="width:auto"></label><span class="sub">고른 문서가 엑셀·인쇄에 들어갑니다</span></div></section>
@@ -184,9 +199,10 @@ async function detail(page, actions, key) {
       + list.map(p => `<div class="sf-page${p.landscape ? ' land' : ''}"><div style="zoom:${p.scale.toFixed(4)}">${p.html}</div></div>`).join('')
       + (list.total > list.length ? `<div class="sub sf-more no-print">${esc(sh.sheet)} ${won(list.total)}쪽 가운데 ${list.length}쪽만 보입니다. 엑셀·인쇄에는 모두 들어갑니다.</div>` : '');
   }).join('') || '<section class="card no-print"><div class="empty">보여 줄 문서를 고르세요.</div></section>';
-  /** 정산서 비고: 보관 센터(12-22 사용자)와 직접 추가한 항목의 비고 */
+  /** 정산서 비고: 보관 센터(12-22 사용자)와 직접 추가한 항목의 비고, 그 아래에 직원이 적은 정산비고(12-26 사용자) */
   const notes = () => {
-    return [...(centers() ? [`보관 센터: ${centers()}`] : []), ...d.lines.filter(l => l.note).map(l => `${l.item}: ${l.note}`)];
+    const list = [...(centers() ? [`보관 센터: ${centers()}`] : []), ...d.lines.filter(l => l.note).map(l => `${l.item}: ${l.note}`)];
+    return [...list, ...wrapMemo(d.memos.find(x => x.open).memo, 6 - list.length)];
   };
 
   function linesCard() {
@@ -209,6 +225,8 @@ async function detail(page, actions, key) {
     on('[data-xlsx]', () => download(xlsxBlob(), `${base()}.xlsx`));
     on('[data-print]', print);
     on('[data-mail]', mail);
+    const note = actions.querySelector('[data-memo]');
+    if (note) note.onclick = memo;
     page.querySelectorAll('[data-del]').forEach(b => { b.onclick = async () => {
       if (!confirm('이 항목을 삭제할까요?')) return;
       try { await api(`/settlement-docs/lines/${b.dataset.del}`, { method: 'DELETE' }); await load(); } catch (e) { fail(e); }
@@ -222,6 +240,40 @@ async function detail(page, actions, key) {
       const b = f.querySelector('button'); b.disabled = true;
       try { await api('/settlement-docs/lines', { method: 'POST', body: { ...key, section: f.section.value, item: f.item.value, amount: f.amount.value, note: f.note.value } }); await load(); toast('항목을 추가했습니다.'); }
       catch (err) { b.disabled = false; toast(errText(err), true); }
+    };
+  }
+
+  /** 정산비고 (12-26 사용자): 정산서 비고에 들어갈 문구를 적고, 고객사·1~4차 협력사 가운데 넣을 문서를 고름 */
+  function memo() {
+    const own = d.memos.find(x => x.open), at = l => d.memos.map((x, i) => ({ x, i })).filter(({ x }) => l === 0 ? x.role === 'customer' : x.role === 'partner' && (x.levels[0] ?? 9) === l);
+    const row = (label, { x, i }) => `<div class="memo-to"><label class="ck"><input type="checkbox" data-to="${i}"${x.open ? ' checked' : ''}> <b>${label}</b> ${esc(x.role === 'customer' ? d.customer : x.party)}${x.role === 'customer' && at(0).length > 1 ? ` <span class="sub">공급자 ${esc(x.party)}</span>` : ''}${x.open ? ' <span class="pill navy">지금 연 문서</span>' : ''}</label>
+        ${x.memo && !x.open ? `<div class="sub"><span class="was">${esc(x.memo)}</span> <button type="button" class="btn sm" data-load="${i}">이 문구 불러오기</button></div>` : ''}</div>`;
+    const rows = [0, 1, 2, 3, 4].map(l => at(l).map(t => row(l ? t.x.levels.map(LEVEL).join(', ') : '고객사', t)).join('') || `<div class="memo-to"><label class="ck sub"><input type="checkbox" disabled> ${l ? LEVEL(l) : '고객사'} (이 정산에 없음)</label></div>`).join('') + at(9).map(t => row('직접 만든 협력사 정산서', t)).join('');
+    const m = modal('정산비고', `<div style="display:grid;gap:12px"><label class="field">정산서 비고에 넣을 문구<textarea class="inp" data-text rows="6" maxlength="500">${esc(own.memo)}</textarea></label>
+      <span class="sub">적은 대로 정산서의 비고 칸에 나갑니다. 비고 칸은 여섯 줄이고, 보관 센터와 추가한 항목의 비고가 먼저 들어갑니다. 비우고 저장하면 지워집니다.</span>
+      <div><b>넣을 문서</b> <span class="sub">여러 곳을 고르면 같은 문구가 들어갑니다. 다르게 넣으려면 한 곳씩 저장하세요</span>${rows}</div><div class="notice" data-warn hidden></div></div>`,
+    { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>저장</button>' });
+    const $ = q => m.el.querySelector(q), text = $('[data-text]'), ok = $('[data-ok]');
+    let loaded = false; // 다른 문서의 문구를 불러왔으면 지금 문서의 문구도 덮어쓰는 것
+    const picked = () => [...m.el.querySelectorAll('[data-to]:checked')].map(c => d.memos[c.dataset.to]);
+    const check = () => {
+      const over = picked().filter(x => x.memo && x.memo !== text.value.trim() && (!x.open || loaded));
+      $('[data-warn]').hidden = !over.length;
+      $('[data-warn]').textContent = over.length ? `이미 문구가 있는 문서입니다: ${over.map(x => x.role === 'customer' ? `고객사 ${d.customer}` : x.party).join(', ')}. 저장하면 ${text.value.trim() ? '위에 적은 문구로 바뀝니다.' : '있던 문구가 지워집니다.'}` : '';
+      ok.textContent = over.length ? (text.value.trim() ? '바꾸고 저장' : '지우고 저장') : '저장';
+      ok.disabled = !picked().length;
+    };
+    m.el.querySelectorAll('[data-to]').forEach(c => { c.onchange = check; });
+    m.el.querySelectorAll('[data-load]').forEach(b => { b.onclick = () => { text.value = d.memos[b.dataset.load].memo; loaded = true; check(); text.focus(); }; });
+    text.oninput = check;
+    ok.onclick = async () => {
+      const to = picked();
+      ok.disabled = true;
+      try {
+        await api('/settlement-docs/memos', { method: 'PUT', body: { ...key, memo: text.value, targets: to.map(x => ({ party: x.party, role: x.role, before: x.memo })) } });
+        m.close(); await load();
+        toast(`문서 ${to.length}곳의 정산비고를 ${text.value.trim() ? '저장했습니다.' : '비웠습니다.'}`);
+      } catch (e) { toast(errText(e), true); ok.disabled = false; }
     };
   }
 

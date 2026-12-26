@@ -39,6 +39,22 @@ export function billSheet({ from, to, ym, date, supply, vat, total, rows, linked
 const LEFT = [['install', 8, 12, [13, 14, 15]], ['parcel', 16, 19, [20]], ['return', 21, 25, [26]]];
 const RIGHT = [['transport', 8, 8, [9]], ['storage', 10, 10, [11]], ['handling', 12, 15, [16]], ['etc', 17, 23, [24]], ['labor', 25, 25, [26]]];
 
+/** 정산서 비고 칸(여섯 줄, 줄마다 반각 56자쯤)에 맞춰 정산비고의 긴 줄을 나눔. 여섯 줄을 넘으면 한 줄에 더 담고, 그만큼 글자가 작아짐 */
+export function wrapMemo(memo, room = 6) {
+  if (!memo) return [];
+  const size = t => [...t].reduce((a, ch) => a + (ch.charCodeAt(0) > 0x2000 ? 2 : 1), 0);
+  const wrap = (t, max) => {
+    const out = [''];
+    for (const word of t.split(/(?<= )/)) {
+      if (out.at(-1) && size((out.at(-1) + word).trimEnd()) > max) out.push('');
+      for (const ch of word) { if (size(out.at(-1) + ch) > max && ch !== ' ') out.push(''); out[out.length - 1] += ch; }
+    }
+    return out.map(x => x.trimEnd());
+  };
+  const lines = memo.split('\n');
+  for (let max = 56; ; max += 4) { const out = lines.flatMap(t => wrap(t, max)); if (out.length <= Math.max(room, lines.length)) return out; }
+}
+
 export function settleSheet({ customer, from, ym, groups, cod, supply, vat, total, notes }) {
   const sh = start('정산서'), src = sh.cells, form = src.map(r => r && [...r]);
   const g = k => groups.find(x => x.key === k);

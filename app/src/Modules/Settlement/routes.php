@@ -59,6 +59,7 @@ $router->add('GET', "$d/view", [DocumentController::class, 'show'], 'settle.view
 $router->add('GET', "$d/compare", [DocumentController::class, 'compare'], 'settle.view'); // 원자료와 확정 금액의 오차 (내부 확인용)
 $router->add('GET', "$d/pending", [DocumentController::class, 'pending'], 'settle.view');
 $router->add('PUT', "$d/sender/{id}", [DocumentController::class, 'sender'], 'settle.edit');
+$router->add('PUT', "$d/memos", [DocumentController::class, 'saveMemos'], 'settle.edit');
 $router->add('POST', "$d/lines", [DocumentController::class, 'addLine'], 'settle.edit');
 $router->add('DELETE', "$d/lines/{id}", [DocumentController::class, 'deleteLine'], 'settle.edit');
 $router->add('POST', "$d/logs", [DocumentController::class, 'log'], 'settle.view');

@@ -1,7 +1,7 @@
 // 실행: node tests/settlement-sheets.test.mjs  (업체·금액은 모두 지어낸 값)
 globalThis.document = { createElement: () => ({ getContext: () => ({ measureText: () => ({ width: 0 }) }) }), addEventListener() {}, querySelector: () => null, documentElement: { dataset: {}, style: {} } };
 globalThis.window = globalThis; globalThis.addEventListener ||= () => {}; globalThis.localStorage ||= { getItem: () => null, setItem() {}, removeItem() {} }; globalThis.location ||= { hash: '', pathname: '/', search: '' };
-const { detailSheets, settleSheet, splitColumns } = await import('../www/assets/js/settlement-sheets.js');
+const { detailSheets, settleSheet, splitColumns, wrapMemo } = await import('../www/assets/js/settlement-sheets.js');
 let bad = 0;
 const check = (name, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) bad++; console.log(ok ? 'PASS' : 'FAIL', name, ok ? '' : `\n  got  ${JSON.stringify(got)}\n  want ${JSON.stringify(want)}`); };
 
@@ -57,5 +57,6 @@ check('네 장 이상이면 3열에 나머지를 모두 더함', [three(many.sh,
 const odd = make({ parcel: [p('한진택배', 0.5), p('롯데택배', 0.5), p('로젠택배', 0.5)] });
 check('원 단위 반올림이 있어도 세 칸의 합 = 내역 금액', [three(odd.sh, 'C', '택배비').reduce((a, x) => a + x, 0), wrong(odd.sh)], [2, []]);
 check('양식에 없는 내역은 줄을 더하고 열도 나눔', [three(make({ etc: [s('가', '주차비', 700), s('나', '주차비', 300)] }).sh, 'I', '주차비', 'JKL')], [[700, 300, 0]]);
+check('정산비고: 적은 줄 그대로, 긴 줄은 여섯 줄 안에서 나눔', [wrapMemo(''), wrapMemo('가\n\n나'), wrapMemo('가나다 '.repeat(20)).length, wrapMemo('가'.repeat(500), 5).length, wrapMemo('가'.repeat(500)).join('')], [[], ['가', '', '나'], 3, 5, '가'.repeat(500)]);
 console.log(bad ? `실패 ${bad}` : '모두 통과');
 process.exit(bad ? 1 : 0);

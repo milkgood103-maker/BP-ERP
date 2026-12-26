@@ -409,6 +409,7 @@ select.q-st { font-weight: 600; } select.q-st.orange { color: #C2410C; } select.
 /* 정산서 출력: 사용자 엑셀 양식 */
 label.ck { display: inline-flex; align-items: center; gap: 6px; }
 .sf-view { display: grid; gap: 16px; overflow-x: auto; }
+.memo-to { margin-top: 8px; } .memo-to > div.sub { margin: 4px 0 0 26px; } .memo-to .was { white-space: pre-line; }
 .sf-page { box-sizing: border-box; width: 210mm; min-height: 297mm; margin: 0 auto; padding: 10mm; background: #fff; border: 1px solid var(--line); } .sf-page.land { width: 297mm; min-height: 210mm; }
 .sf-page > div { display: flex; justify-content: center; } .sf-more { text-align: center; }
 .sf-t { table-layout: fixed; border-collapse: collapse; background: #fff; color: #000; font-family: "Malgun Gothic", "맑은 고딕", sans-serif; font-variant-numeric: tabular-nums; }

@@ -138,10 +138,91 @@ class DocumentController
         $sources = array_values(array_unique(array_column($d['rows'], 'settlement_id')));
         return ['ym' => $ym, 'customer' => $customer, 'party' => $party, 'role' => $role, 'customer_info' => self::company($customer), 'from' => $from, 'to' => $to, 'mail_name' => $mail['short'],
             'contacts' => $mail['id'] ? Db::all("SELECT name, email, duty, recv_email FROM partner_contacts WHERE partner_id = ? AND COALESCE(email, '') <> '' ORDER BY recv_email DESC, is_primary DESC, sort, id", [$mail['id']]) : [],
+            'memos' => self::memos($ym, $customer, $docs, [$party, $role]),
             'lines' => $lines, 'details' => (object)$details, 'stock' => Documents::stock($rows, $party, $role), 'missing' => $role === 'customer' ? ($missing[$customer] ?? 0) : 0,
             'sources' => $sources ? Db::all('SELECT id, category, partner_name, file_name FROM partner_settlements WHERE id IN (' . implode(',', array_fill(0, count($sources), '?')) . ') ORDER BY id', $sources) : [],
             'logs' => Db::all("SELECT l.created_at, l.mail_to, l.files, l.supply, u.name AS user_name FROM settlement_doc_logs l LEFT JOIN users u ON u.id = l.created_by WHERE l.ym = ? AND l.customer_name = ? AND l.party_name = ? AND l.party_role = ? ORDER BY l.id DESC LIMIT 20", $args),
             'form' => array_map(fn($f) => ['label' => $f[0], 'items' => $f[1]], Documents::FORM)] + Documents::totals($d['rows'], $lines);
+    }
+
+    /**
+     * 정산비고를 적을 수 있는 이 고객사의 문서들: 확정한 정산에 있는 단계, 직접 만든 문서, 지금 열어 둔 문서
+     * @param array{0:string,1:string} $open 지금 열어 둔 문서의 [공급자, 구분]
+     * @return array[] [{party, role, levels, open, memo}] 고객사 문서 다음에 1차부터
+     */
+    private static function memos(string $ym, string $customer, array $docs, array $open): array
+    {
+        $list = [];
+        foreach ($docs as $k => $d) {
+            $list[$k] = ['party' => $d['party'], 'role' => $d['role'], 'levels' => $d['levels']];
+        }
+        foreach ([...array_map('array_values', Db::all('SELECT DISTINCT party_name, party_role FROM settlement_doc_lines WHERE ym = ? AND customer_name = ?', [$ym, $customer])), $open] as [$party, $role]) {
+            $list[Documents::key($customer, $party, $role)] ??= ['party' => $party, 'role' => $role, 'levels' => []];
+        }
+        $memo = [];
+        foreach (Db::all('SELECT party_name, party_role, memo FROM settlement_doc_memos WHERE ym = ? AND customer_name = ?', [$ym, $customer]) as $m) {
+            $memo[Documents::key($customer, $m['party_name'], $m['party_role'])] = $m['memo'];
+        }
+        $at = Documents::key($customer, ...$open);
+        foreach ($list as $k => &$d) {
+            $d += ['open' => $k === $at, 'memo' => $memo[$k] ?? ''];
+        }
+        unset($d);
+        usort($list, fn($a, $b) => [$a['role'], $a['levels'][0] ?? 9, $a['party']] <=> [$b['role'], $b['levels'][0] ?? 9, $b['party']]);
+        return $list;
+    }
+
+    /** 정산비고 저장 {ym, customer, party, role, memo, targets: [{party, role, before}]}. 고른 문서에 같은 문구를 넣고, 비우면 지움. before = 창을 열 때의 문구 */
+    public function saveMemos(Request $req): array
+    {
+        self::guard();
+        $in = $req->input();
+        [$ym, $customer, $party, $role] = self::target($in);
+        $clean = fn($v) => is_string($v) ? trim(preg_replace('/[ \t]+$/m', '', str_replace(["\r\n", "\r"], "\n", $v)), "\n") : '';
+        $memo = $clean($in['memo'] ?? '');
+        if (trim($memo) === '') {
+            $memo = '';
+        }
+        if (mb_strlen($memo) > 500 || substr_count($memo, "\n") > 5) {
+            throw HttpException::validation(['memo' => '정산서의 비고 칸은 여섯 줄입니다. 6줄, 500자 안으로 줄여 주세요.']);
+        }
+        $targets = is_array($in['targets'] ?? null) ? array_slice($in['targets'], 0, 100) : [];
+        if (!$targets) {
+            throw HttpException::validation(['targets' => '문구를 넣을 문서를 고르세요.']);
+        }
+        ['docs' => $docs] = Documents::collect(self::rows($ym, $customer));
+        Db::transaction(function () use ($ym, $customer, $party, $role, $docs, $targets, $memo, $clean) {
+            $old = [];
+            foreach (Db::all('SELECT * FROM settlement_doc_memos WHERE ym = ? AND customer_name = ? FOR UPDATE', [$ym, $customer]) as $m) {
+                $old[Documents::key($customer, $m['party_name'], $m['party_role'])] = $m;
+            }
+            $can = array_column(array_map(fn($d) => [Documents::key($customer, $d['party'], $d['role']), $d], self::memos($ym, $customer, $docs, [$party, $role])), 1, 0);
+            foreach ($targets as $t) {
+                $k = is_array($t) && is_string($t['party'] ?? null) && is_string($t['role'] ?? null) ? Documents::key($customer, $t['party'], $t['role']) : '';
+                if (!isset($can[$k])) {
+                    throw HttpException::validation(['targets' => '이 정산에 없는 문서가 들어 있습니다. 새로 열어 다시 골라 주세요.']);
+                }
+                $was = $old[$k]['memo'] ?? '';
+                if ($was !== $clean($t['before'] ?? '')) {
+                    throw new HttpException(409, "그사이 {$can[$k]['party']} 문서의 정산비고가 바뀌었습니다. 새로 열어 확인해 주세요.");
+                }
+                if ($was === $memo) {
+                    continue;
+                }
+                $row = ['ym' => $ym, 'customer_name' => $customer, 'party_name' => $can[$k]['party'], 'party_role' => $can[$k]['role']];
+                $id = (int)($old[$k]['id'] ?? 0);
+                if ($memo === '') {
+                    Db::query('DELETE FROM settlement_doc_memos WHERE id = ?', [$id]);
+                } elseif ($id) {
+                    Db::query('UPDATE settlement_doc_memos SET memo = ?, updated_by = ? WHERE id = ?', [$memo, Auth::id(), $id]);
+                } else {
+                    $id = Db::insert('settlement_doc_memos', $row + ['memo' => $memo, 'updated_by' => Auth::id()]);
+                }
+                $old[$k] = ['id' => $id, 'memo' => $memo];
+                Audit::log('settlement', 'doc_memo', $id, $memo === '' ? 'delete' : 'save', $row + ['memo' => [$was, $memo]]);
+            }
+        });
+        return ['ok' => true];
     }
 
     /** 정산본에 없는 항목 추가 {ym, customer, party, role, section, item, amount, note} */
@@ -271,6 +352,7 @@ class DocumentController
             Db::value('SELECT 1 FROM settlement_doc_logs LIMIT 1');
             Db::value('SELECT category FROM partner_settlements LIMIT 1'); // 054
             Db::value('SELECT vat_in FROM partner_settlements LIMIT 1'); // 119
+            Db::value('SELECT 1 FROM settlement_doc_memos LIMIT 1'); // 126
         } catch (\PDOException $e) {
             if (in_array($e->getCode(), ['42S02', '42S22'], true)) {
                 throw new HttpException(409, '프로그램 업데이트(setup.php)를 마친 뒤 쓸 수 있습니다.');
