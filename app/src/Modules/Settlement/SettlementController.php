@@ -1000,8 +1000,8 @@ class SettlementController
                     continue 2;
                 }
                 $levels[$level] = true;
-                $extras = Calc::extraDiff($c, (array)$rows[$i]['data'], array_column($c['levels'], null, 'level')[$level]['extras'] ?? []);
-                $sum['base'] += $c['diff'] - array_sum($extras);
+                ['base' => $base, 'extras' => $extras] = Calc::gaps($rows[$i]['section'], $c, (array)$rows[$i]['data'], array_column($c['levels'], null, 'level')[$level]['extras'] ?? [], (float)$c['diff']);
+                $sum['base'] += $base;
                 foreach ($extras as $k => $v) {
                     $sum[$k] = ($sum[$k] ?? 0.0) + $v;
                 }

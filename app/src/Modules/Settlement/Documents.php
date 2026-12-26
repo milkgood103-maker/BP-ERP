@@ -174,7 +174,7 @@ class Documents
             }
             // 까닭마다 나눈 금액을 더하면 이 줄의 오차
             $why = [];
-            $extra = 0.0; // 원자료의 추가비. 품목 금액(단가)과 나눠 비교
+            $extra = 0.0; // 원자료의 추가비(와 부가세를 나눈 끝수). 품목 금액(단가)과 나눠 비교
             $diff = $amount === null ? $calc['claim'] - $cod / 1.1 : $calc['claim'] - $amount;
             if ($out) {
                 $why[empty($data['resolved']['dup']) ? 'exclude' : 'dup'] = $diff;
@@ -184,16 +184,17 @@ class Documents
                 $rest = $diff;
                 if ($r['resolve_as'] !== 'manual' && !$line['claimed']) {
                     $extra = array_sum(array_map(fn($x) => (float)($data[$x] ?? 0), array_keys(Calc::EXTRAS)));
-                    foreach (Calc::extraDiff($calc, $data, $level['extras'] ?? []) as $x => $v) {
+                    ['base' => $rest, 'extras' => $gaps, 'cut' => $cut] = Calc::gaps($r['section'], $calc, $data, $level['extras'] ?? [], $diff);
+                    foreach ($gaps as $x => $v) {
                         $why[$x === 'once' ? $x : "extra:$x"] = $v;
-                        $rest -= $v;
                     }
+                    $extra += $cut;
                 }
                 $far = fn($a, $b, float $by) => is_numeric($a) && is_numeric($b) && abs($a - $b) >= $by;
                 $why[$r['resolve_as'] === 'manual' ? 'manual' : ($far($data['rate'] ?? null, $level['rate'] ?? null, 0.0005) ? 'rate' : ($far($data['unit'] ?? null, $level['unit'] ?? null, 1) ? 'unit' : 'other'))] = $rest;
             }
             $c['rows'][] = ['settlement_id' => $r['settlement_id'], 'id' => $r['id'] ?? null, 'price' => $amount === null ? null : [$calc['claim'] - $extra, $calc['claim'] - $extra - $rest], 'group' => $line['group'], 'order_no' => $r['order_no'], 'order' => SettlementController::orderKey($r, $data + array_filter(['order_no' => $r['order_no']])), 'date' => $data['date'] ?? null, 'recipient' => $data['recipient'] ?? null, 'item' => $data['item'] ?? $data['type'] ?? null,
-                'claim' => $calc['claim'] - $cod / 1.1, 'amount' => $amount === null ? 0.0 : $amount - $cod / 1.1, 'why' => array_filter(array_map(fn($v) => round($v, 2), $why), fn($v) => abs($v) >= 0.01)];
+                'claim' => ($amount === null ? $calc['claim'] : $amount + array_sum($why)) - $cod / 1.1, 'amount' => $amount === null ? 0.0 : $amount - $cod / 1.1, 'why' => array_filter(array_map(fn($v) => round($v, 2), $why), fn($v) => abs($v) >= 0.01)];
             unset($c);
         }
         foreach ($list as &$c) {

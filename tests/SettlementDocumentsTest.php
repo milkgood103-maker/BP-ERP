@@ -112,5 +112,18 @@ foreach ([['계약택배', 'customer'], ['한진택배', 'partner']] as [$who, $
 $c = array_values($cmp([$cod('한진택배')])['list'])[0];
 check('착불은 청구 비교에서도 차이 없음', $c['diff'] === 0.0 && $c['rows'][0]['why'] === [] && $c['rows'][0]['price'] == [0, 0]);
 check('직접 금액을 적은 착불은 그 금액, 청구율 표시 없음', ($x = Documents::collect([$cod('한진택배', 'manual', 1000.0)])['docs'][Documents::key('소리악기', '계약택배', 'customer')]['rows'][0])['items'] === ['택배비' => 1000.0] && $x['detail']['rate'] === null);
+// 부가세를 1.1로 나눈 끝수 (12-26 사용자 "단가 오차 1원도 1.1나누기 오차"): [부가세 포함 운임, 부가세 포함 기타비용, 계약 단가, 계약 기타비용, 수량]
+$net = function (float $g, float $f, float $u, float $e, int $q = 1, bool $vat = true) use ($row, $lv, $cmp) {
+    $div = $vat ? 1.1 : 1;
+    $data = ['item' => '상자', 'qty' => $q, 'amount' => round($g / $div, 4), 'other' => round($f / $div, 4)];
+    $c = array_values($cmp([$row(['partner_name' => '한진택배', 'section' => 'parcel', 'order_no' => 'V1', 'data' => $data, 'calc' => ['v' => 2, 'claim' => App\Modules\Settlement\Calc::claim($data), 'settled' => 9.0, 'extras' => $f ? [['key' => 'other', 'claim' => $data['other']]] : [],
+        'levels' => [$lv(0, '계약택배', 9.0), $lv(1, '한진택배', $u + $e, $f ? ['other' => $e] : [])]]])])['list'])[0];
+    return Documents::causes($c['rows'], $c['diff']);
+};
+check('운임과 기타비용의 끝수가 모여 1원이 되어도 단가 오차 아님', $net(2350, 3000, 2136, 2727)['orders'] === []);
+check('계약 단가를 올리거나 버려 적었어도 같은 단가', $net(2350, 0, 2137, 0)['orders'] === [] && $net(2380, 0, 2163, 0)['orders'] === [] && $net(4700, 0, 4274, 0, 2)['orders'] === []);
+check('진짜로 1원 넘게 다르면 그대로 오차', $net(2380, 0, 2165, 0)['orders'][0]['why'] === ['other' => -1.0] && $net(2380, 0, 2162, 0)['orders'][0]['diff'] === 2.0 && $net(2380, 3000, 2064, 2727)['orders'][0]['why'] === ['other' => 100.0]);
+check('기타비용만 다르면 기타비용만', array_keys($net(2350, 3000, 2136, 2700)['orders'][0]['why']) === ['extra:other']);
+check('부가세 별도 파일은 1원 차이도 오차', $net(2137, 0, 2136, 0, 1, false)['orders'][0]['diff'] === 1.0);
 echo $fail ? "실패 $fail\n" : "모두 통과\n";
 exit($fail ? 1 : 0);

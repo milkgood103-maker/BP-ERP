@@ -1063,7 +1063,8 @@ class Calc
         }
         if ($amount !== null && $out['claim'] !== null) {
             $out['diff'] = round($out['claim'] - $amount, 2);
-            if (abs($out['diff']) >= 1) {
+            $gap = self::gaps($section, $out, $row, array_column($out['levels'], null, 'level')[$level]['extras'] ?? [], $out['diff']);
+            if (abs($out['diff']) >= 1 && abs($gap['base'] + array_sum($gap['extras'])) >= 1) {
                 $out['notes'][] = 'diff';
             }
         }
@@ -1150,6 +1151,41 @@ class Calc
             $out[$k] = ($out[$k] ?? 0.0) - (float)$v;
         }
         return array_filter(array_map(fn($v) => round($v, 2), $out));
+    }
+
+    /**
+     * 파일의 부가세 포함 금액을 1.1로 나눈 값과 계약 금액이 같은 단가인지 (12-26 사용자 "단가 오차 1원도 1.1나누기 오차").
+     * 계약에는 원 단위로 적으므로 2,350 ÷ 1.1 = 2,136.36 이 2,136 또는 2,137 로 적혀 있으면 같음. 부가세를 더해 비교하면 1.1원 안쪽.
+     * 1.1을 곱해 원 단위로 떨어지지 않는 값은 부가세를 나눈 금액이 아니므로 1원 차이도 진짜 차이. $qty 개를 곱한 금액이면 한 개로 비교
+     */
+    public static function sameNet(float $claim, float $amount, float $qty = 1.0): bool
+    {
+        $qty = $qty > 0 ? $qty : 1.0;
+        $gross = $claim / $qty * 1.1;
+        return abs($gross - round($gross)) < 0.02 && abs(round($gross) - $amount / $qty * 1.1) < 1.1 - 0.02;
+    }
+
+    /**
+     * 원자료 − 그 단계의 정산 금액을 품목 금액(base)과 추가비 종류로 나눔. 택배비·반품비는 부가세를 나누며 생긴 끝수를 차이로 보지 않음 (정산 금액은 늘 계약 금액 그대로)
+     * @param float $diff 나누기 전의 차이
+     * @return array{base:float,extras:array<string,float>,cut:float} cut = 품목 금액에서 끝수로 보고 뺀 차이
+     */
+    public static function gaps(string $section, array $calc, array $data, array $extras, float $diff): array
+    {
+        $gap = self::extraDiff($calc, $data, $extras);
+        $base = $diff - array_sum($gap);
+        if (self::base($section) !== 'parcel') {
+            return ['base' => $base, 'extras' => $gap, 'cut' => 0.0];
+        }
+        $asked = self::extraDiff($calc, $data, []); // 원자료의 추가비
+        $claim = (float)($calc['claim'] ?? 0) - array_sum($asked);
+        foreach ($gap as $k => $v) {
+            if ($k !== 'once' && isset($asked[$k]) && self::sameNet($asked[$k], $asked[$k] - $v)) {
+                unset($gap[$k]);
+            }
+        }
+        $same = self::sameNet($claim, $claim - $base, (float)($data['qty'] ?? 1));
+        return ['base' => $same ? 0.0 : $base, 'extras' => $gap, 'cut' => $same ? $base : 0.0];
     }
 
     /** 추가비를 계약의 추가비 줄과 매칭할 때의 열쇠 (settlement_maps.src, kind = extra): 종류와 금액. 금액이 다르면 계약의 다른 등급 */
