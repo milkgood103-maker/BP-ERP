@@ -39,7 +39,7 @@ check('택배비1 한진은 1열, 택배비2 롯데는 2열. 기타비용도 같
 check('소계·합계·총액이 수식으로 맞음', [wrong(two.sh), three(two.sh, 'C', '소계', 'DEF', 1), excel(two.sh, 'P16'), excel(two.sh, 'P19')], [[], [11727, 2345, 0], two.supply, two.supply + two.vat]);
 const sheets = detailSheets('parcel', '택배비', [...parcel, p('한진택배', 0, 0, { item: '의자', pay: '착불', rate: 0 })]);
 check('열 순서 = 세부 시트 순서', sheets.map(s => [s.sheet, at(s, 'F5').v]), [['택배비1', '한진택배'], ['택배비2', '롯데택배']]);
-check('양식에 없는 표시를 더하지 않음', [sheets.map(s => at(s, 'B2')?.v ?? ''), at(sheets[0], 'H7').v, at(sheets[0], 'M7').v, [22, 23, 24, 25, 26, 27].map(r => at(two.sh, `N${r}`)?.v || '')], [['', ''], '의자', 0, ['', '', '', '', '', '']]);
+check('양식에 없는 표시를 더하지 않음', [sheets.map(s => [at(s, 'B2')?.v ?? '', at(s, 'H2').v]), at(sheets[0], 'H7').v, at(sheets[0], 'M7').v, [22, 23, 24, 25, 26, 27].map(r => at(two.sh, `N${r}`)?.v || '')], [[['', ''], ['', '']], '의자', 0, ['', '', '', '', '', '']]);
 check('한 장이면 1열만', three(make({ parcel: [p('한진택배', 100)] }).sh, 'C', '택배비'), [100, 0, 0]);
 
 const s = (sheet, name, v, more = {}) => ({ sheet, settlement: 1, amount: v, items: { [name]: v }, ...more });
@@ -51,7 +51,7 @@ const all = {
 const every = make(all);
 check('모든 구분에 같은 방식', [three(every.sh, 'C', '설치수수료'), three(every.sh, 'C', '통행료'), three(every.sh, 'C', '반품비'), ...['용차비', '보관료', '컨테이너', '관리비', '패널티', '도급비'].map(n => three(every.sh, 'I', n, 'JKL'))], [[100000, 50000, 0], [0, 7000, 0], [3000, 4000, 0], [300000, 200000, 100000], [900000, 400000, 0], [250000, 0, 0], [10000, 20000, 0], [0, -5000, 0], [1000, 2000, 0]]);
 check('착불비도 그 시트의 열에서 빼고, 합계는 전과 같음', [three(every.sh, 'C', '착불비'), three(every.sh, 'C', '합계'), wrong(every.sh), excel(every.sh, 'P16')], [[-10000, -4545, 0], [90000, 52455, 0], [], every.supply]);
-check('보관비는 센터 시트 순서', detailSheets('storage', '보관비', all.storage).map(s => s.sheet), ['보관비(가센터)', '보관비(나센터)']);
+check('보관비는 센터 시트 순서', detailSheets('storage', '보관비', all.storage).map(s => [s.sheet, s.source]), [['보관비1', '가센터'], ['보관비2', '나센터']]);
 const five = [1, 2, 3, 4, 5].map(i => s(`시트${i}`, '용차비', i * 1000)), many = make({ transport: five });
 check('네 장 이상이면 3열에 나머지를 모두 더함', [three(many.sh, 'I', '용차비', 'JKL'), excel(many.sh, 'P16')], [[1000, 2000, 12000], 15000]);
 const odd = make({ parcel: [p('한진택배', 0.5), p('롯데택배', 0.5), p('로젠택배', 0.5)] });

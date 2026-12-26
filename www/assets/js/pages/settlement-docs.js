@@ -180,16 +180,13 @@ async function detail(page, actions, key) {
   /** limit = 시트마다 보일 쪽 수 */
   const paperHtml = limit => sheets().map(sh => {
     const list = pages(sh, limit);
-    return (sh.source ? `<div class="sub sf-more no-print"><b>${esc(sh.sheet)}</b> · 원래 시트: ${esc(sh.source)} (화면에만 보입니다)</div>` : '')
+    return (sh.source ? `<div class="sub sf-more no-print"><b>${esc(sh.sheet)}</b> · 원자료: ${esc(sh.source)} (화면에만 보입니다)</div>` : '')
       + list.map(p => `<div class="sf-page${p.landscape ? ' land' : ''}"><div style="zoom:${p.scale.toFixed(4)}">${p.html}</div></div>`).join('')
       + (list.total > list.length ? `<div class="sub sf-more no-print">${esc(sh.sheet)} ${won(list.total)}쪽 가운데 ${list.length}쪽만 보입니다. 엑셀·인쇄에는 모두 들어갑니다.</div>` : '');
   }).join('') || '<section class="card no-print"><div class="empty">보여 줄 문서를 고르세요.</div></section>';
   /** 정산서 비고: 보관 센터(12-22 사용자)와 직접 추가한 항목의 비고 */
   const notes = () => {
-    const by = {};
-    for (const x of d.details.storage || []) if (x.center) by[x.center] = (by[x.center] || 0) + x.amount;
-    const list = Object.entries(by);
-    return [...list.map(([c, v]) => list.length > 1 ? `보관료 ${c}: ${won(v)}원` : `보관 센터: ${c}`), ...d.lines.filter(l => l.note).map(l => `${l.item}: ${l.note}`)];
+    return [...(centers() ? [`보관 센터: ${centers()}`] : []), ...d.lines.filter(l => l.note).map(l => `${l.item}: ${l.note}`)];
   };
 
   function linesCard() {
