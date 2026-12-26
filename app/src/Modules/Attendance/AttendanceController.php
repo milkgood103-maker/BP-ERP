@@ -1,0 +1,269 @@
+<?php
+declare(strict_types=1);
+
+namespace App\Modules\Attendance;
+
+use App\Core\Audit;
+use App\Core\Db;
+use App\Core\HttpException;
+use App\Core\Input;
+use App\Core\LoginGuard;
+use App\Core\Parts;
+use App\Core\Request;
+use App\Modules\Core\Affiliation;
+
+/** 근태 관리: 구글 시트에서 받은 출퇴근 기록 조회. 기록을 고치는 곳은 구글 시트 한 곳 */
+class AttendanceController
+{
+    private const GRACE = ['late_grace' => 0, 'early_grace' => 10];
+    private const MAX_ROWS = 50000;
+
+    /** 기간 안의 사람별·날짜별 판정 (from, to: YYYY-MM-DD, 최대 두 달) */
+    public function index(Request $req): array
+    {
+        $this->ready();
+        $from = $this->date($req->query('from'), date('Y-m-01'));
+        $to = $this->date($req->query('to'), date('Y-m-d'));
+        if ($from > $to || strtotime($to) - strtotime($from) > 62 * 86400) {
+            throw new HttpException(422, '기간은 두 달 안으로 골라 주세요.');
+        }
+        $set = $this->all();
+        $group = $phones = [];
+        $app = LoginGuard::ready() ? ', user_id, place, distance_m, mock, device_hash' : ''; // 앱에서 찍은 기록 (080)
+        foreach (Db::all("SELECT scanned_at, work_date, worker, worker_key, kind, center, job, company, shift, note, extra$app
+            FROM attendance_scans WHERE work_date BETWEEN ? AND ? AND removed_at IS NULL ORDER BY work_date, scanned_at", [$from, $to]) as $s) {
+            if (!empty($s['device_hash'])) {
+                $phones[$s['work_date'] . $s['device_hash']][$s['user_id']] = true;
+            }
+            $group[$s['work_date'] . '|' . $s['worker_key']][] = $s;
+        }
+        $now = time();
+        $overtime = Overtime::load($from, $to);
+        // 등록한 직원은 직원 등록의 소속, 아니면 설문에 적은 소속. 급여 지급처 이름은 보내지 않음
+        $staff = Affiliation::byWorker();
+        $company = fn(array $s) => (array_key_exists($s['worker_key'], $staff) ? $staff[$s['worker_key']] : Affiliation::shown($s['company'])) ?? '없음';
+        return [
+            'items' => array_map(fn($scans) => ['company' => $company($scans[0])] + Judge::day($scans, $this->grace($set), $now, $overtime->rule($scans[0]['worker_key'], $scans[0]['work_date'])) + ['app' => self::appInfo($scans, $phones)], array_values($group)),
+            // 시트에서 사라져 계산에서 빠진 기록
+            'removed' => Db::all('SELECT scanned_at, work_date, worker, kind, center, removed_at FROM attendance_scans
+                WHERE work_date BETWEEN ? AND ? AND removed_at IS NOT NULL ORDER BY removed_at DESC, scanned_at', [$from, $to]),
+            'today' => date('Y-m-d'),
+            'sync' => $this->sync($set),
+            'grace' => $this->grace($set),
+        ];
+    }
+
+    public function settings(Request $req): array
+    {
+        $this->ready();
+        $set = $this->all();
+        return ['grace' => $this->grace($set), 'sync' => $this->sync($set), 'sheet_id' => $set['sheet_id'] ?? null, 'ends' => Judge::ENDS];
+    }
+
+    public function saveSettings(Request $req): array
+    {
+        $this->ready();
+        $before = $this->grace($this->all());
+        $data = [];
+        foreach (['late_grace' => '지각', 'early_grace' => '조기퇴근'] as $k => $label) {
+            $v = trim((string)$req->get($k, ''));
+            if (!ctype_digit($v) || (int)$v > 120) {
+                throw HttpException::validation([$k => "$label 기준은 0~120분으로 적어 주세요."]);
+            }
+            $data[$k] = (int)$v;
+        }
+        $this->save($data);
+        Audit::log('attendance', 'settings', null, 'update', Audit::diff($before, $data));
+        return ['ok' => true];
+    }
+
+    /** 새 연결 키. 서버에는 해시만 남기고 이전 키는 바로 못 쓰게 됨 */
+    public function newKey(Request $req): array
+    {
+        $this->ready();
+        $sheet = (string)Input::str($req->input(), 'sheet_id', 100);
+        if (!preg_match('/^[\w\-]{20,100}$/', $sheet)) {
+            throw HttpException::validation(['sheet' => '구글 시트 주소를 그대로 붙여넣어 주세요.']);
+        }
+        $key = bin2hex(random_bytes(24));
+        $this->save(['key_hash' => hash('sha256', $key), 'sheet_id' => $sheet]);
+        Audit::log('attendance', 'key', null, 'create');
+        return ['key' => $key];
+    }
+
+    public function dropKey(Request $req): array
+    {
+        $this->ready();
+        $this->save(['key_hash' => null]);
+        Audit::log('attendance', 'key', null, 'delete');
+        return ['ok' => true];
+    }
+
+    /** 구글 시트에서 보낸 전체 줄. 시트에서 고친 줄은 맞춰지고, 사라진 줄은 표시만 해서 남김. 시트에서 비운 지난 기간은 그대로 남음 */
+    public function push(Request $req): array
+    {
+        $this->ready();
+        $set = $this->all();
+        $hash = $set['key_hash'] ?? null;
+        $of = (int)$req->query('of', 0); // 128KB가 넘으면 시트가 나눠 보냄
+        $key = $of ? ($_SERVER['HTTP_X_ERP_KEY'] ?? null) : $req->get('key');
+        if (!$hash || !is_string($key) || !hash_equals($hash, hash('sha256', $key))) {
+            throw new HttpException(403, '연결 키가 맞지 않습니다. ERP 근태 관리의 [시트 연결]에서 새 코드를 받아 주세요.');
+        }
+        if ($of) {
+            $id = (string)$req->query('id', '');
+            Parts::put('sheet', $id, $n = (int)$req->query('n', -1), (string)file_get_contents('php://input'));
+            if ($n < $of - 1) {
+                return ['ok' => true];
+            }
+            $req->setInput((array)json_decode((string)file_get_contents(Parts::join('sheet', $id, $of)), true));
+        }
+        $source = Input::str($req->input(), 'sheet_id', 100);
+        if ($source === null || $source !== ($set['sheet_id'] ?? null)) {
+            throw new HttpException(422, '연결한 시트가 아닙니다.');
+        }
+        // 최근 며칠만 보낸 경우 그 앞의 기록은 시트에서 지운 것이 아니므로 지우지 않음. 시각 칸이 글자인 오래된 줄이 섞여 와도 그 사이 기록이 지워지지 않게
+        $since = $req->get('since');
+        $since = is_string($since) && SheetRows::time($since) === $since ? $since : null;
+        $r = $this->store($this->parse($req), $source, $since);
+        $this->save(['push_at' => date('Y-m-d H:i:s'), 'push_title' => Input::str($req->input(), 'title', 200), 'push_skipped' => $r['skipped']]);
+        return $r;
+    }
+
+    /** 시트를 내려받은 엑셀·CSV 올리기 (지난달 기록 등). 이미 있는 기록은 건너뛰고 지우지 않음 */
+    public function upload(Request $req): array
+    {
+        $this->ready();
+        $r = $this->store($this->parse($req), 'file');
+        Audit::log('attendance', 'file', null, 'import', $r);
+        return $r;
+    }
+
+    private function parse(Request $req): array
+    {
+        $tabs = $req->get('tabs');
+        $rows = [];
+        $skipped = 0;
+        $found = false;
+        foreach (is_array($tabs) ? $tabs : [] as $values) {
+            $p = is_array($values) ? SheetRows::parse($values) : null;
+            if ($p) {
+                $found = true;
+                $rows += $p['rows'];
+                $skipped += $p['skipped'];
+            }
+        }
+        if (!$found) {
+            throw new HttpException(422, '출퇴근 시트가 아닙니다. 첫 줄에 "타임스탬프", "근무자명", "출퇴근" 칸이 있어야 합니다.');
+        }
+        if (count($rows) > self::MAX_ROWS) {
+            throw new HttpException(422, '한 번에 ' . number_format(self::MAX_ROWS) . '줄까지 받을 수 있습니다.');
+        }
+        return ['rows' => $rows, 'skipped' => $skipped];
+    }
+
+    private function store(array $p, string $source, ?string $since = null): array
+    {
+        $rows = $p['rows'];
+        if (!$rows) {
+            return ['rows' => 0, 'removed' => 0, 'skipped' => $p['skipped']];
+        }
+        $removed = Db::transaction(function () use ($rows, $source, $since) {
+            foreach (array_chunk(array_values($rows), 200) as $chunk) {
+                $cols = array_merge(array_keys($chunk[0]), ['source']);
+                $args = [];
+                foreach ($chunk as $r) {
+                    array_push($args, ...array_values($r), ...[$source]);
+                }
+                $set = implode(', ', array_map(fn($c) => "`$c` = VALUES(`$c`)", ['work_date', 'worker', 'center', 'job', 'company', 'shift', 'note', 'extra']));
+                Db::query('INSERT INTO attendance_scans (`' . implode('`,`', $cols) . '`) VALUES '
+                    . implode(',', array_fill(0, count($chunk), '(' . implode(',', array_fill(0, count($cols), '?')) . ')'))
+                    . " ON DUPLICATE KEY UPDATE $set, removed_at = IF(VALUES(source) = 'file', removed_at, NULL), source = IF(VALUES(source) = 'file', source, VALUES(source))", $args);
+            }
+            if ($source === 'file') {
+                return 0;
+            }
+            // 시트에 남아 있는 기간 안에서 사라진 줄 = 시트에서 지우거나 고친 기록
+            $times = array_column($rows, 'scanned_at');
+            $from = $since !== null ? max(min($times), $since) : min($times);
+            $gone = array_filter(
+                Db::all('SELECT id, scan_key FROM attendance_scans WHERE source = ? AND removed_at IS NULL AND scanned_at BETWEEN ? AND ?', [$source, $from, max($times)]),
+                fn($x) => !isset($rows[$x['scan_key']])
+            );
+            foreach (array_chunk(array_column($gone, 'id'), 200) as $ids) {
+                Db::query('UPDATE attendance_scans SET removed_at = NOW() WHERE id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')', $ids);
+            }
+            if ($gone) {
+                Audit::log('attendance', 'scan', null, 'removed_in_sheet', ['count' => count($gone), 'ids' => array_slice(array_column($gone, 'id'), 0, 500)]);
+            }
+            return count($gone);
+        });
+        return ['rows' => count($rows), 'removed' => $removed, 'skipped' => $p['skipped']];
+    }
+
+    /** 앱에서 찍은 기록의 위치. 구글 설문 기록은 빠짐 */
+    private static function appInfo(array $scans, array $phones): array
+    {
+        $out = [];
+        foreach ($scans as $s) {
+            if (!empty($s['user_id'])) {
+                $out[] = ['kind' => $s['kind'], 'at' => substr($s['scanned_at'], 11, 5), 'place' => $s['place'], 'distance' => $s['distance_m'], 'mock' => (int)$s['mock'] === 1,
+                    'shared' => $s['device_hash'] !== null && count($phones[$s['work_date'] . $s['device_hash']]) > 1];
+            }
+        }
+        return $out;
+    }
+
+    /** 지각·조기퇴근 기준 (앱의 내 출퇴근도 같은 기준) */
+    public static function graceSet(): array
+    {
+        $c = new self();
+        return $c->grace($c->all());
+    }
+
+    private function ready(): void
+    {
+        try {
+            Db::value('SELECT removed_at FROM attendance_scans LIMIT 1');
+        } catch (\PDOException $e) {
+            throw new HttpException(503, '근태 관리 표가 아직 준비되지 않았습니다. setup.php 로 DB 업데이트(070·071)를 먼저 실행해 주세요.');
+        }
+    }
+
+    private function all(): array
+    {
+        return array_column(Db::all('SELECT name, value FROM attendance_settings'), 'value', 'name');
+    }
+
+    private function save(array $data): void
+    {
+        foreach ($data as $k => $v) {
+            Db::query('INSERT INTO attendance_settings (name, value) VALUES (?, ?) ON DUPLICATE KEY UPDATE value = VALUES(value)', [$k, $v]);
+        }
+    }
+
+    private function grace(array $set): array
+    {
+        return array_map('intval', array_intersect_key($set, self::GRACE)) + self::GRACE;
+    }
+
+    private function sync(array $set): array
+    {
+        return [
+            'connected' => !empty($set['key_hash']),
+            'at' => $set['push_at'] ?? null,
+            'title' => $set['push_title'] ?? null,
+            'skipped' => (int)($set['push_skipped'] ?? 0),
+            'stale' => !empty($set['push_at']) && time() - strtotime($set['push_at']) > 3600,
+        ];
+    }
+
+    private function date($v, string $default): string
+    {
+        $v = is_string($v) ? $v : $default;
+        if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $v, $m) || !checkdate((int)$m[2], (int)$m[3], (int)$m[1])) {
+            throw new HttpException(422, '날짜 형식이 올바르지 않습니다.');
+        }
+        return $v;
+    }
+}

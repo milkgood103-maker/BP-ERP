@@ -1,0 +1,82 @@
+<?php
+use App\Modules\Settlement\BillSource;
+use App\Modules\Settlement\CarrierBillController;
+use App\Modules\Settlement\DocumentController;
+use App\Modules\Settlement\ExtraController;
+use App\Modules\Settlement\FaultController;
+use App\Modules\Settlement\MapController;
+use App\Modules\Settlement\SettlementController;
+use App\Modules\Settlement\TripMatch;
+
+/** @var App\Core\Router $router */
+$s = '/partner-settlements';
+
+$router->add('GET', "$s/setup", [SettlementController::class, 'setup'], 'settle.edit');
+$router->add('DELETE', "$s/formats/{id}", [SettlementController::class, 'deleteFormat'], 'settle.edit');
+
+$router->add('GET', $s, [SettlementController::class, 'index'], 'settle.view');
+$router->add('GET', "$s/search", [SettlementController::class, 'search'], 'settle.view');
+$router->add('GET', "$s/bills", [BillSource::class, 'preview'], 'settle.edit');
+$router->add('POST', "$s/bills", [BillSource::class, 'store'], 'settle.edit');
+$router->add('POST', $s, [SettlementController::class, 'store'], 'settle.edit');
+$router->add('GET', "$s/{id}", [SettlementController::class, 'show'], 'settle.view');
+$router->add('PUT', "$s/{id}/rows", [SettlementController::class, 'updateRows'], 'settle.edit');
+$router->add('POST', "$s/{id}/map", [SettlementController::class, 'map'], 'settle.edit');
+$router->add('POST', "$s/{id}/vat", [SettlementController::class, 'vat'], 'settle.edit');
+$router->add('POST', "$s/{id}/by-type", [SettlementController::class, 'byType'], 'settle.edit');
+$router->add('POST', "$s/{id}/storage-items", [SettlementController::class, 'storageItems'], 'settle.edit');
+$router->add('POST', "$s/{id}/confirm", [SettlementController::class, 'confirm'], 'settle.confirm');
+$router->add('DELETE', "$s/{id}", [SettlementController::class, 'destroy'], 'settle.edit');
+
+// 매칭 관리: 품목 → 계약 단가, 주문유형·상태 → 청구율
+$router->add('GET', '/settlement-maps', [MapController::class, 'index'], 'settle.view');
+$router->add('PUT', '/settlement-maps', [MapController::class, 'save'], 'settle.edit');
+$router->add('GET', '/settlement-maps/words', [MapController::class, 'words'], 'settle.view');
+$router->add('PUT', '/settlement-maps/words', [MapController::class, 'saveWords'], 'settle.edit');
+$router->add('PUT', '/settlement-maps/pallet', [MapController::class, 'pallet'], 'settle.edit');
+
+// 택배·수송 정산서: 협력사가 보낸 것(매입, 여러 고객사가 섞임)과 고객사에 청구한 것(매출)
+$c = '/carrier-bills';
+$router->add('GET', "$c/setup", [CarrierBillController::class, 'setup'], 'settle.edit');
+$router->add('GET', "$c/rows", [CarrierBillController::class, 'rows'], 'settle.view');
+$router->add('GET', "$c/trips", [TripMatch::class, 'index'], 'settle.view');
+$router->add('PUT', "$c/trips", [TripMatch::class, 'save'], 'settle.edit');
+$router->add('GET', "$c/pairs", [CarrierBillController::class, 'pairs'], 'settle.view');
+$router->add('GET', "$c/export", [CarrierBillController::class, 'export'], 'settle.view');
+$router->add('GET', $c, [CarrierBillController::class, 'index'], 'settle.view');
+$router->add('POST', $c, [CarrierBillController::class, 'store'], 'settle.edit');
+$router->add('GET', "$c/{id}", [CarrierBillController::class, 'show'], 'settle.view');
+$router->add('POST', "$c/{id}/rows", [CarrierBillController::class, 'addRows'], 'settle.edit');
+$router->add('POST', "$c/{id}/finish", [CarrierBillController::class, 'finish'], 'settle.edit');
+$router->add('POST', "$c/{id}/map", [CarrierBillController::class, 'map'], 'settle.edit');
+$router->add('PUT', "$c/{id}/rows", [CarrierBillController::class, 'updateRows'], 'settle.edit');
+$router->add('DELETE', "$c/{id}", [CarrierBillController::class, 'destroy'], 'settle.edit');
+
+// 거래명세서·정산서
+$d = '/settlement-docs';
+$router->add('GET', $d, [DocumentController::class, 'index'], 'settle.view');
+$router->add('GET', "$d/view", [DocumentController::class, 'show'], 'settle.view');
+$router->add('GET', "$d/compare", [DocumentController::class, 'compare'], 'settle.view'); // 원자료와 확정 금액의 오차 (내부 확인용)
+$router->add('GET', "$d/pending", [DocumentController::class, 'pending'], 'settle.view');
+$router->add('PUT', "$d/sender/{id}", [DocumentController::class, 'sender'], 'settle.edit');
+$router->add('PUT', "$d/memos", [DocumentController::class, 'saveMemos'], 'settle.edit');
+$router->add('POST', "$d/lines", [DocumentController::class, 'addLine'], 'settle.edit');
+$router->add('DELETE', "$d/lines/{id}", [DocumentController::class, 'deleteLine'], 'settle.edit');
+$router->add('POST', "$d/logs", [DocumentController::class, 'log'], 'settle.view');
+
+// 정산운영: 귀책 관리, 추가 정산 관리
+$f = '/faults';
+$router->add('GET', $f, [FaultController::class, 'index'], 'fault.view');
+$router->add('GET', "$f/meta", [FaultController::class, 'meta'], 'fault.view');
+$router->add('POST', $f, [FaultController::class, 'store'], 'fault.edit');
+$router->add('PUT', "$f/{id}", [FaultController::class, 'update'], 'fault.edit');
+$router->add('DELETE', "$f/{id}", [FaultController::class, 'destroy'], 'fault.edit');
+$e = '/settlement-extras';
+$router->add('GET', $e, [ExtraController::class, 'index'], 'settle.view');
+$router->add('GET', "$e/meta", [ExtraController::class, 'meta'], 'settle.view');
+$router->add('POST', $e, [ExtraController::class, 'store'], 'settle.edit');
+$router->add('POST', "$e/apply", [ExtraController::class, 'apply'], 'settle.edit');
+$router->add('POST', "$e/fault/{id}", [ExtraController::class, 'fromFault'], 'settle.edit');
+$router->add('PUT', "$e/{id}", [ExtraController::class, 'update'], 'settle.edit');
+$router->add('DELETE', "$e/{id}", [ExtraController::class, 'destroy'], 'settle.edit');
+$router->add('POST', "$e/{id}/unapply", [ExtraController::class, 'unapply'], 'settle.edit');

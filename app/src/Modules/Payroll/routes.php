@@ -1,0 +1,23 @@
+<?php
+use App\Modules\Payroll\PayrollController;
+
+/** @var App\Core\Router $router */
+// 본인 명세서: 권한 키 없이 로그인만. 본인 것인지는 컨트롤러에서 확인
+$router->add('GET', '/payroll/my', [PayrollController::class, 'my']);
+$router->add('GET', '/payroll/my/{id}', [PayrollController::class, 'mySlip']);
+// 나머지는 payroll.manage (기본은 대표만)
+$router->add('GET', '/payroll', [PayrollController::class, 'index'], 'payroll.manage');
+$router->add('GET', '/payroll/slip', [PayrollController::class, 'show'], 'payroll.manage');
+$router->add('PUT', '/payroll/slip', [PayrollController::class, 'save'], 'payroll.manage');
+$router->add('POST', '/payroll/confirm', [PayrollController::class, 'confirm'], 'payroll.manage');
+$router->add('POST', '/payroll/send', [PayrollController::class, 'send'], 'payroll.manage');
+$router->add('POST', '/payroll/{id}/release', [PayrollController::class, 'release'], 'payroll.manage');
+$router->add('GET', '/payroll/history', [PayrollController::class, 'history'], 'payroll.manage');
+$router->add('GET', '/payroll/staff', [PayrollController::class, 'staff'], 'payroll.manage');
+$router->add('PUT', '/payroll/staff', [PayrollController::class, 'saveRule'], 'payroll.manage');
+$router->add('PUT', '/payroll/staff/{id}', [PayrollController::class, 'saveStaff'], 'payroll.manage');
+$router->add('GET', '/payroll/staff/{id}/private', [PayrollController::class, 'staffPrivate'], 'payroll.manage');
+$router->add('POST', '/payroll/staff/{id}/rrn', [PayrollController::class, 'revealRrn'], 'payroll.manage');
+$router->add('PUT', '/payroll/payers', [PayrollController::class, 'savePayers'], 'payroll.manage');
+$router->add('GET', '/payroll/settings', [PayrollController::class, 'settings'], 'payroll.manage');
+$router->add('PUT', '/payroll/settings', [PayrollController::class, 'saveSettings'], 'payroll.manage');

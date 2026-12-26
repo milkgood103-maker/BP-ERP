@@ -1,0 +1,70 @@
+// 실행: node tests/settlement-sheets.test.mjs  (업체·금액은 모두 지어낸 값)
+globalThis.document = { createElement: () => ({ getContext: () => ({ measureText: () => ({ width: 0 }) }) }), addEventListener() {}, querySelector: () => null, documentElement: { dataset: {}, style: {} } };
+globalThis.window = globalThis; globalThis.addEventListener ||= () => {}; globalThis.localStorage ||= { getItem: () => null, setItem() {}, removeItem() {} }; globalThis.location ||= { hash: '', pathname: '/', search: '' };
+const { detailSheets, settleSheet, splitColumns, wrapMemo } = await import('../www/assets/js/settlement-sheets.js');
+let bad = 0;
+const check = (name, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) bad++; console.log(ok ? 'PASS' : 'FAIL', name, ok ? '' : `\n  got  ${JSON.stringify(got)}\n  want ${JSON.stringify(want)}`); };
+
+const FORM = { install: ['설치비', ['설치수수료', '통행료', '사다리차', '양중비', '내림서비스']], parcel: ['택배비', ['택배비', '기타비용', '작업비', '합포장비']], return: ['반품비', ['택배비', '기타비용', '반품비', '작업비', '합포장비']], transport: ['운송비', ['용차비']], storage: ['보관비', ['보관료']], handling: ['입출고비', ['입출고비', '컨테이너', '수작업비', '작업비']], etc: ['기타 정산', ['패널티', '관리비', '사고처리', '비품구매', '제품변제', '운반비', '인력지원비']], labor: ['도급비', ['도급비']] };
+/** 세부 줄로 정산서를 만듦. 서버 Documents::totals 와 같은 모양 */
+function make(details) {
+  const cod = Math.round((details.install || []).reduce((a, x) => a + (x.cod || 0), 0) / 1.1);
+  const groups = Object.entries(FORM).map(([key, [label, names]]) => {
+    const list = details[key] || [], all = [...new Set([...names, ...list.flatMap(x => Object.keys(x.items))])];
+    const items = all.map(name => ({ name, amount: Math.round(list.reduce((a, x) => a + (x.items[name] || 0), 0)) })), subtotal = items.reduce((a, x) => a + x.amount, 0);
+    return { key, label, items, subtotal, total: subtotal - (key === 'install' ? cod : 0) };
+  });
+  const supply = groups.reduce((a, g) => a + g.total, 0), vat = Math.round(supply * 0.1);
+  const sh = settleSheet({ customer: '가상상사', from: '가상물류', ym: '2026-11', groups: groups.map(g => ({ ...g, items: splitColumns(g.key, g.items, details[g.key] || []).items })), cod: splitColumns('install', [], details.install || [], cod).cod, supply, vat, total: supply + vat, notes: [] });
+  return { sh, supply, vat };
+}
+const at = (sh, a) => { const [, c, r] = /^([A-Z])(\d+)$/.exec(a); return sh.cells[r]?.[c.charCodeAt(0) - 64]; };
+/** 엑셀이 다시 계산했을 때의 값 */
+function excel(sh, a) {
+  const x = at(sh, a);
+  if (!x?.fx) return Number(x?.v) || 0;
+  const sum = (_, c1, r1, c2, r2) => { let n = 0; for (let c = c1.charCodeAt(0); c <= c2.charCodeAt(0); c++) for (let r = +r1; r <= +r2; r++) n += excel(sh, String.fromCharCode(c) + r); return `(${n})`; };
+  const text = x.fx.replace(/\$/g, '').replace(/SUM\(([A-Z])(\d+):([A-Z])(\d+)\)/g, sum).replace(/ROUND\((.+),0\)/, 'Math.round($1)').replace(/\b([A-Z]\d+)\b/g, m => `(${excel(sh, m)})`);
+  return Function(`return ${text}`)();
+}
+const wrong = sh => sh.cells.flatMap((r, i) => (r || []).flatMap((x, c) => x?.fx && Math.abs(excel(sh, String.fromCharCode(64 + c) + i) - x.v) > 0.001 ? [String.fromCharCode(64 + c) + i] : []));
+const names = (sh, c) => { const out = []; for (let r = 8; r < sh.cells.length; r++) { const v = at(sh, c + r)?.v; if (v) out.push(v); } return out; };
+const three = (sh, c, name, col = 'DEF', nth = 0) => { for (let r = 8, n = 0; r < sh.cells.length; r++) if (at(sh, c + r)?.v === name && n++ === nth) return [...col].map(k => at(sh, k + r).v); };
+
+const p = (carrier, fee, other = 0, more = {}) => ({ carrier, amount: fee + other, items: { 택배비: fee, ...(other ? { 기타비용: other } : {}) }, ...more });
+const parcel = [p('롯데택배', 2345), p('한진택배', 2300, 2727.27), p('한진택배', 3200.4, 3500)];
+const blank = make({}), two = make({ parcel });
+check('내역 줄은 양식 그대로, 줄을 늘리지 않음', [names(two.sh, 'C'), names(two.sh, 'I'), two.sh.cells.length], [names(blank.sh, 'C'), names(blank.sh, 'I'), blank.sh.cells.length]);
+check('택배비1 한진은 1열, 택배비2 롯데는 2열. 기타비용도 같은 열', [three(two.sh, 'C', '택배비'), three(two.sh, 'C', '기타비용')], [[5500, 2345, 0], [6227, 0, 0]]);
+check('소계·합계·총액이 수식으로 맞음', [wrong(two.sh), three(two.sh, 'C', '소계', 'DEF', 1), excel(two.sh, 'P16'), excel(two.sh, 'P19')], [[], [11727, 2345, 0], two.supply, two.supply + two.vat]);
+const sheets = detailSheets('parcel', '택배비', [...parcel, p('한진택배', 0, 0, { item: '의자', pay: '착불', rate: 0 })]);
+check('열 순서 = 세부 시트 순서', sheets.map(s => [s.sheet, at(s, 'F5').v]), [['택배비1', '한진택배'], ['택배비2', '롯데택배']]);
+check('양식에 없는 표시를 더하지 않음', [sheets.map(s => [at(s, 'B2')?.v ?? '', at(s, 'H2').v]), at(sheets[0], 'H7').v, at(sheets[0], 'M7').v, [22, 23, 24, 25, 26, 27].map(r => at(two.sh, `N${r}`)?.v || '')], [[['', '합계'], ['', '합계']], '의자', 0, ['', '', '', '', '', '']]);
+{ // 12-26 사용자: 주문건 대신 신용·착불
+  const own = { amount: 1000, items: { 택배비: 1000 }, manual: 1 }, list = [p('한진택배', 2300, 0, { pay: '신용', rate: 1 }), p('한진택배', 0, 0, { pay: '착불', rate: 0 }), p('한진택배', 100), own];
+  check('택배비·반품비의 지불조건 칸, 자료에 없으면 빈칸, 위 칸은 청구율과 합쳐 합계', ['parcel', 'return'].map(k => { const x = detailSheets(k, '택배비', list)[0]; return [at(x, 'L4').v, [5, 6, 7, 8].map(r => at(x, `L${r}`).v), at(x, 'L2').v ?? '', at(x, 'L2').fx ?? '', at(x, 'M4').v, at(x, k === 'parcel' ? 'Q2' : 'R2').v]; }), [2, 2].map(() => ['지불조건', ['신용', '착불', '', ''], '합계', '', '청구율', 3400]));
+}
+check('지불조건·청구율 위 합계는 셀 병합, 품목명 위에도 합계 (12-26 사용자)', [['parcel', 'H2'], ['return', 'I2']].map(([k, c]) => { const x = detailSheets(k, '택배비', [p('한진택배', 100)])[0]; return [x.merges, at(x, c).v, at(x, 'M2').v ?? '']; }), [2, 2].map(() => [['L2:M2'], '합계', '']));
+check('한 장이면 1열만', three(make({ parcel: [p('한진택배', 100)] }).sh, 'C', '택배비'), [100, 0, 0]);
+
+const s = (sheet, name, v, more = {}) => ({ sheet, settlement: 1, amount: v, items: { [name]: v }, ...more });
+const all = {
+  install: [s('가', '설치수수료', 100000, { cod: 11000 }), s('나', '설치수수료', 50000, { cod: 5000 }), s('나', '통행료', 7000)], transport: [s('가', '용차비', 300000), s('나', '용차비', 200000), s('다', '용차비', 100000)],
+  storage: [s('가', '보관료', 900000, { center: '가센터' }), s('가', '보관료', 400000, { center: '나센터' })], handling: [s('가', '컨테이너', 250000), s('나', '입출고비', 30000)],
+  etc: [s('가', '관리비', 10000), s('나', '관리비', 20000), { manual: 1, amount: -5000, items: { 패널티: -5000 } }], labor: [s('가', '도급비', 1000), s('나', '도급비', 2000)], return: [s('가', '반품비', 3000), s('나', '반품비', 4000)],
+};
+const every = make(all);
+check('모든 구분에 같은 방식', [three(every.sh, 'C', '설치수수료'), three(every.sh, 'C', '통행료'), three(every.sh, 'C', '반품비'), ...['용차비', '보관료', '컨테이너', '관리비', '패널티', '도급비'].map(n => three(every.sh, 'I', n, 'JKL'))], [[100000, 50000, 0], [0, 7000, 0], [3000, 4000, 0], [300000, 200000, 100000], [900000, 400000, 0], [250000, 0, 0], [10000, 20000, 0], [0, -5000, 0], [1000, 2000, 0]]);
+check('착불비도 그 시트의 열에서 빼고, 합계는 전과 같음', [three(every.sh, 'C', '착불비'), three(every.sh, 'C', '합계'), wrong(every.sh), excel(every.sh, 'P16')], [[-10000, -4545, 0], [90000, 52455, 0], [], every.supply]);
+check('보관비는 센터 시트 순서', detailSheets('storage', '보관비', all.storage).map(s => [s.sheet, s.source]), [['보관비1', '가센터'], ['보관비2', '나센터']]);
+const five = [1, 2, 3, 4, 5].map(i => s(`시트${i}`, '용차비', i * 1000)), many = make({ transport: five });
+check('네 장 이상이면 3열에 나머지를 모두 더함', [three(many.sh, 'I', '용차비', 'JKL'), excel(many.sh, 'P16')], [[1000, 2000, 12000], 15000]);
+const odd = make({ parcel: [p('한진택배', 0.5), p('롯데택배', 0.5), p('로젠택배', 0.5)] });
+check('원 단위 반올림이 있어도 세 칸의 합 = 내역 금액', [three(odd.sh, 'C', '택배비').reduce((a, x) => a + x, 0), wrong(odd.sh)], [2, []]);
+check('양식에 없는 내역은 줄을 더하고 열도 나눔', [three(make({ etc: [s('가', '주차비', 700), s('나', '주차비', 300)] }).sh, 'I', '주차비', 'JKL')], [[700, 300, 0]]);
+check('정산비고: 적은 줄 그대로, 긴 줄은 여섯 줄 안에서 나눔', [wrapMemo(''), wrapMemo('가\n\n나'), wrapMemo('가나다 '.repeat(20)).length, wrapMemo('가'.repeat(500), 5).length, wrapMemo('가'.repeat(500)).join('')], [[], ['가', '', '나'], 3, 5, '가'.repeat(500)]);
+const heads = Object.entries({ ...all, install: [s('가', '설치수수료', 1)], parcel: [p('한진택배', 1)], return: [p('한진택배', 1)] }).flatMap(([k, l]) => detailSheets(k, k, l));
+check('세부 시트의 4행 머리글은 모두 위쪽 테두리가 있음', heads.filter(h => h.cells[4].some(c => c && c.s.bd?.[2] !== 't')).map(h => h.sheet), []);
+check('택배비 시트의 칸 이름은 운임타입', at(heads.find(h => h.sheet.startsWith('parcel')), 'J4').v, '운임타입');
+console.log(bad ? `실패 ${bad}` : '모두 통과');
+process.exit(bad ? 1 : 0);

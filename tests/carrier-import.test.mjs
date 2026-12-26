@@ -1,0 +1,106 @@
+import * as I from '../www/assets/js/settle-import.js';
+// 실행: node tests/carrier-import.test.mjs  (업체·금액·운송장번호는 모두 지어낸 값)
+import * as C from '../www/assets/js/carrier-import.js';
+
+let bad = 0;
+const check = (name, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : ` ${JSON.stringify(got)} ≠ ${JSON.stringify(want)}`}`); bad += ok ? 0 : 1; };
+const book = sheets => Object.entries(sheets).map(([name, rows]) => ({ name, hidden: false, rows }));
+
+// 택배: 여러 고객사, 부가세 포함, 가운데 칸이 하나 밀린 줄, 배송 메시지는 읽지 않음
+const H = ['집하일자', '집하점소', '운송장번호', '작업구분', '거래처', '수량_A타입', '수량_B타입', '수량합계', '기본운임', '기타운임계', '운임합계', '송하인명', '수하인명', '수하인주소', '상품명', '배달점소', '고객주문번호', '특기사항'];
+const R = (no, cust, amt, kind = '출고') => ['2026-11-02', '가나(대)', no, kind, cust, '0', '1', '1', String(amt - 170), '170', String(amt), cust, '홍길동', '서울 강북구 번동 12-3 101호', '의자', '번동(대)', '4510', '현관 1234*'];
+const shifted = R('1111-2222-3335', '한빛식품', 2200); shifted.splice(2, 0, '');
+const parcel = book({ 출고: [H, R('1111-2222-3333', '한빛식품', 2200), R('1111-2222-3334', '그린마트', 3300), shifted], 반품: [H, R('1111-2222-3336', '그린마트', 1100, '반품')] });
+let g = C.guessBook(parcel), e = C.extract(g.sheets, g.kind);
+check('택배로 짐작', [g.kind, C.guessCarrier(parcel, g.sheets, '마감.xlsx', []), C.guessVat(g.sheets)], ['parcel', '롯데택배', true]);
+check('줄 수·합계·밀린 줄', [e.rows.length, C.sumOf(e.rows), e.moved, e.bad.length], [4, 8800, 1, 0]);
+check('밀린 줄 바로잡기', [e.rows[2].ref_no, e.rows[2].customer, e.rows[2].amount, e.rows[2].size], ['111122223335', '한빛식품', 2200, 'B']);
+{ // 세변합 열 (12-24 사용자): 타입은 수량_A타입 열에서, 세변합은 따로. 세변합만 있으면 크기로 씀
+  const at = 7, add = (r, v) => [...r.slice(0, at), v, ...r.slice(at)], rows = [add(H, '박스합계'), add(R('1111-2222-3341', '한빛식품', 2200), '76'), add(R('1111-2222-3342', '한빛식품', 2200), ':')];
+  const x = C.guessBook(book({ 출고: rows })), y = C.extract(x.sheets, x.kind);
+  check('타입과 세변합을 따로 읽음', [y.rows.map(r => [r.size, r.cm ?? null]), y.bad], [[['B', 76], ['B', null]], []]);
+  const only = C.guessBook(book({ 발송: [['운송장번호', '고객사', '집하일', '세변합', '금액'], ['111122223351', '한빛식품', '2026-11-02', '76', '2200'], ['111122223352', '한빛식품', '2026-11-02', '120', '3300']] })), z = C.extract(only.sheets, only.kind);
+  check('세변합만 있는 파일', z.rows.map(r => [r.size, r.cm]), [['76', 76], ['120', 120]]);
+}
+check('반품 표시', e.rows.map(r => r.is_return), [0, 0, 0, 1]);
+const KH = ['거래처', '고객사', '발송일', '수탁번호', '도착지영업소', '받는분', '품명', '수량', '운임', '백변금', ''];
+const ret = book({ 가상악기: [KH, ['가', '가상악기', '2026-11-03', '1234567890123', '가상', '홍길동', '의자', '1', '5000', '', ''], ['가', '가상악기', '2026-11-04', '1234567890124', '가상', '홍길동', '반품 상자', '1', '7000', '', '회송']] });
+const rg = C.guessBook(ret);
+check('머리글 없는 칸의 회송도 반품, 품명에 든 글자는 아님', C.extract(rg.sheets, rg.kind).rows.map(r => r.is_return), [0, 1]);
+check('상세 주소·배송 메시지 안 보냄', [e.rows[0].address, JSON.stringify(e.rows).includes('1234*')], ['서울 강북구 번동', false]);
+const again = C.applyConfig(parcel, JSON.parse(JSON.stringify(C.toConfig(g.kind, g.sheets, true))));
+check('저장한 지정 다시 쓰기', [again.vat, C.extract(again.sheets, again.kind).rows.length], [true, 4]);
+check('다른 양식에는 안 씀', C.applyConfig(book({ 출고: [['가', '나'], ['1', '2']] }), C.toConfig(g.kind, g.sheets, true)), null);
+
+// 택배: 원본 시트와 고객사별 시트가 함께 있으면 고객사별 시트만, 따로 적힌 추가 운임은 더함
+const K = ['거래처', '고객사', '발송일', '수탁번호', '받는분', '품명', '수량', '운임', '백변금'], k = (c, no) => ['보내는곳', c, '2026-11-02', no, '홍길동', '의자', '1', '4000', '100'];
+const kd = book({ RAW: [K, k('', '8026110030001'), k('', '8026110030002'), k('한빛식품', '8026110030003')], 한빛: [K, k('한빛식품', '8026110030003')], 그린: [K, k('그린마트', '8026110030001'), k('그린마트', '8026110030002')] });
+g = C.guessBook(kd); e = C.extract(g.sheets, g.kind);
+check('겹치는 원본 시트 빼기', [g.sheets.map(s => s.use), e.rows.length, C.sumOf(e.rows), C.guessVat(g.sheets)], [[false, true, true], 3, 12300, false]);
+
+// 수송: 두 줄 머리글, 합계 줄 확인, 금액 없는 빈 줄은 뺌
+const T = [['NO.', '상차일', '고객사', '상차지', '경유', '하차지명', '톤급', '운송비', '추가 비용', '', '매출 합계', '비고'], ['', '', '', '', '', '', '', '', '금액', '사유'],
+  ['1', '46328', '한빛식품', '가나센터', '', '다라센터', '5톤', '100000', '20000', '경유비', '120000', ''], ['2', '46329', '9팀', '가나센터', '0', '마바', '1톤', '80000', '', '', '80000', ''],
+  ['3', '', '', '', '', '', '', '', '', '', '0', ''], ['합 계', '', '', '', '', '', '', '180000', '20000', '', '200000', '']];
+g = C.guessBook(book({ 상세: T })); e = C.extract(g.sheets, g.kind);
+check('수송으로 짐작', g.kind, 'transport');
+check('수송 줄·합계', [e.rows.length, C.sumOf(e.rows), e.stated, e.rows[0].date], [2, 200000, 200000, '2026-11-02']);
+check('추가비 사유는 따로', [e.rows[0].extra, e.rows[0].reason, e.rows[0].note, e.rows[1].via_place], [20000, '경유비', undefined, undefined]);
+
+// 배차번호: 없던 열이 다음 달에 생겨도 저장한 지정과 함께 읽고, 빈칸이면 그냥 올라감
+const D = T.map((r, i) => [...r, i === 0 ? '배차번호' : i === 2 ? 'TR-261102-001' : '']);
+const next = C.applyConfig(book({ 상세: D }), C.toConfig(g.kind, g.sheets, false)); e = C.extract(next.sheets, next.kind);
+check('배차번호 새 열 읽기', [e.rows.length, e.rows[0].dispatch_no, e.rows[1].dispatch_no, C.sumOf(e.rows)], [2, 'TR-261102-001', undefined, 200000]);
+const P = T.map((r, i) => [...r, i === 0 ? '청구처' : i === 2 ? '그린마트' : '']);
+const paid = C.applyConfig(book({ 상세: P }), C.toConfig(g.kind, g.sheets, false)), pr = C.extract(paid.sheets, paid.kind).rows;
+check('청구처 새 열 읽기', [pr[0].bill_raw, pr[0].customer, pr[1].bill_raw], ['그린마트', '한빛식품', undefined]);
+// 고객사 한 곳뿐인 수송 정산서는 매출로 짐작. 다른 협력사 이름이 파일에 있거나 고객사가 섞이면 매입
+const one = [{ customer: '한빛식품' }, { customer: '한빛식품' }];
+check('매출 정산서 짐작', [C.guessSell(one, 'transport', ''), C.guessSell(one, 'transport', '한빛 식품'), C.guessSell(one, 'transport', '새길운수'), C.guessSell(one, 'parcel', ''), C.guessSell(e.rows, 'transport', '')], ['한빛식품', '한빛식품', '', '', '']);
+
+// 카페24 요청 크기 한도(128KB)를 넘지 않게 나누고, 빠지거나 겹치는 줄이 없음
+const many = Array.from({ length: 2500 }, (_, i) => ({ ref_no: String(100000000000 + i), customer: '한빛식품', recipient: '홍길동'.repeat(i % 7), address: '서울 강북구 번동', amount: 2200 }));
+const packs = C.batches(many), bytes = packs.map(([start, rows]) => new TextEncoder().encode(JSON.stringify({ start, rows })).length);
+check('크기로 나눠 보내기', [packs.length > 3, Math.max(...bytes) < 100000, packs.every(([at, r]) => r[0] === many[at]), packs.flatMap(x => x[1]).length, C.batches(many, 1e9).map(x => x[1].length), C.batches([])], [true, true, true, 2500, [1000, 1000, 500], []]);
+
+// 한 시트에 섞인 택배비·반품비: 열 값으로 나누고, 다음 달에도 같은 기준
+const mixed = (name, rows, head = '지불조건') => ({ name, rows: [['운송장번호', '집하일자', '송하인명', '수하인명', head, '금액'], ...rows] });
+const nov = mixed('11월 발송', [['510000000001', '2026-11-02', '한빛식품', '김하나', 'CD', '2200'], ['510000000002', '2026-11-03', '이두리', '한빛식품', 'CT', '3300'], ['510000000003', '2026-11-03', '한빛식품', '박세나', 'CD', '2200']]);
+const m1 = C.guessBook([nov]), s1 = m1.sheets[0];
+check('표시가 없으면 모두 택배비', [s1.part.mode, C.extract(m1.sheets, 'parcel').rows.filter(r => r.is_return).length], ['parcel', 0]);
+check('열에 적힌 값', C.partValues(s1, 4), [{ key: 'cd', label: 'CD', cnt: 2 }, { key: 'ct', label: 'CT', cnt: 1 }]);
+s1.part = { ...C.partByCol(s1, 4), vals: ['ct'], set: 1 };
+check('고른 값만 반품비, 돌려보낸 사람 대신 고객사', C.extract(m1.sheets, 'parcel').rows.map(r => [r.is_return, r.customer]), [[0, '한빛식품'], [1, '한빛식품'], [0, '한빛식품']]);
+const kept = C.toConfig('parcel', m1.sheets, true);
+const m2 = C.applyConfig([mixed('12월 발송', [['510000000011', '2026-12-02', '한빛식품', '김하나', 'CT', '3300'], ['510000000012', '2026-12-02', '한빛식품', '김하나', 'CD', '2200'], ['510000000013', '2026-12-02', '한빛식품', '김하나', '반품', '3300']])], JSON.parse(JSON.stringify(kept)));
+check('다음 달에도 같은 기준, 새 반품 값은 더함', C.extract(m2.sheets, 'parcel').rows.map(r => r.is_return), [1, 0, 1]);
+const m3 = C.applyConfig([mixed('반품', [['510000000021', '2026-12-02', '이두리', '한빛식품', 'CD', '3300']])], C.toConfig('parcel', C.guessBook([nov]).sheets, true));
+check('처음 보는 반품 시트는 이름대로 반품비', m3.sheets[0].part.mode, 'return');
+const old = JSON.parse(JSON.stringify(kept)); delete old.sheets[0].part;
+const auto = C.toConfig('parcel', C.guessBook([nov]).sheets, true), dec = mixed('12월 발송', [['510000000031', '2026-12-02', '한빛식품', '김하나', '반품', '3300']]);
+check('직접 정하지 않은 시트는 달마다 다시 짐작', C.extract(C.applyConfig([dec], auto).sheets, 'parcel').rows[0].is_return, 1);
+check('나누기 전에 저장한 지정도 그대로 씀', C.applyConfig([nov], old).sheets[0].part.mode, 'parcel');
+
+// 기타비용 (12-24 사용자): 금액에 든 추가 운임을 나누고 합계는 그대로. 롯데의 사회적합의금은 정산단가에 둠
+const far = (head, row) => [{ name: '발송', rows: [['운송장번호', '집하일자', '송하인명', '수하인명', '운임타입', '주소', ...head], ['510000000041', '2026-11-02', '한빛식품', '김하나', 'A', '제주 제주시 한천로 22', ...row]] }];
+const hanjin = far(['금액', '기타운임'], ['5050', '3000']), lotte = far(['기본운임', '기타운임계', '운임합계', '사회적합의금', '기타운임'], ['1900', '3170', '5070', '170', '0']);
+check('청구데이터의 기타비용', [hanjin, lotte].map(b => { const r = C.extract(C.guessBook(b).sheets, 'parcel').rows[0]; return [r.amount, r.extra, 'fee' in r, 'levy' in r]; }), [[5050, 3000, false, false], [5070, 3000, false, false]]);
+const read = b => { const s = { ...b[0], header: 0 }; I.setSection(s, 'parcel'); const r = I.extract(s).rows[0]; return [r.amount, r.other, I.supplyOf([r]), 'levy' in r]; };
+check('정산 원자료의 기타비용', [read(hanjin), read(lotte), read(far(['금액', '기타운임'], ['2050', '0']))], [[2050, 3000, 5050, false], [2070, 3000, 5070, false], [2050, 0, 2050, false]]);
+// 한진 운임료와 지불조건 (12-26 사용자). 청구율은 서버가 정하고, 파일에 적힌 글자만 보냄
+const focus = far(['운임료', '기타운임', '지불조건'], ['5050', '3000', '착불']);
+check('운임료는 총 청구 금액, 지불조건은 적힌 그대로', (r => [r.amount, r.extra, r.pay_term])(C.extract(C.guessBook(focus).sheets, 'parcel').rows[0]), [5050, 3000, '착불']);
+check('정산 원자료도 단가 = 운임료 - 기타비용', read(focus), [2050, 3000, 5050, false]);
+const before = C.toConfig('parcel', C.guessBook(focus).sheets, true); delete before.sheets[0].cols.pay_term;
+check('전에 저장한 열 지정에도 지불조건이 붙음', C.extract(C.applyConfig(focus, before).sheets, 'parcel').rows[0].pay_term, '착불');
+// 지불조건을 못 읽던 경우 (12-26 사용자): 같은 열을 기사메모로 저장해 둔 양식, 낯선 머리글
+const settled = (b, cols) => { const s = I.setSection({ ...b[0] }, 'parcel'); if (cols) { Object.assign(s.cols, cols); delete s.cols.pay; } const x = cols ? I.applyConfig(b, I.toConfig([s])).sheets[0] : s; return I.extract(x).rows[0]; };
+const at = focus[0].rows[0].indexOf('지불조건');
+check('지불조건 열을 메모로 골라 둔 양식도 읽음', ['msg', 'memo', 'grade'].map(k => settled(focus, { [k]: at }).pay), ['착불', '착불', '착불']);
+const odd = far(['운임료', '기타운임', '정산방식'], ['5050', '3000', '발지신용']);
+check('머리글이 낯설면 값으로 찾음', [settled(odd).pay, C.extract(C.guessBook(odd).sheets, 'parcel').rows[0].pay_term], ['발지신용', '발지신용']);
+check('화면에는 신용으로', [['발지신용'], ['발지 신용'], ['CD', '한진택배'], ['CD', '롯데택배'], ['착불']].map(x => I.payName(...x)), ['신용', '신용', '신용', 'CD', '착불']);
+check('신용·착불이 없는 파일은 비워 둠', settled(hanjin).pay ?? null, null);
+check('머리글로 아는 택배사', [['사합비', '배송집배점'], ['집하점소', '배달점소'], ['ISD번호'], ['운송장번호']].map(I.courierByHeads), ['한진택배', '롯데택배', '한진택배', '']);
+check('정산월: 10일까지 전월, 11일부터 당월 (한국 시간)', ['2026-12-10T14:59Z', '2026-12-10T15:00Z', '2027-01-10T03:00Z', '2026-12-31T15:00Z', '2027-01-11T03:00Z'].map(x => I.settleMonth(Date.parse(x))), ['2026-11', '2026-12', '2026-12', '2026-12', '2027-01']);
+process.exit(bad ? 1 : 0);

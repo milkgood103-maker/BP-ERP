@@ -1,0 +1,90 @@
+<?php
+// 실행: php tests/PayrollTest.php  (이름·금액·시각은 모두 지어낸 값, 세액은 2026-03-01 간이세액표의 공개된 값)
+declare(strict_types=1);
+date_default_timezone_set('Asia/Seoul');
+foreach (['Core/HttpException', 'Modules/Payroll/TaxTable', 'Modules/Payroll/Calc', 'Modules/Payroll/Settings', 'Modules/Payroll/Profile'] as $f) {
+    require dirname(__DIR__) . "/app/src/$f.php";
+}
+
+use App\Modules\Payroll\Calc;
+use App\Modules\Payroll\Settings;
+use App\Modules\Payroll\TaxTable;
+
+$fail = 0;
+function check(string $name, $got, $want): void
+{
+    global $fail;
+    $ok = $got === $want;
+    echo ($ok ? 'PASS ' : 'FAIL ') . $name . ($ok ? '' : ' → ' . json_encode($got, JSON_UNESCAPED_UNICODE)) . PHP_EOL;
+    $fail += $ok ? 0 : 1;
+}
+
+$won = fn(array $list) => array_combine(array_column($list, 'key'), array_column($list, 'amount'));
+$rate = ['min_wage' => 10320, 'pension' => .0475, 'pension_min' => 410000, 'pension_max' => 6590000, 'health' => .03595, 'care' => .1314, 'employ' => .009, 'employ_co' => .0115, 'accident_co' => .0147];
+$base = ['employer' => '시험물류', 'emp_no' => '', 'kind' => 'regular', 'rule' => 'm21', 'basis' => 'month', 'base' => 3135000, 'daily' => 0, 'hourly' => 0, 'meal' => 200000, 'car' => 0, 'weekend_daily' => 0,
+    'week_hours' => 40, 'weekly_pay' => 'included', 'full' => false, 'family' => 1, 'children' => 0, 'tax_rate' => 100, 'ins' => ['pension' => true, 'health' => true, 'employ' => true], 'pension_base' => 0, 'health_base' => 0, 'hired_on' => null, 'left_on' => null];
+$day = fn(string $date, string $in = '08:00', string $out = '17:00', array $more = []) => $more + ['date' => $date, 'in' => $in, 'out' => $out, 'late' => 0, 'early' => 0, 'ot' => 0, 'over' => 0, 'work' => 480, 'holiday' => false, 'flags' => []];
+// 2026-11-21(토) ~ 12-20(일): 평일 20일
+$week = [];
+for ($t = strtotime('2026-11-23'); $t <= strtotime('2026-12-18'); $t += 86400) {
+    if (date('N', $t) < 6) {
+        $week[date('Y-m-d', $t)] = $day(date('Y-m-d', $t));
+    }
+}
+$run = fn(array $p, array $days, array $edits = [], array $set = [], array $hol = []) => Calc::run($p + $base, '2026-11-21', '2026-12-20', array_values($days), $edits, $set + ['ordinary_all' => 0] + Settings::DEFAULTS, $rate, $hol);
+
+check('간이세액표', [TaxTable::tax(2000000, 1, 0), TaxTable::tax(3000000, 2, 0), TaxTable::tax(5000000, 1, 0), TaxTable::tax(10000000, 1, 0)], [19520, 56850, 335470, 1507400]);
+
+$r = $run([], $week);
+check('만근 월급', [$won($r['pay']), $r['hourly'], $r['warn']], [['base' => 3135000, 'meal' => 200000], 15000, []]);
+check('4대보험 (식대 비과세)', array_diff_key($won($r['deduct']), ['tax' => 1, 'local' => 1]), ['pension' => 148910, 'health' => 112700, 'care' => 14800, 'employ' => 28210]);
+check('합계', $r['net'], $r['gross'] - $r['off']);
+
+$d = $week;
+unset($d['2026-12-01'], $d['2026-12-02']);
+$r = $run([], $d);
+check('결근 2일은 날수만큼', [$won($r['pay'])['base'], $r['missing'], $r['warn']], [2821500, ['2026-12-01', '2026-12-02'], ['출근 기록이 없는 평일 2일']]);
+check('유급휴가로 고르면 다시 들어감', $won($run([], $d, ['leave' => ['2026-12-01']])['pay'])['base'], 2978250);
+check('휴무일은 평일에서 뺌', $won($run([], $d, [], [], ['2026-12-01' => '휴무', '2026-12-02' => '휴무'])['pay'])['base'], 3135000);
+
+$d = $week;
+$d['2026-12-03'] = $day('2026-12-03', '08:20', '19:10', ['late' => 20, 'ot' => 100, 'over' => 0]);
+$d['2026-12-04'] = $day('2026-12-04', '08:00', '18:30', ['over' => 90]);
+$r = $run([], $d);
+check('연장 30분 단위, 지각은 빼지 않고 보여 줌, 미신청은 확인할 것', [$won($r['pay'])['ot'], $r['qty']['late'], isset($won($r['pay'])['late']), $r['warn']], [33750, 20, false, ['신청하거나 승인되지 않은 근무 1.5시간은 넣지 않았습니다']]);
+check('지각을 빼도록 바꾸면 실제 분만큼', $won($run([], $d, [], ['late_cut' => 1])['pay'])['late'], -5000);
+
+$d = $week + ['2026-11-28' => $day('2026-11-28', '08:00', '17:00'), '2026-11-29' => $day('2026-11-29', '08:00', '19:00')];
+$r = $run([], $d);
+check('토·휴일 1.5배, 휴일 8시간 초과는 확인할 것', [$won($r['pay'])['sat'], $won($r['pay'])['hol'], $won($r['pay'])['hol_over'], count($r['warn'])], [180000, 180000, 45000, 1]);
+check('시간을 고치면 고친 값', $won($run([], $d, ['qty' => ['sat' => 4.0]])['pay'])['sat'], 90000);
+
+$d = $week;
+$d['2026-12-03'] = $day('2026-12-03', '14:00', '23:30', ['ot' => 30]);
+check('야간 가산', $won($run([], $d)['pay'])['night'], 11250);
+
+$biz = ['kind' => 'business', 'basis' => 'day', 'daily' => 100000, 'meal' => 0];
+$r = $run($biz, $week);
+check('임시직 3.3%', [$r['gross'], $won($r['deduct']), $r['company_total']], [2000000, ['tax' => 60000, 'local' => 6000], 0]);
+check('일당에 주휴 포함 표시와 최저임금', [$r['pay'][0]['how'], $r['warn']], ['100,000 × 20일 (주휴수당 포함)', []]);
+check('주휴 포함이 최저 기준에 모자라면 경고', count($run(['daily' => 98000] + $biz, $week)['warn']), 1);
+check('주휴 따로', $won($run(['weekly_pay' => 'pay'] + $biz, $week)['pay'])['weekly'], 400000);
+
+$r = $run(['hired_on' => '2026-12-07'], $week);
+check('중간 입사는 다닌 날만', [$won($r['pay'])['base'], $r['missing']], [1567500, []]);
+check('공제 직접 입력', $won($run([], $week, ['ded' => ['tax' => 0, 'health' => 100000]])['deduct'])['health'], 100000);
+$r = $run(['full' => true], []);
+check('찍지 않는 직원', [$won($r['pay'])['base'], $r['work']['days'], $r['work']['total']], [3135000, 20, 160.0]);
+
+$rules = array_column(Settings::RULES, null, 'key');
+check('정산기간', [Settings::period($rules['m21'], '2027-01-26'), Settings::period($rules['m1'], '2027-03-26'), Settings::period($rules['w1'], '2026-12-21'), Settings::period($rules['w6'], '2026-12-26'), Settings::period($rules['m21'], '2027-01-25')],
+    [['2026-12-21', '2027-01-20'], ['2027-02-01', '2027-02-28'], ['2026-12-14', '2026-12-19'], ['2026-12-14', '2026-12-19'], null]);
+$late = ['pay' => 5] + $rules['m21'];
+check('지급일을 따로 정하면 그 전에 끝난 기간', [Settings::period($late, '2027-01-05'), Settings::period($late, '2027-01-26'), Settings::period(['pay' => 20] + $rules['m21'], '2027-01-20'), Settings::period(['pay' => 31] + $rules['m1'], '2027-02-28')],
+    [['2026-11-21', '2026-12-20'], null, ['2026-12-21', '2027-01-20'], ['2027-01-01', '2027-01-31']]);
+// 12-23 사용자: 월급 직원의 시급 = (기본급 + 식대 + 차량유지비) ÷ 209시간이 기본
+$p = ['base' => 2090000, 'meal' => 200000, 'car' => 200000];
+check('통상시급 기본은 합계로', [Calc::hourly($p + $base, Settings::DEFAULTS), Calc::hourly($p + $base, ['ordinary_all' => 0] + Settings::DEFAULTS)], [11914, 10000]);
+check('직접 적은 시급과 일급 직원은 그대로', [Calc::hourly(['hourly' => 13000] + $p + $base, Settings::DEFAULTS), Calc::hourly(['basis' => 'day', 'daily' => 100000] + $p + $base, Settings::DEFAULTS)], [13000, 12500]);
+echo $fail ? "$fail 개 실패\n" : "모두 통과\n";
+exit($fail ? 1 : 0);
