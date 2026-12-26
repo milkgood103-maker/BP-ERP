@@ -39,11 +39,12 @@ check('택배비1 한진은 1열, 택배비2 롯데는 2열. 기타비용도 같
 check('소계·합계·총액이 수식으로 맞음', [wrong(two.sh), three(two.sh, 'C', '소계', 'DEF', 1), excel(two.sh, 'P16'), excel(two.sh, 'P19')], [[], [11727, 2345, 0], two.supply, two.supply + two.vat]);
 const sheets = detailSheets('parcel', '택배비', [...parcel, p('한진택배', 0, 0, { item: '의자', pay: '착불', rate: 0 })]);
 check('열 순서 = 세부 시트 순서', sheets.map(s => [s.sheet, at(s, 'F5').v]), [['택배비1', '한진택배'], ['택배비2', '롯데택배']]);
-check('양식에 없는 표시를 더하지 않음', [sheets.map(s => [at(s, 'B2')?.v ?? '', at(s, 'H2').v]), at(sheets[0], 'H7').v, at(sheets[0], 'M7').v, [22, 23, 24, 25, 26, 27].map(r => at(two.sh, `N${r}`)?.v || '')], [[['', ''], ['', '']], '의자', 0, ['', '', '', '', '', '']]);
+check('양식에 없는 표시를 더하지 않음', [sheets.map(s => [at(s, 'B2')?.v ?? '', at(s, 'H2').v]), at(sheets[0], 'H7').v, at(sheets[0], 'M7').v, [22, 23, 24, 25, 26, 27].map(r => at(two.sh, `N${r}`)?.v || '')], [[['', '합계'], ['', '합계']], '의자', 0, ['', '', '', '', '', '']]);
 { // 12-26 사용자: 주문건 대신 신용·착불
   const own = { amount: 1000, items: { 택배비: 1000 }, manual: 1 }, list = [p('한진택배', 2300, 0, { pay: '신용', rate: 1 }), p('한진택배', 0, 0, { pay: '착불', rate: 0 }), p('한진택배', 100), own];
-  check('택배비·반품비의 지불조건 칸, 자료에 없으면 빈칸, 합계 없음', ['parcel', 'return'].map(k => { const x = detailSheets(k, '택배비', list)[0]; return [at(x, 'L4').v, [5, 6, 7, 8].map(r => at(x, `L${r}`).v), at(x, 'L2').v ?? '', at(x, 'L2').fx ?? '', at(x, 'M4').v, at(x, k === 'parcel' ? 'Q2' : 'R2').v]; }), [2, 2].map(() => ['지불조건', ['신용', '착불', '', ''], '', '', '청구율', 3400]));
+  check('택배비·반품비의 지불조건 칸, 자료에 없으면 빈칸, 위 칸은 청구율과 합쳐 합계', ['parcel', 'return'].map(k => { const x = detailSheets(k, '택배비', list)[0]; return [at(x, 'L4').v, [5, 6, 7, 8].map(r => at(x, `L${r}`).v), at(x, 'L2').v ?? '', at(x, 'L2').fx ?? '', at(x, 'M4').v, at(x, k === 'parcel' ? 'Q2' : 'R2').v]; }), [2, 2].map(() => ['지불조건', ['신용', '착불', '', ''], '합계', '', '청구율', 3400]));
 }
+check('지불조건·청구율 위 합계는 셀 병합, 품목명 위에도 합계 (12-26 사용자)', [['parcel', 'H2'], ['return', 'I2']].map(([k, c]) => { const x = detailSheets(k, '택배비', [p('한진택배', 100)])[0]; return [x.merges, at(x, c).v, at(x, 'M2').v ?? '']; }), [2, 2].map(() => [['L2:M2'], '합계', '']));
 check('한 장이면 1열만', three(make({ parcel: [p('한진택배', 100)] }).sh, 'C', '택배비'), [100, 0, 0]);
 
 const s = (sheet, name, v, more = {}) => ({ sheet, settlement: 1, amount: v, items: { [name]: v }, ...more });
