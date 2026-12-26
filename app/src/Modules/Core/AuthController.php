@@ -64,7 +64,7 @@ class AuthController
     /** 대표 계정의 서명 직함은 "대표" 대신 명함처럼 (12-26 사용자). 천일택배 직책은 직접 적은 값이 먼저 */
     private const CEO_SIGN = ['title' => '수석 매니저', 'chunil_title' => '부장 / 팀장'];
 
-    /** 메일 창의 서명: 전에 직접 쓴 글(없으면 빈 글)과 로고 서명에 들어갈 내 정보 */
+    /** 메일 창의 서명에 들어갈 내 정보 */
     public function signature(Request $req): array
     {
         $this->internalOnly();
@@ -74,25 +74,14 @@ class AuthController
             $me['title'] = self::CEO_SIGN['title'];
             $me['chunil_title'] = $me['chunil_title'] ?: self::CEO_SIGN['chunil_title'];
         }
-        return [
-            'body' => (string)Db::value('SELECT body FROM mail_signatures WHERE user_id = ?', [$u['id']]),
-            'me' => $me,
-        ];
+        return ['me' => $me];
     }
 
-    /** 보낸 것만 저장: body 직접 쓴 글, 그 밖에는 내 서명 정보 */
+    /** 내 서명 정보 저장. 보낸 것만 바꿈 */
     public function saveSignature(Request $req): array
     {
         $this->internalOnly();
-        $in = $req->input();
-        $data = MailProfile::clean($in);
-        if (array_key_exists('body', $in)) {
-            $body = rtrim(str_replace("\r\n", "\n", (string)$in['body']));
-            if (mb_strlen($body) > 2000) {
-                throw HttpException::validation(['body' => '서명은 2,000자까지 저장할 수 있습니다.']);
-            }
-            Db::query('INSERT INTO mail_signatures (user_id, body, updated_at) VALUES (?, ?, NOW()) ON DUPLICATE KEY UPDATE body = VALUES(body), updated_at = NOW()', [Auth::id(), $body]);
-        }
+        $data = MailProfile::clean($req->input());
         if ($data) {
             $u = Auth::user();
             Db::update('users', $data + ['updated_at' => date('Y-m-d H:i:s')], (int)$u['id']);
