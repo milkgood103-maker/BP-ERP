@@ -20,10 +20,13 @@ class MessageText
 
     /**
      * 배차 요청서 양식 (12-21 사용자 지정)
-     * @param string $audience customer 고객사 / driver 기사 / carrier 협력사
+     * @param string $audience customer 고객사 / driver 기사 / carrier 협력사 / warehouse 입출고 담당자
      */
     public static function build(array $d, string $audience): string
     {
+        if ($audience === 'warehouse') {
+            return self::confirmed($d);
+        }
         $lines = [$audience === 'customer' ? '[배차 안내]' : '[배차 요청서]', ''];
         $lines[] = '* 배차번호 : ' . $d['dispatch_no'];
         if ($audience === 'customer' && !empty($d['customer_name'])) {
@@ -78,6 +81,31 @@ class MessageText
             array_push($lines, ...$extra);
         }
         return implode("\n", $lines);
+    }
+
+    /**
+     * 입출고 담당자에게 보내는 [배차확정] (12-26 사용자 양식). 운임 없음, 장소는 이름만
+     */
+    private static function confirmed(array $d): string
+    {
+        $car = trim(($d['vehicle_type'] ?? '') . ' ' . ($d['body_type'] ?? ''));
+        $lines = ['[배차확정]', '',
+            '* 배차번호 : ' . $d['dispatch_no'],
+            '* 상차일 : ' . self::when($d['load_at'], !empty($d['load_now']) ? '즉시상차' : null),
+            '* 하차일 : ' . ($d['requested_arrival_at'] ? self::when($d['requested_arrival_at'], !empty($d['unload_now']) ? '즉시하차' : null) : '협의'),
+            '* 차량톤수 : ' . ($car !== '' ? $car : '-'),
+            ''];
+        $stops = array_merge([['상차지', $d['origin']]], array_map(fn($w) => ['경유지', $w], DispatchController::waypointList($d['waypoints'] ?? '')), [['하차지', $d['destination']]]);
+        foreach ($stops as $n => [$label, $name]) {
+            $lines[] = ($n + 1) . '. ' . $label . ' : ' . $name;
+        }
+        array_push($lines, '', '',
+            '* 차량번호 : ' . trim((string)($d['plate_no'] ?? '')),
+            '* 기사명 : ' . trim((string)($d['driver_name'] ?? '')),
+            '* 연락처 : ' . trim((string)($d['driver_phone'] ?? '')),
+            '* 입차 예정 : ' . (empty($d['entry_at']) ? '' : self::when($d['entry_at'])),
+            '* 비  고 : ' . trim((string)($d['dispatch_note'] ?? '')));
+        return implode("\n", array_map('rtrim', $lines));
     }
 
     /**

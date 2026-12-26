@@ -19,7 +19,7 @@ use App\Core\Sms\SmsSender;
  */
 class MessageController
 {
-    private const AUDIENCES = ['customer', 'driver', 'carrier'];
+    private const AUDIENCES = ['customer', 'driver', 'carrier', 'warehouse']; // warehouse = 입출고 담당자 [배차확정] (보내도 상태는 그대로)
 
     public function text(Request $req): array
     {
@@ -53,6 +53,7 @@ class MessageController
                 'customer' => $c['contact_phone'] ?? null,
                 'driver' => $d['driver_phone'],
                 'carrier' => null,
+                'warehouse' => null,
             ][$audience]])) ?: $phones,
             'sms_enabled' => SmsSender::enabled(),
             'carrier_id' => $d['carrier_id'] ? (int)$d['carrier_id'] : null,
