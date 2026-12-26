@@ -48,9 +48,14 @@ class AuthController
         if ($mail && $mail['mail_bp'] === null) {
             throw HttpException::validation(['mail_bp' => '회사 메일 주소를 적어 주세요.']);
         }
-        Db::query('UPDATE users SET password_hash = ?, updated_at = NOW()' . (array_key_exists('weak_password', $u) ? ', weak_password = ' . (Password::strong($new) ? 0 : 1) : '') . ' WHERE id = ?', [password_hash($new, PASSWORD_DEFAULT), $u['id']]);
+        // 메일 저장이 실패하면 비밀번호도 바뀌지 않게 함께 저장
+        Db::transaction(function () use ($u, $new, $mail) {
+            Db::query('UPDATE users SET password_hash = ?, updated_at = NOW()' . (array_key_exists('weak_password', $u) ? ', weak_password = ' . (Password::strong($new) ? 0 : 1) : '') . ' WHERE id = ?', [password_hash($new, PASSWORD_DEFAULT), $u['id']]);
+            if ($mail) {
+                Db::update('users', $mail, (int)$u['id']);
+            }
+        });
         if ($mail) {
-            Db::update('users', $mail, (int)$u['id']);
             Audit::log('core', 'staff', (int)$u['id'], 'update', Audit::diff($u, $mail));
         }
         return ['ok' => true];
