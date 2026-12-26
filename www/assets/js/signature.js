@@ -1,6 +1,6 @@
 // 메일 서명. 메일 파일(.eml)로 연 새 메일에는 아웃룩 서명이 자동으로 들어가지 않아 ERP 가 본문 아래에 넣음 (12-22 사용자)
 // 천일택배·BP프렌즈 두 가지를 고르고 로그인한 직원 정보로 채움. 모양은 명함을 따름 (12-26 사용자, 천일택배는 초안에서 고치지 말 것)
-import { api, esc, fail, showErrors, toast } from './core.js';
+import { api, esc, showErrors, toast } from './core.js';
 
 const FONT = "font-family:'맑은 고딕','Malgun Gothic',sans-serif";
 const IMG = { chunil: ['주식회사 천일택배', 208, 38], 'chunil-group': ['천일정기화물자동차그룹', 131, 22], bp: ['BP프렌즈', 168, 43] };
@@ -42,10 +42,9 @@ export const profileFields = (u, only) => FIELDS.filter(f => !only || only.inclu
 const file = k => `assets/img/sign/${k}.png`;
 
 /** 서명 칸. 메일 창에 넣고 bindSignature 로 연결. 비품 메일처럼 form 안에도 들어가므로 form 을 쓰지 않음 */
-export const signatureField = `<div data-signature style="display:grid;gap:8px;min-width:0"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b>서명</b><div class="seg" role="group" aria-label="서명">${[['chunil', '천일택배'], ['bp', 'BP프렌즈'], ['text', '직접 쓴 글'], ['none', '넣지 않음']].map(([k, l]) => `<button type="button" data-sign-kind="${k}" aria-pressed="false" disabled${k === 'text' ? ' hidden' : ''}>${l}</button>`).join('')}</div><button type="button" class="btn sm" data-sign-me disabled>내 서명 정보</button></div>
+export const signatureField = `<div data-signature style="display:grid;gap:8px;min-width:0"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b>서명</b><div class="seg" role="group" aria-label="서명">${[['chunil', '천일택배'], ['bp', 'BP프렌즈']].map(([k, l]) => `<button type="button" data-sign-kind="${k}" aria-pressed="false" disabled>${l}</button>`).join('')}</div><button type="button" class="btn sm" data-sign-me disabled>내 서명 정보</button></div>
   <span class="sub" data-sign-note role="status">서명을 불러오는 중…</span>
   <div data-sign-view style="overflow-x:auto;border:1px solid var(--line);border-radius:9px;padding:16px;background:#fff" hidden></div>
-  <div data-sign-text hidden><textarea class="inp" data-sign aria-label="직접 쓴 서명" rows="5" style="height:auto" maxlength="2000"></textarea><button type="button" class="btn sm" data-sign-save style="margin-top:6px">글 저장</button></div>
   <div data-sign-edit style="display:grid;gap:10px" hidden><div class="grid g2" data-sign-inputs></div><div><button type="button" class="btn sm primary" data-sign-put>내 서명 정보 저장</button></div></div></div>`;
 
 /** 고른 서명을 보여 줌. 돌려준 함수는 본문을 받아 eml() 에 넘길 { text, sign } 을 줌(불러오기가 끝날 때까지 기다림) */
@@ -54,16 +53,13 @@ export function bindSignature(root) {
   let kind = 'bp', me = null; // 늘 BP프렌즈가 골라진 채 열림 (12-26 사용자)
   const draw = () => {
     kinds.forEach(b => b.setAttribute('aria-pressed', b.dataset.signKind === kind));
-    const logo = kind === 'chunil' || kind === 'bp', empty = logo ? FIELDS.filter(f => f[4] === kind && !me[f[0]]).map(f => f[1]) : [];
-    $('[data-sign-view]').hidden = !logo;
-    $('[data-sign-view]').innerHTML = logo ? signHtml(kind, me, file) : '';
-    $('[data-sign-text]').hidden = kind !== 'text';
-    $('[data-sign-note]').textContent = empty.length ? `비어 있어 서명에서 빠진 정보: ${empty.join(', ')}. [내 서명 정보]에서 적어 주세요.` : kind === 'text' ? '저장한 글은 다음 메일에서도 고를 수 있습니다.' : '';
+    const empty = FIELDS.filter(f => f[4] === kind && !me[f[0]]).map(f => f[1]);
+    $('[data-sign-view]').hidden = false;
+    $('[data-sign-view]').innerHTML = signHtml(kind, me, file);
+    $('[data-sign-note]').textContent = empty.length ? `비어 있어 서명에서 빠진 정보: ${empty.join(', ')}. [내 서명 정보]에서 적어 주세요.` : '';
   };
   const ready = api('/auth/signature').then(r => {
     me = r.me;
-    $('[data-sign]').value = r.body;
-    $('[data-sign-kind="text"]').hidden = !r.body; // 전에 글로 저장해 둔 직원에게만
     $('[data-sign-inputs]').innerHTML = profileFields(me);
     kinds.forEach(b => { b.disabled = false; });
     $('[data-sign-me]').disabled = false;
@@ -86,16 +82,9 @@ export function bindSignature(root) {
     b.disabled = false;
   };
   $('[data-sign-inputs]').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('[data-sign-put]').click(); } }; // 비품 메일 창이 만들어지지 않게
-  $('[data-sign-save]').onclick = async e => {
-    const b = e.currentTarget;
-    b.disabled = true;
-    try { await api('/auth/signature', { method: 'PUT', body: { body: $('[data-sign]').value } }); toast('서명을 저장했습니다.'); } catch (x) { fail(x); }
-    b.disabled = false;
-  };
   return async text => {
     await ready;
-    if (!me || kind === 'none') return { text };
-    if (kind === 'text') { const s = $('[data-sign]').value.trimEnd(); return { text: s.trim() ? `${text.trimEnd()}\n\n${s}` : text }; }
+    if (!me) return { text }; // 서명을 불러오지 못했을 때만
     const images = [], html = signHtml(kind, me, k => { images.push({ name: `${k}.png`, cid: `sign-${k}@bpfriends` }); return `cid:sign-${k}@bpfriends`; });
     for (const i of images) {
       const r = await fetch(`assets/img/sign/${i.name}`);
