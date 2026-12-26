@@ -161,7 +161,9 @@ async function loadList(page) {
     else if (d.stuck) eta += '<span class="tag">완료 처리 필요 · 상차 대기 30분 경과</span>';
     const tags = [d.is_split && `<span class="tag">합적 · 청구처 ${d.charge_count}곳</span>`, d.billing_type === 'company_fault' && `<span class="tag o">당사 귀책${d.fault_reason ? ' · ' + esc(d.fault_reason) : ''}</span>`].filter(Boolean).join('');
     // 수송사 = 실제 운송하는 곳 (12-26 사용자): 수송협력사가 있으면 그 약칭, 없으면 고른 협력사가 직접 운송. 둘 다 없으면 미배정
-    const car = d.haul_carrier_name || d.carrier_name ? esc(d.haul_carrier_name || d.carrier_name) : `<span style="color:var(--orange);font-weight:600">미배정</span>`;
+    // 고른 협력사가 수송협력사로 분류돼 있지 않고 운영사이거나 다른 종류로만 분류돼 있으면 일을 다시 맡기는 곳이라 비움. 미분류면 이름 그대로
+    const [op, roles] = String(d.carrier_class || '0|-').split('|'), direct = roles === '-' ? op !== '1' : roles.split(',').includes('haul');
+    const car = d.haul_carrier_name ? esc(d.haul_carrier_name) : d.carrier_name ? (direct ? esc(d.carrier_name) : '<span class="sub">—</span>') : `<span style="color:var(--orange);font-weight:600">미배정</span>`;
     const dash = v => v ? esc(v) : '<span class="sub">—</span>';
     // 줄 전체 색 (12-26 사용자): 완료 녹색, 지연 우려 주황, 취소 회색, 상차 대기 노랑. 지연 우려가 상차 대기보다 먼저
     const tone = d.status === 'cancelled' ? 'st-cancel' : d.status === 'delivered' ? 'st-done' : d.no_car ? 'st-late' : d.status === 'assigned' ? 'st-wait' : '';

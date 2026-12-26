@@ -3,23 +3,28 @@ import { api, bindBizNo, bindPhone, bizNo, can, esc, fail, formData, icon, looku
 import { openOnClick, regionLabel, searchAddress } from '../address.js';
 
 const TYPES = [['customer', '고객사'], ['operator', '운영사'], ['carrier', '협력사'], ['labor', '인력업체']];
+// 협력사 종류 (12-26 사용자: 고객사 → 운영사 → 협력사, 협력사 밑에 수송·택배·설치·운영·보관·인력·기타). 여러 개 가능, 비어 있으면 미분류
+const ROLES = [['haul', '수송'], ['parcel', '택배'], ['install', '설치'], ['operate', '운영'], ['storage', '보관'], ['labor', '인력'], ['etc', '기타']];
+const roleText = ks => ROLES.filter(([k]) => ks.includes(k)).map(([, l]) => l + '협력사').join(', ');
 const STATUS = { active: ['거래중', 'green'], hold: ['보류', 'orange'], ended: ['거래종료', ''] };
-let filter = { type: '', status: '', q: '' };
+let filter = { type: '', role: '', status: '', q: '' };
 
 // 구분마다 글자색이 다름: 고객사 네이비 · 운영사 청록 · 협력사 보라 (거래상태의 초록·주황과 겹치지 않게)
 const TYPE_PILL = { customer: 'navy', operator: 'teal', carrier: 'violet', labor: '' };
-const typePills = p => TYPES.filter(([k]) => p['is_' + k] == 1).map(([k, l]) => `<span class="pill ${TYPE_PILL[k]}">${l}${k === 'carrier' && p.carrier_kind === 'own' ? '(자사)' : ''}</span>`).join(' ') || '<span class="pill orange">구분 없음</span>';
+const typePills = p => TYPES.filter(([k]) => p['is_' + k] == 1).map(([k, l]) => `<span class="pill ${TYPE_PILL[k]}">${l}${k === 'carrier' && p.carrier_kind === 'own' ? '(자사)' : ''}</span>${k === 'carrier' ? (p.roles?.length ? ` <span class="sub">${esc(p.roles.map(r => ROLES.find(x => x[0] === r)[1]).join('·'))}</span>` : ' <span class="sub" style="color:var(--orange)">미분류</span>') : ''}`).join(' ') || '<span class="pill orange">구분 없음</span>';
 const statusPill = s => `<span class="pill ${(STATUS[s] || STATUS.active)[1]}">${(STATUS[s] || STATUS.active)[0]}</span>`;
 
 export async function render(page, actions) {
   const editable = can('master.edit');
   if (editable) {
-    actions.innerHTML = `<button type="button" class="btn primary" data-new>${icon.plus}거래처 등록</button>`;
+    actions.innerHTML = `<button type="button" class="btn" data-roles title="종류를 정하지 않은 협력사를 한 화면에서 정합니다">협력사 종류 정하기</button><button type="button" class="btn primary" data-new>${icon.plus}거래처 등록</button>`;
     actions.querySelector('[data-new]').onclick = () => open(null);
+    actions.querySelector('[data-roles]').onclick = () => pickRoles(loadList).catch(fail);
   }
   page.innerHTML = `<section class="card">
       <div style="padding:14px 16px;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:10px;align-items:center">
         <div class="seg" data-types aria-label="구분">${[['', '전체'], ...TYPES].map(([k, l]) => `<button type="button" data-t="${k}" aria-pressed="${filter.type === k}">${l}</button>`).join('')}</div>
+        <select class="inp" data-role aria-label="협력사 종류" style="width:auto"${filter.type === 'carrier' ? '' : ' hidden'}><option value="">모든 협력사</option>${ROLES.map(([k, l]) => `<option value="${k}"${filter.role === k ? ' selected' : ''}>${l}협력사</option>`).join('')}<option value="none"${filter.role === 'none' ? ' selected' : ''}>미분류</option></select>
         <input class="inp" data-q placeholder="상호, 약칭, 대표자, 사업자번호, 담당자 검색" aria-label="거래처 검색" value="${esc(filter.q)}" style="flex:1 1 260px;max-width:420px">
         <select class="inp" data-status aria-label="거래상태" style="width:auto"><option value="">모든 상태</option>${Object.entries(STATUS).map(([k, [l]]) => `<option value="${k}"${filter.status === k ? ' selected' : ''}>${l}</option>`).join('')}</select>
         <span class="sub" data-count style="margin-left:auto"></span>
@@ -28,7 +33,7 @@ export async function render(page, actions) {
     </section>`;
 
   async function loadList() {
-    const { items } = await api('/transport/partners', { query: filter });
+    const { items } = await api('/transport/partners', { query: { ...filter, role: filter.type === 'carrier' ? filter.role : '' } });
     const box = page.querySelector('[data-list]');
     if (!box) return;
     page.querySelector('[data-count]').textContent = `${items.length}곳`;
@@ -71,18 +76,44 @@ export async function render(page, actions) {
   page.querySelectorAll('[data-t]').forEach(b => b.onclick = () => {
     filter.type = b.dataset.t;
     page.querySelectorAll('[data-t]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+    page.querySelector('[data-role]').hidden = filter.type !== 'carrier';
     loadList().catch(fail);
   });
+  page.querySelector('[data-role]').onchange = e => { filter.role = e.target.value; loadList().catch(fail); };
   page.querySelector('[data-status]').onchange = e => { filter.status = e.target.value; loadList().catch(fail); };
   let t;
   page.querySelector('[data-q]').oninput = e => { clearTimeout(t); t = setTimeout(() => { const q = e.target.value.trim(); filter.q = /^[1-9]\d{9}$/.test(q) ? bizNo(q) : /^0\d{8,10}$/.test(q) ? phoneNo(q) : q; loadList().catch(fail); }, 200); };
   await loadList().catch(fail);
 }
 
-const newPartner = () => ({ status: 'active', is_customer: 0, is_operator: 0, is_carrier: 0, is_labor: 0, contacts: [], billed_for: [], centers: [] });
+const newPartner = () => ({ status: 'active', is_customer: 0, is_operator: 0, is_carrier: 0, is_labor: 0, roles: [], contacts: [], billed_for: [], centers: [] });
+
+/** 미분류 협력사의 종류를 한 화면에서 정함. 배차·단가·계약·택배사 이름으로 짐작한 종류는 제안으로만 보임 */
+async function pickRoles(onSaved) {
+  const { items } = await api('/transport/partners', { query: { type: 'carrier', role: 'none' } });
+  if (!items.length) { toast('종류를 정하지 않은 협력사가 없습니다.'); return; }
+  const hinted = items.filter(p => p.hint.length);
+  const m = modal('협력사 종류 정하기', `<p class="sub" style="margin:0 0 10px">종류를 정하지 않은 협력사 ${items.length}곳입니다. 한 회사가 여러 일을 하면 여러 개를 고르세요. 고르지 않은 곳은 미분류로 남습니다.${hinted.length ? ' "제안"은 배차·수송 단가·계약·청구데이터에 쓰인 곳을 보고 짐작한 것이라 확인하고 고르세요.' : ''}</p>
+    <div class="scroll-x"><table class="t tight"><thead><tr><th>약칭</th><th>상호명</th>${ROLES.map(([, l]) => `<th style="text-align:center">${l}</th>`).join('')}<th>제안</th></tr></thead><tbody>
+    ${items.map(p => `<tr data-pid="${p.id}"><td><b>${esc(p.short_name || p.name)}</b></td><td class="sub">${esc(p.name)}</td>${ROLES.map(([k, l]) => `<td style="text-align:center"><input type="checkbox" data-r="${k}" aria-label="${esc(p.short_name || p.name)} ${l}협력사" style="width:18px;height:18px;accent-color:var(--navy)"></td>`).join('')}
+      <td>${p.hint.length ? `<button type="button" class="btn sm" data-hint="${p.hint.join(',')}" title="제안대로 체크">${esc(p.hint.map(r => ROLES.find(x => x[0] === r)[1]).join('·'))}</button>` : '<span class="sub">—</span>'}</td></tr>`).join('')}</tbody></table></div>`,
+  { wide: true, footer: `${hinted.length ? `<button type="button" class="btn" data-all-hint style="margin-right:auto">제안 ${hinted.length}곳 모두 체크</button>` : ''}<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>저장</button>` });
+  const check = b => b.dataset.hint.split(',').forEach(k => { b.closest('tr').querySelector(`[data-r=${k}]`).checked = true; });
+  m.el.querySelectorAll('[data-hint]').forEach(b => { b.onclick = () => check(b); });
+  const all = m.el.querySelector('[data-all-hint]');
+  if (all) all.onclick = () => m.el.querySelectorAll('[data-hint]').forEach(check);
+  m.el.querySelector('[data-ok]').onclick = async e => {
+    const rows = [...m.el.querySelectorAll('[data-pid]')].map(tr => ({ id: Number(tr.dataset.pid), roles: [...tr.querySelectorAll('[data-r]:checked')].map(x => x.dataset.r) })).filter(x => x.roles.length);
+    if (!rows.length) { toast('고른 종류가 없습니다.', true); return; }
+    e.target.disabled = true;
+    try { await api('/transport/partners-roles', { method: 'PUT', body: { items: rows } }); } catch (err) { fail(err); e.target.disabled = false; return; }
+    m.close(); toast(`협력사 ${rows.length}곳의 종류를 정했습니다.`);
+    try { await lookups(true); await onSaved?.(); } catch (err) { fail(err); }
+  };
+}
 
 /** 복사 (12-23 사용자): 한 회사를 약칭만 다르게 여러 거래처로 두고 따로 정산. 배차·센터·외부 계정 연결은 가져오지 않음 */
-const copyPartner = p => ({ ...newPartner(), ...Object.fromEntries(['name', 'short_name', 'biz_no', 'ceo_name', 'biz_type', 'biz_item', 'is_customer', 'is_operator', 'is_carrier', 'is_labor', 'address', 'sido', 'sigungu', 'dong', 'memo', 'bank_info', 'contacts'].map(k => [k, p[k]])),
+const copyPartner = p => ({ ...newPartner(), ...Object.fromEntries(['name', 'short_name', 'biz_no', 'ceo_name', 'biz_type', 'biz_item', 'is_customer', 'is_operator', 'is_carrier', 'is_labor', 'roles', 'address', 'sido', 'sigungu', 'dong', 'memo', 'bank_info', 'contacts'].map(k => [k, p[k]])),
   short_name: p.short_name || p.name, carrier_kind: p.carrier?.kind, copy_of: p.id });
 
 /** 거래처 등록·수정 팝업. 배차 등록 팝업에서도 바로 띄움 (onSaved: 저장 뒤 할 일) */
@@ -94,7 +125,8 @@ export function editPartner(p = newPartner(), { editable = can('master.edit'), o
       <div class="grid g2">
         <div class="field" data-types-field><span>구분 (필수)</span>
           <div style="display:flex;gap:18px;flex-wrap:wrap;padding:8px 0">${TYPES.map(([k, l]) => `<label style="display:flex;gap:6px;align-items:center">${chk('is_' + k, p['is_' + k])}${l}</label>`).join('')}</div>
-          <input type="hidden" name="types"></div>
+          <input type="hidden" name="types">
+          <div data-roles-box style="display:flex;gap:4px 14px;flex-wrap:wrap;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--th)"${p.is_carrier == 1 ? '' : ' hidden'}><span class="sub" style="width:100%">협력사 종류 <span style="font-weight:400">여러 개 선택 · 고르지 않으면 미분류</span></span>${ROLES.map(([k, l]) => `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-crole="${k}" ${(p.roles || []).includes(k) ? 'checked' : ''} ${dis} style="width:16px;height:16px;accent-color:var(--navy)">${l}</label>`).join('')}</div></div>
         <label class="field">거래상태<select class="inp" name="status" ${dis}>${Object.entries(STATUS).map(([k, [l]]) => `<option value="${k}"${p.status === k ? ' selected' : ''}>${l}</option>`).join('')}</select>
           <span class="sub">보류·거래종료는 새 배차의 선택 목록에서 빠집니다.</span></label>
       </div>
@@ -127,7 +159,7 @@ export function editPartner(p = newPartner(), { editable = can('master.edit'), o
   m.el.style.maxWidth = '1000px';
 
   const form = m.el.querySelector('[data-form]');
-  const snapshot = () => JSON.stringify(formData(form)) + [...form.querySelectorAll('[data-k][type=checkbox]')].map(x => x.checked) + [...form.querySelectorAll('[data-k=primary]')].findIndex(x => x.checked);
+  const snapshot = () => JSON.stringify(formData(form)) + [...form.querySelectorAll('[data-crole]')].map(x => x.checked) + [...form.querySelectorAll('[data-k][type=checkbox]')].map(x => x.checked) + [...form.querySelectorAll('[data-k=primary]')].findIndex(x => x.checked);
   // 담당자 행
   const tbody = form.querySelector('[data-cts]');
   let contacts = (p.contacts.length ? p.contacts : [{ is_primary: 1 }]).map(c => ({ ...c }));
@@ -151,6 +183,7 @@ export function editPartner(p = newPartner(), { editable = can('master.edit'), o
   drawRows();
   if (!editable) return;
 
+  form.is_carrier.addEventListener('change', () => { form.querySelector('[data-roles-box]').hidden = !form.is_carrier.checked; });
   form.querySelector('[data-add-ct]').onclick = () => { readRows(); contacts.push({}); drawRows(); tbody.querySelector('tr:last-child [data-k=name]').focus(); };
   // 새 거래처: 약칭이 비어 있으면 상호명에서 (주)·㈜·주식회사 등을 뺀 이름을 제안 (고칠 수 있음)
   if (!p.id) form.name.addEventListener('change', () => {
@@ -178,6 +211,7 @@ export function editPartner(p = newPartner(), { editable = can('master.edit'), o
     const body = formData(form);
     for (const k of Object.keys(body)) if (k.startsWith('contacts.') || k === 'primary' || k === 'types') delete body[k];
     body.contacts = contacts;
+    body.carrier_roles = body.is_carrier ? [...form.querySelectorAll('[data-crole]:checked')].map(x => x.dataset.crole) : (p.roles || []);
     if (!p.id && body.is_customer) body.create_default_billing = 1;
     if (p.copy_of) { // 화면에 없는 지급 계좌·협력사 종류도 원래 거래처와 같게
       if (p.bank_info) body.bank_info = p.bank_info;

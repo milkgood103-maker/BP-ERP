@@ -48,7 +48,8 @@ class LookupController
             $out['partners'] = self::distinct($out['partners'], fn($r) => $r['full_name']);
             $out['customers'] = self::distinct($out['customers'], fn($r) => $cust[$r['id']] ?? null);
             $out['carriers'] = self::distinct($out['carriers'], fn($r) => $carr[$r['id']] ?? null);
-            $out['operators'] = array_values(array_filter($out['partners'], fn($p) => (int)$p['is_operator'] === 1));
+            // 센터 운영사로 고를 수 있는 곳 = 고객사·운영사·협력사 모두 (12-26 사용자)
+            $out['operators'] = array_values(array_filter($out['partners'], fn($p) => (int)$p['is_customer'] === 1 || (int)$p['is_operator'] === 1 || (int)$p['is_carrier'] === 1));
         } else {
             [$type, $pid] = $scope;
             // 외부 사용자에게는 다른 고객사의 센터가 보이지 않게, 자기와 관련된 센터만

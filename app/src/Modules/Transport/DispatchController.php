@@ -46,6 +46,7 @@ class DispatchController
     public const POD_DUE_SQL = "COALESCE(" . self::DUE_SQL . ", DATE(d.load_at) + INTERVAL 86399 SECOND) < NOW()";
 
     private const LIST_SELECT = "SELECT d.*, c.name AS customer_name, ce.name AS center_name, ca.name AS carrier_name, ca.kind AS carrier_kind, hc.name AS haul_carrier_name,
+            (SELECT CONCAT(cp.is_operator, '|', COALESCE(cp.carrier_roles, '-')) FROM partners cp WHERE cp.carrier_id = d.carrier_id ORDER BY cp.id LIMIT 1) AS carrier_class,
             (SELECT COUNT(*) FROM dispatch_charges x WHERE x.dispatch_id = d.id) AS charge_count,
             (SELECT GROUP_CONCAT(DISTINCT COALESCE(bp.short_name, bp.name, b.name, xc.name) ORDER BY x.id SEPARATOR ', ')
                 FROM dispatch_charges x JOIN customers xc ON xc.id = x.customer_id
@@ -586,7 +587,7 @@ class DispatchController
             // 약칭은 내부에서만 (12-23 사용자)
             $d['customer_name'] = PartnerController::official('customer', $d['customer_id'], $d['customer_name'] ?? null);
             $d['carrier_name'] = PartnerController::official('carrier', $d['carrier_id'], $d['carrier_name'] ?? null);
-            unset($d['fault_note'], $d['vehicle_note'], $d['carrier_note'], $d['purpose'], $d['memo'], $d['created_by'], $d['updated_by']);
+            unset($d['carrier_class'], $d['fault_note'], $d['vehicle_note'], $d['carrier_note'], $d['purpose'], $d['memo'], $d['created_by'], $d['updated_by']);
             if (Auth::user()['role'] === 'customer') {
                 unset($d['fault_reason'], $d['carrier_name'], $d['carrier_id']);
                 // 고객사는 자기 몫의 청구액만

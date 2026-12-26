@@ -60,6 +60,7 @@ $router->add('POST', "$t/settlement/close", [SettlementController::class, 'close
 $router->add('GET', "$t/partners", [App\Modules\Transport\PartnerController::class, 'index'], 'master.view');
 $router->add('POST', "$t/partners", [App\Modules\Transport\PartnerController::class, 'store'], 'master.edit');
 $router->add('GET', "$t/partners/{id}", [App\Modules\Transport\PartnerController::class, 'show'], 'master.view');
+$router->add('PUT', "$t/partners-roles", [App\Modules\Transport\PartnerController::class, 'saveRoles'], 'master.edit');
 $router->add('PUT', "$t/partners/{id}", [App\Modules\Transport\PartnerController::class, 'update'], 'master.edit');
 $router->add('POST', "$t/partners/{id}/operator", [App\Modules\Transport\PartnerController::class, 'makeOperator'], 'master.edit');
 

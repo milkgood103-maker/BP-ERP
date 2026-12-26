@@ -21,6 +21,10 @@ class PartnerController
 {
     public const STATUSES = ['active' => '거래중', 'hold' => '보류', 'ended' => '거래종료'];
     public const TYPES = ['customer' => '고객사', 'operator' => '운영사', 'carrier' => '협력사', 'labor' => '인력업체'];
+    /** 협력사 종류 (12-26 사용자). 여러 개 가능, partners.carrier_roles 에 쉼표로. 비어 있으면 미분류 */
+    public const ROLES = ['haul' => '수송', 'parcel' => '택배', 'install' => '설치', 'operate' => '운영', 'storage' => '보관', 'labor' => '인력', 'etc' => '기타'];
+    /** 계약 항목 → 짐작되는 협력사 종류 (제안으로만) */
+    private const SECTION_ROLE = ['transport' => 'haul', 'parcel' => 'parcel', 'return' => 'parcel', 'install' => 'install', 'storage' => 'storage', 'handling' => 'operate', 'labor' => 'labor'];
 
     public function index(Request $req): array
     {
@@ -36,13 +40,20 @@ class PartnerController
         } elseif ($type === 'none') {
             $where[] = 'p.is_customer = 0 AND p.is_operator = 0 AND p.is_carrier = 0 AND p.is_labor = 0';
         }
+        $role = (string)$req->query('role');
+        if (isset(self::ROLES[$role])) {
+            $where[] = 'p.is_carrier = 1 AND FIND_IN_SET(?, p.carrier_roles)';
+            $params[] = $role;
+        } elseif ($role === 'none') {
+            $where[] = "p.is_carrier = 1 AND (p.carrier_roles IS NULL OR p.carrier_roles = '')";
+        }
         $status = (string)$req->query('status');
         if (isset(self::STATUSES[$status])) {
             $where[] = 'p.status = ?';
             $params[] = $status;
         }
         $rows = Db::all(
-            "SELECT p.id, p.name, p.short_name, p.biz_no, p.is_customer, p.is_operator, p.is_carrier, p.is_labor, p.customer_id, p.carrier_id, p.status, p.address,
+            "SELECT p.id, p.name, p.short_name, p.biz_no, p.is_customer, p.is_operator, p.is_carrier, p.is_labor, p.carrier_roles, p.customer_id, p.carrier_id, p.status, p.address,
                     r.kind AS carrier_kind,
                     pc.name AS contact_name, pc.phone AS contact_phone, pc.email AS contact_email,
                     (SELECT COUNT(*) FROM partner_contacts x WHERE x.partner_id = p.id) AS contact_count,
@@ -55,7 +66,109 @@ class PartnerController
              ORDER BY p.status = 'active' DESC, p.name, p.short_name, p.id",
             $params
         );
-        return ['items' => $rows, 'statuses' => self::STATUSES, 'types' => self::TYPES];
+        $hints = self::hints();
+        foreach ($rows as &$r) {
+            $r['roles'] = self::roles($r['carrier_roles']);
+            $r['hint'] = $r['is_carrier'] ? array_values(array_diff($hints[$r['id']] ?? [], $r['roles'])) : [];
+            unset($r['carrier_roles']);
+        }
+        unset($r);
+        return ['items' => $rows, 'statuses' => self::STATUSES, 'types' => self::TYPES, 'roles' => self::ROLES];
+    }
+
+    /** @return string[] 저장된 협력사 종류 (정해진 순서) */
+    public static function roles(?string $v): array
+    {
+        $have = array_filter(explode(',', (string)$v));
+        return array_values(array_filter(array_keys(self::ROLES), fn($k) => in_array($k, $have, true)));
+    }
+
+    /** 협력사 종류를 짐작한 것 [partner_id => [종류]]: 배차·수송 단가의 수송협력사, 택배사 이름·택배 청구데이터, 계약 항목의 협력사 이름. 저장하지 않고 제안으로만 */
+    private static function hints(): array
+    {
+        $out = [];
+        $partners = Db::all('SELECT id, name, short_name, carrier_id FROM partners WHERE is_carrier = 1');
+        $byCarrier = $byName = [];
+        foreach ($partners as $p) {
+            if ($p['carrier_id']) {
+                $byCarrier[(int)$p['carrier_id']][] = (int)$p['id'];
+            }
+            foreach ([$p['name'], $p['short_name']] as $n) {
+                if ($n !== null && $n !== '') {
+                    $byName[self::squash($n)][] = (int)$p['id'];
+                }
+            }
+            if (\App\Modules\Settlement\Documents::nationwide((string)$p['name'] . '|' . (string)$p['short_name']) !== null) {
+                $out[(int)$p['id']][] = 'parcel';
+            }
+        }
+        $add = function (array $ids, string $role) use (&$out) {
+            foreach ($ids as $id) {
+                $out[$id][] = $role;
+            }
+        };
+        try {
+            foreach (Db::all('SELECT DISTINCT haul_carrier_id AS id FROM dispatches WHERE haul_carrier_id IS NOT NULL') as $r) {
+                $add($byCarrier[(int)$r['id']] ?? [], 'haul');
+            }
+            foreach (Db::all("SELECT haul_carrier_ids FROM rate_sets WHERE haul_carrier_ids IS NOT NULL AND haul_carrier_ids <> ''") as $r) {
+                foreach (explode(',', $r['haul_carrier_ids']) as $id) {
+                    $add($byCarrier[(int)$id] ?? [], 'haul');
+                }
+            }
+            foreach (Db::all('SELECT DISTINCT carrier_name, kind FROM carrier_bills') as $r) {
+                $add($byName[self::squash($r['carrier_name'])] ?? [], $r['kind'] === 'transport' ? 'haul' : 'parcel');
+            }
+            foreach (Db::all('SELECT section, tier1_name, tier2_name, tier3_name, tier4_name FROM contract_sections') as $r) {
+                $role = self::SECTION_ROLE[$r['section']] ?? null;
+                if ($role) {
+                    foreach ([$r['tier1_name'], $r['tier2_name'], $r['tier3_name'], $r['tier4_name']] as $n) {
+                        if ($n !== null && $n !== '') {
+                            $add($byName[self::squash($n)] ?? [], $role);
+                        }
+                    }
+                }
+            }
+        } catch (\PDOException $e) { // 표가 아직 없는 서버
+        }
+        return array_map(fn($x) => self::roles(implode(',', $x)), $out);
+    }
+
+    private static function squash(string $s): string
+    {
+        return preg_replace('/\s+|\(주\)|㈜|주식회사/u', '', mb_strtolower($s));
+    }
+
+    /** 미분류 협력사의 종류를 한꺼번에 정함 {items:[{id, roles:[]}]} */
+    public function saveRoles(Request $req): array
+    {
+        $items = $req->input()['items'] ?? null;
+        if (!is_array($items) || !$items || count($items) > 500) {
+            throw new HttpException(422, '정할 협력사가 없습니다.');
+        }
+        Db::transaction(function () use ($items) {
+            foreach ($items as $it) {
+                $id = (int)($it['id'] ?? 0);
+                $before = Db::one('SELECT id, carrier_roles FROM partners WHERE id = ? AND is_carrier = 1', [$id]);
+                if (!$before) {
+                    continue;
+                }
+                $roles = self::rolesIn($it['roles'] ?? []);
+                if ($roles !== $before['carrier_roles']) {
+                    Db::update('partners', ['carrier_roles' => $roles, 'updated_at' => date('Y-m-d H:i:s')], $id);
+                    Audit::log('transport', 'partner', $id, 'update', ['carrier_roles' => [$before['carrier_roles'], $roles]]);
+                }
+            }
+        });
+        return ['ok' => true];
+    }
+
+    /** 화면에서 받은 종류 → 저장 값. 하나도 없으면 NULL(미분류) */
+    private static function rolesIn($v): ?string
+    {
+        $v = is_array($v) ? $v : explode(',', (string)$v);
+        $r = self::roles(implode(',', array_map('strval', $v)));
+        return $r ? implode(',', $r) : null;
     }
 
     public function show(Request $req): array
@@ -67,6 +180,7 @@ class PartnerController
     {
         $p = Db::one('SELECT * FROM partners WHERE id = ?', [$id]) ?? throw new HttpException(404, '거래처가 없습니다.');
         $p['contacts'] = Db::all('SELECT * FROM partner_contacts WHERE partner_id = ? ORDER BY is_primary DESC, sort, id', [$id]);
+        $p['roles'] = self::roles($p['carrier_roles'] ?? null);
         $p['customer'] = $p['customer_id'] ? Db::one('SELECT id, active FROM customers WHERE id = ?', [$p['customer_id']]) : null;
         $p['carrier'] = $p['carrier_id'] ? Db::one('SELECT id, kind, active FROM carriers WHERE id = ?', [$p['carrier_id']]) : null;
         $p['vehicles'] = $p['carrier_id'] ? Db::all('SELECT * FROM vehicles WHERE carrier_id = ? ORDER BY active DESC, plate_no', [$p['carrier_id']]) : [];
@@ -157,6 +271,9 @@ class PartnerController
             'status' => isset(self::STATUSES[$in['status'] ?? '']) ? $in['status'] : 'active',
         ] + PlaceController::regionFrom($in, '', 'address', true);
         // 지급 계좌는 화면에서 뺐음: 보낸 경우에만 고치고, 아니면 적혀 있던 값 그대로
+        if (array_key_exists('carrier_roles', $in)) { // 보낸 경우에만 고침 (배차 창 등에서 띄운 예전 화면은 그대로)
+            $data['carrier_roles'] = $data['is_carrier'] ? self::rolesIn($in['carrier_roles']) : ($before['carrier_roles'] ?? null);
+        }
         if (array_key_exists('bank_info', $in)) {
             $data['bank_info'] = Input::str($in, 'bank_info', 100);
         }

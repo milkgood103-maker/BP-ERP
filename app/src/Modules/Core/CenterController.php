@@ -12,6 +12,9 @@ use App\Core\Request;
 /** 센터 (우리 센터, 고객사 물류센터·DC·공장·항만 등 상차지·하차지) */
 class CenterController
 {
+    /** 센터 운영사로 고를 수 있는 거래처 (12-26 사용자: 고객사·운영사·협력사 모두) */
+    private const OPERATOR_SQL = '(is_customer = 1 OR is_operator = 1 OR is_carrier = 1)';
+
     public function index(Request $req): array
     {
         return ['items' => Db::all(
@@ -73,9 +76,8 @@ class CenterController
             return $short;
         };
         $many = [];
-        $ops = array_map(fn($o) => (int)$o['id'], $index(Db::all('SELECT id, name, short_name FROM partners WHERE is_operator = 1 ORDER BY id'), $many));
-        // 운영사 구분은 없지만 거래처에는 있는 이름 (예: 고객사로만 등록) → [운영사로도 지정] 안내용
-        $others = $index(Db::all('SELECT id, name, short_name, is_customer, is_carrier FROM partners WHERE is_operator = 0 ORDER BY id'), $many);
+        // 운영사 = 고객사·운영사·협력사 거래처 모두 (12-26 사용자, 운영사 구분이 없어도 됨)
+        $ops = array_map(fn($o) => (int)$o['id'], $index(Db::all('SELECT id, name, short_name FROM partners WHERE ' . self::OPERATOR_SQL . ' ORDER BY id'), $many));
         $out = [];
         $pdo = Db::pdo();
         $pdo->beginTransaction();
@@ -92,13 +94,7 @@ class CenterController
                         throw HttpException::validation(['operator_id' => "상호명이 \"$opName\"인 거래처가 여러 곳입니다. 약칭으로 골라 주세요: {$many[$key($opName)]}"]);
                     }
                     if (!isset($ops[$key($opName)])) {
-                        if ($o = $others[$key($opName)] ?? null) {
-                            $kind = implode('·', array_filter([$o['is_customer'] ? '고객사' : '', $o['is_carrier'] ? '협력사' : ''])) ?: '거래처';
-                            $res['partner_id'] = (int)$o['id'];
-                            $res['partner_name'] = $o['short_name'] ?: $o['name'];
-                            throw HttpException::validation(['operator_id' => "\"$opName\"는 거래처에 {$kind}로만 등록되어 있고 운영사 구분이 없습니다."]);
-                        }
-                        throw HttpException::validation(['operator_id' => "운영사 \"$opName\"가 거래처 관리에 운영사로 등록되어 있지 않습니다."]);
+                        throw HttpException::validation(['operator_id' => "운영사 \"$opName\"가 거래처 관리에 고객사·운영사·협력사로 등록되어 있지 않습니다."]);
                     }
                     $data = $this->validate([
                         'name' => $r['name'] ?? null, 'operator_id' => $ops[$key($opName)],
@@ -243,9 +239,9 @@ class CenterController
         // 운영사 = 구분이 운영사인 거래처. 외부 고객사 계정의 센터 범위용으로 연결된 고객사 번호도 맞춰 둠
         $data['customer_id'] = null;
         if ($data['operator_id']) {
-            $op = Db::one('SELECT id, customer_id, is_operator FROM partners WHERE id = ?', [$data['operator_id']]);
-            if (!$op || !(int)$op['is_operator']) {
-                throw HttpException::validation(['operator_id' => '운영사로 등록된 거래처를 고르세요.']);
+            $op = Db::one('SELECT id, customer_id FROM partners WHERE id = ? AND ' . self::OPERATOR_SQL, [$data['operator_id']]);
+            if (!$op) {
+                throw HttpException::validation(['operator_id' => '고객사·운영사·협력사로 등록된 거래처를 고르세요.']);
             }
             $data['customer_id'] = $op['customer_id'] ? (int)$op['customer_id'] : null;
         }
