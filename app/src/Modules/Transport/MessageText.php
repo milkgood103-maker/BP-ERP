@@ -61,6 +61,7 @@ class MessageText
                 '* 차량번호 : ' . trim((string)($d['plate_no'] ?? '')),
                 '* 기사명 : ' . trim((string)($d['driver_name'] ?? '')),
                 '* 연락처 : ' . trim((string)($d['driver_phone'] ?? '')),
+                '* 입차 예정 : ' . (empty($d['entry_at']) ? '' : self::when($d['entry_at'])),
                 '* 비  고 : ' . $note);
             return implode("\n", array_map('rtrim', $lines));
         }

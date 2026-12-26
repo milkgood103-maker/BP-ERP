@@ -51,6 +51,7 @@ class PublicLinkController
                 'driver_phone' => $d['driver_phone'],
                 'plate_no' => $d['plate_no'],
                 'note' => $d['carrier_note'] ?? null,
+                'entry_at' => $d['entry_at'] ?? null,
                 'amount' => (int)DispatchController::linkAmount($d),
             ] : null,
             'vehicles' => Db::all('SELECT plate_no, vehicle_type, driver_name, driver_phone FROM vehicles WHERE carrier_id = ? AND active = 1 ORDER BY plate_no', [$link['carrier_id']]),
@@ -70,6 +71,7 @@ class PublicLinkController
             'plate_no' => Input::str($in, 'plate_no', 30),
             'carrier_note' => Input::str($in, 'note', 300),
             'purchase_amount' => Input::int($in, 'amount'),
+            'entry_at' => Input::datetime($in, 'entry_at'), // 입차 예정 시간 (상차지)
         ];
         // 수송협력사 링크면 안내 단가는 수송 운임으로 저장 (우리 매입 = 1차 협력사 단가는 안 바뀜)
         $haulLink = !empty($d['haul_carrier_id']) && (int)$d['haul_carrier_id'] === (int)$link['carrier_id'];
@@ -78,7 +80,8 @@ class PublicLinkController
             $data['eta_at'] = Input::datetime($in, 'eta_at');
         }
         // 차량번호만 필수 (12-21 사용자 요청). 나머지 칸을 비워 보내면 저장돼 있던 값은 그대로 둠(빈칸으로 지우지 않음)
-        Input::required($data, ['plate_no' => '차량번호']);
+        // 12-26 사용자: 입차 예정 시간도 필수
+        Input::required($data, ['plate_no' => '차량번호', 'entry_at' => '입차 예정 시간']);
         foreach (['driver_name', 'driver_phone', 'carrier_note', 'purchase_amount'] as $k) {
             if ($data[$k] === null) {
                 unset($data[$k]);
@@ -90,6 +93,9 @@ class PublicLinkController
         }
         if (isset($data['purchase_amount']) && ($data['purchase_amount'] < 0 || $data['purchase_amount'] > 100000000)) {
             $errors['purchase_amount'] = '안내 단가를 확인하세요.';
+        }
+        if (substr((string)$data['entry_at'], 0, 10) < date('Y-m-d', strtotime($d['load_at'] . ' -1 day'))) {
+            $errors['entry_at'] = '입차 예정 시간을 확인하세요 (상차일보다 너무 이릅니다).';
         }
         if (!empty($data['eta_at']) && $data['eta_at'] < $d['load_at']) {
             $errors['eta_at'] = '도착 예정이 상차 시간보다 빠릅니다.';

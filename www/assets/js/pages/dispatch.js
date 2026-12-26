@@ -359,7 +359,7 @@ async function openPanel(page, id, editing = false, prefill = null) {
   <form class="pb" data-form novalidate>
     ${d?.locked ? '<div class="notice">정산이 마감된 달의 배차라 수정할 수 없습니다.</div>' : ''}
     ${pending ? `<div class="notice navy" style="flex-direction:column">
-      <b>협력사 입력이 도착했습니다</b><span>${esc(v.haul_carrier_name || v.carrier_name)} · ${esc(v.plate_no)} ${esc(v.driver_name)} ${esc(v.driver_phone)} ${v.eta_at ? ` · 도착예정 ${esc(mdhm(v.eta_at))}` : ''}${showBuy && Number(v.haul_carrier_name ? v.haul_amount : v.purchase_amount) ? ' · 안내 단가 ' + won(v.haul_carrier_name ? v.haul_amount : v.purchase_amount) + '원' : ''}${v.carrier_note ? `<br>비고: ${esc(v.carrier_note)}` : ''}</span>
+      <b>협력사 입력이 도착했습니다</b><span>${esc(v.haul_carrier_name || v.carrier_name)} · ${esc(v.plate_no)} ${esc(v.driver_name)} ${esc(v.driver_phone)}${v.entry_at ? ` · 입차 예정 ${esc(mdhm(v.entry_at))}` : ''}${v.eta_at ? ` · 도착예정 ${esc(mdhm(v.eta_at))}` : ''}${showBuy && Number(v.haul_carrier_name ? v.haul_amount : v.purchase_amount) ? ' · 안내 단가 ' + won(v.haul_carrier_name ? v.haul_amount : v.purchase_amount) + '원' : ''}${v.carrier_note ? `<br>비고: ${esc(v.carrier_note)}` : ''}</span>
       ${viewing ? `<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn kakao sm" data-share-customer>${icon.chat}고객사 단톡방에 공유</button><button type="button" class="btn sm" data-check>확인 완료</button></div>` : ''}
     </div>` : ''}
 
@@ -424,6 +424,7 @@ async function openPanel(page, id, editing = false, prefill = null) {
           ${nowField('load_at', 'load_now', '상차 일시', '즉시 상차', v.load_at, v.load_now, '', dis, editable)}
           ${nowField('requested_arrival_at', 'unload_now', '하차 일시', '즉시 하차', v.requested_arrival_at, v.unload_now, auto, dis, editable)}
         </div>
+        <div class="grid g2"><label class="field" title="차량이 상차지에 들어가는 예정 시각 (협력사가 링크로 입력, 12-26 사용자)">입차 예정 시간 <span class="sub" style="font-weight:400">상차지</span><input class="inp" type="datetime-local" name="entry_at" value="${esc(toLocalInput(v.entry_at))}" ${dis}></label></div>
         <div class="grid g2">
           <label class="field">운송 거리${auto}<span class="unit-wrap"><input class="inp num" name="distance_km" inputmode="decimal" value="${esc(v.distance_km ?? '')}" ${dis}><i>km</i></span></label>
           <label class="field">예상 소요 시간${auto}<input class="inp" data-eta-text placeholder="예: 3시간 20분" ${dis}><input type="hidden" name="eta_at" value="${esc(toLocalInput(v.eta_at))}"></label>
@@ -944,7 +945,7 @@ async function openPanel(page, id, editing = false, prefill = null) {
       if (!el.name || el.closest('[data-files-sec]')) continue;
       if (el.type === 'checkbox') o[el.name] = el.checked ? 1 : 0; else if (el.type === 'radio') { if (el.checked) o[el.name] = el.value; } else o[el.name] = el.value;
     }
-    if (!all) for (const k of ['load_at', 'unload_at', 'eta_at', 'arrived_at', 'status', 'plate_no', 'driver_name', 'driver_phone', 'vehicle_id', 'sale_amount', 'purchase_amount', 'target_amount', 'haul_amount', 'sale_rate_id', 'purchase_rate_id', 'fault_reason', 'fault_note', 'split_basis', 'vehicle_note']) delete o[k];
+    if (!all) for (const k of ['load_at', 'unload_at', 'eta_at', 'arrived_at', 'status', 'plate_no', 'driver_name', 'driver_phone', 'vehicle_id', 'sale_amount', 'purchase_amount', 'target_amount', 'haul_amount', 'sale_rate_id', 'purchase_rate_id', 'fault_reason', 'fault_note', 'split_basis', 'vehicle_note', 'entry_at']) delete o[k];
     Object.assign(o, viaBody());
     o.origin_address = sideAddress('origin')[1]; o.destination_address = sideAddress('dest')[1];
     o.center_id = findPlace(places, form.origin.value)?.id ?? '';
@@ -1202,7 +1203,7 @@ function bindDateTime(form, name, flag) {
   timeEl.addEventListener('change', sync);
   return { setNow(on) { box.classList.toggle('is-now', on); if (!on && !timeEl.value) timeEl.value = '09:00'; desc.set.call(hid, compose()); } };
 }
-const FIELD = { extras: '추가비', confirmed_edit: '정산 확정 후 수정 (확정 거래처)', haul_carrier_id: '수송협력사', haul_amount: '수송 운임', carrier_note: '협력사 비고', load_now: '즉시 상차', unload_now: '즉시 하차',  dispatch_note: '배차 비고', body_type: '구분', origin_address: '상차지 주소', destination_address: '하차지 주소', waypoint_addresses: '경유지 주소', purpose: '배차 목적', center_id: '센터', pallet_type: '파렛트 유형', handling: '수작업', waypoints: '경유지', fault_note: '귀책 내용', vehicle_note: '비고', status: '상태', carrier_id: '수송사', plate_no: '차량번호', driver_name: '기사', driver_phone: '기사 연락처', eta_at: '도착 예정', purchase_amount: '운임 단가', target_amount: '목표단가', sale_amount: '고객사 운임', vehicle_note: '비고', fault_note: '귀책 내용', charges: '청구', load_at: '상차', origin: '상차지', destination: '하차지', waypoints: '경유지', requested_arrival_at: '하차 일시', billing_type: '청구 구분', fault_reason: '귀책 사유', distance_km: '거리', vehicle_type: '톤수', pallet_type: '파렛트 유형', handling: '수작업', pallets: '파렛트', vehicle_id: '차량', arrived_at: '도착', customer_id: '고객사', by: '입력', kind: '종류', count: '개수', file: '파일', carrier: '수송사', dispatch_no: '배차번호', sale: '매출', purchase: '매입' };
+const FIELD = { extras: '추가비', confirmed_edit: '정산 확정 후 수정 (확정 거래처)', haul_carrier_id: '수송협력사', haul_amount: '수송 운임', carrier_note: '협력사 비고', entry_at: '입차 예정 시간', load_now: '즉시 상차', unload_now: '즉시 하차',  dispatch_note: '배차 비고', body_type: '구분', origin_address: '상차지 주소', destination_address: '하차지 주소', waypoint_addresses: '경유지 주소', purpose: '배차 목적', center_id: '센터', pallet_type: '파렛트 유형', handling: '수작업', waypoints: '경유지', fault_note: '귀책 내용', vehicle_note: '비고', status: '상태', carrier_id: '수송사', plate_no: '차량번호', driver_name: '기사', driver_phone: '기사 연락처', eta_at: '도착 예정', purchase_amount: '운임 단가', target_amount: '목표단가', sale_amount: '고객사 운임', vehicle_note: '비고', fault_note: '귀책 내용', charges: '청구', load_at: '상차', origin: '상차지', destination: '하차지', waypoints: '경유지', requested_arrival_at: '하차 일시', billing_type: '청구 구분', fault_reason: '귀책 사유', distance_km: '거리', vehicle_type: '톤수', pallet_type: '파렛트 유형', handling: '수작업', pallets: '파렛트', vehicle_id: '차량', arrived_at: '도착', customer_id: '고객사', by: '입력', kind: '종류', count: '개수', file: '파일', carrier: '수송사', dispatch_no: '배차번호', sale: '매출', purchase: '매입' };
 function historyText(detail) {
   if (!detail) return '';
   let o; try { o = JSON.parse(detail); } catch { return detail; }

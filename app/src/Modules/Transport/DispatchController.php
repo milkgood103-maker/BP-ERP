@@ -969,6 +969,8 @@ class DispatchController
             'fault_reason' => Input::str($in, 'fault_reason', 100),
             'fault_note' => Input::str($in, 'fault_note', 500),
             'vehicle_note' => Input::str($in, 'vehicle_note', 300),
+            // 입차 예정 시간 (협력사 링크 입력, 직원도 고칠 수 있음). 안 보내면(예전 화면) 적혀 있던 값 유지
+            'entry_at' => array_key_exists('entry_at', $in) ? Input::datetime($in, 'entry_at') : ($before['entry_at'] ?? null),
             'split_basis' => Input::str($in, 'split_basis', 10),
             'sale_amount' => max(0, (int)Input::int($in, 'sale_amount')),
             'purchase_amount' => max(0, (int)Input::int($in, 'purchase_amount')),
@@ -999,6 +1001,9 @@ class DispatchController
             'customer_id' => '고객사', 'load_at' => '상차 일시', 'origin' => '상차지', 'destination' => '하차지',
             'carrier_id' => '협력사', // 12-21 사용자: 협력사 선택 필수 (자사 차량도 협력사 목록에서 고름)
         ]);
+        if (!array_key_exists('entry_at', $in) && !array_key_exists('entry_at', $before ?? [])) {
+            unset($data['entry_at']); // 123 전 서버·예전 화면: 칸이 없으면 건드리지 않음
+        }
         $errors = [];
         if (!isset(self::STATUSES[$data['status']])) {
             $errors['status'] = '상태가 올바르지 않습니다.';

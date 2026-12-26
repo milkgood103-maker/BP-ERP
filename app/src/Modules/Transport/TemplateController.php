@@ -20,7 +20,7 @@ class TemplateController
     private const DROP = ['load_at', 'unload_at', 'eta_at', 'arrived_at', 'status', 'plate_no', 'driver_name', 'driver_phone', 'vehicle_id',
         'sale_amount', 'purchase_amount', 'target_amount', 'haul_amount', 'sale_rate_id', 'purchase_rate_id', 'load_now', 'unload_now',
         'fault_reason', 'fault_note', 'charges', 'split_basis', 'center_contacts', 'vehicle_note', 'eta_h', 'eta_m', 'unload_date', 'unload_time', 'load_date', 'load_time',
-        'extras', 'extra_sale', 'extra_purchase', 'id', 'dispatch_no', 'assigned_at', 'carrier_note', 'carrier_submitted_at', 'submission_checked_at', 'submission_checked_by',
+        'extras', 'extra_sale', 'extra_purchase', 'id', 'dispatch_no', 'assigned_at', 'carrier_note', 'entry_at', 'carrier_submitted_at', 'submission_checked_at', 'submission_checked_by',
         'created_by', 'created_at', 'updated_by', 'updated_at'];
 
     public function index(Request $req): array
