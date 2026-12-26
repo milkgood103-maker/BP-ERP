@@ -105,7 +105,12 @@ textarea.inp { height: auto; min-height: 70px; padding: 10px 12px; resize: verti
 .t tbody tr:last-child td { border-bottom: 0; }
 .t tbody tr.click { cursor: pointer; }
 .t tbody tr.click:hover td { background: #FAFBFC; }
-.t tbody tr.sel td { background: var(--navy-ll); }
+.t tbody tr.st-done td, .t tbody tr.st-done:hover td { background: #E7F7EE; }
+.t tbody tr.st-late td, .t tbody tr.st-late:hover td { background: #FFEBDD; }
+.t tbody tr.st-cancel td, .t tbody tr.st-cancel:hover td { background: #EEF0F3; }
+.t tbody tr.st-wait td, .t tbody tr.st-wait:hover td { background: #FFF7D1; }
+.t tbody tr[class*=st-]:hover td { filter: brightness(.98); }
+.t tbody tr.sel td, .t tbody tr.sel[class*=st-] td { background: var(--navy-ll); }
 .t .r { text-align: right; font-variant-numeric: tabular-nums; }
 .t .wrap { white-space: normal; min-width: 96px; }
 /* 거래처 담당자 표: 입력칸이 좁아지지 않게 */

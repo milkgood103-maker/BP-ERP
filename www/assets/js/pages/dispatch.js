@@ -135,9 +135,8 @@ async function loadList(page) {
   }
   const hasVia = r.items.some(d => d.waypoints?.length);
   const showBill = showSale && state.user.internal;
-  list.innerHTML = `<table class="t"><thead><tr>
-    <th class="r">순번</th><th>배차번호</th><th>상차 · 도착 예정</th><th>고객사명</th>${showBill ? '<th>청구처명</th>' : ''}<th>상차지</th>${hasVia ? '<th>경유지</th>' : ''}<th>하차지</th><th>수송사 · 차량</th><th>톤수</th><th class="r">거리</th>
-    ${showSale || showBuy ? `<th class="r">${[showSale && '매출', showBuy && '매입'].filter(Boolean).join(' / ')}</th>` : ''}<th>배차 비고</th><th>상태</th></tr></thead><tbody>
+  list.innerHTML = `<table class="t tight"><thead><tr>
+    <th class="r">순번</th><th>배차번호</th><th>상차 · 도착 예정</th><th>고객사명</th>${showBill ? '<th>청구처명</th>' : ''}<th>상차지</th>${hasVia ? '<th>경유지</th>' : ''}<th>하차지</th><th>수송사</th><th>톤수</th><th>차량번호</th><th>기사명</th><th>연락처</th><th>배차 비고</th><th>상태</th></tr></thead><tbody>
     ${r.items.map((d, i) => row(d, i + 1)).join('')}</tbody></table>${r.items.length >= LIST_MAX ? `<div class="empty">${LIST_MAX}건까지만 보입니다. 상차일 구간을 줄여 주세요.</div>` : ''}`;
   list.querySelectorAll('[data-row]').forEach(tr => tr.onclick = e => {
     const xb = e.target.closest('[data-extra]');
@@ -147,8 +146,9 @@ async function loadList(page) {
   highlight();
 
   // 센터명 · 주소 · 담당자명 / 연락처 (등록된 센터가 아니면 적은 그대로)
-  function place(name, address) {
-    return `<span class="stack"><b>${esc(name)}</b>${(address ? [address] : placeInfo(placeList(L), name)).map(x => `<span class="sub">${esc(x)}</span>`).join('')}</span>`;
+  // 목록에는 센터명만 (12-26 사용자: 주소·담당자·연락처는 배차 상세에서)
+  function place(name) {
+    return `<b>${esc(name || '—')}</b>`;
   }
   function row(d, no) {
     const sub = pendingSubs.some(s => s.id === d.id);
@@ -160,11 +160,14 @@ async function loadList(page) {
     if (d.no_car) eta += '<span class="tag o">지연 우려 · 차량 정보 없음</span>';
     else if (d.stuck) eta += '<span class="tag">완료 처리 필요 · 상차 대기 30분 경과</span>';
     const tags = [d.is_split && `<span class="tag">합적 · 청구처 ${d.charge_count}곳</span>`, d.billing_type === 'company_fault' && `<span class="tag o">당사 귀책${d.fault_reason ? ' · ' + esc(d.fault_reason) : ''}</span>`].filter(Boolean).join('');
-    const car = d.carrier_id || d.carrier_name ? `${esc(d.carrier_name || '')}${d.haul_carrier_name ? ` <span class="sub">→ ${esc(d.haul_carrier_name)}</span>` : ''}${d.plate_no ? ' · ' + esc(d.plate_no) : ''}${d.driver_name ? `<br><span class="sub">${esc(d.driver_name)}</span>` : ''}`
-      : `<span style="color:var(--orange);font-weight:600">미배정</span>`;
+    // 수송사 = 실제 운송하는 수송협력사 약칭만 (12-26 사용자). 1차 협력사도 없으면 미배정
+    const car = d.haul_carrier_name ? esc(d.haul_carrier_name) : d.carrier_id || d.carrier_name ? '<span class="sub">—</span>' : `<span style="color:var(--orange);font-weight:600">미배정</span>`;
+    const dash = v => v ? esc(v) : '<span class="sub">—</span>';
+    // 줄 전체 색 (12-26 사용자): 완료 녹색, 지연 우려 주황, 취소 회색, 상차 대기 노랑. 지연 우려가 상차 대기보다 먼저
+    const tone = d.status === 'cancelled' ? 'st-cancel' : d.status === 'delivered' ? 'st-done' : d.no_car ? 'st-late' : d.status === 'assigned' ? 'st-wait' : '';
     const load = [d.vehicle_type, d.body_type, d.handling].filter(Boolean).join(' · ');
     const pill = `<span class="pill ${STATUS_PILL[d.status]}">${esc(d.status_label)}</span>`; // 인수증 누락 표시는 뺌 (12-21 사용자)
-    return `<tr class="click" data-row="${d.id}">
+    return `<tr class="click${tone ? ' ' + tone : ''}" data-row="${d.id}">
       <td class="r sub">${no}</td>
       <td><span class="stack"><b>${esc(d.dispatch_no)}</b>${d.purpose ? `<span class="sub">${esc(d.purpose)}</span>` : ''}${sub ? '<span class="tag o">협력사 입력 도착</span>' : ''}</span></td>
       <td><span class="stack"><span>${esc(d.load_now ? nowText(d.load_at, '즉시상차', oneDay()) : mdhm(d.load_at, oneDay()))}</span>${eta}</span></td>
@@ -175,8 +178,7 @@ async function loadList(page) {
       <td class="wrap">${place(d.destination, d.destination_address)}</td>
       <td class="wrap">${car}</td>
       <td>${load ? esc(load) : '<span class="sub">—</span>'}</td>
-      <td class="r">${d.distance_km ? num(d.distance_km) + ' km' : '—'}</td>
-      ${showSale || showBuy ? `<td class="r"><span class="stack" style="align-items:flex-end">${showSale ? `<span>${won(d.sale_amount)}</span>` : ''}${showBuy ? `<span class="sub">${d.purchase_amount ? won(d.purchase_amount) : '—'}</span>` : ''}${Number(d.extra_sale) || Number(d.extra_purchase) ? `<span class="tag" title="추가비 (고객사 청구 / 협력사 지급)">+추가비 ${[showSale && won(d.extra_sale), showBuy && won(d.extra_purchase)].filter(x => x !== false).join(' / ')}</span>` : ''}</span></td>` : ''}
+      <td>${dash(d.plate_no)}</td><td>${dash(d.driver_name)}</td><td>${dash(d.driver_phone)}</td>
       <td>${d.dispatch_note ? `<span class="note-cell" title="${esc(d.dispatch_note)}">${esc(d.dispatch_note)}</span>` : '<span class="sub">—</span>'}</td>
       <td>${pill}${d.attachment_count ? `<br><span class="sub">첨부 ${d.attachment_count}</span>` : ''}${canExtra && d.status !== 'cancelled' ? `<br><button type="button" class="btn sm" data-extra="${d.id}" style="margin-top:4px">추가비</button>` : ''}</td></tr>`;
   }
