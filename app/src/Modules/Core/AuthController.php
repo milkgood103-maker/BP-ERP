@@ -61,6 +61,9 @@ class AuthController
         return ['ok' => true];
     }
 
+    /** 대표 계정의 BP프렌즈 서명 직함. "대표" 대신 넣음 (12-26 사용자) */
+    private const CEO_SIGN_TITLE = '부장/팀장';
+
     /** 메일 창의 서명: 전에 직접 쓴 글(없으면 빈 글)과 로고 서명에 들어갈 내 정보 */
     public function signature(Request $req): array
     {
@@ -68,7 +71,7 @@ class AuthController
         $u = Auth::user();
         return [
             'body' => (string)Db::value('SELECT body FROM mail_signatures WHERE user_id = ?', [$u['id']]),
-            'me' => ['name' => $u['name'], 'title' => Auth::publicUser($u)['role_label'], 'phone' => $u['phone']] + MailProfile::of($u),
+            'me' => ['name' => $u['name'], 'title' => $u['role'] === 'ceo' ? self::CEO_SIGN_TITLE : Auth::publicUser($u)['role_label'], 'phone' => $u['phone']] + MailProfile::of($u),
         ];
     }
 
