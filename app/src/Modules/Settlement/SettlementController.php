@@ -23,7 +23,7 @@ use App\Modules\Quote\QuoteController;
 class SettlementController
 {
     public const SECTIONS = ['install' => '설치비', 'parcel' => '택배비', 'return' => '반품비', 'transport' => '운송비', 'storage' => '보관비', 'handling' => '입출고비', 'etc' => '기타 정산', 'labor' => '도급비'];
-    private const TEXT = ['date', 'reg_date', 'order_no', 'order_no2', 'recipient', 'address', 'addr', 'item_code', 'item', 'type', 'order_type', 'status', 'center', 'team', 'from', 'to', 'ton', 'kind', 'load', 'size', 'note', 'msg', 'memo', 'cod_text', 'set', 'ship', 'grade', 'sheet'];
+    private const TEXT = ['date', 'reg_date', 'order_no', 'order_no2', 'recipient', 'address', 'addr', 'item_code', 'item', 'type', 'order_type', 'status', 'center', 'team', 'from', 'to', 'ton', 'kind', 'load', 'size', 'note', 'msg', 'memo', 'cod_text', 'set', 'ship', 'grade', 'sheet', 'pay'];
     private const NUM = ['qty', 'rate', 'unit', 'amount', 'cod', 'days', 'ladder', 'lift', 'lower', 'toll', 'region_fee', 'bs', 'other', 'stock', 'per_plt', 'no_amount'];
     private const RESOLVE = ['contract', 'real', 'manual', 'exclude'];
     private const MAX_ROWS = 5000;
@@ -327,6 +327,9 @@ class SettlementController
                 if (array_key_exists($k, $x['calc'])) {
                     $x['calc'][$k] = null;
                 }
+            }
+            if (isset($x['calc']['pay'])) {
+                $x['calc']['pay']['file'] = null;
             }
             $x['calc']['extras'] = array_map(fn($e) => ['claim' => null] + $e, $x['calc']['extras'] ?? []);
             $x['calc']['notes'] = array_values(array_diff($x['calc']['notes'] ?? [], ['diff']));

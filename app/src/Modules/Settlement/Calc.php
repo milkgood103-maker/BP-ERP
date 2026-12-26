@@ -757,6 +757,40 @@ class Calc
         return ['qty' => $qty === null ? null : (float)$qty, 'unit' => $unit, 'plt' => $plt, 'auto' => $auto !== null];
     }
 
+    /**
+     * 택배사마다 파일에 적는 지불조건 => [화면에 보일 이름, 청구율] (12-26 사용자). 택배사마다 표현이 달라 사용자가 정해 준 것만 적음.
+     * 다음 택배사는 여기에 한 묶음을 더하면 됨. 표에 없는 택배사는 청구율을 따지지 않고, 표에 없는 값은 짐작하지 않고 확인하게 함
+     */
+    private const PAY = [
+        '한진택배' => ['발지신용' => ['신용', 1.0], '신용' => ['신용', 1.0], '착불' => ['착불', 0.0]],
+    ];
+
+    /**
+     * 택배 줄의 지불조건과 청구율. 규칙이 없는 택배사이거나 지불조건이 비어 있으면 null
+     * @param array<?string> $names 택배사를 알 수 있는 이름들. 앞의 것이 먼저
+     * @return array{raw:string,label:?string,rate:?float}|null label 이 null 이면 아직 정하지 않은 값
+     */
+    public static function pay(array $names, $raw): ?array
+    {
+        $raw = trim((string)$raw);
+        if ($raw === '') {
+            return null;
+        }
+        foreach ($names as $name) {
+            if (($carrier = Documents::nationwide((string)$name)) !== null) {
+                $rules = self::PAY[$carrier] ?? null;
+                return $rules === null ? null : ['raw' => $raw, 'label' => $rules[self::squash($raw)][0] ?? null, 'rate' => $rules[self::squash($raw)][1] ?? null];
+            }
+        }
+        return null;
+    }
+
+    /** 계산에 쓴 원자료. 청구율 0%(착불)인 줄은 받는 분이 택배사에 낸 돈이라 금액과 기타비용이 없는 줄로 봄 */
+    public static function charged(array $data, array $calc): array
+    {
+        return ($calc['pay']['rate'] ?? null) === null || (float)$calc['pay']['rate'] !== 0.0 ? $data : ['amount' => 0] + array_diff_key($data, self::EXTRAS, ['amount' => 1, 'unit' => 1]);
+    }
+
     /** 원자료에 적힌 이 줄의 금액 (추가비 포함, 착불비 제외) */
     public static function claim(array $row): float
     {
@@ -789,6 +823,7 @@ class Calc
             $out['region'] = $row['region'] ?? self::region($row['address'] ?? null);
         }
         if (!$contract) {
+            self::applyPay($section, $row, [$sender, $row['worker'] ?? null], $out);
             $out['issues'][] = 'contract';
             return $out;
         }
@@ -803,6 +838,7 @@ class Calc
             $out['issues'][] = 'worker';
             $path = range(0, $peers[0] - 1);
         }
+        self::applyPay($section, $row, [$sender, $row['worker'] ?? null, implode('|', array_intersect_key($names, array_flip($path)))], $out);
         if ($section === 'etc') { // 계약 단가가 없는 항목: 실비로 반영하거나 단계별 금액을 적음
             $out['issues'][] = 'etc';
             $out['levels'] = array_map(fn($k) => ['level' => $k, 'name' => $names[$k], 'amount' => null, 'known' => $out['claim'], 'unit' => null, 'rate' => null], $path);
@@ -811,7 +847,8 @@ class Calc
         $base = array_fill_keys($path, 0.0);
         $qtys = []; // 단계별 청구 평수
         $units = $extras = $parts = []; // 단계별 단가·추가비·단가를 이루는 칸 (거래명세서·정산서의 내역)
-        $rates = array_fill_keys($path, 1.0);
+        $pay = $out['pay']['rate'] ?? null; // 택배비의 청구율 (신용 100%, 착불 0%). 모든 단계에 같이 적용
+        $rates = array_fill_keys($path, $pay ?? 1.0);
 
         if (self::priced($row)) {
             // 보관료는 어느 센터의 재고인지 정해야 함 (12-22 사용자). 금액이 적힌 줄은 계약 단가가 센터별일 때만
@@ -867,7 +904,7 @@ class Calc
                 $p = $priced ? self::price($it, $keys, $k) : null;
                 $units[$k] = $p === 'real' ? null : $p;
                 if ($p === 'real') {
-                    $base[$k] = $noClaim ? null : (float)($row['amount'] ?? 0); // 실비로 정한 단가는 원자료 금액 그대로. 금액이 없으면 모름
+                    $base[$k] = $noClaim ? null : (float)($row['amount'] ?? 0) * ($pay ?? 1); // 실비로 정한 단가는 원자료 금액 그대로. 금액이 없으면 모름
                 } else {
                     $base[$k] = $p === null || $rates[$k] === null || $lost ? null : self::amount($section, $row, $p) * $rates[$k];
                     if ($section === 'parcel' && $base[$k] !== null) { // 택배비·작업비·합포장비를 정산서에 나눠 적음
@@ -925,9 +962,14 @@ class Calc
                 }
             }
         }
+        if ($pay === 0.0) { // 0원이므로 단가를 찾지 못해도 확인할 것이 없음
+            $base = $known = array_fill_keys($path, 0.0);
+            $out['issues'] = array_intersect($out['issues'], ['contract', 'worker']);
+            $out['blank'] = [];
+        }
         $round = fn($v) => $v === null ? null : round($v, 2);
         $out['levels'] = array_map(fn($k) => ['level' => $k, 'name' => $names[$k], 'amount' => $round($base[$k]), 'known' => $round($known[$k]),
-            'unit' => $units[$k] ?? null, 'rate' => $section === 'install' ? $rates[$k] : null] + (isset($extras[$k]) ? ['extras' => $extras[$k]] : []) + (isset($parts[$k]) ? ['parts' => $parts[$k]] : []) + (isset($qtys[$k]) ? ['qty' => $qtys[$k]] : []), $path);
+            'unit' => $units[$k] ?? null, 'rate' => $section === 'install' ? $rates[$k] : $pay] + (isset($extras[$k]) ? ['extras' => $extras[$k]] : []) + (isset($parts[$k]) ? ['parts' => $parts[$k]] : []) + (isset($qtys[$k]) ? ['qty' => $qtys[$k]] : []), $path);
         $out['expected'] = $round($base[0]);
         if ($ref !== null) {
             self::compare($section, $row, $ref, $names[$ref], $units[$ref] ?? null, $section === 'install' ? $rates[$ref] : null, $round($base[$ref]), $out);
@@ -935,6 +977,27 @@ class Calc
         $out['issues'] = array_values(array_unique($out['issues']));
         $out['blank'] = array_values(array_unique($out['blank']));
         return $out;
+    }
+
+    /** 택배 줄에 지불조건의 청구율을 적용: 원자료 금액에 곱하고, 0%면 기타비용도 청구하지 않음. file = 파일에 적힌 금액 */
+    private static function applyPay(string $section, array &$row, array $names, array &$out): void
+    {
+        $pay = $section === 'parcel' ? self::pay($names, $row['pay'] ?? null) : null;
+        if (!$pay) {
+            return;
+        }
+        $out['pay'] = $pay + ['file' => $out['claim']];
+        if ($pay['rate'] === null) {
+            $out['notes'][] = 'payterm';
+            return;
+        }
+        $out['rate'] = $pay['rate'];
+        if ($pay['rate'] === 0.0) {
+            $row = array_diff_key($row, self::EXTRAS);
+        }
+        if ($out['claim'] !== null) {
+            $out['claim'] = self::claim(['amount' => (float)($row['amount'] ?? 0) * $pay['rate']] + $row);
+        }
     }
 
     /**

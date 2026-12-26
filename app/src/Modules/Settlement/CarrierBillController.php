@@ -30,7 +30,7 @@ class CarrierBillController
     private const OWN = '당사 부담';
     /** 청구처가 당사인 것 (배차의 당사 귀책과 같음). bill_to·bill_raw 에 이 글자로 적고 is_own 도 함께 맞춤 */
     private const FAULT = '당사 귀책';
-    private const TEXT = ['bill_raw' => 100, 'reason' => 100, 'order_no' => 100, 'dispatch_no' => 40, 'recipient' => 100, 'address' => 100, 'item' => 200, 'size' => 20, 'from_place' => 100, 'via_place' => 100, 'to_place' => 100, 'note' => 200];
+    private const TEXT = ['bill_raw' => 100, 'reason' => 100, 'order_no' => 100, 'dispatch_no' => 40, 'recipient' => 100, 'address' => 100, 'item' => 200, 'size' => 20, 'from_place' => 100, 'via_place' => 100, 'to_place' => 100, 'note' => 200, 'pay_term' => 30];
     private const CHUNK = 1000;
     private const MAX_ROWS = 100000;
     private const PAGE = 100;
@@ -587,7 +587,7 @@ class CarrierBillController
         $cm = !$parcel ? null : ($r['size_cm'] !== null ? (float)$r['size_cm'] : (is_numeric($r['size']) && (float)$r['size'] > 0 ? (float)$r['size'] : null));
         $type = $parcel ? Calc::parcelType($r['carrier_name'], $r['size'], $cm) : null;
         return ['id' => (int)$r['id'], 'no' => (int)$r['sort'] + 1, 'ym' => $r['ym'], 'carrier' => $r['carrier_name'], 'kind' => $r['kind'], 'side' => $r['side'], 'is_return' => (int)$r['is_return'], 'raw' => $r['raw_name'], 'customer' => $r['customer_name'], 'own' => (int)$r['is_own'], 'manual' => (int)$r['is_manual'],
-            'excluded' => $r['excluded'], 'date' => $r['work_date'], 'ref_no' => $r['ref_no'], 'order_no' => $r['order_no'], 'dispatch_no' => $r['dispatch_no'], 'dispatch' => $match, 'recipient' => $r['recipient'], 'address' => $r['address'], 'item' => $r['item'], 'size' => $r['size'], 'cm' => $type['cm'] ?? $cm, 'ptype' => $type, 'qty' => $r['qty'] === null ? null : (float)$r['qty'],
+            'excluded' => $r['excluded'], 'date' => $r['work_date'], 'ref_no' => $r['ref_no'], 'order_no' => $r['order_no'], 'dispatch_no' => $r['dispatch_no'], 'dispatch' => $match, 'recipient' => $r['recipient'], 'address' => $r['address'], 'item' => $r['item'], 'size' => $r['size'], 'cm' => $type['cm'] ?? $cm, 'ptype' => $type, 'pay' => $parcel ? Calc::pay([$r['carrier_name']], $r['pay_term']) : null, 'qty' => $r['qty'] === null ? null : (float)$r['qty'],
             'from' => $r['from_place'], 'via' => $r['via_place'], 'to' => $r['to_place'], 'supply' => round((float)$r['amount'] / $div, 2), 'extra' => $r['extra'] === null ? null : round((float)$r['extra'] / $div, 2), 'reason' => $r['reason'], 'note' => $r['note']]
             + ($r['kind'] === 'transport' ? ['payer' => self::payer($r)] : []);
     }
@@ -730,7 +730,7 @@ class CarrierBillController
         }
         try { // 업로드 뒤 setup.php(060·061) 전: 서버 오류 대신 안내
             Db::value('SELECT side FROM carrier_bills LIMIT 1');
-            Db::value('SELECT size_cm FROM carrier_bill_rows LIMIT 1'); // 118
+            Db::value('SELECT pay_term FROM carrier_bill_rows LIMIT 1'); // 124
         } catch (\PDOException $e) {
             if (in_array($e->getCode(), ['42S02', '42S22'], true)) {
                 throw new HttpException(409, '프로그램 업데이트(setup.php)를 마친 뒤 쓸 수 있습니다.');

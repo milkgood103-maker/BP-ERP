@@ -116,8 +116,8 @@ class Documents
         }
         unset($names);
         foreach ($rows as $r) {
-            $data = $r['data'];
             $calc = $r['calc'];
+            $data = Calc::charged($r['data'], $calc);
             $customer = $r['customer_name'];
             $side = $data['side'] ?? null;
             if ($side !== null && !in_array($side, $sides, true)) {
@@ -274,7 +274,7 @@ class Documents
     private const COURIERS = ['한진택배' => '/(^|\|)한진($|\|)|한진택배/u', '롯데택배' => '/(^|\|)롯데($|\|)|롯데(택배|글로벌로지스)/u', 'CJ대한통운' => '/대한통운/u', '로젠택배' => '/로젠/u', '경동택배' => '/경동택배/u', '우체국택배' => '/우체국/u'];
 
     /** 글자에 전국 택배사가 하나만 들어 있으면 그 이름 */
-    private static function nationwide(string $text): ?string
+    public static function nationwide(string $text): ?string
     {
         $hit = array_keys(array_filter(self::COURIERS, fn($re) => preg_match($re, str_replace(' ', '', $text))));
         return count($hit) === 1 ? $hit[0] : null;
@@ -306,8 +306,8 @@ class Documents
     /** 한 줄에서 이 공급자가 받는 금액과 내역별 나눔 */
     private static function line(array $r, array $level, bool $last, bool $old): array
     {
-        $data = $r['data'];
         $calc = $r['calc'];
+        $data = Calc::charged($r['data'], $calc);
         $claimed = $last && isset($calc['claim']) && ($calc['settled'] ?? null) == $calc['claim'];
         $amount = $last ? ($calc['settled'] ?? null) : $level['amount'];
         // 추가비: 청구대로 확정한 금액이면 정산본의 칸, 계약 금액이면 이 단계의 계약 실비
@@ -345,7 +345,7 @@ class Documents
             'detail' => (($type = $section === 'parcel' || $section === 'return' ? Calc::parcelType($data['carrier'] ?? null, $data['size'] ?? null)['type'] ?? null : null) !== null ? ['size' => $type] : []) + array_intersect_key($data, array_flip(self::DETAIL)) + ['settlement' => $r['settlement_id'], 'form' => $items ? array_key_last($items) : null, 'items' => $items, 'carrier' => $group === 'parcel' || $group === 'return' ? (isset($data['carrier']) ? self::nationwide((string)$data['carrier']) ?? $data['carrier'] : self::courier($r)) : null,
                 'extra_names' => implode(', ', array_intersect_key(Calc::EXTRAS, $extras)), 'plt' => $calc['pallet']['plt'] ?? null, 'per_plt' => $calc['pallet']['per_plt'] ?? null, 'qty_unit' => $calc['qty_unit'] ?? null] + [
                 'region' => $region ? Calc::REGIONS[$region] : null, 'cod' => $group === 'install' ? ($data['cod'] ?? null) : null, 'extra' => array_sum($extras) ?: null,
-                'unit' => $claimed ? ($data['unit'] ?? null) : ($level['unit'] ?? null), 'rate' => $claimed ? ($data['rate'] ?? $level['rate'] ?? null) : ($level['rate'] ?? null),
+                'unit' => $claimed ? ($data['unit'] ?? null) : ($level['unit'] ?? null), 'rate' => $claimed && !isset($calc['pay']['rate']) ? ($data['rate'] ?? $level['rate'] ?? null) : ($level['rate'] ?? null), 'pay' => $calc['pay']['label'] ?? null,
                 'charge_qty' => $level['qty'] ?? $calc['qty'] ?? null, 'amount' => $amount,
             ],
         ];

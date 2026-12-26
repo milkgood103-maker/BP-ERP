@@ -10,8 +10,8 @@ export const FIELDS = {
     ['ref_no', '운송장번호', ['운송장번호', '수탁번호', '송장번호', '운송장'], true], ['customer', '고객사', ['고객사명', '고객사', '거래처', '거래처명', '송하인명', '보낸분'], true],
     ['date', '집하일·발송일', ['집하일자', '집하일', '발송일', '발송일자', '접수일', '일자']], ['order_no', '주문번호', ['고객주문번호', '주문번호', '출하번호', '반품전운송장']],
     ['recipient', '받는 분', ['수하인명', '받는분', '수취인', '수령인']], ['address', '주소', ['수하인주소', '주소', '배송지']], ['item', '품목', ['상품명', '품명', '품목명', '화물명', '내품1']],
-    ['size', '운임타입', ['운임타입', '타입']], ['cm', '세변합 (cm)', ['박스합계', '세변합', '세변합cm', '세변합(cm)', '삼변합']], ['qty', '수량', ['수량합계', '수량', '박스수량']], ['amount', '금액 (추가 운임 포함)', ['운임합계', '택배비합계', '합계금액', '금액', '운임', '택배비'], true],
-    ['extra', '금액에 더할 추가비', ['백변금']], ['fee', '그중 기타비용 (제주·도서 추가 운임)', ['기타운임계', '기타운임']], ['levy', '기타비용에서 뺄 사회적합의금', ['사회적합의금']], ['note', '비고', ['비고', '메모']], // 특기사항·배송메시지는 현관 비밀번호가 들어 있을 수 있어 읽지 않음
+    ['size', '운임타입', ['운임타입', '타입']], ['cm', '세변합 (cm)', ['박스합계', '세변합', '세변합cm', '세변합(cm)', '삼변합']], ['qty', '수량', ['수량합계', '수량', '박스수량']], ['amount', '금액 (추가 운임 포함)', ['운임합계', '택배비합계', '운임료', '합계금액', '금액', '운임', '택배비'], true],
+    ['extra', '금액에 더할 추가비', ['백변금']], ['fee', '그중 기타비용 (제주·도서 추가 운임)', ['기타운임계', '기타운임']], ['levy', '기타비용에서 뺄 사회적합의금', ['사회적합의금']], ['pay_term', '지불조건 (신용·착불)', ['지불조건', '운임지불조건', '지불방법', '지급조건', '결제조건', '결제구분', '운임구분', '신용구분', '선착불', '선착불구분']], ['note', '비고', ['비고', '메모']], // 특기사항·배송메시지는 현관 비밀번호가 들어 있을 수 있어 읽지 않음
   ],
   transport: [
     ['date', '상차일', ['상차일', '상차일자', '배차일', '배차일자', '운행일', '일자', '날짜'], true], ['customer', '고객사', ['고객사', '고객사명', '계약처', '거래처', '거래처명'], true],
@@ -225,7 +225,7 @@ export function applyConfig(book, config) {
       // 지난번에는 없던 배차번호·청구처·세변합 열이 새로 생기면 바로 읽음
       const now = s.cols, part = fit.part;
       s.cols = Object.fromEntries(Object.entries(fit.cols).map(([k, h]) => [k, keys.indexOf(h)]));
-      for (const k of ['dispatch_no', 'bill_raw', 'cm', 'fee', 'levy']) if (now[k] != null && s.cols[k] == null && !Object.values(s.cols).includes(now[k])) s.cols[k] = now[k];
+      for (const k of ['dispatch_no', 'bill_raw', 'cm', 'fee', 'levy', 'pay_term']) if (now[k] != null && s.cols[k] == null && !Object.values(s.cols).includes(now[k])) s.cols[k] = now[k];
       if (part?.mode === 'col') { const at = part.head ? keys.indexOf(part.head) : part.col; if (at >= 0) s.part = { ...partByCol(s, at, part), set: 1 }; }
       else if (part && (same || like(fit))) s.part = { mode: part.mode, set: 1 };
     }

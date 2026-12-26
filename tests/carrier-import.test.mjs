@@ -87,4 +87,10 @@ const hanjin = far(['금액', '기타운임'], ['5050', '3000']), lotte = far(['
 check('청구데이터의 기타비용', [hanjin, lotte].map(b => { const r = C.extract(C.guessBook(b).sheets, 'parcel').rows[0]; return [r.amount, r.extra, 'fee' in r, 'levy' in r]; }), [[5050, 3000, false, false], [5070, 3000, false, false]]);
 const read = b => { const s = { ...b[0], header: 0 }; I.setSection(s, 'parcel'); const r = I.extract(s).rows[0]; return [r.amount, r.other, I.supplyOf([r]), 'levy' in r]; };
 check('정산 원자료의 기타비용', [read(hanjin), read(lotte), read(far(['금액', '기타운임'], ['2050', '0']))], [[2050, 3000, 5050, false], [2070, 3000, 5070, false], [2050, 0, 2050, false]]);
+// 한진 운임료와 지불조건 (12-26 사용자). 청구율은 서버가 정하고, 파일에 적힌 글자만 보냄
+const focus = far(['운임료', '기타운임', '지불조건'], ['5050', '3000', '착불']);
+check('운임료는 총 청구 금액, 지불조건은 적힌 그대로', (r => [r.amount, r.extra, r.pay_term])(C.extract(C.guessBook(focus).sheets, 'parcel').rows[0]), [5050, 3000, '착불']);
+check('정산 원자료도 단가 = 운임료 - 기타비용', read(focus), [2050, 3000, 5050, false]);
+const before = C.toConfig('parcel', C.guessBook(focus).sheets, true); delete before.sheets[0].cols.pay_term;
+check('전에 저장한 열 지정에도 지불조건이 붙음', C.extract(C.applyConfig(focus, before).sheets, 'parcel').rows[0].pay_term, '착불');
 process.exit(bad ? 1 : 0);

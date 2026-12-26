@@ -101,5 +101,16 @@ $tier = fn(string $partner, string $file = '', ?string $worker = null, array $pe
 check('전국 택배사는 계약의 협력사로 적혀 있어도 그 택배사로 나눔', $tier('한진택배') === '한진택배' && $tier('롯데택배') === '롯데택배' && $tier('가물류') === null && $tier('천일택배') === null);
 check('청구데이터 작성에 고객사를 적었으면 주문의 청구 협력사, 동급이면 고른 단계', $tier('소리악기', '', '롯데택배') === '롯데택배' && $tier('소리악기', '', null, ['한진택배']) === '한진택배' && $tier('', '', null, ['유안로지스틱스']) === null);
 check('그래도 모르면 파일 이름의 택배사', $tier('', '롯데택배 11월.xlsx') === '롯데택배' && $tier('', '한진택배 롯데택배.xlsx') === null && $tier('', '11월.xlsx') === null);
+// 착불 0% (12-26 사용자)
+$cod = fn(string $partner, ?string $resolve = null, float $won = 0.0) => $row(['partner_name' => $partner, 'section' => 'parcel', 'resolve_as' => $resolve, 'data' => ['item' => '피아노 의자', 'amount' => 2300, 'other' => 2727, 'pay' => '착불'], 'calc' => ['v' => 2, 'claim' => 0.0, 'settled' => $won, 'extras' => [], 'notes' => [], 'pay' => ['raw' => '착불', 'label' => '착불', 'rate' => 0.0, 'file' => 5027.0],
+    'levels' => [['rate' => $resolve ? null : 0.0] + $lv(0, '계약택배', $won), ['rate' => $resolve ? null : 0.0] + $lv(1, '한진택배', $won)]]]);
+$d = Documents::collect([$cod('한진택배')])['docs'];
+foreach ([['계약택배', 'customer'], ['한진택배', 'partner']] as [$who, $role]) {
+    $x = $d[Documents::key('소리악기', $who, $role)]['rows'][0];
+    check("착불은 {$who} 문서에서 택배비·기타비용 0원, 청구율 0%", (float)$x['amount'] === 0.0 && array_filter($x['items']) === [] && $x['detail']['rate'] === 0.0 && $x['detail']['pay'] === '착불' && $x['detail']['extra'] === null);
+}
+$c = array_values($cmp([$cod('한진택배')])['list'])[0];
+check('착불은 청구 비교에서도 차이 없음', $c['diff'] === 0.0 && $c['rows'][0]['why'] === [] && $c['rows'][0]['price'] == [0, 0]);
+check('직접 금액을 적은 착불은 그 금액, 청구율 표시 없음', ($x = Documents::collect([$cod('한진택배', 'manual', 1000.0)])['docs'][Documents::key('소리악기', '계약택배', 'customer')]['rows'][0])['items'] === ['택배비' => 1000.0] && $x['detail']['rate'] === null);
 echo $fail ? "실패 $fail\n" : "모두 통과\n";
 exit($fail ? 1 : 0);
