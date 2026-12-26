@@ -515,7 +515,7 @@ async function detail(page, actions, id, from) {
   const isParcel = r => r.section === 'parcel' || r.section === 'return';
   const hasCm = () => s.rows.some(r => r.ptype?.cm != null), hasType = () => s.rows.some(r => r.ptype && (r.ptype.type || r.ptype.need));
   const typeText = p => !p ? '' : p.type ? `<b>${esc(p.type)}</b>` : p.need ? '<span class="tag o">타입 확인</span>' : '<span class="sub">—</span>';
-  /** 택배사 파일의 지불조건과 청구율 (12-26 사용자: 한진 신용 100%, 착불 0%). 택배사마다의 규칙은 서버 Calc::PAY */
+  /** 택배사 파일의 지불조건과 청구율 (12-26 사용자: 한진·롯데 신용 100%, 착불 0%). 택배사마다의 규칙은 서버 Calc::PAY */
   const hasPay = () => s.rows.some(isParcel);
   /** 지불조건이 없는 자료(v291 전에 올렸거나 파일에 열이 없음)는 신용으로 짐작하지 않고 그렇게 적음 */
   const noPay = r => isParcel(r) && !r.calc.pay && !r.data.pay;
