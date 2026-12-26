@@ -130,11 +130,46 @@ export function guessHeader(section, rows) {
   return best;
 }
 
+/** 지불조건에 적히는 말. 머리글이 낯선 파일은 값으로 열을 찾음 */
+const PAY_WORD = /^((발지|착지)?신용|착불|착지불|선불|현불|c[dt])$/;
+/** 지불조건 열: 머리글로 찾은 열에 값이 있으면 그 열, 아니면 적힌 값이 거의 모두 신용·착불인 열. 없으면 null */
+export function payColumn(rows, guess) {
+  const values = i => rows.map(r => squash(r[i])).filter(Boolean);
+  if (guess != null && values(guess).length) return guess;
+  let best = null, most = 0;
+  for (let i = 0, width = Math.max(0, ...rows.slice(0, 30).map(r => r.length)); i < width; i++) {
+    const all = values(i), n = all.filter(v => PAY_WORD.test(v)).length;
+    if (n > most && n >= all.length * 0.9) { most = n; best = i; }
+  }
+  return best ?? guess ?? null;
+}
+/** 지불조건은 금액이 달라지는 칸이라, 같은 열을 배송메세지나 기사메모로 골라 두었어도 읽음 (12-26 사용자: 한진 파일의 청구율이 안 나옴) */
+export function setPay(s) {
+  if (FIELDS[s.section] !== FIELDS.parcel) return;
+  const at = payColumn(s.rows.slice(s.header + 1), s.cols.pay ?? guessCols(s.section, s.rows[s.header]).pay);
+  if (at == null) return;
+  s.cols.pay = at;
+  if (s.cols.note === at) delete s.cols.note;
+}
+
+/** 머리글 모양으로 아는 택배사. 모르면 '' */
+export function courierByHeads(list) {
+  const h = new Set(list.map(squash)), all = (...w) => w.every(x => h.has(x));
+  return all('집하점소', '배달점소') ? '롯데택배' : all('isd번호') || all('사합비', '배송집배점') ? '한진택배' : all('수탁번호', '백변금') ? '경동택배' : '';
+}
+
+/** 정산월 기본값 (12-26 사용자): 한국 날짜로 1~10일은 전월, 11일부터는 당월 */
+export function settleMonth(now = Date.now()) {
+  const d = new Date(now + 9 * 3600e3);
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - (d.getUTCDate() <= 10 ? 1 : 0), 1)).toISOString().slice(0, 7);
+}
+
 export function setSection(sheet, section) {
   sheet.section = section; delete sheet.returns;
   if (section && section !== 'statement') {
     sheet.header = guessHeader(section, sheet.rows);
     sheet.cols = guessCols(section, sheet.rows[sheet.header]);
+    setPay(sheet);
   } else { sheet.header = 0; sheet.cols = {}; }
   return sheet;
 }
@@ -166,10 +201,11 @@ export function applyConfig(book, config) {
     s.header = at;
     s.cols = Object.fromEntries(want.map(([k, t]) => [k, heads.indexOf(t)]));
     const guess = guessCols(c.section, s.rows[at]); // 등록일·배송메세지·기사메모 칸이 생기기 전에 저장한 양식
-    for (const k of ['reg_date', 'msg', 'memo', 'pay']) if (s.cols[k] == null && guess[k] != null && (k === 'reg_date' || !Object.entries(s.cols).some(([x, i]) => i === guess[k] && x !== 'note'))) {
+    for (const k of ['reg_date', 'msg', 'memo']) if (s.cols[k] == null && guess[k] != null && (k === 'reg_date' || !Object.entries(s.cols).some(([x, i]) => i === guess[k] && x !== 'note'))) {
       s.cols[k] = guess[k];
       if (k !== 'reg_date' && s.cols.note === guess[k]) delete s.cols.note; // 전에는 기사메모를 비고로 읽었음
     }
+    if (s.cols.pay == null) setPay(s);
     hits += want.length;
   }
   return hits ? { sheets: out, hits } : null;

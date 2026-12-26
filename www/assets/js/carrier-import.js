@@ -1,6 +1,6 @@
 // 택배사·수송사 정산서 읽기: 시트·열을 짐작해 줄로 바꿈 (화면 요소를 쓰지 않는 계산만)
 // 롯데·한진·경동택배, 유안로지스틱스·포워드엠·유진소닉 정산서의 머리글을 보고 만듦. 짐작이 틀리면 화면에서 고치고, 고친 지정은 업체마다 저장
-import { cellDate, cellNum, cellText, isReturn, plain, squash } from './settle-import.js';
+import { cellDate, cellNum, cellText, courierByHeads, isReturn, payColumn, plain, squash } from './settle-import.js';
 
 export const KINDS = { parcel: '택배', transport: '수송' };
 export const SIDES = { buy: ['매입', '협력사 정산서 (매입)'], sell: ['매출', '고객사 정산서 (매출)'] };
@@ -53,6 +53,7 @@ export function setHeader(sheet, kind, at) {
   });
   const { heads, next } = headsAt(sheet.rows, best);
   Object.assign(sheet, { header: best, heads, next, cols: guessCols(kind, heads) });
+  if (kind === 'parcel') { const at = payColumn(sheet.rows.slice(next), sheet.cols.pay_term); if (at != null) sheet.cols.pay_term = at; }
   return Object.assign(sheet, { part: guessPart(sheet, kind) });
 }
 
@@ -117,8 +118,7 @@ export function guessBook(book) {
 
 /** 업체 짐작: 택배사는 머리글 모양, 수송사는 파일 이름과 표 바깥 글자(받는 쪽 "수신" 줄은 빼고) */
 export function guessCarrier(book, sheets, fileName, names) {
-  const heads = new Set(sheets.flatMap(s => s.heads.map(squash)));
-  const known = heads.has('집하점소') && heads.has('배달점소') ? '롯데택배' : heads.has('isd번호') ? '한진택배' : heads.has('수탁번호') && heads.has('백변금') ? '경동택배' : '';
+  const known = courierByHeads(sheets.flatMap(s => s.heads));
   if (known) return names.find(n => plain(n) === known) || known;
   const texts = [fileName, ...book.filter((_, i) => !sheets[i].use).flatMap(s => s.rows.slice(0, 60).filter(r => !r.some(c => /수\s*신/.test(c))).flat())].map(plain);
   return [...names].sort((a, b) => plain(b).length - plain(a).length).find(n => plain(n).length > 1 && texts.some(t => t.includes(plain(n)))) || '';
@@ -225,7 +225,7 @@ export function applyConfig(book, config) {
       // 지난번에는 없던 배차번호·청구처·세변합 열이 새로 생기면 바로 읽음
       const now = s.cols, part = fit.part;
       s.cols = Object.fromEntries(Object.entries(fit.cols).map(([k, h]) => [k, keys.indexOf(h)]));
-      for (const k of ['dispatch_no', 'bill_raw', 'cm', 'fee', 'levy', 'pay_term']) if (now[k] != null && s.cols[k] == null && !Object.values(s.cols).includes(now[k])) s.cols[k] = now[k];
+      for (const k of ['dispatch_no', 'bill_raw', 'cm', 'fee', 'levy', 'pay_term']) if (now[k] != null && s.cols[k] == null && (k === 'pay_term' || !Object.values(s.cols).includes(now[k]))) s.cols[k] = now[k];
       if (part?.mode === 'col') { const at = part.head ? keys.indexOf(part.head) : part.col; if (at >= 0) s.part = { ...partByCol(s, at, part), set: 1 }; }
       else if (part && (same || like(fit))) s.part = { mode: part.mode, set: 1 };
     }

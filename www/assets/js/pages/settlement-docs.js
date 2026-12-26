@@ -58,7 +58,7 @@ async function list(page, actions) {
     const cell = (v, c) => `<td class="r">${v ? won(v) : dash}${off(c)}</td>`;
     /** 협력사 정산(원자료) · 정산 확정 · 오차. 원자료를 준 업체의 줄에만 있음 */
     const compare = (c, at, supply) => !c ? `<td class="r cmp">${dash}</td><td class="r">${dash}</td><td class="r">${dash}</td>`
-      : `<td class="r cmp">${won(c.claim)}<div class="sub">${c.bill ? '청구데이터' : '협력사 파일'}</div>${c.guess ? '<div class="sub o">청구데이터 작성 미지정</div>' : ''}</td><td class="r">${won(c.amount)}${supply !== undefined && supply !== c.amount ? '<div class="sub">비교한 주문만</div>' : ''}</td>
+      : `<td class="r cmp">${won(c.claim)}<div class="sub">${c.bill ? '청구데이터' : '협력사 파일'}</div>${c.guess ? '<div class="sub o">청구 협력사명 미지정</div>' : ''}</td><td class="r">${won(c.amount)}${supply !== undefined && supply !== c.amount ? '<div class="sub">비교한 주문만</div>' : ''}</td>
         <td class="r"><button type="button" class="btn sm" data-cmp="${at}" aria-label="${esc(c.customer)} ${esc(c.party)} 오차 보기">${c.diff ? `<b class="o">${sign(c.diff)}</b>` : '0'}</button></td>`;
     // 고객사 청구와 단계별 지급은 서로 겹치는 돈이라 단계마다 따로 더함
     const sums = new Map();
@@ -89,7 +89,7 @@ async function list(page, actions) {
     try {
       const x = await api('/settlement-docs/compare', { query: { ym, customer: c.customer, party: c.party, kind: c.kind } });
       let only = '';
-      const files = x.sources.map(s => `<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:6px"><a href="#/partner-settlements/${s.id}" data-close-go>${esc([CATS[s.category], s.file_name].filter(Boolean).join(' · ') || '정산 열기')}</a>${s.guess ? '<span class="sub o">청구데이터 작성이 비어 있어 마지막 단계로 봤습니다</span>' : ''}${!s.bill && s.levels.length && can('settle.edit') ? `<label class="sub">청구데이터 작성 <select class="inp" data-sender="${s.id}" style="width:auto">${s.guess || !s.levels.some(l => l.name === s.partner_name) ? '<option value="">선택</option>' : ''}${s.levels.map(l => `<option value="${esc(l.name)}"${!s.guess && l.name === s.partner_name ? ' selected' : ''}>${LEVEL(l.level)} ${esc(l.name)}</option>`).join('')}</select></label>` : ''}</div>`).join('');
+      const files = x.sources.map(s => `<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:6px"><a href="#/partner-settlements/${s.id}" data-close-go>${esc([CATS[s.category], s.file_name].filter(Boolean).join(' · ') || '정산 열기')}</a>${s.guess ? '<span class="sub o">청구 협력사명이 비어 있어 마지막 단계로 봤습니다</span>' : ''}${!s.bill && s.levels.length && can('settle.edit') ? `<label class="sub">청구데이터 작성 <select class="inp" data-sender="${s.id}" style="width:auto">${s.guess || !s.levels.some(l => l.name === s.partner_name) ? '<option value="">선택</option>' : ''}${s.levels.map(l => `<option value="${esc(l.name)}"${!s.guess && l.name === s.partner_name ? ' selected' : ''}>${LEVEL(l.level)} ${esc(l.name)}</option>`).join('')}</select></label>` : ''}</div>`).join('');
       const m = modal(`${c.customer} · ${c.party} 오차`, '<div data-body></div>', { wide: true });
       m.el.classList.add('xwide');
       const show = () => {

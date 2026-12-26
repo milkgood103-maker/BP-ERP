@@ -151,7 +151,10 @@ class SettlementController
         self::guard();
         $in = $req->input();
         $ym = self::ym($in['ym'] ?? '');
-        $partner = (string)Input::str($in, 'partner_name', 100); // 청구 협력사 = 원자료를 준 업체. 계약에 없어도 되고 비워도 됨
+        $partner = (string)Input::str($in, 'partner_name', 100); // 청구 협력사 = 원자료를 준 업체. 계약에 없어도 됨
+        if (trim($partner) === '') { // 12-26 사용자: 필수. 전에 비워 둔 정산은 그대로 열림
+            throw HttpException::validation(['partner_name' => '청구 협력사명을 적어 주세요.']);
+        }
         $list = is_array($in['rows'] ?? null) ? array_values($in['rows']) : [];
         if (!$list) {
             throw HttpException::validation(['rows' => '파일에서 읽은 줄이 없습니다. 시트와 열 지정을 확인해 주세요.']);

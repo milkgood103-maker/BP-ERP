@@ -93,4 +93,13 @@ check('운임료는 총 청구 금액, 지불조건은 적힌 그대로', (r => 
 check('정산 원자료도 단가 = 운임료 - 기타비용', read(focus), [2050, 3000, 5050, false]);
 const before = C.toConfig('parcel', C.guessBook(focus).sheets, true); delete before.sheets[0].cols.pay_term;
 check('전에 저장한 열 지정에도 지불조건이 붙음', C.extract(C.applyConfig(focus, before).sheets, 'parcel').rows[0].pay_term, '착불');
+// 지불조건을 못 읽던 경우 (12-26 사용자): 같은 열을 기사메모로 저장해 둔 양식, 낯선 머리글
+const settled = (b, cols) => { const s = I.setSection({ ...b[0] }, 'parcel'); if (cols) { Object.assign(s.cols, cols); delete s.cols.pay; } const x = cols ? I.applyConfig(b, I.toConfig([s])).sheets[0] : s; return I.extract(x).rows[0]; };
+const at = focus[0].rows[0].indexOf('지불조건');
+check('지불조건 열을 메모로 골라 둔 양식도 읽음', ['msg', 'memo', 'grade'].map(k => settled(focus, { [k]: at }).pay), ['착불', '착불', '착불']);
+const odd = far(['운임료', '기타운임', '정산방식'], ['5050', '3000', '발지신용']);
+check('머리글이 낯설면 값으로 찾음', [settled(odd).pay, C.extract(C.guessBook(odd).sheets, 'parcel').rows[0].pay_term], ['발지신용', '발지신용']);
+check('신용·착불이 없는 파일은 비워 둠', settled(hanjin).pay ?? null, null);
+check('머리글로 아는 택배사', [['사합비', '배송집배점'], ['집하점소', '배달점소'], ['ISD번호'], ['운송장번호']].map(I.courierByHeads), ['한진택배', '롯데택배', '한진택배', '']);
+check('정산월: 10일까지 전월, 11일부터 당월 (한국 시간)', ['2026-12-10T14:59Z', '2026-12-10T15:00Z', '2027-01-10T03:00Z', '2026-12-31T15:00Z', '2027-01-11T03:00Z'].map(x => I.settleMonth(Date.parse(x))), ['2026-11', '2026-12', '2026-12', '2026-12', '2027-01']);
 process.exit(bad ? 1 : 0);
