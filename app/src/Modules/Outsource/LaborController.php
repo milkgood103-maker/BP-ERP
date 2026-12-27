@@ -144,16 +144,21 @@ class LaborController
         if ($center !== null && (!in_array($center, $centers, true) || $days === null)) {
             throw new HttpException(422, '단가가 있는 센터를 골라 주세요.');
         }
+        // 이름이 같은 다른 사람이거나 한 사람이 두 센터에서 일한 날: 두 번째 센터도 같은 일수로 따로 셈 (12-27)
+        $also = $center === null ? null : Input::str($req->input(), 'also', 100);
+        if ($also !== null && (!in_array($also, $centers, true) || $days <= 0)) {
+            throw new HttpException(422, '두 번째 센터를 다시 골라 주세요.');
+        }
         $ym = substr($date, 0, 7);
-        Db::transaction(function () use ($ym, $key, $date, $center, $days, $req) {
+        Db::transaction(function () use ($ym, $key, $date, $center, $also, $days, $req) {
             $edits = json_decode($this->lock($ym)['edits'] ?? '', true) ?: [];
             unset($edits["$key|$date"]);
             if ($center !== null) {
-                $edits["$key|$date"] = ['name' => Input::str($req->input(), 'name', 80), 'center' => $center, 'days' => $days];
+                $edits["$key|$date"] = ['name' => Input::str($req->input(), 'name', 80), 'center' => $center, 'days' => $days] + ($also !== null ? ['also' => $also] : []);
             }
             Db::query('UPDATE labor_months SET edits = ? WHERE ym = ?', [json_encode((object)$edits, JSON_UNESCAPED_UNICODE), $ym]);
         });
-        Audit::log('labor', 'day', 0, 'update', ['date' => $date, 'name' => $key, 'center' => $center, 'days' => $days]);
+        Audit::log('labor', 'day', 0, 'update', ['date' => $date, 'name' => $key, 'center' => $center, 'days' => $days] + ($also !== null ? ['also' => $also] : []));
         return $this->weekView(LaborCalc::due($date));
     }
 
@@ -198,6 +203,9 @@ class LaborController
             if ($r['need']) {
                 throw new HttpException(422, '보낸 곳을 정하지 않아 금액에서 빠진 사람이 있습니다. [주급 지급]에서 먼저 정해 주세요.');
             }
+            if ($r['two']) {
+                throw new HttpException(422, '하루에 두 센터에 찍힌 이름이 있습니다. 한 사람인지 이름이 같은 두 사람인지 [주급 지급]에서 먼저 정해 주세요.');
+            }
             if ($r['total']['sell'] !== (int)$req->get('sell') || $r['total']['buy'] !== (int)$req->get('buy')) {
                 throw new HttpException(409, '금액이 화면을 연 뒤 바뀌었습니다. 새로고침하고 다시 확인해 주세요.');
             }
@@ -223,7 +231,7 @@ class LaborController
         $m = Db::one('SELECT * FROM labor_months WHERE ym = ?', [$ym]);
         $r = ($m['result'] ?? null) !== null ? json_decode($m['result'], true) : $this->calc($ym);
         unset($r['list']);
-        return $r + ['ym' => $ym, 'confirmed_at' => $m['confirmed_at'] ?? null, 'open' => $ym >= date('Y-m')];
+        return $r + ['two' => [], 'ym' => $ym, 'confirmed_at' => $m['confirmed_at'] ?? null, 'open' => $ym >= date('Y-m')];
     }
 
     /** 한 달 손익. 하루 목록(list)도 같이 저장해, 확정한 달의 날은 주급에서도 그대로 씀 */
@@ -233,7 +241,11 @@ class LaborController
         $v = $this->at($ym);
         $names = array_column($this->partners('customer'), 'name', 'id') + array_column($this->partners('labor'), 'name', 'id');
         $rows = $centers = $need = [];
+        $two = [];
         foreach ($d['list'] as $x) {
+            if ($x['two'] ?? null) {
+                $two[] = ['name' => $x['name'], 'date' => $x['date'], 'centers' => $x['two']];
+            }
             if ($x['need'] ?? null) {
                 $need[$x['name']] = ($need[$x['name']] ?? 0) + $x['days'];
                 continue;
@@ -253,7 +265,7 @@ class LaborController
             $zero = $r['buy_pay'] + $r['buy_meal'] <= 0 || ($r['sale'] && $r['sell_pay'] + $r['sell_meal'] <= 0);
             $centers[] = $r + ['customer' => $names[$r['customer_id'] ?? 0] ?? null, 'supplier' => $names[$r['supplier_id'] ?? 0] ?? null, 'count' => count($mine), 'days' => array_sum(array_column($mine, 'days')), 'zero' => $zero, 'sum' => LaborCalc::sum($mine)];
         }
-        return ['from_ym' => $v['from_ym'] ?? null, 'rows' => $rows, 'centers' => $centers, 'total' => LaborCalc::sum($rows), 'lost' => $d['lost'], 'need' => array_map(fn($n, $c) => ['name' => (string)$n, 'days' => $c], array_keys($need), $need), 'list' => $d['list']];
+        return ['from_ym' => $v['from_ym'] ?? null, 'rows' => $rows, 'centers' => $centers, 'total' => LaborCalc::sum($rows), 'lost' => $d['lost'], 'two' => $two, 'need' => array_map(fn($n, $c) => ['name' => (string)$n, 'days' => $c], array_keys($need), $need), 'list' => $d['list']];
     }
 
     private function weekView(string $due): array
@@ -305,7 +317,13 @@ class LaborController
             $p['need'] = $p['need'] || ($x['need'] ?? false);
             $p['days'] += $x['days'];
             $p['buy'] += $x['buy'];
-            $p['cells'][$x['date']] = array_intersect_key($x, array_flip(['center', 'days', 'auto', 'edited', 'warn', 'need']));
+            $cell = array_intersect_key($x, array_flip(['center', 'days', 'auto', 'edited', 'warn', 'need', 'two', 'spots']));
+            if (isset($p['cells'][$x['date']])) { // 두 번째 사람(또는 두 번째 센터)
+                $p['cells'][$x['date']]['also'] = $x['center'];
+                $p['cells'][$x['date']]['need'] = ($p['cells'][$x['date']]['need'] ?? false) || ($x['need'] ?? false);
+            } else {
+                $p['cells'][$x['date']] = $cell;
+            }
             $out['people'][$x['key']] = $p;
         }
         usort($out['people'], fn($a, $b) => $a['name'] <=> $b['name']);
@@ -377,9 +395,14 @@ class LaborController
                     break;
                 }
             }
+            $spots = LaborCalc::spots($scans, array_keys($r['rules']));
+            $warn = array_merge($x ? LaborCalc::warn($x, $today) : [], $spots ? [count(array_unique($spots)) > 1 ? '두 센터에 찍힘, 한 사람인지 확인' : '같은 이름 출퇴근이 두 번'] : []);
+            foreach (array_merge([$center], isset($edit['also']) && !empty($r['rules'][$edit['also']]) ? [$edit['also']] : []) as $center) {
             $rule = LaborCalc::pick($r['rules'][$center], $me);
             $list[] = ['date' => $date, 'key' => $key, 'name' => $names[$key], 'center' => $center, 'rule' => $rule['key'] ?? null, 'need' => $rule === null, 'from' => $me, 'sale' => $rule['sale'] ?? 0, 'supplier_id' => (int)($rule['supplier_id'] ?? 0), 'days' => $days, 'auto' => $x['center'] ?? null, 'edited' => $edit !== null,
-                'warn' => $x ? LaborCalc::warn($x, $today) : [], 'listed' => $listed[$key] ?? null, 'picked' => $pick !== null] + ($rule ? LaborCalc::money($rule, (float)$days) : ['sell' => 0, 'buy' => 0, 'gain' => 0]);
+                'warn' => $warn, 'spots' => $spots, 'two' => $edit === null && count(array_unique($spots)) > 1 ? $spots : null,
+                'listed' => $listed[$key] ?? null, 'picked' => $pick !== null] + ($rule ? LaborCalc::money($rule, (float)$days) : ['sell' => 0, 'buy' => 0, 'gain' => 0]);
+            }
         }
         foreach ($months as $m) {
             foreach ($m['list'] ?? [] as $x) {

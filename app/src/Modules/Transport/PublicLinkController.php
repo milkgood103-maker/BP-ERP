@@ -110,6 +110,12 @@ class PublicLinkController
         if (Db::value('SELECT ym FROM settlement_closings WHERE ym = ?', [substr($d['load_at'], 0, 7)])) {
             throw new HttpException(409, '정산이 마감된 배차입니다. 담당자에게 연락해 주세요.');
         }
+        // 확정한 정산의 운임은 링크로도 못 바꿈. 운임을 안 바꾸면 차량·기사 정보는 받음 (12-27)
+        $money = array_diff_assoc(array_map('intval', array_intersect_key($data, ['purchase_amount' => 1, 'haul_amount' => 1])), array_map('intval', array_intersect_key($d, ['purchase_amount' => 1, 'haul_amount' => 1])));
+        $joins = !$haulLink && (int)$d['carrier_id'] !== (int)$link['carrier_id'];
+        if (($money || $joins) && (new DispatchController())->confirmedNames(($joins ? ['carrier_id' => $link['carrier_id']] : []) + $d)) {
+            throw new HttpException(409, $joins ? '정산이 확정된 배차입니다. 담당자에게 연락해 주세요.' : '정산이 확정된 배차라 안내 단가는 바꿀 수 없습니다. 단가를 비우면 차량·기사 정보는 저장됩니다. 단가는 담당자에게 연락해 주세요.');
+        }
         $now = date('Y-m-d H:i:s');
         $update = $data + ($haulLink ? [] : ['carrier_id' => (int)$link['carrier_id']]) + [
             'carrier_submitted_at' => $now,

@@ -104,6 +104,7 @@ class DispatchController
             );
         }
         $out['locked'] = $this->isClosed($d['load_at']);
+        $out['rev'] = $this->rev((int)$d['id']);
         return $out;
     }
 
@@ -135,7 +136,10 @@ class DispatchController
             $id = Db::insert('dispatches', $data);
             $this->saveCharges($id, $charges);
             self::saveExtras($id, $extras);
-            Audit::log('transport', 'dispatch', $id, 'create', ['dispatch_no' => $data['dispatch_no'], 'sale' => $data['sale_amount'], 'purchase' => $data['purchase_amount']]);
+            // 이미 확정한 정산에 새 배차가 더해지는 것도 확정 후 수정과 같음 (12-27)
+            $names = $this->confirmedNames($data + ['id' => $id]);
+            $this->allowConfirmed($names, $data['load_at'], $in);
+            Audit::log('transport', 'dispatch', $id, 'create', ['dispatch_no' => $data['dispatch_no'], 'sale' => $data['sale_amount'], 'purchase' => $data['purchase_amount']] + ($names ? ['confirmed_edit' => implode(', ', $names)] : []));
             return $id;
         });
         return ['id' => $id, 'dispatch_no' => Db::value('SELECT dispatch_no FROM dispatches WHERE id = ?', [$id]), 'suggest_centers' => $this->suggestCenters($data), 'center_contacts_saved' => $saved];
@@ -146,7 +150,12 @@ class DispatchController
         $this->requireInternal();
         $before = $this->find($req->id());
         $this->assertOpenMonth($before['load_at']);
-        $in = $req->input();
+        $in = $this->keepCarrierInput($req->input(), $before);
+        // 매입 권한이 없으면 가려진 협력사 운임도 저장돼 있던 그대로
+        if (!Auth::can('transport.amount.purchase')) {
+            $in['purchase_amount'] = $before['purchase_amount'];
+            $in['purchase_rate_id'] = $before['purchase_rate_id'];
+        }
         // 매출 권한이 없으면 화면에서 가려진 매출·청구 정보는 보낸 값과 상관없이 저장돼 있던 그대로
         if (!Auth::can('transport.amount.sale')) {
             $old = Db::all('SELECT customer_id, billing_account_id, pallets, weight_kg, cbm, amount FROM dispatch_charges WHERE dispatch_id = ? ORDER BY id', [$before['id']]);
@@ -178,8 +187,14 @@ class DispatchController
         $saved = 0;
         $centerIn = $req->input();
         Db::transaction(function () use ($before, $data, $charges, $extras, $oldExtras, $centerIn, &$saved) {
-            $saved = $this->saveCenterContacts($centerIn);
             $id = (int)$before['id'];
+            // 저장하는 사이에 협력사나 다른 직원이 먼저 저장했는지
+            $now = Db::one('SELECT * FROM dispatches WHERE id = ? FOR UPDATE', [$id]);
+            if (!$now || array_diff_assoc(array_map('strval', $now), array_map('strval', array_intersect_key($before, $now)))) {
+                throw self::stale();
+            }
+            $confirmed = $this->confirmedNames($before); // 청구 라인을 바꾸기 전에 읽어야 원래 청구처의 확정을 알 수 있음
+            $saved = $this->saveCenterContacts($centerIn);
             $oldCharges = $this->charges($id);
             $data['updated_by'] = Auth::id();
             $data['updated_at'] = date('Y-m-d H:i:s');
@@ -202,13 +217,12 @@ class DispatchController
             // 정산에 들어가는 값(운임·청구 라인·추가비·거래처·상차월·청구 구분)이 바뀌었고 확정된 거래처가 걸려 있으면
             // transport.settlement.unconfirm 권한(확정 해제·확정 후 수정, 12-22 사용자: 대표·수석만)이 있는 직원만 저장, 아니면 되돌림(트랜잭션 취소)
             $monthMoved = substr((string)$before['load_at'], 0, 7) !== substr((string)$data['load_at'], 0, 7);
-            if ($monthMoved || array_intersect_key($diff, array_flip(self::AMOUNT_KEYS))) {
+            $cancelMoved = ($before['status'] === 'cancelled') !== ($data['status'] === 'cancelled');
+            if ($monthMoved || $cancelMoved || array_intersect_key($diff, array_flip(self::AMOUNT_KEYS))) {
                 $after = array_merge($before, $data, ['id' => $id]);
-                $names = array_values(array_unique(array_merge($this->confirmedNames($before), $this->confirmedNames($after))));
+                $names = array_values(array_unique(array_merge($confirmed, $this->confirmedNames($after))));
                 if ($names) {
-                    if (!Auth::can('transport.settlement.unconfirm')) {
-                        throw new HttpException(409, substr($before['load_at'], 0, 7) . ' 정산이 확정된 거래처(' . implode(', ', $names) . ')의 배차라 운임·청구·추가비를 고칠 수 없습니다. 확정 후 금액 수정은 대표·수석매니저만 할 수 있습니다.');
-                    }
+                    $this->allowConfirmed($names, $before['load_at'], $centerIn);
                     $diff['confirmed_edit'] = implode(', ', $names);
                 }
             }
@@ -634,7 +648,7 @@ class DispatchController
 
     private function chargeSig(array $charges): string
     {
-        return implode(' / ', array_map(fn($c) => ($c['customer_name'] ?? $c['customer_id']) . ' ' . number_format((int)$c['amount']), $charges));
+        return implode(' / ', array_map(fn($c) => ($c['customer_name'] ?? $c['customer_id']) . (($c['billing_name'] ?? null) && $c['billing_name'] !== ($c['customer_name'] ?? null) ? "(청구처 {$c['billing_name']})" : '') . ' ' . number_format((int)$c['amount']), $charges));
     }
 
     // ---- 추가비 (경유비·회차비·대기비 등) ----
@@ -647,10 +661,8 @@ class DispatchController
         $this->assertOpenMonth($d['load_at']);
         // 추가비는 정산 금액이 바뀜: 확정된 거래처가 걸려 있으면 확정 해제 권한자(대표·수석)만 (12-22 사용자)
         $confirmedEdit = $this->confirmedNames($d);
-        if ($confirmedEdit && !Auth::can('transport.settlement.unconfirm')) {
-            throw new HttpException(409, substr($d['load_at'], 0, 7) . ' 정산이 확정된 거래처(' . implode(', ', $confirmedEdit) . ')의 배차라 추가비를 고칠 수 없습니다. 확정 후 금액 수정은 대표·수석매니저만 할 수 있습니다.');
-        }
         $in = $req->input();
+        $this->allowConfirmed($confirmedEdit, $d['load_at'], $in);
         $old = self::extras((int)$d['id']);
         $extras = self::extrasFrom($in, $old, $d);
         $sums = self::withExtraSums([], $extras);
@@ -661,7 +673,7 @@ class DispatchController
                 Audit::log('transport', 'dispatch', (int)$d['id'], 'update', ['extras' => [self::extraSig($old), self::extraSig($extras)]] + ($confirmedEdit ? ['confirmed_edit' => implode(', ', $confirmedEdit)] : []));
             }
         });
-        return ['ok' => true, 'extras' => self::presentExtras(self::extras((int)$d['id']))];
+        return ['ok' => true, 'extras' => self::presentExtras(self::extras((int)$d['id'])), 'rev' => $this->rev((int)$d['id'])];
     }
 
     public static function extras(int $dispatchId): array
@@ -878,8 +890,76 @@ class DispatchController
         }
     }
 
+    /** 확정한 정산의 금액이 바뀌는 저장: 대표·수석만, 그것도 알고 저장한다고 답한 때만 (confirmed_ok) */
+    private function allowConfirmed(array $names, string $loadAt, array $in): void
+    {
+        if (!$names) {
+            return;
+        }
+        $what = substr($loadAt, 0, 7) . ' 정산이 확정된 거래처(' . implode(', ', $names) . ')';
+        if (!Auth::can('transport.settlement.unconfirm')) {
+            throw new HttpException(409, $what . '의 배차라 새로 등록하거나 운임·청구·추가비를 고칠 수 없습니다. 확정 후 금액 수정은 대표·수석매니저만 할 수 있습니다.');
+        }
+        if (empty($in['confirmed_ok'])) {
+            $ask = $what . '가 있습니다. 저장하면 확정한 금액이 바뀝니다.';
+            throw new HttpException(409, $ask, ['confirmed' => $ask]);
+        }
+    }
+
+    private static function stale(): HttpException
+    {
+        $say = '이 배차를 연 뒤에 협력사나 다른 직원이 먼저 고쳤습니다. 다시 열어 바뀐 내용을 확인한 뒤 고쳐 주세요.';
+        return new HttpException(409, $say, ['stale' => $say]);
+    }
+
+    /** 협력사가 입력 링크로 바꾸는 값 (+ 그때 함께 바뀌는 상태) */
+    private const CARRIER_KEYS = ['carrier_id', 'vehicle_id', 'plate_no', 'driver_name', 'driver_phone', 'entry_at', 'eta_at', 'purchase_amount', 'haul_amount', 'status'];
+
+    /** 배차 창을 연 때와 저장할 때가 같은 배차인지 보는 표시. 협력사가 바꾸는 값은 keepCarrierInput 이 칸마다 따로 봄 */
+    private function rev(int $id): string
+    {
+        $row = array_diff_key(Db::one('SELECT * FROM dispatches WHERE id = ?', [$id]) ?? [], array_flip(self::CARRIER_KEYS),
+            ['carrier_note' => 1, 'carrier_submitted_at' => 1, 'assigned_at' => 1, 'updated_at' => 1, 'updated_by' => 1, 'submission_checked_at' => 1, 'submission_checked_by' => 1]);
+        return md5(json_encode([$row, self::extraSig(self::extras($id)), $this->chargeSig($this->charges($id))], JSON_UNESCAPED_UNICODE));
+    }
+
+    /**
+     * 창을 열어 둔 사이 협력사가 링크로 넣은 값을 지우지 않게 (12-27).
+     * was = 창을 열 때의 값. 그 뒤 바뀐 칸은 직원이 손대지 않았으면 지금 저장된 값을 쓰고, 둘 다 고쳤으면 저장하지 않고 알림. was·rev 를 안 보내는 예전 화면은 그대로
+     */
+    private function keepCarrierInput(array $in, array $before): array
+    {
+        if (!is_array($in['was'] ?? null) || !isset($in['rev'])) {
+            return $in;
+        }
+        if ($in['rev'] !== $this->rev((int)$before['id'])) {
+            throw self::stale();
+        }
+        $same = function (string $k, $a, $b): bool {
+            $v = fn($x) => match (true) {
+                in_array($k, ['entry_at', 'eta_at'], true) => substr(str_replace('T', ' ', (string)$x), 0, 16),
+                in_array($k, ['carrier_id', 'vehicle_id', 'purchase_amount', 'haul_amount'], true) => (string)(int)str_replace(',', '', (string)$x),
+                default => trim((string)$x),
+            };
+            return $v($a) === $v($b);
+        };
+        foreach (self::CARRIER_KEYS as $k) {
+            if (!array_key_exists($k, $in['was']) || !array_key_exists($k, $before) || $same($k, $before[$k], $in['was'][$k])) {
+                continue;
+            }
+            if (array_key_exists($k, $in) && !$same($k, $in[$k], $in['was'][$k]) && !$same($k, $in[$k], $before[$k])) {
+                throw self::stale();
+            }
+            $in[$k] = $before[$k];
+            if ($k === 'purchase_amount') {
+                $in['purchase_rate_id'] = $before['purchase_rate_id'];
+            }
+        }
+        return $in;
+    }
+
     /** 이 배차가 걸린 그 달 확정 거래처 이름들 */
-    private function confirmedNames(array $d): array
+    public function confirmedNames(array $d): array
     {
         $names = Db::all(
             "SELECT DISTINCT CASE sc.party_type WHEN 'customer' THEN c.name WHEN 'bill' THEN COALESCE(bp.short_name, bp.name) ELSE r.name END AS name

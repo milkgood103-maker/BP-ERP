@@ -236,7 +236,8 @@ class Calc
         $old = self::source($raw, $row, true);
         // no_carrier = 파일에 택배사가 없어 청구 협력사로 채운 줄. 전에는 택배사 없이 이어 두었음
         $older = empty($row['no_carrier']) ? $old : self::source($raw, array_diff_key($row, ['carrier' => 1]), true);
-        return $target('item', $section, $src = self::source($raw, $row)) ?? ($old !== $src ? $target('item', $section, $old) : null) ?? ($older !== $old ? $target('item', $section, $older) : null);
+        $noVia = $section === 'transport' && isset($row['via']) ? $target('item', $section, self::source($raw, array_diff_key($row, ['via' => 1]))) : null; // 경유지를 저장하기 전에 이어 둔 것
+        return $target('item', $section, $src = self::source($raw, $row)) ?? $noVia ?? ($old !== $src ? $target('item', $section, $old) : null) ?? ($older !== $old ? $target('item', $section, $older) : null);
     }
 
     /** 롯데택배 운임타입 (12-24 사용자): [이 크기 미만, 타입]. 마지막 구간 이상은 F. 구간이 바뀌면 여기만 고침 */
@@ -357,6 +358,11 @@ class Calc
     {
         $keys = ['install' => ['settle', 'item', 'spec', 'set', 'ship', 'grade'], 'transport' => ['dest', 'address', 'ton', 'trip'], 'handling' => ['load', 'basis'], 'storage' => ['center', 'basis', 'apply'], 'parcel' => ['settle', 'item', 'size', 'set', 'ship', 'grade'], 'delivery' => ['kind', 'apply'], 'extra' => ['kind', 'settle', 'item', 'floor']][$section] ?? [];
         $out = [];
+        foreach ($section === 'transport' ? ['from' => '상차', 'via' => '경유'] : [] as $k => $word) { // 상차지를 적은 줄만 이름표에 붙음 (12-27)
+            if (($v = trim((string)($data[$k] ?? ''))) !== '') {
+                $out[$k] = "$word $v";
+            }
+        }
         foreach ($keys as $k) {
             $v = trim((string)($data[$k] ?? ''));
             // 정산등급은 처음에 "품목명 + 규격"으로 들어가므로 되풀이하지 않음
@@ -501,7 +507,10 @@ class Calc
         $type = $section === 'parcel' && empty($sized) ? self::rowType($row) : null;
         $family = ($type !== null ? array_values(array_filter($family, fn($it) => self::sameType($type, $it['data']['size'] ?? null))) : []) ?: $family;
         // 정산등급과 구분이 같은데 단가가 다른 줄: 이 품목으로 찾은 줄이 있으면 그 줄, 아니면 조용히 고르지 않음
-        $prices = fn(array $list) => count(array_unique(array_map(fn($it) => json_encode([array_intersect_key($it['data'], self::REGIONS + ['fee' => 1, 'work' => 1, 'pack' => 1]), $it['subs']]), $list)));
+        if ($section === 'transport') { // 이름표가 같은 줄이 또 있으면 어느 줄을 이어 둔 것인지 알 수 없음
+            $family = array_values(array_filter($items, fn($it) => self::label($section, $it['data']) === self::label($section, $hit['data'])));
+        }
+        $prices = fn(array $list) => count(array_unique(array_map(fn($it) => json_encode([array_intersect_key($it['data'], self::REGIONS + ['fee' => 1, 'work' => 1, 'pack' => 1] + ($section === 'transport' ? ['price' => 1] : [])), $it['subs']]), $list)));
         $twin = false;
         if (!$open && $prices($family) > 1) {
             $name = fn(array $d) => self::squash(($d['item'] ?? '') . '|' . ($d['spec'] ?? ''));
@@ -569,6 +578,10 @@ class Calc
     public static function match(string $section, array $row, array $items, ?string $target, ?bool &$exact = null): ?array
     {
         $exact = true; // 계약의 그 줄을 짚은 것인지. 정산등급으로만 찾았으면 false
+        $eq = fn($a, $b) => self::squash($a) !== '' && self::squash($a) === self::squash($b);
+        if ($section === 'transport') {
+            return self::matchTrip($row, $items, $target, $eq, $exact);
+        }
         if ($target !== null) {
             foreach ($items as $it) {
                 if (self::baseLabel($section, $it['data']) === $target) {
@@ -582,7 +595,6 @@ class Calc
                 }
             }
         }
-        $eq = fn($a, $b) => self::squash($a) !== '' && self::squash($a) === self::squash($b);
         if ($section === 'storage') { // 그 센터의 단가 줄이 먼저, 없으면 센터를 적지 않은 줄
             $mine = array_filter($items, fn($it) => $eq($it['data']['center'] ?? '', $row['center'] ?? ''));
             $items = array_values($mine ?: array_filter($items, fn($it) => self::squash($it['data']['center'] ?? '') === ''));
@@ -600,9 +612,6 @@ class Calc
                         }
                     }
                 }
-            } elseif ($section === 'transport') {
-                $ok = $eq($row['to'] ?? '', $d['dest'] ?? '') && self::ton($row['ton'] ?? '') !== '' && self::ton($row['ton'] ?? '') === self::ton($d['ton'] ?? '');
-                $rank = $ok ? 0 : null;
             } elseif ($section === 'handling') {
                 $words = array_filter([$row['load'] ?? '', $row['size'] ?? '', $row['kind'] ?? ''], fn($x) => trim((string)$x) !== '');
                 $in = fn($v) => (bool)array_filter($words, fn($w) => $eq($w, $v));
@@ -623,6 +632,44 @@ class Calc
         $names = $best ? array_unique(array_map(fn($it) => self::baseLabel($section, $it['data']), self::splits($section) ? $best : [])) : [];
         $exact = $best && count($best) === 1;
         return $best && (count($best) === 1 || count($names) === 1) ? $best[0] : null; // 여러 줄이 맞으면 사람이 고름
+    }
+
+    /**
+     * 운송비 줄 (12-27). 이어 둔 줄이 먼저이고, 상차지·경유지를 적기 전에 이어 둔 이름이면 그 구간의 줄 가운데서 다시 찾음.
+     * 줄에 상차지(경유지)가 적혀 있으면 그 상차지일 때만, 비어 있으면 모든 상차지. 단가가 다른 줄이 겹치면 여기서 첫 줄을 주어도 pick 이 정하지 않게 함
+     */
+    private static function matchTrip(array $row, array $items, ?string $target, callable $eq, ?bool &$exact): ?array
+    {
+        $exact = true;
+        $saved = [];
+        foreach ($target !== null ? $items : [] as $it) {
+            $plain = self::label('transport', array_diff_key($it['data'], ['from' => 1, 'via' => 1])) === $target;
+            if (!$plain && self::label('transport', $it['data']) === $target) {
+                return $it;
+            }
+            if ($plain) { // 상차지를 비운 줄로 이어 두었어도 그 상차지의 줄이 따로 있으면 그것이 먼저
+                $saved[] = $it;
+            }
+        }
+        $hits = [];
+        foreach ($saved ?: $items as $it) {
+            $d = $it['data'];
+            if (!$saved && !($eq($row['to'] ?? '', $d['dest'] ?? '') && self::ton($row['ton'] ?? '') !== '' && self::ton($row['ton'] ?? '') === self::ton($d['ton'] ?? ''))) {
+                continue;
+            }
+            $rank = 0;
+            foreach (['from' => 2, 'via' => 1] as $k => $w) {
+                if (self::squash($d[$k] ?? '') === '') {
+                    $rank += $w;
+                } elseif (!$eq($row[$k] ?? '', $d[$k])) {
+                    continue 2;
+                }
+            }
+            $hits[$rank][] = $it;
+        }
+        ksort($hits);
+        $best = reset($hits) ?: [];
+        return count($best) === 1 || ($saved && $best) ? $best[0] : null; // 여러 줄이 맞으면 사람이 고름. 이어 둔 것이 겹치면 pick 이 단가를 보고 정함
     }
 
     public static function ton($v): string
@@ -916,6 +963,9 @@ class Calc
                 if ($priced && ($p === null || ($p === 'real' && $noClaim))) {
                     $out['issues'][] = 'price';
                     $out['blank'][] = $names[$k];
+                } elseif ($p === 0.0) { // 아직 안 적은 단가인지 무상인지 알 수 없어 확정할 때 물음 (12-27)
+                    $out['notes'][] = 'zero';
+                    $out['free'][] = $names[$k];
                 }
             }
             if ($qtys) {
@@ -967,6 +1017,7 @@ class Calc
         if ($pay === 0.0) { // 0원이므로 단가를 찾지 못해도 확인할 것이 없음
             $base = $known = array_fill_keys($path, 0.0);
             $out['issues'] = array_intersect($out['issues'], ['contract', 'worker']);
+            $out['notes'] = array_values(array_diff($out['notes'], ['zero']));
             $out['blank'] = [];
         }
         $round = fn($v) => $v === null ? null : round($v, 2);
@@ -978,6 +1029,7 @@ class Calc
         }
         $out['issues'] = array_values(array_unique($out['issues']));
         $out['blank'] = array_values(array_unique($out['blank']));
+        $out['notes'] = array_values(array_unique($out['notes']));
         return $out;
     }
 
@@ -1040,6 +1092,9 @@ class Calc
         $out['blank'] = array_values(array_intersect($out['blank'], array_map(fn($l) => $names[$l], $blank)));
         $out['unit'] = $units[0] ?? null;
         $out['trip'] = array_intersect_key($trip, array_flip(['no', 'sale', 'purchase', 'haul', 'carrier', 'haul_carrier']));
+        $free = array_values(array_intersect($out['free'] ?? [], array_map(fn($l) => $names[$l], array_filter($path, fn($l) => $base[$l] === 0.0))));
+        $out['notes'] = $free ? $out['notes'] : array_values(array_diff($out['notes'], ['zero']));
+        $out['free'] = $free;
         if ($zero) {
             $out['issues'][] = 'tripblank';
             $out['why'] = '수송 정산에 운임이 0원입니다: ' . implode(', ', $zero);
@@ -1281,6 +1336,9 @@ class Calc
     public static function settle(array $calc, ?string $resolve, array $data = []): array
     {
         $calc['settled'] = null;
+        if (in_array($resolve, ['exclude', 'manual'], true)) { // 빼거나 금액을 직접 적은 줄은 계약 단가 0원과 상관없음
+            $calc['notes'] = array_values(array_diff($calc['notes'] ?? [], ['zero']));
+        }
         if ($resolve === 'exclude') {
             return ['settled' => 0.0] + $calc;
         }

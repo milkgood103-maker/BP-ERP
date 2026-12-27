@@ -23,7 +23,7 @@ use App\Modules\Quote\QuoteController;
 class SettlementController
 {
     public const SECTIONS = ['install' => '설치비', 'parcel' => '택배비', 'return' => '반품비', 'transport' => '운송비', 'storage' => '보관비', 'handling' => '입출고비', 'etc' => '기타 정산', 'labor' => '도급비'];
-    private const TEXT = ['date', 'reg_date', 'order_no', 'order_no2', 'recipient', 'address', 'addr', 'item_code', 'item', 'type', 'order_type', 'status', 'center', 'team', 'from', 'to', 'ton', 'kind', 'load', 'size', 'note', 'msg', 'memo', 'cod_text', 'set', 'ship', 'grade', 'sheet', 'pay'];
+    private const TEXT = ['date', 'reg_date', 'order_no', 'order_no2', 'recipient', 'address', 'addr', 'item_code', 'item', 'type', 'order_type', 'status', 'center', 'team', 'from', 'via', 'to', 'ton', 'kind', 'load', 'size', 'note', 'msg', 'memo', 'cod_text', 'set', 'ship', 'grade', 'sheet', 'pay'];
     private const NUM = ['qty', 'rate', 'unit', 'amount', 'cod', 'days', 'ladder', 'lift', 'lower', 'toll', 'region_fee', 'bs', 'other', 'stock', 'per_plt', 'no_amount'];
     private const RESOLVE = ['contract', 'real', 'manual', 'exclude'];
     private const MAX_ROWS = 5000;
@@ -702,6 +702,12 @@ class SettlementController
                 if ($r['summary']['pending']) {
                     throw HttpException::validation(['rows' => "확인할 주문이 {$r['summary']['pending_orders']}건 있습니다. 모두 처리한 뒤 확정해 주세요."]);
                 }
+                // 계약 단가 0원: 안 적은 것인지 무상인지 알고 확정하게 함 (12-27)
+                $free = count(array_filter($r['rows'], fn($row) => in_array('zero', $row['calc']['notes'], true)));
+                if ($free && !$req->get('zero_ok')) {
+                    $say = "계약 단가가 0원인 줄이 {$free}개 있습니다. 확인하고 다시 확정해 주세요.";
+                    throw new HttpException(409, $say, ['zero' => $say]);
+                }
                 foreach ($r['rows'] as $row) {
                     Db::query('UPDATE partner_settlement_rows SET calc = ? WHERE id = ?', [json_encode($row['calc'], JSON_UNESCAPED_UNICODE), $row['id']]);
                 }
@@ -851,6 +857,7 @@ class SettlementController
         if ($contract) {
             return match (true) {
                 in_array('item', $calc['issues'], true) && empty($contract['items'][$section]) => ["계약의 {$label} 항목에 단가 줄이 없습니다", $contract['id']],
+                in_array('twin', $calc['issues'], true) && Calc::base($section) === 'transport' => ["계약에 \"{$calc['base']}\" 운송비가 단가가 다르게 여러 줄 있습니다. 계약에서 줄마다 상차지명을 적어 주세요", $contract['id']],
                 in_array('twin', $calc['issues'], true) => ["계약의 정산등급 \"{$calc['base']}\"에 단가가 다른 줄이 여러 개 있습니다. 정산등급이나 구분을 다르게 적어 주세요", $contract['id']],
                 in_array('price', $calc['issues'], true) => ["계약의 {$label} 항목에 " . implode(', ', $calc['blank']) . ' 단가가 비어 있습니다', $contract['id']],
                 default => null,

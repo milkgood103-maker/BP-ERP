@@ -164,7 +164,7 @@ check('말이 없으면 정한 대로 일반 단가, 고르지 않은 칸(비고
 $old = fn(string $kind, string $sec, string $src) => $kind === 'item' ? '본체 · 단순배송' : $dt($kind, $sec, $src);
 check('전에 "본체 · 단순배송"으로 이어 둔 품목도 주문마다 구분을 찾음', [$top($go(['item' => 'X-1'], $old)), $top($go(['item' => 'X-1', 'memo' => '문앞배송'], $old))] === [100000.0, 50000.0]);
 $r = $go(['item' => '사은품', 'memo' => '단순배송'], $dt);
-check('계약에 그 구분 단가가 없는 품목은 일반 단가로 하고 알림. 말이 없어도 묻지 않음', $top($r) === 10000.0 && $r['notes'] === ['lacksplit'] && !$go(['item' => '사은품'], $none)['issues']);
+check('계약에 그 구분 단가가 없는 품목은 일반 단가로 하고 알림. 말이 없어도 묻지 않음', $top($r) === 10000.0 && in_array('lacksplit', $r['notes'], true) && !$go(['item' => '사은품'], $none)['issues']);
 check('직접 고른 구분이 규칙보다 먼저, 원자료의 구분 칸이 그다음', [$top($go(['item' => '본체', 'memo' => '단순배송', 'pick' => ['ship' => '-']], $dt)), $top($go(['item' => '본체', 'ship' => '단순 배송'], $dt)), $go(['item' => '본체', 'ship' => '야간배송'], $dt)['issues']] === [100000.0, 50000.0, ['split']]);
 check('세트구분도 같은 방식', [$top($go(['item' => '의자', 'set' => '세트'], $dt)), $go(['item' => '의자'], $dt)['issues']] === [20000.0, ['split']]);
 $two = $sc; $two['items']['install'][] = $row('본체', 70000, ['ship' => '택배배송']);
@@ -313,6 +313,28 @@ check('다른 택배사는 지불조건이 있어도 그대로', array_diff_key(
 check('롯데택배도 신용 100%, 착불 0%, 정하지 않은 값은 100%로 두고 알림', $pays('신용', '롯데택배')['pay']['rate'] === 1.0 && array_column($pays('착불', '롯데택배')['levels'], 'amount') === [0.0, 0.0, 0.0] && $pays('1', '롯데택배')['pay']['rate'] === null && $pays('1', '롯데택배')['notes'] === ['payterm'] && array_column($pays('1', '롯데택배')['levels'], 'amount') === array_column($pays(null, '롯데택배')['levels'], 'amount'));
 check('파일을 준 곳을 모르면 주문의 청구 협력사로', $pays('착불', '', ['worker' => '한진택배'])['pay']['rate'] === 0.0);
 check('착불이어도 직접 적은 금액은 그대로', Calc::settle($pays('착불'), 'manual', ['manual' => [0 => 1000, 1 => 900, 2 => 800]])['settled'] === 1000.0);
+
+
+// 12-27: 계약 단가 0원, 상차지가 다른 운송 단가
+$free = $c;
+$free['items']['install'] = [['data' => ['settle' => '피아노', 'item' => '피아노', 'metro' => 0], 'subs' => ['metro' => [0, 0, 0]]]];
+$r = Calc::row('install', ['item' => '피아노', 'address' => '서울 중구', 'amount' => 1000], '다라물류', $free, $none);
+check('계약 단가 0원은 표시하고, 금액을 직접 적거나 빼면 표시도 없앰', in_array('zero', $r['notes'], true) && $r['free'] === ['계약택배', '가나로지스', '다라물류'] && !in_array('zero', Calc::settle($r, 'manual', ['manual' => [0 => 1, 1 => 1, 3 => 1]])['notes'], true) && !in_array('zero', Calc::settle($r, 'exclude')['notes'], true));
+check('0원이 아니면 표시 없음', !in_array('zero', $run($p)['notes'], true));
+$lane = fn(int $won, array $x = []) => ['data' => $x + ['dest' => '부산센터', 'ton' => '5톤', 'price' => $won], 'subs' => ['price' => [$won - 10000, null, $won - 20000]]];
+$lanes = fn(array $list) => ['items' => ['transport' => $list] + $c['items']] + $c;
+$ride = fn(array $use, array $row = [], ?callable $t = null) => Calc::row('transport', $row + ['from' => '용인', 'to' => '부산센터', 'ton' => '5톤', 'amount' => 1], '다라물류', $use, $t ?? $none);
+$saved = fn(string $k) => $k === 'item' ? '부산센터 · 5톤' : null;
+$same = $lanes([$lane(400000), $lane(300000)]);
+check('하차지·톤수가 같고 단가가 다른 두 줄: 이어 두어도 첫 줄로 정하지 않음', $ride($same)['issues'] === ['item'] && $ride($same, [], $saved)['issues'] === ['twin'] && $settled($ride($same, [], $saved)) === null);
+check('단가까지 같은 두 줄은 이어 둔 대로', $top($ride($lanes([$lane(400000), $lane(400000)]), [], $saved)) === 400000.0);
+$from = $lanes([$lane(400000, ['from' => '이천센터']), $lane(300000, ['from' => '용인']), $lane(250000)]);
+check('상차지를 적은 줄은 그 상차지에만, 비운 줄은 나머지 상차지에', [$top($ride($from)), $top($ride($from, ['from' => '이천 센터'])), $top($ride($from, ['from' => '평택']))] === [300000.0, 400000.0, 250000.0]);
+check('상차지를 적기 전에 이어 둔 것도 상차지로 다시 찾음', $top($ride($from, ['to' => '부산 신항'], $saved)) === 300000.0 && $ride($from)['base'] === '상차 용인 · 부산센터 · 5톤');
+$via = $lanes([$lane(500000, ['via' => '대전']), $lane(400000)]);
+check('경유지를 적은 줄은 그 경유지일 때만', [$top($ride($via)), $top($ride($via, ['via' => '대전']))] === [400000.0, 500000.0]);
+$only = $lanes([$lane(400000, ['from' => '이천센터'])]);
+check('다른 상차지 단가만 있으면 쓰지 않음', $ride($only)['issues'] === ['item']);
 
 echo $fail ? "실패 $fail\n" : "모두 통과\n";
 exit($fail ? 1 : 0);

@@ -205,7 +205,7 @@ class MapController
             }
             $list = [];
             if ($base !== 'etc' && Calc::priced($data) && !isset($data['base'])) { // 정산등급을 직접 고른 주문은 매칭과 따로. 기타 정산·도급비는 계약 단가가 없음
-                $list[] = ['item', $r['section'], $base, Calc::source($r['section'], $data), Calc::source($r['section'], $data, true)];
+                $list[] = ['item', $r['section'], $base, Calc::source($r['section'], $data), $base === 'transport' && isset($data['via']) ? Calc::source($r['section'], array_diff_key($data, ['via' => 1])) : Calc::source($r['section'], $data, true)]; // 운송은 경유지를 저장하기 전에 이어 둔 것
             }
             if ($base === 'install' && $list) {
                 $list[] = ['delivery', 'delivery', 'delivery', Calc::deliverySource($data)];
@@ -248,6 +248,7 @@ class MapController
                 break;
             }
         }
+        $twin = $hit && $section === 'transport' && Calc::pick($section, $data ?? [], $list, $hit, fn() => null)['twin']; // 단가가 다른 줄이 겹치면 첫 줄 단가를 보이지 않음
         $label = $hit ? Calc::baseLabel($section, $hit['data']) : null;
         $kinds = []; // 같은 항목이 세트·배송·등급구분으로 나뉘어 있으면 구분마다의 단가
         foreach ($hit && Calc::splits($section) ? $list : [] as $it) {
@@ -264,10 +265,10 @@ class MapController
             $pallet = ['per_plt' => $p['per_plt'] ?? null, 'area' => $p['area'] ?? null, 'contract_area' => $area, 'unit' => $unit, 'missing' => $unit !== '개' && (empty($p['per_plt']) || ($unit === '평' && empty($p['area']) && empty($area)))];
         }
         return ['pallet' => $pallet, 'kind' => $f['kind'], 'customer' => $f['customer'], 'section' => $f['section'], 'src' => $f['src'], 'data' => (object)array_intersect_key($data ?? [], array_flip(['item', 'item_code', 'type', 'order_type', 'status', 'center'])),
-            'std' => $std, 'target' => $label, 'kinds' => count($kinds) > 1 ? $kinds : [], 'price' => $hit ? Calc::prices($section, $hit) : ($plain && $usable ? [['', 100.0]] : []),
+            'std' => $std, 'target' => $label, 'kinds' => count($kinds) > 1 ? $kinds : [], 'price' => $twin ? [] : ($hit ? Calc::prices($section, $hit) : ($plain && $usable ? [['', 100.0]] : [])),
             'state' => match (true) {
                 !$usable => 'contract',
-                $target !== null && ($label === $target || in_array($target, array_merge([], ...array_map(fn($it) => Calc::oldLabels($section, $it['data']), $list)), true)) => 'saved', // 예전 이름으로 이어 둔 것
+                $target !== null && ($label === $target || ($hit && $section === 'transport' && Calc::label($section, array_diff_key($hit['data'], ['from' => 1, 'via' => 1])) === $target) || in_array($target, array_merge([], ...array_map(fn($it) => Calc::oldLabels($section, $it['data']), $list)), true)) => 'saved', // 예전 이름으로 이어 둔 것
                 $target !== null => 'lost',
                 $hit !== null || $plain => 'auto',
                 default => 'none',

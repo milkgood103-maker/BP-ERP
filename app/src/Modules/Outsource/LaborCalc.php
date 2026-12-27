@@ -61,6 +61,32 @@ class LaborCalc
         return $listed ?? (in_array(trim((string)$company), ['', '없음'], true) ? null : '소속 ' . trim((string)$company));
     }
 
+    /**
+     * 같은 이름이 하루에 두 사람일 수 있는 기록이면 그 두 센터, 아니면 []. 근태 기록은 이름뿐이라 동명이인과 센터를 옮긴 한 사람을 가를 수 없어 사람이 정함 (12-27)
+     *  - 단가가 있는 센터 두 곳 이상에 찍힘 → [첫 센터, 다음 센터]
+     *  - 한 센터에서 출근 두 번 뒤에 퇴근 두 번(5분 안에 다시 누른 것은 한 번으로 봄) → [그 센터, 그 센터]
+     * @param array $scans [{scanned_at, kind, center}] @param string[] $priced 단가가 있는 센터 @return string[]
+     */
+    public static function spots(array $scans, array $priced): array
+    {
+        usort($scans, fn($a, $b) => strcmp($a['scanned_at'], $b['scanned_at']));
+        $scans = array_values(array_filter($scans, fn($s) => in_array($s['center'], $priced, true)));
+        $centers = array_values(array_unique(array_column($scans, 'center')));
+        if (count($centers) > 1) {
+            return array_slice($centers, 0, 2);
+        }
+        $kinds = '';
+        $last = [];
+        foreach ($scans as $s) {
+            $at = strtotime($s['scanned_at']);
+            if ($at - ($last[$s['kind']] ?? 0) > 300) {
+                $kinds .= $s['kind'] === 'in' ? 'i' : 'o';
+            }
+            $last[$s['kind']] = $at;
+        }
+        return $kinds === 'iioo' ? [$centers[0], $centers[0]] : [];
+    }
+
     /** 하루 기록(Judge::day)에서 확인할 것. 기록이 모자라도 일한 날은 1일로 셈 */
     public static function warn(array $x, string $today): array
     {

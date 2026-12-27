@@ -242,9 +242,18 @@ async function openExtras(d, onSaved) {
       const g = n => tr.querySelector(`[name=${n}]`)?.value ?? '';
       return { id: tr.dataset.x || null, kind: g('kind'), sale_amount: toInt(g('sale_amount')), purchase_amount: toInt(g('purchase_amount')), haul_amount: toInt(g('haul_amount')), note: g('note') };
     });
-    try { const r = await api(`/transport/dispatches/${d.id}/extras`, { method: 'PUT', body: { extras } }); toast('추가비를 저장했습니다.'); m.close(); onSaved?.(r); }
+    try { const body = { extras }, r = await saveConfirmed(body, () => api(`/transport/dispatches/${d.id}/extras`, { method: 'PUT', body })); toast('추가비를 저장했습니다.'); m.close(); onSaved?.(r); }
     catch (e) { fail(e); }
   };
+}
+
+/** 확정한 정산의 금액이 바뀌는 저장은 대표·수석에게 한 번 더 물어봄 */
+function saveConfirmed(body, send) {
+  return send().catch(e => {
+    if (!e.fields?.confirmed || !confirm(`${e.message}\n\n그래도 저장할까요?`)) throw e;
+    body.confirmed_ok = 1;
+    return send();
+  });
 }
 
 // ───────────── 배차 팝업 (등록 · 상세 · 수정) ─────────────
@@ -1016,8 +1025,10 @@ async function openPanel(page, id, editing = false, prefill = null) {
     }
     saveBtn.disabled = true;
     try {
-      const r = isNew ? await api('/transport/dispatches', { method: 'POST', body })
-        : await api(`/transport/dispatches/${d.id}`, { method: 'PUT', body });
+      // 연 때의 값을 함께 보내, 그 사이 협력사가 링크로 넣은 차량·기사 정보를 지우지 않게
+      if (d) { body.rev = d.rev; body.was = Object.fromEntries(['carrier_id', 'vehicle_id', 'plate_no', 'driver_name', 'driver_phone', 'entry_at', 'eta_at', 'purchase_amount', 'haul_amount', 'status'].filter(k => k in d).map(k => [k, d[k]])); }
+      const send = () => (isNew ? api('/transport/dispatches', { method: 'POST', body }) : api(`/transport/dispatches/${d.id}`, { method: 'PUT', body }));
+      const r = await saveConfirmed(body, send);
       toast((isNew ? `${r.dispatch_no} 등록했습니다.` : '저장했습니다.') + (r.center_contacts_saved ? ' 바꾼 담당자는 센터 등록 정보에도 저장했습니다.' : ''));
       if (r.center_contacts_saved) L = await lookups(true);
       dirty = false;
@@ -1039,7 +1050,7 @@ async function openPanel(page, id, editing = false, prefill = null) {
   panel.querySelector('[data-send]')?.addEventListener('click', () => openSendModal(d, 'customer', () => { loadList(page); openPanel(page, d.id); }));
   panel.querySelector('[data-link]')?.addEventListener('click', () => openCarrierLinkModal(d, L.carriers, () => {}));
   panel.querySelector('[data-extras]')?.addEventListener('click', () => openExtras(d, r => {
-    d.extras = r.extras; panel.querySelector('[data-extra-list]').innerHTML = extrasSummary(r.extras, showSale, showBuy); loadList(page);
+    d.extras = r.extras; d.rev = r.rev; panel.querySelector('[data-extra-list]').innerHTML = extrasSummary(r.extras, showSale, showBuy); loadList(page);
   }));
   panel.querySelector('[data-share-customer]')?.addEventListener('click', async () => {
     try {

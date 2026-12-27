@@ -39,4 +39,10 @@ check('센터를 적은 지급', $got([$pay('원삼센터', 1, 30, 'none')]), [[
 check('여러 센터를 한 번에 준 지급은 나눔', $got([$pay(null, 1, 120), $pay('백암센터', 1, 40)]), [[100, 0, 0], [0, 0, 70], [60, 0, -10]]);
 check('센터를 적기 전(v205)의 지급', LaborCalc::settle([$parts[2]], [['supplier_id' => 1, 'amount' => 50, 'proof' => 'tax']])[0]['left'], 0);
 check('일한 기록이 없는 곳에 준 돈', LaborCalc::settle([], [$pay(null, 3, 10)])[0], ['center' => '', 'supplier_id' => 3, 'days' => 0, 'buy' => 0, 'paid' => 10, 'none' => 0, 'left' => -10]);
+$scan = fn(string $t, string $k, string $c) => ['scanned_at' => "2026-12-01 $t", 'kind' => $k, 'center' => $c];
+$ab = ['백암센터', '원삼센터'];
+check('두 센터에 찍힌 이름', LaborCalc::spots([$scan('08:00', 'in', '백암센터'), $scan('08:05', 'in', '원삼센터'), $scan('17:00', 'out', '백암센터')], $ab), $ab);
+check('단가가 없는 센터는 안 셈', LaborCalc::spots([$scan('08:00', 'in', '백암센터'), $scan('17:00', 'out', '다른센터')], $ab), []);
+check('한 센터에서 출근 두 번 뒤 퇴근 두 번', LaborCalc::spots([$scan('08:00', 'in', '백암센터'), $scan('08:20', 'in', '백암센터'), $scan('17:00', 'out', '백암센터'), $scan('17:10', 'out', '백암센터')], $ab), ['백암센터', '백암센터']);
+check('바로 다시 누른 것과 점심 외출은 아님', [LaborCalc::spots([$scan('08:00', 'in', '백암센터'), $scan('08:01', 'in', '백암센터'), $scan('17:00', 'out', '백암센터'), $scan('17:01', 'out', '백암센터')], $ab), LaborCalc::spots([$scan('08:00', 'in', '백암센터'), $scan('12:00', 'out', '백암센터'), $scan('13:00', 'in', '백암센터'), $scan('17:00', 'out', '백암센터')], $ab)], [[], []]);
 exit($fail ? 1 : 0);

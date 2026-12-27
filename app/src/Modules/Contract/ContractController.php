@@ -37,6 +37,8 @@ class ContractController
             ['claim', '기타비용(부가합계)', 'num', '']], // 협력사가 청구하는 추가비 금액, 부가세 포함. 공급가액은 화면에서 ÷ 1.1. 적힌 행은 화면에서 "택배비 추가비용" 표로 나눠 보임 (12-24 사용자)
         // 정산등급마다 추가비 단가가 다르면 줄을 나눠 적음. 비우면 모든 품목 (12-24 사용자 "양중비외 실비도 정산등급을 만드는게")
         'extra' => [['settle', '정산등급', 'text', 'print']],
+        // 상차지마다 운송 단가가 다르면 줄을 나눠 적음. 비우면 모든 상차지 (12-27)
+        'transport' => [['from', '상차지명', 'text', 'print'], ['via', '경유지명', 'text', 'print']],
         // 센터마다 보관 단가가 다르면 줄을 나눠 적음. 비우면 모든 센터 (12-22 사용자)
         // 반영평수 = 파렛트 1개를 몇 평으로 청구할지 (12-24 사용자, 엑셀 계약단가 "반영평수"). 보관비 정산이 씀
         'storage' => [['center', '센터', 'text', 'print'], ['area', '반영평수', 'num', 'print']],
@@ -209,7 +211,7 @@ class ContractController
         // 구조·하불 단가는 대체할 계약, 같은 사업 구분, 최근 계약 차례로 이어받음
         $rank = fn($o) => $same && $o['id'] === $same['id'] ? 0 : (self::bizOf($o) === $biz ? 1 : (array_intersect(self::bizOf($o), $biz) ? 2 : 3));
         usort($olds, fn($a, $b) => $rank($a) <=> $rank($b)); // 같은 순위는 위 SQL 의 차례(같은 제목, 최근) 그대로
-        $chains = $prices = $grades = [];
+        $chains = $prices = $grades = $lanes = [];
         foreach ($olds as $o) {
             foreach (Db::all('SELECT * FROM contract_sections WHERE contract_id = ?', [$o['id']]) as $s) {
                 $chains[$s['section']] ??= self::chain($s) + ['from' => (int)$o['id']];
@@ -219,12 +221,21 @@ class ContractController
             foreach (Db::all('SELECT data, subs FROM contract_items WHERE contract_id = ? AND section = ? ORDER BY sort, id', [$ch['from'], $section]) as $r) {
                 $old = self::json($r['data']);
                 $key = self::rowKey($section, $old);
+                if ($section === 'transport' && !isset($old[self::ADDED])) { // 하차지·톤수가 같고 상차지가 다른 줄은 적힌 차례대로 이어받음
+                    $lanes[$key][] = [self::json($r['subs']), array_intersect_key($old, ['from' => 1, 'via' => 1])];
+                }
                 $prices[$section][$key] ??= self::json($r['subs']);
                 $grades[$section][$key] ??= array_intersect_key($old, array_flip(array_column(self::GRADE_COLS[$section] ?? [], 0)));
             }
         }
-        $items = $quoted = [];
-        foreach (self::quoteRows((int)$q['id']) as [$itemId, $section, $data]) {
+        $items = $quoted = $turn = [];
+        $newRows = self::quoteRows((int)$q['id']);
+        $many = array_count_values(array_map(fn($r) => $r[1] === 'transport' ? self::rowKey($r[1], $r[2]) : '', $newRows));
+        foreach ($newRows as [$itemId, $section, $data]) {
+            if ($section === 'transport' && (count($lanes[$key = self::rowKey($section, $data)] ?? []) > 1 || $many[$key] > 1)) {
+                // 줄 수가 다르면 어느 줄인지 알 수 없어 비워 둠
+                [$prices[$section][$key], $grades[$section][$key]] = count($lanes[$key] ?? []) === $many[$key] ? $lanes[$key][$turn[$key] = ($turn[$key] ?? -1) + 1] : [[], []];
+            }
             $quoted[$section][self::rowKey($section, $data)] = true;
             $items[$section][] = [
                 'id' => $itemId,
@@ -238,7 +249,7 @@ class ContractController
             $n = 0;
             foreach (Db::all('SELECT section, data, subs FROM contract_items WHERE contract_id = ? ORDER BY section, sort, id', [$same['id']]) as $r) {
                 $data = self::json($r['data']);
-                if (isset($data[self::ADDED]) && in_array($r['section'], $sections, true) && (implode('', array_intersect_key($data, ['center' => 1, 'set' => 1, 'ship' => 1, 'grade' => 1])) !== '' || !isset($quoted[$r['section']][self::rowKey($r['section'], $data)]))) {
+                if (isset($data[self::ADDED]) && in_array($r['section'], $sections, true) && (implode('', array_intersect_key($data, ['center' => 1, 'set' => 1, 'ship' => 1, 'grade' => 1, 'from' => 1, 'via' => 1])) !== '' || !isset($quoted[$r['section']][self::rowKey($r['section'], $data)]))) {
                     unset($data[self::ADDED]);
                     $items[$r['section']][] = ['id' => --$n, 'data' => (object)$data, 'subs' => (object)self::json($r['subs']), 'added' => true];
                 }

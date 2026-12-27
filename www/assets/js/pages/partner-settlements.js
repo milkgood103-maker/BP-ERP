@@ -29,7 +29,8 @@ const ISSUES = {
 };
 /** 원자료와 다른 점: 참고만 하고 정산 금액에는 영향 없음 */
 const NOTES = {
-  twin: ['계약 단가 겹침', '계약에 정산등급과 구분이 같은데 단가가 다른 줄이 있어 하나로 정하지 않았습니다. 계약에서 정산등급이나 구분을 다르게 적으세요'],
+  zero: ['계약 단가 0원', '계약에 단가가 0원으로 적힌 단계가 있어 그 금액이 0원입니다. 무상이면 그대로 두고, 아직 안 적은 단가면 계약에 적으세요'],
+  twin: ['계약 단가 겹침', '계약에 정산등급과 구분이 같은데 단가가 다른 줄이 있어 하나로 정하지 않았습니다. 계약에서 정산등급이나 구분을 다르게 적으세요. 운송비는 상차지를 적으면 나뉩니다'],
   lacksplit: ['구분 단가 없음', '주문에 구분이 적혀 있지만 계약의 이 품목에는 그 구분의 단가가 없어 일반 단가로 계산했습니다'],
   unit: ['원자료 단가 오차', '원자료에 적힌 단가가 그 협력사의 계약 단가와 다릅니다'],
   ratio: ['원자료 청구율 다름', '원자료에 적힌 청구율이 그 협력사의 계약 청구율과 다릅니다'],
@@ -818,7 +819,10 @@ async function detail(page, actions, id, from) {
     for (const el of [actions.querySelector('[data-confirm]'), page.querySelector('[data-confirm]')]) el?.addEventListener('click', e => {
       const on = e.currentTarget.dataset.confirm === '1';
       const text = on ? `고객사 청구 공급가 ${won(s.summary.settled_total.supply)}원으로 확정할까요?\n${s.summary.stages.filter(x => x.level).map(x => `${STAGES[x.level]} ${x.name} ${won(x.supply)}원`).join('\n')}\n확정하면 나중에 계약 단가가 바뀌어도 이 금액은 그대로입니다.` : '확정을 해제할까요? 지금 계약 단가로 다시 계산합니다.';
-      if (confirm(text)) act(() => api(`/partner-settlements/${id}/confirm`, { method: 'POST', body: { confirmed: on, version: s.version } })).then(ok => ok && toast(on ? '확정했습니다.' : '확정을 해제했습니다.'));
+      // 0원 단가는 어느 품목의 어느 단계인지 보여 주고 따로 물음
+      const free = on ? s.rows.filter(r => r.calc.notes.includes('zero')) : [], kinds = [...new Set(free.map(r => `${r.calc.grade || r.data.item || ''} (${(r.calc.free || []).join(', ')})`))];
+      if (free.length && !confirm(`계약 단가가 0원인 줄이 ${won(free.length)}개 있습니다.\n\n${kinds.slice(0, 8).join('\n')}${kinds.length > 8 ? `\n그 밖에 ${kinds.length - 8}가지` : ''}\n\n무상이 맞으면 [확인], 단가를 아직 안 적었으면 [취소]를 누르고 계약에 적어 주세요.`)) return;
+      if (confirm(text)) act(() => api(`/partner-settlements/${id}/confirm`, { method: 'POST', body: { confirmed: on, version: s.version, zero_ok: free.length ? 1 : 0 } })).then(ok => ok && toast(on ? '확정했습니다.' : '확정을 해제했습니다.'));
     });
   }
 

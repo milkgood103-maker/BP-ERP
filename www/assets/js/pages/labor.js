@@ -58,11 +58,14 @@ async function weekly(box, set, due, ym) {
     const leftText = b => b.left < 0 ? `<b class="sub o">${won(-b.left)} 더 줌</b>` : b.left ? `<b>${won(b.left)}</b>` : '0';
     const state = x => `<span class="pill ${STATE[x.state][0]}">${x.state === 'wait' && x.due === r.today ? '오늘 지급' : STATE[x.state][1]}</span>`;
     const cell = (p, d) => {
-      const c = p.cells[d.date], text = c ? (c.days ? `${c.center.replace(/센터$/, '')}${c.days === 1 ? '' : ` ${c.days}`}` : '안 셈') : '';
+      const c = p.cells[d.date], short = x => x.replace(/센터$/, ''), text = c ? (c.days ? `${short(c.center)}${c.also ? `+${short(c.also)}` : ''}${c.days === 1 ? '' : ` ${c.days}`}` : '안 셈') : '';
       if (d.locked) return `<td>${esc(text)}</td>`;
       const base = c && !c.edited ? `${c.center.replace(/센터$/, '')}` : c?.auto ? `기록대로 (${c.auto.replace(/센터$/, '')})` : c ? '기록 없음으로' : '';
       const picks = d.centers.flatMap(x => [1, .5].map(v => ({ id: `${v}|${x}`, name: `${x.replace(/센터$/, '')}${v === 1 ? '' : ' 0.5'}` })));
-      return `<td><select class="inp sm" data-cell data-name="${esc(p.name)}" data-date="${d.date}" aria-label="${esc(p.name)} ${md(d.date)}" style="width:92px;${c?.edited ? 'border-color:var(--navy);' : ''}${c?.warn.length && !c.edited ? 'border-color:var(--orange);' : ''}" title="${esc(c?.warn.join(', ') || '')}">${options([{ id: '', name: base }, ...picks, ...(c && d.centers.length ? [{ id: `0|${c.center}`, name: '안 셈' }] : [])], c?.edited ? `${c.days}|${c.center}` : '')}</select>${c?.warn.length && !c.edited ? `<div class="sub o" style="white-space:normal;max-width:92px">${esc(c.warn.join(', '))}</div>` : ''}</td>`;
+      // 같은 이름이 두 센터에 찍혔거나 두 번 찍힌 날: 두 사람이면 각각 1일, 한 사람이 나눠 일했으면 0.5일씩
+      const s = c?.spots?.length ? c.spots : c?.also ? [c.center, c.also] : null;
+      if (s) picks.unshift({ id: `1|${s[0]}|${s[1]}`, name: `두 사람: ${short(s[0])}+${short(s[1])}` }, ...(s[0] === s[1] ? [] : [{ id: `0.5|${s[0]}|${s[1]}`, name: `한 사람: ${short(s[0])} 0.5+${short(s[1])} 0.5` }]));
+      return `<td><select class="inp sm" data-cell data-name="${esc(p.name)}" data-date="${d.date}" aria-label="${esc(p.name)} ${md(d.date)}" style="width:92px;${c?.edited ? 'border-color:var(--navy);' : ''}${c?.warn.length && !c.edited ? 'border-color:var(--orange);' : ''}" title="${esc(c?.warn.join(', ') || '')}">${options([{ id: '', name: base }, ...picks, ...(c && d.centers.length ? [{ id: `0|${c.center}`, name: '안 셈' }] : [])], c?.edited ? `${c.days}|${c.center}${c.also ? `|${c.also}` : ''}` : '')}</select>${c?.warn.length && !c.edited ? `<div class="sub o" style="white-space:normal;max-width:92px">${esc(c.warn.join(', '))}</div>` : ''}</td>`;
     };
     const pay = (p = {}) => `<tr data-pay><td><input class="inp sm" type="date" data-k="paid_on" value="${esc(p.paid_on || '')}" aria-label="지급일" style="width:140px"></td><td><select class="inp sm" data-k="center" aria-label="센터" style="width:150px">${nameOptions(centers, p.center, '여러 센터 한 번에')}</select></td><td><select class="inp sm" data-k="supplier_id" aria-label="받은 곳" style="width:150px">${options(set.suppliers, p.supplier_id, { empty: '보낸 곳 미정' })}</select></td><td><input class="inp sm num" data-k="amount" data-won value="${comma(p.amount)}" inputmode="numeric" aria-label="지급액" style="width:130px"></td><td><select class="inp sm" data-k="proof" aria-label="증빙" style="width:140px">${options(list(set.proofs), p.proof, { empty: '증빙 고르기' })}</select></td><td><input class="inp sm" data-k="memo" value="${esc(p.memo || '')}" maxlength="200" aria-label="메모" style="min-width:160px;width:100%"></td><td><button type="button" class="btn sm" data-del aria-label="이 지급 지우기">×</button></td></tr>`;
     box.innerHTML = `
@@ -90,8 +93,8 @@ async function weekly(box, set, due, ym) {
     box.querySelectorAll('[data-week]').forEach(b => once(b, async () => { clean(); await load('/labor/weeks', { query: { due: b.dataset.week } }); history.replaceState(null, '', `#/labor/weeks/${b.dataset.week}`); }));
     box.querySelectorAll('[data-pick]').forEach(b => once(b, async () => { clean(); await load('/labor/pick', { method: 'PUT', body: { due: r.due, name: b.dataset.name, to: b.dataset.pick } }, '다시 계산했습니다.'); }));
     box.querySelectorAll('[data-cell]').forEach(s => { s.onchange = async () => {
-      const [days, center] = s.value ? s.value.split('|') : ['', ''];
-      try { clean(); await load('/labor/day', { method: 'PUT', body: { name: s.dataset.name, date: s.dataset.date, center, days } }, '저장하고 다시 계산했습니다.'); } catch (e) { fail(e); draw(); }
+      const [days, center, also = ''] = s.value ? s.value.split('|') : ['', ''];
+      try { clean(); await load('/labor/day', { method: 'PUT', body: { name: s.dataset.name, date: s.dataset.date, center, days, also } }, '저장하고 다시 계산했습니다.'); } catch (e) { fail(e); draw(); }
     }; });
     box.querySelectorAll('[data-who]').forEach(b => { b.onclick = () => { try { clean(); whoModal(b.dataset.who === 'need' ? need : r.people); } catch (e) { fail(e); } }; });
     const add = p => { pays.insertAdjacentHTML('beforeend', pay({ supplier_id: w.by[0]?.supplier_id, paid_on: r.due < r.today ? r.due : r.today, ...p })); dirty = true; pays.lastElementChild.querySelector('[data-k=proof]').focus(); };
@@ -135,14 +138,15 @@ async function monthly(box, actions, set, ym) {
   draw();
 
   function draw() {
-    const done = !!r.confirmed_at, T = r.total, zero = done ? [] : r.centers.filter(c => c.zero), need = done ? [] : r.need;
-    actions.innerHTML = done ? '<button type="button" class="btn warn" data-release>확정 풀기</button>' : `<button type="button" class="btn primary" data-confirm${r.open || !r.rows.length || need.length ? ' disabled' : ''}${r.open ? ' title="달이 끝난 뒤 확정할 수 있습니다"' : ''}>확정</button>`;
+    const done = !!r.confirmed_at, T = r.total, zero = done ? [] : r.centers.filter(c => c.zero), need = done ? [] : r.need, two = done ? [] : r.two;
+    actions.innerHTML = done ? '<button type="button" class="btn warn" data-release>확정 풀기</button>' : `<button type="button" class="btn primary" data-confirm${r.open || !r.rows.length || need.length || two.length ? ' disabled' : ''}${r.open ? ' title="달이 끝난 뒤 확정할 수 있습니다"' : ''}>확정</button>`;
     box.innerHTML = `
       ${done ? `<div class="notice navy">${icon.shield}<div>${esc(r.confirmed_at)}에 확정했습니다. 단가나 근태가 바뀌어도 이 달 금액은 그대로입니다. 지급 내역은 [주급 지급]에서 계속 적을 수 있습니다.</div></div>` : ''}
       ${!r.from_ym ? `<div class="notice">${icon.shield}<div>${ymText(ym)}에 적용할 단가가 없습니다. <a href="#/labor/rules/${ym}">[센터별 단가]</a>를 먼저 저장해 주세요.</div></div>` : ''}
       ${zero.length ? `<div class="notice">${icon.shield}<div><b>단가가 0원인 센터: ${zero.map(c => esc(c.center)).join(', ')}</b><div><a href="#/labor/rules/${ym}">[센터별 단가]</a>를 넣어야 금액이 맞습니다.</div></div></div>` : ''}
       ${done ? '' : lostNote(r.lost)}
       ${need.length ? `<div class="notice">${icon.shield}<div><b>보낸 곳을 정하지 않아 금액에서 빠진 사람 ${need.length}명</b><div>${need.map(x => `${esc(x.name)} ${n(x.days)}일`).join(', ')}</div><div><a href="#/labor/weeks">[주급 지급]</a>에서 보낸 곳을 정해야 확정할 수 있습니다.</div></div></div>` : ''}
+      ${two.length ? `<div class="notice">${icon.shield}<div><b>하루에 두 센터에 찍힌 이름 ${two.length}건</b><div>${two.map(x => `${esc(x.name)} ${md(x.date)} (${x.centers.map(esc).join(', ')})`).join(', ')}</div><div>이름이 같은 두 사람이면 한 명이 금액에서 빠져 있습니다. <a href="#/labor/weeks/${two[0].date}">[주급 지급]</a>의 그날 칸에서 한 사람인지 두 사람인지 정해야 확정할 수 있습니다.</div></div></div>` : ''}
       ${r.from_ym ? `<div class="kpis" style="grid-template-columns:repeat(auto-fit,minmax(190px,1fr))">
         <div class="kpi"><span class="l">매출</span><span class="v">${won(T.sell)}<small>원</small></span><span class="sub">부가세 별도</span></div>
         <div class="kpi"><span class="l">매입</span><span class="v">${won(T.buy)}<small>원</small></span><span class="sub">부가세 별도</span></div>
