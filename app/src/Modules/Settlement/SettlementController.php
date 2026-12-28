@@ -102,7 +102,7 @@ class SettlementController
             $tiers = array_merge($tiers, array_column(Db::all("SELECT DISTINCT tier{$i}_name AS n FROM contract_sections WHERE tier{$i}_name IS NOT NULL"), 'n'));
         }
         return [
-            'partners' => self::names(array_merge($tiers, array_column(Db::all("SELECT DISTINCT $short AS n FROM partners WHERE status = 'active' AND (is_carrier = 1 OR is_operator = 1)"), 'n'))),
+            'partners' => self::names(array_merge($tiers, array_column(Db::all("SELECT DISTINCT $short AS n FROM partners WHERE status = 'active' AND " . \App\Modules\Transport\PartnerController::WORKS), 'n'))),
             'customers' => self::customers(),
             // 상호명으로 적어도 찾게: 약칭 → 상호명
             'full_names' => (object)array_column(Db::all("SELECT $short AS n, name FROM partners WHERE status = 'active'"), 'name', 'n'),

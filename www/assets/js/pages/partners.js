@@ -3,8 +3,8 @@ import { api, bindBizNo, bindPhone, bizNo, can, esc, fail, formData, icon, looku
 import { openOnClick, regionLabel, searchAddress } from '../address.js';
 
 const TYPES = [['customer', '고객사'], ['operator', '운영사'], ['carrier', '협력사'], ['labor', '인력업체']];
-// 협력사 종류 (12-26 사용자: 고객사 → 운영사 → 협력사, 협력사 밑에 수송·택배·설치·운영·보관·인력·기타). 여러 개 가능, 비어 있으면 미분류
-const ROLES = [['haul', '수송'], ['parcel', '택배'], ['install', '설치'], ['operate', '운영'], ['storage', '보관'], ['labor', '인력'], ['etc', '기타']];
+// 협력사 종류 (12-26 사용자: 고객사 → 운영사 → 협력사, 협력사 밑에 수송·택배·설치·운영·보관·인력·세무회계·기타). 여러 개 가능, 비어 있으면 미분류
+const ROLES = [['haul', '수송'], ['parcel', '택배'], ['install', '설치'], ['operate', '운영'], ['storage', '보관'], ['labor', '인력'], ['tax', '세무회계'], ['etc', '기타']];
 const roleText = ks => ROLES.filter(([k]) => ks.includes(k)).map(([, l]) => l + '협력사').join(', ');
 const STATUS = { active: ['거래중', 'green'], hold: ['보류', 'orange'], ended: ['거래종료', ''] };
 let filter = { type: '', role: '', status: '', q: '' };
@@ -86,7 +86,7 @@ export async function render(page, actions) {
   await loadList().catch(fail);
 }
 
-const newPartner = () => ({ status: 'active', is_customer: 0, is_operator: 0, is_carrier: 0, is_labor: 0, roles: [], contacts: [], billed_for: [], centers: [] });
+export const newPartner = () => ({ status: 'active', is_customer: 0, is_operator: 0, is_carrier: 0, is_labor: 0, roles: [], contacts: [], billed_for: [], centers: [] });
 
 /** 미분류 협력사의 종류를 한 화면에서 정함. 배차·단가·계약·택배사 이름으로 짐작한 종류는 제안으로만 보임 */
 async function pickRoles(onSaved) {

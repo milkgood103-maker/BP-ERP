@@ -991,7 +991,7 @@ class ContractController
             'customers' => self::canEdit() ? array_column(Db::all("SELECT DISTINCT COALESCE(NULLIF(short_name, ''), name) AS name FROM partners WHERE status = 'active' AND is_customer = 1 ORDER BY 1"), 'name') : [],
             'all_partners' => self::canEdit() ? array_column(Db::all("SELECT DISTINCT COALESCE(NULLIF(short_name, ''), name) AS name FROM partners WHERE status = 'active' ORDER BY 1"), 'name') : [],
             'biz_types' => self::BIZ,
-            'partners' => self::canEdit() ? array_column(Db::all("SELECT DISTINCT COALESCE(NULLIF(short_name, ''), name) AS name FROM partners WHERE status = 'active' AND (is_carrier = 1 OR is_operator = 1) ORDER BY 1"), 'name') : [],
+            'partners' => self::canEdit() ? array_column(Db::all("SELECT DISTINCT COALESCE(NULLIF(short_name, ''), name) AS name FROM partners WHERE status = 'active' AND " . \App\Modules\Transport\PartnerController::WORKS . " ORDER BY 1"), 'name') : [],
         ];
     }
 

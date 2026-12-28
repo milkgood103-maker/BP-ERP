@@ -1,8 +1,11 @@
 // 급여 (12-22 사용자): 지급일로 조회 → 확인 → 확정 → 명세서 공개. 계산은 모두 서버(Modules/Payroll/Calc.php)
-import { api, esc, formData, goPerson, icon, modal, nameOptions, options, showErrors, today, toast, won } from '../core.js';
+import { api, esc, formData, goPerson, icon, modal, nameOptions, options, showErrors, state, today, toast, won } from '../core.js';
 import { openOnClick, searchAddress } from '../address.js';
 import { download, makeFormBook } from '../xlsx.js';
-import { comma, liveComma } from './quotes.js';
+import { isMobile } from '../mobile.js';
+import { bindSignature, signatureField } from '../signature.js';
+import { editPartner, newPartner } from './partners.js';
+import { comma, eml, liveComma } from './quotes.js';
 import { dayTable } from '../day-form.js';
 import { WORK_NOTE } from '../day-status.js';
 import { once, printSlip, slipHtml, slipName, slipPdf } from '../payslip.js';
@@ -71,8 +74,9 @@ async function run(box, actions, [payOn]) {
     const list = r.items.filter(x => (!f.employer || x.employer === f.employer) && (!f.kind || x.kind === f.kind));
     const live = list.filter(x => x.status !== 'hold'), warn = list.filter(x => x.status === 'draft' && x.warn.length), moved = list.filter(x => x.changed.length || x.redo);
     const T = (f2) => won(sum(live, f2));
-    actions.innerHTML = `<button type="button" class="btn" data-xlsx>${icon.down}급여대장 엑셀</button>`;
+    actions.innerHTML = `<button type="button" class="btn" data-xlsx>${icon.down}급여대장 엑셀</button>${isMobile() ? '' : '<button type="button" class="btn" data-firm title="확정한 급여대장을 지급처별 파일로 첨부해 세무회계 협력사에 보낼 메일을 만듭니다">회계법인에 메일</button>'}`;
     actions.querySelector('[data-xlsx]').onclick = () => ledger(live, r.pay_on);
+    actions.querySelector('[data-firm]')?.addEventListener('click', () => mailLedger(r.pay_on).catch(e => toast(e.message, true)));
     box.innerHTML = `
       <div class="notice">${icon.shield}<div>첫 지급 전에는 여기 금액을 지금 쓰시는 엑셀과 한 명씩 맞춰 보세요. 이 화면은 돈을 이체하지 않습니다.</div></div>
       <section class="card"><div class="card-b" style="padding:14px 20px"><div class="filters">
@@ -201,6 +205,10 @@ function sendSlips(list, done) {
 /** 급여대장 엑셀. 사용자 엑셀 [급여확정]의 칸 순서와 서식(맑은 고딕 9, 줄 높이 20, 너비 10, 가운데, 회계 서식) */
 function ledger(list, payOn) {
   if (!list.length) return toast('내려받을 급여가 없습니다.', true);
+  download(ledgerBook(list), `급여대장_${payOn}.xlsx`);
+}
+
+function ledgerBook(list) {
   const base = { sz: 9, bd: 'tttt', h: 'center' };
   const money = { ...base, f: '_-* #,##0_-;-* #,##0_-;_-* "-"_-;_-@_-' };
   const p = k => x => x.pay[k] || 0, d = k => x => x.deduct[k] || 0, c = k => x => x.company[k] || 0;
@@ -211,8 +219,71 @@ function ledger(list, payOn) {
   const cell = (v, s) => ({ v, s });
   const rows = [cols.map(([l]) => cell(l, { ...base, b: true, bg: 'B4C6E7' })), ...list.map(x => cols.map(([, g, m]) => cell(g(x), m ? money : base))),
     cols.map(([l, g, m], i) => cell(i === 0 ? '합계' : m ? sum(list, g) : '', { ...(m ? money : base), b: true }))];
-  const book = makeFormBook([{ name: '급여대장', widths: cols.map(([l]) => l === '확인할 것' ? 50 : l === '사원번호' ? 16 : 10), heights: Array(rows.length + 1).fill(20), merges: [], landscape: true, titles: 1, cells: [null, ...rows.map(r => [null, ...r])] }]);
-  download(book, `급여대장_${payOn}.xlsx`);
+  return makeFormBook([{ name: '급여대장', widths: cols.map(([l]) => l === '확인할 것' ? 50 : l === '사원번호' ? 16 : 10), heights: Array(rows.length + 1).fill(20), merges: [], landscape: true, titles: 1, cells: [null, ...rows.map(r => [null, ...r])] }]);
+}
+
+/** 급여대장을 회계법인에 (12-28 사용자): 지급처마다 엑셀 하나씩 첨부한 메일 파일(.eml). 견적서처럼 아웃룩에서 [보내기]를 눌러야 나감.
+ *  받는 주소는 거래처 관리의 세무회계 협력사에 등록한 이메일만, 내용은 확정한 급여만. 화면의 지급처·구분 거르기와 상관없이 그 지급일 전체 */
+async function mailLedger(payOn) {
+  const load = () => api('/payroll/ledger-mail', { query: { pay_on: payOn } });
+  let [r, book] = await Promise.all([load(), api('/payroll', { query: { pay_on: payOn } })]);
+  const done = book.items.filter(x => x.status === 'confirmed'), out = book.items.filter(x => x.status !== 'confirmed');
+  if (!done.length) return toast('이 지급일에 확정한 급여가 없습니다. 확정한 뒤 보내 주세요.', true);
+  const groups = [...new Set(done.map(x => x.employer || ''))].sort((a, b) => a.localeCompare(b, 'ko')).map(payer => ({ payer: payer || '지급처 없음', list: done.filter(x => (x.employer || '') === payer),
+    file: `급여대장_${payer || '지급처없음'}_${payOn}.xlsx`.replace(/[\\/:*?"<>|]/g, ' ') }));
+  const day = `${Number(payOn.slice(0, 4))}년 ${Number(payOn.slice(5, 7))}월 ${Number(payOn.slice(8))}일`;
+  const sent = new Set(r.logs.flatMap(l => l.slips)), again = done.filter(x => sent.has(x.id));
+  const m = modal('급여대장 메일 (회계법인)', `<div style="display:grid;gap:14px">
+      ${out.length ? `<div class="notice">${icon.shield}<div><b>빠지는 직원 ${out.length}명</b> <span class="sub">확정한 급여만 들어갑니다</span>${out.map(x => `<div>${esc(x.name)}: ${x.status === 'hold' ? '지급 보류' : '확정하지 않음'}</div>`).join('')}</div></div>` : ''}
+      ${again.length ? `<div class="notice">${icon.clock}<div>이 지급일의 급여 ${again.length}명은 이미 메일을 만든 적이 있습니다. 아래 이력을 확인해 주세요.</div></div>` : ''}
+      <div data-to-box></div>
+      <div class="scroll-x"><table class="t"><thead><tr><th>첨부</th><th>지급처</th><th class="r">인원</th><th class="r">급여액</th><th class="r">공제합계</th><th class="r">차인지급액</th><th>파일</th></tr></thead><tbody>
+      ${groups.map((g, i) => `<tr><td><input type="checkbox" data-g="${i}" checked aria-label="${esc(g.payer)} 첨부"></td><td><b>${esc(g.payer)}</b></td><td class="r">${g.list.length}명</td><td class="r">${won(sum(g.list, x => x.gross))}</td><td class="r">${won(sum(g.list, x => x.off))}</td><td class="r">${won(sum(g.list, x => x.net))}</td><td><button type="button" class="btn sm" data-see="${i}">${icon.down}열어 보기</button></td></tr>`).join('')}
+      </tbody></table></div>
+      <label class="field">제목<input class="inp" data-subject maxlength="200"></label>
+      <label class="field">본문<textarea class="inp" data-text rows="10" style="height:auto"></textarea></label>
+      ${signatureField}
+      <span class="sub">[메일 만들기]를 누르면 급여대장이 첨부된 메일 파일이 내려받아집니다. 열면 아웃룩에 새 메일이 열리고, [보내기]를 눌러야 나갑니다. 급여대장에는 이름·사원번호·급여·공제 금액이 들어 있고 주민번호·주소·계좌번호는 없습니다. 보낸 뒤에는 내려받은 메일 파일을 지워 주세요.</span>
+      ${r.logs.length ? `<div><b>이 지급일에 메일을 만든 이력</b><div class="scroll-x"><table class="t"><thead><tr><th>언제</th><th>누가</th><th>받는 곳</th><th>지급처</th></tr></thead><tbody>${r.logs.map(l => `<tr><td>${esc(l.at)}</td><td>${esc(l.by)}</td><td class="wrap">${esc(l.firm)}<div class="sub">${esc(l.to.join(', '))}</div></td><td class="wrap">${esc(Object.entries(l.payers).map(([p, c]) => `${p || '지급처 없음'} ${c}명`).join(', '))}</td></tr>`).join('')}</tbody></table></div></div>` : ''}</div>`,
+  { wide: true, footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>메일 만들기</button>' });
+  const $ = q => m.el.querySelector(q), chosen = () => [...m.el.querySelectorAll('[data-g]:checked')].map(x => groups[x.dataset.g]);
+  const signed = bindSignature(m.el);
+
+  /** 받는 곳. 등록한 곳이 없으면 여기서 바로 등록 */
+  function drawTo(firmId) {
+    const firm = r.firms.find(x => x.id === firmId) || r.firms[0];
+    $('[data-to-box]').innerHTML = `<b>받는 사람</b> <span class="sub">거래처 관리에 등록한 세무회계 협력사의 담당자 이메일</span>
+      ${!firm ? '<div class="notice" style="margin-top:6px"><div>등록한 세무회계 협력사가 없습니다. <button type="button" class="btn sm" data-new-firm>세무회계 협력사 등록</button></div></div>' : `
+      ${r.firms.length > 1 ? `<div style="margin-top:6px"><select class="inp sm" data-firm-id aria-label="세무회계 협력사" style="width:auto">${options(r.firms, firm.id)}</select></div>` : `<div style="margin-top:6px">${esc(firm.name)}</div>`}
+      ${firm.contacts.map(c => `<label class="ck" style="display:flex;gap:8px;margin-top:6px"><input type="checkbox" data-to value="${esc(c.email)}"${Number(c.recv_email) || firm.contacts.length === 1 ? ' checked' : ''}> ${esc([c.name, c.duty].filter(Boolean).join(' · ') || '담당자')} <span class="sub">${esc(c.email)}</span></label>`).join('')
+        || '<div class="notice" style="margin-top:6px"><div>담당자 이메일이 없습니다. <button type="button" class="btn sm" data-edit-firm>거래처에 이메일 넣기</button></div></div>'}`}`;
+    const reload = async () => { r = { ...await load(), logs: r.logs }; drawTo(firm?.id); };
+    const on = (q, f) => $(q)?.addEventListener('click', f);
+    on('[data-new-firm]', () => editPartner({ ...newPartner(), is_carrier: 1, roles: ['tax'] }, { onSaved: reload }));
+    on('[data-edit-firm]', async () => { try { editPartner(await api(`/transport/partners/${firm.id}`), { onSaved: reload }); } catch (e) { toast(e.message, true); } });
+    $('[data-firm-id]')?.addEventListener('change', e => drawTo(Number(e.target.value)));
+  }
+  drawTo();
+
+  const write = () => { // 고친 글은 지우지 않음
+    const t = $('[data-text]'), next = `안녕하세요. ${state.user.name}입니다.\n\n${day} 지급 급여대장을 첨부와 같이 보내 드립니다.\n지급 회사별로 파일을 나누었습니다.\n\n${chosen().map(g => `- ${g.payer} : ${g.list.length}명`).join('\n')}\n\n확인하시고 문의 사항이 있으시면 회신 부탁드립니다.\n감사합니다.`;
+    if (!t.value || t.value === t.dataset.auto) t.value = next;
+    t.dataset.auto = next;
+  };
+  $('[data-subject]').value = `${day} 지급 급여대장 송부의 건`;
+  write();
+  m.el.querySelectorAll('[data-g]').forEach(x => { x.onchange = write; });
+  m.el.querySelectorAll('[data-see]').forEach(b => { b.onclick = () => { const g = groups[b.dataset.see]; download(ledgerBook(g.list), g.file); }; });
+  once($('[data-ok]'), async () => {
+    const list = chosen(), to = [...m.el.querySelectorAll('[data-to]:checked')].map(x => x.value);
+    if (!to.length) return toast('받는 사람을 골라 주세요.', true);
+    if (!list.length) return toast('첨부할 지급처를 골라 주세요.', true);
+    const file = await eml({ to, subject: $('[data-subject]').value.trim() || `${day} 지급 급여대장 송부의 건`, ...await signed($('[data-text]').value),
+      files: list.map(g => ({ name: g.file, type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', blob: ledgerBook(g.list) })) });
+    await api('/payroll/ledger-mail', { method: 'POST', body: { pay_on: payOn, firm: Number($('[data-firm-id]')?.value) || r.firms[0].id, to, ids: list.flatMap(g => g.list.map(x => x.id)) } });
+    download(file, `급여대장_${payOn}_메일.eml`);
+    m.close(); toast('메일 파일을 내려받았습니다. 열면 아웃룩에 첨부된 새 메일이 열립니다.');
+  });
 }
 
 /* ---------- 한 사람 ---------- */

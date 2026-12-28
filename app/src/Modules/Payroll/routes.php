@@ -15,6 +15,8 @@ $router->add('PUT', '/payroll/slip', [PayrollController::class, 'save'], 'payrol
 $router->add('PUT', '/payroll/days', [PayrollController::class, 'saveDays'], 'payroll.manage');
 $router->add('POST', '/payroll/confirm', [PayrollController::class, 'confirm'], 'payroll.manage');
 $router->add('POST', '/payroll/send', [PayrollController::class, 'send'], 'payroll.manage');
+$router->add('GET', '/payroll/ledger-mail', [PayrollController::class, 'ledgerTo'], 'payroll.manage');
+$router->add('POST', '/payroll/ledger-mail', [PayrollController::class, 'ledgerMail'], 'payroll.manage');
 $router->add('POST', '/payroll/transfer', [PayrollController::class, 'transfer'], 'payroll.manage');
 $router->add('POST', '/payroll/{id}/release', [PayrollController::class, 'release'], 'payroll.manage');
 $router->add('GET', '/payroll/history', [PayrollController::class, 'history'], 'payroll.manage');

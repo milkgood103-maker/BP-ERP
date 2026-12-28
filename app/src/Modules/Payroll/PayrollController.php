@@ -266,6 +266,57 @@ class PayrollController
         return $out;
     }
 
+    /** 급여대장을 받을 세무회계 협력사와 담당자 이메일, 이 지급일에 보낸 이력 (12-28 사용자) */
+    public function ledgerTo(Request $req): array
+    {
+        $this->ready();
+        $on = Settings::day($req->query('pay_on'), '지급일');
+        $firms = Db::all("SELECT id, COALESCE(NULLIF(short_name, ''), name) AS name FROM partners WHERE status = 'active' AND is_carrier = 1 AND FIND_IN_SET('tax', carrier_roles) ORDER BY name, id");
+        foreach ($firms as &$f) {
+            $f['contacts'] = Db::all("SELECT name, email, duty, recv_email FROM partner_contacts WHERE partner_id = ? AND COALESCE(email, '') <> '' ORDER BY recv_email DESC, is_primary DESC, sort, id", [$f['id']]);
+        }
+        unset($f);
+        $logs = [];
+        foreach (Db::all("SELECT a.detail, a.created_at, u.name FROM audit_logs a LEFT JOIN users u ON u.id = a.user_id WHERE a.entity = 'ledger' AND a.module = 'payroll' AND a.action = 'mail' AND a.created_at >= ? ORDER BY a.id DESC", [date('Y-m-d', strtotime("$on -90 day"))]) as $x) {
+            $d = json_decode($x['detail'] ?? '', true) ?: [];
+            if (($d['pay_on'] ?? '') === $on) {
+                $logs[] = ['at' => substr($x['created_at'], 0, 16), 'by' => (string)$x['name'], 'firm' => $d['firm'], 'to' => $d['to'], 'payers' => $d['payers'], 'slips' => $d['slips']];
+            }
+        }
+        return ['firms' => $firms, 'logs' => $logs];
+    }
+
+    /** 급여대장 메일을 만든 이력. 거래처에 등록한 주소로, 확정한 급여만. 엑셀은 화면에서 만들고 서버에 남기지 않음. 이력에 금액은 적지 않음 */
+    public function ledgerMail(Request $req): array
+    {
+        $this->ready();
+        $on = Settings::day($req->get('pay_on'), '지급일');
+        $ids = array_values(array_unique(array_map('intval', (array)$req->get('ids', []))));
+        $to = array_values(array_unique(array_map('strval', (array)$req->get('to', []))));
+        $firm = Db::one("SELECT id, COALESCE(NULLIF(short_name, ''), name) AS name FROM partners WHERE id = ? AND status = 'active' AND is_carrier = 1 AND FIND_IN_SET('tax', carrier_roles)", [(int)$req->get('firm')])
+            ?? throw new HttpException(422, '받는 세무회계 협력사를 골라 주세요.');
+        $mine = array_column(Db::all('SELECT email FROM partner_contacts WHERE partner_id = ?', [$firm['id']]), 'email');
+        if (!$to || array_diff($to, $mine)) {
+            throw new HttpException(422, '거래처 관리에 등록한 이메일을 골라 주세요.');
+        }
+        if (!$ids || count($ids) > 1000) {
+            throw new HttpException(422, '보낼 급여가 없습니다.');
+        }
+        $marks = implode(',', array_fill(0, count($ids), '?'));
+        $slips = Db::all("SELECT id, result FROM payroll_slips WHERE id IN ($marks) AND pay_on = ? AND result IS NOT NULL", [...$ids, $on]);
+        if (count($slips) !== count($ids)) {
+            throw new HttpException(409, '창을 연 뒤 확정이 풀린 직원이 있습니다. 창을 닫고 다시 확인해 주세요.');
+        }
+        $payers = [];
+        foreach ($slips as $s) {
+            $p = Affiliation::payer(json_decode($s['result'], true)['profile']['employer']);
+            $payers[$p] = ($payers[$p] ?? 0) + 1;
+        }
+        ksort($payers);
+        Audit::log('payroll', 'ledger', null, 'mail', ['pay_on' => $on, 'firm' => $firm['name'], 'to' => $to, 'payers' => $payers, 'slips' => $ids]);
+        return ['ok' => true];
+    }
+
     /** 지급내역: 한 해에 확정한 급여 */
     public function history(Request $req): array
     {

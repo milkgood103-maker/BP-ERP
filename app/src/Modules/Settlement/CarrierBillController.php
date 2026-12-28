@@ -80,7 +80,7 @@ class CarrierBillController
         self::guard();
         return [
             'sides' => self::sides(),
-            'carriers' => SettlementController::names(array_column(Db::all("SELECT DISTINCT COALESCE(NULLIF(short_name, ''), name) AS n FROM partners WHERE status = 'active' AND (is_carrier = 1 OR is_operator = 1) UNION SELECT DISTINCT carrier_name FROM carrier_bills WHERE status = 'ready' AND side = 'buy'"), 'n')),
+            'carriers' => SettlementController::names(array_column(Db::all("SELECT DISTINCT COALESCE(NULLIF(short_name, ''), name) AS n FROM partners WHERE status = 'active' AND " . \App\Modules\Transport\PartnerController::WORKS . " UNION SELECT DISTINCT carrier_name FROM carrier_bills WHERE status = 'ready' AND side = 'buy'"), 'n')),
             'customers' => SettlementController::customers(),
             'formats' => array_map(fn($name) => (object)array_map(fn($c) => json_decode($c, true), array_column(Db::all('SELECT partner_name, config FROM settlement_formats WHERE name = ?', [$name]), 'config', 'partner_name')), self::FORMATS),
         ];

@@ -162,7 +162,7 @@ class ExtraController
         for ($i = 1; $i <= 4; $i++) {
             $tiers = array_merge($tiers, array_column(Db::all("SELECT DISTINCT tier{$i}_name AS n FROM contract_sections WHERE tier{$i}_name IS NOT NULL"), 'n'));
         }
-        return SettlementController::names(array_merge($tiers, array_column(Db::all("SELECT DISTINCT COALESCE(NULLIF(short_name, ''), name) AS n FROM partners WHERE status = 'active' AND (is_carrier = 1 OR is_operator = 1)"), 'n')));
+        return SettlementController::names(array_merge($tiers, array_column(Db::all("SELECT DISTINCT COALESCE(NULLIF(short_name, ''), name) AS n FROM partners WHERE status = 'active' AND " . \App\Modules\Transport\PartnerController::WORKS), 'n')));
     }
 
     public static function ym($v): string
