@@ -37,6 +37,7 @@ class Fixes
      */
     public static function apply(array $rows, string $from, string $to, ?string $only = null): array
     {
+        $rows = Hours::stamp($rows);
         $fixes = self::ready() ? Db::all('SELECT f.*, b.name AS by_name FROM attendance_fixes f LEFT JOIN users b ON b.id = f.updated_by WHERE f.work_date BETWEEN ? AND ?', [$from, $to]) : [];
         if (!$fixes) {
             return $rows;
@@ -67,7 +68,7 @@ class Fixes
             }
             $group[$id] = self::day($group[$id] ?? [], $f, $like);
         }
-        $out = array_merge(...array_values($group));
+        $out = Hours::stamp(array_merge(...array_values($group))); // 기록이 없던 날에 새로 만든 줄에도
         usort($out, fn($a, $b) => [$a['work_date'], $a['scanned_at']] <=> [$b['work_date'], $b['scanned_at']]);
         return $out;
     }

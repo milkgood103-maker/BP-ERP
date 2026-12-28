@@ -6,9 +6,11 @@ require dirname(__DIR__) . '/app/src/Modules/Attendance/SheetRows.php';
 require dirname(__DIR__) . '/app/src/Modules/Attendance/Judge.php';
 require dirname(__DIR__) . '/app/src/Core/HttpException.php';
 require dirname(__DIR__) . '/app/src/Modules/Attendance/Fixes.php';
+require dirname(__DIR__) . '/app/src/Modules/Attendance/Hours.php';
 
 use App\Core\HttpException;
 use App\Modules\Attendance\Fixes;
+use App\Modules\Attendance\Hours;
 use App\Modules\Attendance\Judge;
 use App\Modules\Attendance\SheetRows;
 
@@ -155,5 +157,24 @@ foreach ([['in' => '8시'], ['in' => '08:00', 'ot' => '-1'], ['ot' => '2'], ['in
         check('틀린 값은 거절', $e->getCode(), 422);
     }
 }
+
+// 정해진 근무시간 17~21시, 연장 없음 (12-28 사용자)
+$fixed = function (string $in, ?string $out, string $note = '', string $extra = '', array $rule = [], array $fix = []) use ($head, $row): array {
+    $r = array_values(SheetRows::parse(array_merge([$head, $row("2026-12-01 $in:00", 'in', '10:00 ~ 19:00', $note, $extra)], $out ? [$row("2026-12-01 $out:00", 'out', '10:00 ~ 19:00')] : []))['rows']);
+    $r = array_map(fn($s) => $s + ['hours' => [1020, 1260]], $r);
+    $x = Judge::day($fix ? Fixes::day($r, $fix + ['work_date' => '2026-12-01', 'in_min' => null, 'out_min' => null, 'reason' => null, 'by_name' => null, 'updated_at' => '2026-12-02 09:00:00']) : $r, ['late_grace' => 0, 'early_grace' => 10, 'work_from' => 360], strtotime('2026-12-10'), $rule);
+    return [$x['shift'], $x['late'], $x['early'], $x['ot'], $x['over'], $x['work'], $x['flags']];
+};
+check('요청사항 없이도 17~21시로', $fixed('16:26', '21:00'), ['17:00~21:00', 0, 0, 0, 0, 240, []]);
+check('늦게 찍어도 연장·미신청 없음', $fixed('16:50', '22:40'), ['17:00~21:00', 0, 0, 0, 0, 240, []]);
+check('21시 뒤 퇴근이나 추가근무를 적어도 연장 없음', $fixed('17:00', '22:00', '17시출근 / 22시퇴근', '추가근무'), ['17:00~21:00', 0, 0, 0, 0, 240, []]);
+check('지각', $fixed('17:14', '20:54'), ['17:00~21:00', 14, 0, 0, 0, 220, ['late']]);
+check('늦은 출근을 적은 날은 그 시각부터', $fixed('18:15', '21:00', '18시출근'), ['18:00~21:00', 15, 0, 0, 0, 165, ['late']]);
+check('이른 출근을 적어도 17시부터', $fixed('16:35', '20:54', '16시30분출근'), ['17:00~21:00', 0, 0, 0, 0, 234, []]);
+check('승인한 추가 근무만 연장', $fixed('17:00', '22:30', '', '', ['strict' => true, 'ok' => [[1260, 1320]]]), ['17:00~21:00', 0, 0, 60, 0, 270, []]);
+check('화면에서 고친 연장은 그대로', $fixed('17:00', '22:30', '', '', [], ['ot_min' => 60]), ['17:00~21:00', 0, 0, 60, 0, 300, []]);
+check('퇴근 전', array_slice($fixed('16:34', null), 0, 5), ['17:00~21:00', 0, 0, 0, 0]);
+$h = Hours::put(Hours::put([], '2026-12-01', 1020, 1260), '2027-01-01', null, null);
+check('날짜마다 정해진 시간', [Hours::on($h, '2026-11-30'), Hours::on($h, '2026-12-31'), Hours::on($h, '2027-01-02'), Hours::put([], '2026-12-01', null, null)], [null, [1020, 1260], null, []]);
 echo $fail ? "$fail 건 실패\n" : "모두 통과\n";
 exit($fail ? 1 : 0);

@@ -249,7 +249,7 @@ export async function render(page, actions) {
     const box = modal(`${w.worker} · ${Number(ym.slice(5))}월 일자별 현황`, `<div class="kpis" style="grid-template-columns:repeat(${isMobile() ? 2 : 5},1fr);gap:8px">${kpis(w.days)}</div>
       ${isMobile() ? `<div class="m-list">${[...w.days].reverse().map(x => card(x, `<b class="m-cust">${md(x.date)} (${weekday(x.date)})</b>`, [x.center, shiftText(x)], 'div')).join('')}</div>` : '<div data-table></div>'}
       <span class="sub" data-note>${WORK_NOTE} 잘못된 기록은 구글 시트에서 고치면 10분 안에 여기에도 바뀝니다(최근 100일 기록). "고침"은 ERP에서 출퇴근·연장을 고친 날이고, 시트가 다시 들어와도 고친 값이 그대로입니다.${!editable || isMobile() || id ? '' : w.key === data.me ? ' 본인 시간은 다른 수석이나 대표가 고칩니다.' : ' 직원 등록이 없는 사람은 ERP에서 시간을 고칠 수 없습니다.'}</span>`,
-      { wide: true, footer: id ? '<button type="button" class="btn" data-close>닫기</button><button type="button" class="btn primary" data-edit>출퇴근·연장 고치기</button>' : '', canClose: () => !typed || confirm('적던 내용을 버리고 닫을까요?') });
+      { wide: true, footer: id ? `<button type="button" class="btn" data-hours style="margin-right:auto">근무시간 정하기${fixedHours(w.key) ? ` (${fixedHours(w.key)})` : ''}</button><button type="button" class="btn" data-close>닫기</button><button type="button" class="btn primary" data-edit>출퇴근·연장 고치기</button>` : '', canClose: () => !typed || confirm('적던 내용을 버리고 닫을까요?') });
     if (isMobile()) return;
     box.el.style.maxWidth = '1400px';
     const mine = () => month().filter(x => x.key === w.key), reopen = () => { typed = false; box.close(); person(byWorker(month()).find(x => x.key === w.key)); };
@@ -267,12 +267,35 @@ export async function render(page, actions) {
       });
     };
     show(false);
+    box.el.querySelector('[data-hours]')?.addEventListener('click', () => workHours(w, id, ym, reopen));
     box.el.querySelector('[data-edit]')?.addEventListener('click', () => {
       box.el.querySelector('.mf').remove();
       box.el.querySelector('[data-note]').remove();
       box.el.querySelector('.mb').addEventListener('input', () => { typed = true; });
       show(true);
     });
+  }
+
+  const clock = m => `${pad(Math.floor(m / 60) % 24)}:${pad(m % 60)}`;
+  /** 오늘 쓰는 정해진 근무시간. 없으면 빈 글자 */
+  const fixedHours = key => { const x = (data.hours?.[key] || []).filter(h => h[0] <= today).at(-1); return x?.[1] != null ? `${clock(x[1])}~${clock(x[2])}` : ''; };
+
+  /** 설문에 맞는 근무조가 없는 직원의 정해진 근무시간 (12-28 사용자) */
+  function workHours(w, id, ym, done) {
+    const list = data.hours?.[w.key] || [], now = list.at(-1);
+    const m = modal(`${w.worker} 근무시간 정하기`, `<form style="display:grid;gap:14px"><span class="sub">설문에서 고른 근무조 대신 이 시간으로 지각과 근무시간을 계산합니다. 정한 시간 밖은 연장으로 세지 않습니다. 요청사항에 더 늦은 출근을 적은 날은 그 시각부터 셉니다.</span>
+      ${list.length ? `<div>${list.map(h => `<div class="sub">${esc(h[0])}부터 ${h[1] == null ? '설문의 근무조' : `${clock(h[1])} ~ ${clock(h[2])}`}</div>`).join('')}</div>` : ''}
+      <div class="grid g3"><label class="field">시작<input class="inp" name="start" value="${now?.[1] != null ? clock(now[1]) : ''}" placeholder="예: 17:00" autocomplete="off"></label><label class="field">끝<input class="inp" name="end" value="${now?.[1] != null ? clock(now[2]) : ''}" placeholder="예: 21:00" autocomplete="off"></label><label class="field">언제부터<input class="inp" type="date" name="from" value="${now?.[0] || `${ym}-01`}" required></label></div>
+      <span class="sub">설문의 근무조로 되돌리려면 시작과 끝을 비우고 저장하세요. 확정한 급여와 도급비 금액은 바뀌지 않습니다.</span></form>`,
+    { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>저장</button>' });
+    const form = m.el.querySelector('form'), b = m.el.querySelector('[data-ok]');
+    form.onsubmit = async ev => {
+      ev.preventDefault();
+      b.disabled = true;
+      try { await api('/attendance/hours', { method: 'PUT', body: { user_id: id, ...formData(form) } }); await load(true); } catch (e) { b.disabled = false; return showErrors(m.el, e); }
+      m.close(); done(); toast('근무시간을 저장하고 다시 계산했습니다.');
+    };
+    b.onclick = () => form.requestSubmit();
   }
 
   function excel() {

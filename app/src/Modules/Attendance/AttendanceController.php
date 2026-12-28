@@ -41,6 +41,7 @@ class AttendanceController
             'sync' => $this->sync($set),
             'grace' => $this->grace($set),
             'users' => Auth::can('attendance.edit') ? $this->fixable() : (object)[],
+            'hours' => Auth::can('attendance.edit') ? (object)Hours::all() : (object)[],
             'me' => PunchController::workerKey(Auth::user()),
         ];
     }
@@ -130,6 +131,42 @@ class AttendanceController
             });
         }
         Db::transaction($save);
+        return ['ok' => true];
+    }
+
+    /** 직원마다 정해진 근무시간 (12-28 사용자). 시작을 비우면 그날부터 다시 설문의 근무조로 */
+    public function saveHours(Request $req): array
+    {
+        $this->ready();
+        $user = Db::one("SELECT * FROM users WHERE id = ? AND role NOT IN ('carrier', 'customer')", [(int)$req->get('user_id')]);
+        if (!$user) {
+            throw new HttpException(404, '없는 직원입니다.');
+        }
+        if (!$this->mayFix((int)$user['id'])) {
+            throw new HttpException(403, '본인 근무시간은 다른 수석이나 대표가 정해야 합니다.');
+        }
+        $from = $this->date($req->get('from'), date('Y-m-01'));
+        $start = Fixes::minutes($req->get('start'), '근무 시작');
+        $end = Fixes::minutes($req->get('end'), '근무 끝');
+        if (($start === null) !== ($end === null)) {
+            throw new HttpException(422, '시작과 끝 시각을 함께 적어 주세요. 설문의 근무조로 되돌리려면 둘 다 비워 주세요.');
+        }
+        if ($start !== null && $end <= $start) {
+            $end += 1440; // 자정을 넘기는 근무
+        }
+        if ($start !== null && $end - $start > 1200) {
+            throw new HttpException(422, '시작과 끝 시각을 확인해 주세요.');
+        }
+        $name = 'hours_' . $user['id'];
+        Db::transaction(function () use ($name, $from, $start, $end, $user) {
+            $old = json_decode((string)Db::value('SELECT value FROM attendance_settings WHERE name = ? FOR UPDATE', [$name]), true) ?: [];
+            $new = Hours::put($old, $from, $start, $end);
+            if (count($new) > Hours::MAX) {
+                throw new HttpException(422, '근무시간을 바꾼 기록이 너무 많습니다. 같은 시작일로 고쳐 주세요.');
+            }
+            $this->save([$name => $new ? json_encode($new) : null]);
+            Audit::log('attendance', 'hours', (int)$user['id'], 'update', ['before' => $old, 'after' => $new]);
+        });
         return ['ok' => true];
     }
 

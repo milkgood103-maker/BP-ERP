@@ -13,6 +13,8 @@ namespace App\Modules\Attendance;
  * - 앱에서 신청해 승인된 추가근무($rule)는 실제로 일한 시간과 겹치는 만큼만. 설문에도 적었으면 겹친 시간을 한 번만 셈
  * - $rule 의 strict 인 날은 승인된 것만 셈: 설문의 추가근무는 보지 않고, 토요일·휴일은 승인된 시간만. 나머지는 over(미승인)로 보여 줌
  * - work_from(기본 06:00) 전에 찍은 출근은 그 시각부터 일한 것으로 셈 (12-28 사용자). 찍은 시각은 그대로 보여 줌. 밤을 넘기는 근무조와 그 전에 퇴근한 날은 빼고 셈
+ * - 정해진 근무시간(scans 의 hours, Hours::stamp)이 있는 직원은 설문의 근무조 대신 그 시간 안에서만 셈 (12-28 사용자). 끝난 뒤는 연장도 미신청도 아님.
+ *   요청사항에 더 늦은 출근이나 더 이른 퇴근을 적었으면 그 시각을 따름. 연장은 앱에서 승인했거나 화면에서 고친 것만
  * - 화면에서 고친 날(scans 의 fix, Fixes::apply): 고친 연장 시간이 있으면 그대로 쓰고, 시각을 고쳤으면 확인 필요를 지움
  * - 3시간 넘게 차이 나는 기록은 지각으로 치지 않고 확인 필요로 둠 (근무조를 잘못 고른 경우가 많음)
  */
@@ -110,6 +112,17 @@ class Judge
             $survey = ['min' => $said['out'] - $shiftEnd];
         }
 
+        $hours = $off ? null : $base['hours'] ?? null;
+        if ($hours) {
+            [$start, $end] = $hours;
+            $start = $said['in'] !== null && $said['in'] > $start && $said['in'] < $end ? $said['in'] : $start;
+            $end = $said['out'] !== null && $said['out'] > $start && $said['out'] < $end ? $said['out'] : $end;
+            $shiftEnd = $end;
+            $base['shift'] = self::hm($start) . '~' . self::hm($end);
+            $ruleEnd = $survey = $said['in'] = $said['out'] = null;
+            $claimed = false;
+        }
+
         $sooner = false; // 근무조보다 일찍 나온다고 적었지만 승인이 필요한 날
         if ($strict) {
             $claimed = false;
@@ -198,6 +211,12 @@ class Judge
                 }
             }
             $over = $over >= 30 ? $over : 0;
+        }
+
+        if ($hours && $inAt !== null && $outAt !== null) {
+            // 정해진 시간보다 일찍 오거나 늦게 간 시간은 세지 않음
+            $over = 0;
+            $paid = self::merge(array_merge([[max($inAt, $start), min($outAt, $end)]], $extraAt ?? []));
         }
 
         // 인정 시간: 근무 시작 전 대기와 신청하지 않은 연장은 빼고, 휴게시간도 뺌
