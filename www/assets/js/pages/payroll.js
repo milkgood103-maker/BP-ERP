@@ -89,7 +89,7 @@ async function run(box, actions, [payOn]) {
         <div class="kpi"><span class="l">공제 합계</span><span class="v">${T(x => x.off)}<small>원</small></span></div>
         <div class="kpi dark"><span class="l">차인지급액</span><span class="v">${T(x => x.net)}<small>원</small></span><span class="sub">회사 부담금 ${T(x => x.company_total)}원 별도</span></div>
         <div class="kpi${warn.length ? ' warn' : ''}"><span class="l">확인 필요</span><span class="v">${warn.length}<small>명</small></span><span class="sub">이름을 눌러 확인</span></div></div>
-      <section class="card"><div class="card-h"><h2>${md(r.pay_on)}(${wd(r.pay_on)}) 지급</h2><button type="button" class="btn sm" data-send disabled>명세서 공개</button><button type="button" class="btn sm primary" data-confirm disabled>고른 직원 확정</button></div>
+      <section class="card"><div class="card-h"><h2>${md(r.pay_on)}(${wd(r.pay_on)}) 지급</h2><button type="button" class="btn sm" data-transfer disabled title="확정한 직원을 골라 주세요">${icon.down}급여이체 엑셀 (기업은행)</button><button type="button" class="btn sm" data-send disabled>명세서 공개</button><button type="button" class="btn sm primary" data-confirm disabled>고른 직원 확정</button></div>
       <div class="scroll-x"><table class="t pr-list"><thead><tr><th><input type="checkbox" data-all aria-label="모두 고르기"></th><th>직원</th><th>상태</th><th>사원번호</th><th>정산기간</th><th class="r">근무일수</th><th class="r">지각·조퇴</th><th class="r">기본급</th><th class="r">식대</th><th class="r">차량유지비</th><th class="r">급여합계</th><th class="r">추가수당</th><th class="r">그 밖</th><th class="r">지급 합계</th>${DED.map(([, l]) => `<th class="r">${l}</th>`).join('')}<th class="r">그 밖의 공제</th><th class="r">공제 합계</th><th class="r">차인지급액</th><th>확인할 것</th></tr></thead><tbody>
       ${list.map(x => { const p = x.pay, extra = EXTRA.reduce((a, k) => a + (p[k] || 0), 0); return `<tr class="click" data-k="${key(x)}"><td data-stop><input type="checkbox" data-pick aria-label="${esc(x.name)} 고르기"${x.status === 'hold' ? ' disabled' : ''}></td><td><div class="stack"><b>${esc(x.name)}</b><span class="sub">${esc(x.employer)} · ${KINDS[x.kind]}</span></div></td><td>${status(x)}</td><td>${esc(x.emp_no || '—')}</td><td>${md(x.from)} ~ ${md(x.to)}</td><td class="r">${workDays(x.work)}</td><td class="r">${x.qty.late ? `${n(x.qty.late)}분` : '—'}</td><td class="r">${won(p.base || 0)}</td><td class="r">${won(p.meal || 0)}</td><td class="r">${won(p.car || 0)}</td><td class="r"><b>${won((p.base || 0) + (p.meal || 0) + (p.car || 0))}</b></td><td class="r">${won(extra)}</td><td class="r">${won((p.late || 0) + (p.add || 0))}</td><td class="r"><b>${won(x.gross)}</b></td>${DED.map(([k]) => `<td class="r">${won(x.deduct[k] || 0)}</td>`).join('')}<td class="r">${won(x.deduct.cut || 0)}</td><td class="r">${won(x.off)}</td><td class="r"><b>${won(x.net)}</b></td><td class="wrap" style="min-width:440px">${x.changed.length || x.redo ? `${x.changed.length ? `<div class="sub o">확정 뒤 출퇴근 ${x.changed.length}일 바뀜</div>` : ''}${x.redo ? `<div class="sub o">지금 기준으로 다시 계산하면 실지급 ${won(x.redo.net)}</div>` : ''}` : x.status === 'confirmed' ? '' : x.warn.map(w => `<div class="sub o">${esc(w)}</div>`).join('')}</td></tr>`; }).join('')}
       </tbody></table></div></section>` : `<section class="card"><div class="empty">${md(r.pay_on)}에 지급할 직원이 없습니다.<br>[직원 급여 설정]에서 직원마다 정산 기준을 정하면 그 지급일에 나타납니다.</div></section>`}`;
@@ -102,6 +102,7 @@ async function run(box, actions, [payOn]) {
     const sync = () => {
       const p = [...pick].map(of);
       $('[data-confirm]').disabled = !p.some(x => x.status === 'draft');
+      $('[data-transfer]').disabled = !p.some(x => x.status === 'confirmed');
       $('[data-send]').disabled = !p.some(x => x.status === 'confirmed' && !x.sent_at);
     };
     box.querySelectorAll('[data-k]').forEach(tr => {
@@ -110,6 +111,7 @@ async function run(box, actions, [payOn]) {
     });
     $('[data-all]').onchange = e => box.querySelectorAll('[data-pick]:not(:disabled)').forEach(c => { c.checked = e.target.checked; c.onchange({ target: c }); });
     $('[data-confirm]').onclick = () => confirmPay([...pick].map(of).filter(x => x.status === 'draft'), r.pay_on, load);
+    $('[data-transfer]').onclick = () => transferFile([...pick].map(of), r.pay_on);
     $('[data-send]').onclick = () => sendSlips([...pick].map(of).filter(x => x.status === 'confirmed' && !x.sent_at), load);
   }
 }
@@ -126,6 +128,38 @@ function confirmPay(list, payOn, done) {
     await api('/payroll/confirm', { method: 'POST', body: { pay_on: payOn, paid_on: m.el.querySelector('[name=paid_on]').value, items: list.map(x => ({ user_id: x.user_id, from: x.from, to: x.to, gross: x.gross, net: x.net })) } });
     m.close(); toast(`${list.length}명을 확정했습니다.`); await done();
   });
+}
+
+/** 기업은행 급여이체 파일 (12-28 사용자). 넣을 사람과 합계를 보여 준 뒤 지급처마다 하나씩 받음 */
+async function transferFile(list, payOn) {
+  if (location.protocol === 'http:' && location.hostname !== 'localhost') return toast('계좌번호가 들어가므로 https 주소로 접속해야 받을 수 있습니다.', true);
+  const ids = list.filter(x => x.status === 'confirmed').map(x => x.id), draft = list.filter(x => x.status !== 'confirmed');
+  const ask = (more = {}) => api('/payroll/transfer', { method: 'POST', body: { ids, other, ...more } });
+  let other = 0, bank = 'name', r;
+  const m = modal('기업은행 급여이체 파일', '<div data-t></div>', { wide: true, footer: '<button type="button" class="btn" data-close>닫기</button>' });
+  const box = m.el.querySelector('[data-t]');
+  box.style.cssText = 'display:grid;gap:14px';
+  const load = async () => { try { r = await ask(); draw(); } catch (e) { m.close(); toast(e.message, true); } };
+  function draw() {
+    const out = [...draft.map(x => ({ name: x.name, why: x.status === 'hold' ? '지급 보류' : '확정하지 않음' })), ...r.skip], differ = r.skip.some(x => x.other) || other;
+    const again = r.groups.flatMap(g => g.items).filter(x => x.got);
+    box.innerHTML = `${again.length ? `<div class="notice">${icon.shield}<div><b>이미 이체 파일을 받은 직원 ${again.length}명</b>이 들어 있습니다. 두 번 이체되지 않는지 확인해 주세요.</div></div>` : ''}
+      ${out.length ? `<div class="notice">${icon.shield}<div><b>파일에서 빠지는 직원 ${out.length}명</b>${out.map(x => `<div>${esc(x.name)}: ${esc(x.why)}</div>`).join('')}</div></div>` : ''}
+      ${differ ? `<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" data-other${other ? ' checked' : ''}> 예금주가 직원 이름과 다른 사람도 넣기 (받는사람은 예금주로 적음)</label>` : ''}
+      ${r.groups.map((g, i) => `<section class="card"><div class="card-h"><h2>${esc(g.payer || '지급처 없음')}</h2><span class="sub">${g.count}명 · 합계 <b>${won(g.sum)}원</b></span><button type="button" class="btn sm primary" data-get="${i}">${icon.down}내려받기</button></div>
+        <div class="scroll-x" style="max-height:40vh;overflow:auto"><table class="t"><thead><tr><th>직원</th><th>입금은행</th><th>계좌 (뒤 4자리)</th><th class="r">이체금액</th><th>받는사람</th><th>정산기간</th></tr></thead><tbody>${g.items.map(x => `<tr><td><b>${esc(x.name)}</b>${x.got ? `<div class="sub o">${esc(x.got)} 받음</div>` : ''}</td><td>${esc(x.bank)}</td><td>${esc(x.account)}</td><td class="r">${won(x.amount)}</td><td>${esc(x.holder)}</td><td>${md(x.from)} ~ ${md(x.to)}</td></tr>`).join('')}</tbody></table></div></section>`).join('') || '<div class="empty">파일에 넣을 직원이 없습니다.</div>'}
+      ${r.groups.length ? `<label class="field" style="max-width:260px">입금은행 칸<select class="inp sm" data-bank>${options([{ id: 'name', name: '은행 이름 (국민은행)' }, { id: 'code', name: '은행 코드 (004)' }], bank)}</select></label>
+      <span class="sub">지급처마다 출금 계좌가 달라 파일을 나눕니다. 금액은 확정한 차인지급액입니다. 파일에는 계좌번호 전체가 들어 있으니 은행에 올린 뒤 지워 주세요. 서버에는 남지 않고, 누가 언제 받았는지만 이력에 남습니다.<br>은행 이름으로 올렸을 때 은행 화면에서 인식하지 못하면 은행 코드로 바꿔 받아 보세요.</span>` : ''}`;
+    box.querySelector('[data-other]')?.addEventListener('change', e => { other = e.target.checked ? 1 : 0; load(); });
+    box.querySelector('[data-bank]')?.addEventListener('change', e => { bank = e.target.value; });
+    box.querySelectorAll('[data-get]').forEach(b => once(b, async () => {
+      const g = r.groups[b.dataset.get], x = await ask({ payer: g.payer, count: g.count, sum: g.sum, bank });
+      download(new Blob([Uint8Array.from(atob(x.file), c => c.charCodeAt(0))], { type: 'application/vnd.ms-excel' }), `급여이체_${g.payer}_${payOn}.xls`.replace(/[\\/:*?"<>|]/g, ' '));
+      toast(`${g.payer} ${g.count}명, ${won(g.sum)}원 파일을 받았습니다.`);
+      await load();
+    }));
+  }
+  await load();
 }
 
 function sendSlips(list, done) {
@@ -273,7 +307,7 @@ async function staff(box, actions) {
   const kindCell = u => `<td data-stop><button type="button" class="pill ${PILL[kind(u)]}" data-kind="${u.id}" style="border:0;cursor:pointer" title="구분 바꾸기">${esc(kind(u) === 'outsource' ? `도급사 (${firmName(u.group)})` : LABEL[kind(u)])}</button>${u.next ? `<div class="sub o">${esc(u.next.from_on)}부터 ${esc(LABEL[u.next.kind])}</div>` : ''}${u.guess ? `<div class="sub">제안: ${esc(LABEL[u.guess.kind])} · ${esc(u.guess.why)}</div>` : ''}</td>`;
   actions.innerHTML = '<button type="button" class="btn" data-payers>지급처 목록</button>';
   actions.querySelector('[data-payers]').onclick = payersModal;
-  box.innerHTML = `<div class="notice navy">${icon.shield}<div>목록에 없는 직원은 [직원 등록]에서 먼저 등록해 주세요. 주민등록번호, 주소, 계좌번호는 암호화해 저장하고, 급여 권한이 있는 사람만 봅니다. 명세서와 엑셀에는 나오지 않습니다.<br>지급처(급여가 나가는 회사)는 급여 관리와 본인 급여명세서에만 나옵니다. 직원 등록과 근태 관리에는 소속만 보입니다.<br>직원 구분을 도급사나 외국인 임시직으로 고르면 급여에서 빠지고 도급 관리나 임시직 관리에서만 계산합니다. 구분은 언제든 바꿀 수 있습니다.<br>근무일수는 다음 지급일의 정산기간에 근태 관리에서 출근한 날을 센 것입니다. 토·휴일에 나온 날도 들어갑니다.</div></div>
+  box.innerHTML = `<div class="notice navy">${icon.shield}<div>목록에 없는 직원은 [직원 등록]에서 먼저 등록해 주세요. 주민등록번호, 주소, 계좌번호는 암호화해 저장하고, 급여 권한이 있는 사람만 봅니다. 명세서와 급여대장에는 나오지 않고, 계좌번호는 급여이체 파일에만 들어갑니다.<br>지급처(급여가 나가는 회사)는 급여 관리와 본인 급여명세서에만 나옵니다. 직원 등록과 근태 관리에는 소속만 보입니다.<br>직원 구분을 도급사나 외국인 임시직으로 고르면 급여에서 빠지고 도급 관리나 임시직 관리에서만 계산합니다. 구분은 언제든 바꿀 수 있습니다.<br>근무일수는 다음 지급일의 정산기간에 근태 관리에서 출근한 날을 센 것입니다. 토·휴일에 나온 날도 들어갑니다.</div></div>
     <section class="card"><div class="card-h"><h2>직원 ${r.items.length}명</h2>${none.length ? `<span class="pill orange">급여 설정 전 ${none.length}명</span>` : ''}<button type="button" class="btn sm" data-kinds disabled>고른 직원 구분 정하기</button><button type="button" class="btn sm" data-rule disabled>고른 직원 정산기간·지급일·지급처 바꾸기</button></div>
     <div class="card-b" style="padding:12px 20px"><div class="seg" role="group" aria-label="직원 구분" style="display:inline-flex;width:auto;flex-wrap:wrap">${['', 'own', 'outsource', 'labor', 'none'].map(k => `<button type="button" data-only="${k}" aria-pressed="${only === k}">${k ? LABEL[k] : '전체'} ${k ? count(k) : r.items.length}</button>`).join('')}</div></div>
     <div class="scroll-x"><table class="t pr-list"><thead><tr><th><input type="checkbox" data-all aria-label="모두 고르기"></th><th>직원</th><th>직원 구분</th><th>사원번호</th><th>지급처</th><th>급여 구분</th><th>정산기간</th><th>지급일</th><th class="r">근무일수</th><th class="r">급여 (계산 기준)</th><th class="r">식대</th><th class="r">차량유지비</th><th class="r">합계</th><th class="r">시급</th><th class="r">일급</th><th class="r">연봉</th><th>입사일</th><th>주민번호</th><th>주소</th><th>급여 계좌</th><th>적용 시작</th></tr></thead><tbody>

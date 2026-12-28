@@ -71,6 +71,17 @@ class StaffPrivate
         return $v;
     }
 
+    /** 급여이체 파일에 넣을 계좌. 없으면 null. 부르는 쪽에서 이력을 남김 @return array{bank:string,account:string,holder:string}|null */
+    public static function forTransfer(int $userId): ?array
+    {
+        $r = self::row($userId);
+        $v = [];
+        foreach (['bank', 'account', 'holder'] as $k) {
+            $v[$k] = (string)self::open($r[$k] ?? null, "$k:$userId");
+        }
+        return $v['bank'] === '' || $v['account'] === '' ? null : $v;
+    }
+
     /** 전체 번호. 이력을 먼저 남기고 보여 줌 */
     public static function reveal(int $userId): string
     {

@@ -172,6 +172,75 @@ class PayrollController
         return ['ok' => true];
     }
 
+    /**
+     * 기업은행 급여이체 파일 (12-28 사용자). payer 가 없으면 지급처별로 넣을 사람·뺄 사람을 보여 주고, 있으면 그 지급처의 파일을 만듦.
+     * 금액은 확정한 실지급액. 지급처마다 출금 계좌가 달라 파일을 나눔. 파일은 서버에 저장하지 않고 이력에는 금액·계좌를 적지 않음
+     */
+    public function transfer(Request $req): array
+    {
+        $this->ready();
+        header('Cache-Control: no-store');
+        $ids = array_values(array_unique(array_map('intval', (array)$req->get('ids', []))));
+        if (!$ids || count($ids) > 1000) {
+            throw new HttpException(422, '확정한 직원을 골라 주세요.');
+        }
+        $other = Input::bool($req->input(), 'other'); // 예금주가 직원 이름과 다른 사람도 넣기
+        $marks = implode(',', array_fill(0, count($ids), '?'));
+        $key = fn(?string $s) => mb_strtolower(preg_replace('/\s+/u', '', (string)$s));
+        $before = $this->transferred();
+        $groups = $skip = $files = [];
+        foreach (Db::all("SELECT id, user_id, result FROM payroll_slips WHERE id IN ($marks) ORDER BY id", $ids) as $s) {
+            $r = json_decode($s['result'] ?? '', true);
+            $id = (int)$s['user_id'];
+            $name = $r['name'] ?? $this->users()[$id]['name'] ?? '';
+            $why = !$r ? '확정하지 않음' : ($r['net'] <= 0 ? '줄 금액이 0원 이하' : null);
+            $a = null;
+            if ($why === null) {
+                try {
+                    $a = StaffPrivate::forTransfer($id);
+                    $why = $a ? ($a['holder'] === '' ? '예금주 없음' : null) : '급여 계좌 없음';
+                } catch (HttpException $e) {
+                    $why = '저장한 계좌를 풀지 못함';
+                }
+            }
+            $differs = $a && !in_array($key($a['holder']), [$key($name), $key($this->users()[$id]['name'] ?? '')], true);
+            if ($why === null && $differs && !$other) {
+                $why = '예금주가 직원 이름과 다름 (' . $a['holder'] . ')';
+            }
+            if ($why !== null) {
+                $skip[] = ['name' => $name, 'why' => $why, 'other' => $differs];
+                continue;
+            }
+            $payer = Affiliation::payer($r['profile']['employer']);
+            $groups[$payer][] = ['name' => $name, 'holder' => $a['holder'], 'bank' => $a['bank'], 'account' => StaffPrivate::tail($a['account']), 'amount' => $r['net'], 'from' => $r['from'], 'to' => $r['to'], 'got' => $before[(int)$s['id']] ?? null];
+            $files[$payer][] = ['slip' => (int)$s['id'], 'amount' => $r['net']] + $a;
+        }
+        ksort($groups);
+        if ($req->get('payer') === null) {
+            return ['groups' => array_map(fn($p, $l) => ['payer' => (string)$p, 'count' => count($l), 'sum' => array_sum(array_column($l, 'amount')), 'items' => $l], array_keys($groups), $groups), 'skip' => $skip];
+        }
+        $list = $files[(string)$req->get('payer')] ?? [];
+        if (!$list || count($list) !== (int)$req->get('count') || array_sum(array_column($list, 'amount')) !== (int)$req->get('sum')) {
+            throw new HttpException(409, '인원이나 금액이 화면을 연 뒤 바뀌었습니다. 창을 닫고 다시 확인해 주세요.');
+        }
+        $code = $req->get('bank') === 'code';
+        $file = TransferFile::make($list, $code);
+        Audit::log('payroll', 'transfer', null, 'download', ['slips' => array_column($list, 'slip'), 'count' => count($list), 'bank' => $code ? 'code' : 'name']);
+        return ['file' => base64_encode($file)];
+    }
+
+    /** 명세서마다 마지막으로 이체 파일을 받은 때와 사람 (두 번 이체하지 않게 알림) @return array<int, string> */
+    private function transferred(): array
+    {
+        $out = [];
+        foreach (Db::all("SELECT a.detail, a.created_at, u.name FROM audit_logs a LEFT JOIN users u ON u.id = a.user_id WHERE a.entity = 'transfer' AND a.module = 'payroll' AND a.created_at >= ? ORDER BY a.id", [date('Y-m-d', strtotime('-400 day'))]) as $x) {
+            foreach (json_decode($x['detail'] ?? '', true)['slips'] ?? [] as $id) {
+                $out[(int)$id] = substr($x['created_at'], 0, 16) . ' ' . $x['name'];
+            }
+        }
+        return $out;
+    }
+
     /** 지급내역: 한 해에 확정한 급여 */
     public function history(Request $req): array
     {
