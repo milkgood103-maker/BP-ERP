@@ -9,7 +9,7 @@ use App\Core\LoginGuard;
 /**
  * 소속과 지급처를 나눔 (12-23 사용자: 같이 일하는 직원의 급여가 어느 회사에서 나가는지는 시스템에 드러내지 않음).
  * - 소속: 화면에 보이는 이름. companies 표 = [소속 목록]
- * - 지급처: 급여가 나가는 회사. 급여 설정의 employer 와 payroll_payers 표. 급여 권한(payroll.manage)과 본인 명세서에만 나감
+ * - 지급처: 급여가 나가는 회사. 급여 설정의 employer 와 payroll_payers 표. 급여 권한(payroll.manage)과 급여명세서(본인, payslip.view)에만 나감
  */
 class Affiliation
 {

@@ -17,6 +17,7 @@
  *  fault.view / edit  귀책 관리 조회 / 등록·수정 (정산으로 넘기기는 settle.edit + contract.cost). 추가 정산 관리는 settle.view / edit 를 같이 씀
  *  attendance.view 근태현황 보기 (직원 개인정보)    attendance.edit  시트 연결·파일 올리기·판정 기준
  *  payroll.manage  급여 전부 (전 직원 급여 보기·설정·확정·명세서 보내기)와 도급 관리. 기본은 대표만
+ *  payslip.view  급여명세서 메뉴에서 전 직원의 공개한 명세서 보기 (12-28 사용자: 대표·수석). 급여 설정·확정·계좌는 안 보임
  *  supply.request  비품 요청·도착 확인 (금액은 안 보임)    supply.manage  구매 입력·비용·품목    supply.login  쇼핑몰 아이디·패스워드 보기
  *  master.view / master.edit  (고객사·청구처·수송사·차량·센터)
  *  users.manage
@@ -37,7 +38,7 @@ return [
     'internal' => ['ceo', 'lead', 'senior', 'manager', 'temp'],
     'roles' => [
         'ceo' => ['*'],
-        'lead' => ['transport.*', 'quote.*', 'contract.*', 'settle.*', 'fault.*', 'attendance.*', 'supply.*', 'master.*', 'users.manage'],
+        'lead' => ['transport.*', 'quote.*', 'contract.*', 'settle.*', 'fault.*', 'attendance.*', 'payslip.view', 'supply.*', 'master.*', 'users.manage'],
         'senior' => [
             'transport.dispatch.*', 'transport.amount.*', 'transport.attachment.upload', 'transport.rate.edit',
             'transport.settlement.view', 'transport.settlement.confirm',

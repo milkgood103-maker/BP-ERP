@@ -164,7 +164,7 @@ async function transferFile(list, payOn) {
 
 function sendSlips(list, done) {
   const text = '급여명세서가 올라왔습니다. ERP에 로그인해 [급여명세서]에서 확인해 주세요.\n' + new URL('#/my-payslips', location.href.split('#')[0]).href;
-  const m = modal('명세서 공개', `<div>${list.map(x => esc(x.name)).join(', ')} 직원의 [급여명세서]에 명세서가 나타납니다. 본인만 볼 수 있습니다.</div>
+  const m = modal('명세서 공개', `<div>${list.map(x => esc(x.name)).join(', ')} 직원의 [급여명세서]에 명세서가 나타납니다. 본인과 대표·수석매니저만 볼 수 있습니다.</div>
     <div class="notice navy">${icon.chat}<div>카톡이나 문자는 자동으로 나가지 않습니다. 아래 안내를 복사해 단톡방에 알려 주세요. 금액은 들어 있지 않습니다.</div></div><pre class="msg">${esc(text)}</pre>`,
   { footer: '<button type="button" class="btn" data-copy>안내 복사</button><button type="button" class="btn primary" data-ok>공개</button>' });
   m.el.querySelector('[data-copy]').onclick = async () => { try { await navigator.clipboard.writeText(text); toast('복사했습니다.'); } catch { toast('안내 글을 직접 선택해 복사해 주세요.', true); } };

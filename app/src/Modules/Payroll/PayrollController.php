@@ -487,6 +487,38 @@ class PayrollController
         return ['slip' => self::paper(json_decode($s['result'], true), (int)$s['user_id'])];
     }
 
+    /** 전 직원의 공개한 명세서: 한 해 (12-28 사용자: 대표·수석) */
+    public function slips(Request $req): array
+    {
+        $this->ready();
+        header('Cache-Control: no-store');
+        $y = (string)$req->query('year', date('Y'));
+        if (!preg_match('/^20\d\d$/', $y)) {
+            throw new HttpException(422, '연도를 확인해 주세요.');
+        }
+        $items = array_map(function ($s) {
+            $r = json_decode($s['result'], true);
+            return ['id' => (int)$s['id'], 'mine' => (int)$s['user_id'] === (int)Auth::id(), 'name' => $r['name'], 'paid_on' => $r['paid_on'], 'from' => $r['from'], 'to' => $r['to'], 'gross' => $r['gross'], 'off' => $r['off'], 'net' => $r['net'], 'seen_at' => $s['seen_at']];
+        }, Db::all('SELECT id, user_id, result, seen_at FROM payroll_slips WHERE result IS NOT NULL AND sent_at IS NOT NULL AND pay_on BETWEEN ? AND ?', ["$y-01-01", "$y-12-31"]));
+        usort($items, fn($a, $b) => [$b['paid_on'], $a['name'], $a['id']] <=> [$a['paid_on'], $b['name'], $b['id']]);
+        return ['year' => (int)$y, 'items' => $items];
+    }
+
+    /** 다른 직원의 명세서 한 장. 본인이 확인한 시각(seen_at)은 건드리지 않고, 누가 봤는지는 이력에 남김 */
+    public function slipOf(Request $req): array
+    {
+        $this->ready();
+        header('Cache-Control: no-store');
+        $s = Db::one('SELECT * FROM payroll_slips WHERE id = ? AND result IS NOT NULL AND sent_at IS NOT NULL', [$req->id()]);
+        if (!$s) {
+            throw new HttpException(404, '명세서가 없습니다.');
+        }
+        if ((int)$s['user_id'] !== (int)Auth::id()) {
+            Audit::log('payroll', 'slip', (int)$s['id'], 'view', ['user_id' => (int)$s['user_id']]);
+        }
+        return ['slip' => self::paper(json_decode($s['result'], true), (int)$s['user_id'])];
+    }
+
     /** 명세서에 찍히는 것만 (회사 부담금·확인할 것·메모는 직원에게 보이지 않음) */
     private static function paper(array $r, int $userId): array
     {

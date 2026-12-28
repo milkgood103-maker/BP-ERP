@@ -5,6 +5,9 @@ use App\Modules\Payroll\PayrollController;
 // 본인 명세서: 권한 키 없이 로그인만. 본인 것인지는 컨트롤러에서 확인
 $router->add('GET', '/payroll/my', [PayrollController::class, 'my']);
 $router->add('GET', '/payroll/my/{id}', [PayrollController::class, 'mySlip']);
+// 전 직원의 공개한 명세서 (12-28 사용자: 대표·수석)
+$router->add('GET', '/payroll/slips', [PayrollController::class, 'slips'], 'payslip.view');
+$router->add('GET', '/payroll/slips/{id}', [PayrollController::class, 'slipOf'], 'payslip.view');
 // 나머지는 payroll.manage (기본은 대표만)
 $router->add('GET', '/payroll', [PayrollController::class, 'index'], 'payroll.manage');
 $router->add('GET', '/payroll/slip', [PayrollController::class, 'show'], 'payroll.manage');
