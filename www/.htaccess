@@ -6,6 +6,9 @@ RewriteEngine On
 # Authorization 헤더 전달 (일부 호스팅에서 지워짐)
 RewriteCond %{HTTP:Authorization} .
 RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+# 묶은 화면 파일(?v=판&h=내용표시)은 아래 mod_headers 에서 브라우저에 보관하게 표시
+RewriteCond %{QUERY_STRING} ^v=[0-9]+&h=[0-9a-f]+$
+RewriteRule \.(js|css)$ - [E=BP_KEEP:1]
 # 새 주소에 http 로 들어오면 https 로 (웹 루트 .htaccess 규칙은 이 폴더에 적용되지 않아 여기에 둠)
 RewriteCond %{HTTP_HOST} ^erp\.bpfriends\.co\.kr(:\d+)?$ [NC]
 RewriteCond %{HTTP:X-Forwarded-Proto} =http [NC]
@@ -21,9 +24,13 @@ RewriteRule ^api/ api/index.php [L,QSA]
 </FilesMatch>
 
 # 업데이트한 화면이 바로 보이도록 매번 새 파일인지 확인 (안 바뀌었으면 다시 받지 않음)
+# 다만 주소에 ?v=판&h=내용표시 가 붙은 js·css 는 내용이 바뀌면 주소도 바뀌므로(tools/build.mjs) 브라우저에 보관 (12-28 카페24 IP 차단)
 <IfModule mod_headers.c>
 <FilesMatch "\.(html|js|css)$">
   Header set Cache-Control "no-cache"
+</FilesMatch>
+<FilesMatch "\.(js|css)$">
+  Header set Cache-Control "public, max-age=31536000, immutable" env=BP_KEEP
 </FilesMatch>
 </IfModule>
 
