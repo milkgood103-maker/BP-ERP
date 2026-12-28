@@ -27,6 +27,8 @@ class SupplyController
 {
     public const OWN = 'BP프렌즈';
     private const KINDS = ['item' => '품목', 'center' => '센터', 'shop' => '쇼핑몰'];
+    /** 품목 카테고리 (12-28 사용자). goods 만 재고를 관리 (StockController) */
+    public const CATEGORIES = ['welfare' => '복리후생비', 'expendable' => '소모품비', 'goods' => '비품구매'];
     private const NAVER = 'https://shopping.naver.com/';
     /** 고객사 약칭이 바뀌면 따라가고, 고객사가 없어졌으면 적어 둔 이름 */
     private const BILL = "COALESCE(c.name, r.bill_name, '" . self::OWN . "')";
@@ -94,7 +96,7 @@ class SupplyController
         $login = Auth::can('supply.login');
         $out = [
             'options' => array_map(fn($o) => ['id' => (int)$o['id'], 'kind' => $o['kind'], 'name' => $o['name'], 'active' => (int)$o['active']]
-                + ($o['kind'] === 'shop' ? ['url' => $o['url']] + ($login ? ['login_id' => $o['login_id'], 'has_pw' => $o['login_pw'] !== null] : []) : []), Db::all('SELECT * FROM supply_options ORDER BY kind, name')),
+                + ($o['kind'] === 'item' ? ['category' => $o['category']] : []) + ($o['kind'] === 'shop' ? ['url' => $o['url']] + ($login ? ['login_id' => $o['login_id'], 'has_pw' => $o['login_pw'] !== null] : []) : []), Db::all('SELECT * FROM supply_options ORDER BY kind, name')),
             'customers' => array_map(fn($c) => ['id' => (int)$c['id'], 'name' => $c['name']], Db::all('SELECT id, name FROM customers WHERE active = 1 ORDER BY name')),
             'carriers' => array_map(fn($k, $c) => ['id' => $k, 'name' => $c[0]], array_keys(Tracking::CARRIERS), Tracking::CARRIERS),
             'tracker' => Tracking::status(),
@@ -415,7 +417,7 @@ class SupplyController
         $r = $this->find($req);
         $this->must($r, ['bought', 'arrived', 'rejected']);
         $away = ['arrived_on' => null, 'arrived_qty' => null, 'arrived_by' => null, 'arrive_note' => null];
-        $clear = ['status' => 'wait', 'bought_on' => null, 'buy_qty' => null, 'price' => null, 'shipping' => 0, 'buy_note' => null, 'order_no' => null] + $away + Tracking::none();
+        $clear = ['status' => 'wait', 'bought_on' => null, 'buy_qty' => null, 'price' => null, 'shipping' => 0, 'buy_note' => null, 'order_no' => null, 'stock' => null] + $away + Tracking::none();
         // 구매 내역 없이 들어온 줄(시트)은 구매확정으로 가면 살 때 적을 칸이 비므로 바로 구매대기로
         $back = $r['status'] === 'arrived' && $r['bought_on'];
         $this->save($r, $back ? ['status' => 'bought'] + $away : $clear, 'undo');
@@ -437,6 +439,8 @@ class SupplyController
             . self::FROM . " WHERE $where AND r.$col BETWEEN ? AND ? AND r.status IN ('bought', 'arrived')",
             [...$args, "$year-01-01", "$year-12-31"]
         );
+        $cats = array_column(Db::all("SELECT name, category FROM supply_options WHERE kind = 'item'"), 'category', 'name');
+        $rows = array_map(fn($r) => $r + ['category' => self::CATEGORIES[$cats[$r['item']] ?? ''] ?? '미분류'], $rows);
         $cost = array_values(array_filter($rows, fn($r) => $r['price'] !== null));
         $lead = [];
         foreach ($rows as $r) {
@@ -477,6 +481,9 @@ class SupplyController
             }
         }
         $data = ['kind' => $kind, 'name' => $name, 'active' => array_key_exists('active', $in) ? Input::bool($in, 'active') : 1];
+        if ($kind === 'item' && array_key_exists('category', $in)) {
+            $data['category'] = self::category($in);
+        }
         $pw = '';
         if ($kind === 'shop') {
             if (array_key_exists('url', $in)) {
@@ -497,9 +504,15 @@ class SupplyController
             if (!$old) {
                 $id = Db::insert('supply_options', $data);
             } else {
+                if (array_key_exists('category', $data)) {
+                    StockController::keep($old, $data['category']);
+                }
                 Db::update('supply_options', $data, $id);
                 if ($old['name'] !== $name) {
                     Db::query("UPDATE supply_requests SET `$kind` = ? WHERE `$kind` = ?", [$name, $old['name']]);
+                    if ($kind !== 'shop') {
+                        Db::query("UPDATE supply_moves SET `$kind` = ? WHERE `$kind` = ?", [$name, $old['name']]);
+                    }
                 }
             }
             if ($pw !== '' || $clearPw) {
@@ -525,6 +538,9 @@ class SupplyController
     {
         $id = $req->id();
         $old = Db::one('SELECT * FROM supply_options WHERE id = ?', [$id]) ?? throw new HttpException(404, '없는 항목입니다.');
+        if ($old['kind'] === 'item' && $left = StockController::left($old['name'])) {
+            throw new HttpException(409, "재고가 남아 있어 삭제할 수 없습니다 (" . implode(', ', $left) . '). 비품 관리에서 재고를 0으로 맞추거나, 여기서 [사용]을 꺼 주세요.');
+        }
         Db::query('DELETE FROM supply_options WHERE id = ?', [$id]);
         unset($old['login_pw']);
         Audit::log('supply', 'option', $id, 'delete', $old);
@@ -553,6 +569,13 @@ class SupplyController
             $w[] = '(r.customer_id IS NOT NULL OR r.bill_name IS NOT NULL) AND ' . self::BILL . ' = ?';
             $a[] = $bill;
         }
+        $cat = Input::str($in, 'category', 12);
+        if ($cat === 'none') {
+            $w[] = "r.item NOT IN (SELECT name FROM supply_options WHERE kind = 'item' AND category IS NOT NULL)";
+        } elseif ($cat !== null) {
+            $w[] = "r.item IN (SELECT name FROM supply_options WHERE kind = 'item' AND category = ?)";
+            $a[] = $cat;
+        }
         if ($q = Input::str($in, 'q', 50)) {
             $w[] = "CONCAT_WS('|', r.item, r.note, r.asked_by, r.shop, r.buy_note, r.order_no, r.tracking_no) LIKE ?";
             $a[] = '%' . addcslashes($q, '%_\\') . '%';
@@ -574,6 +597,7 @@ class SupplyController
             $out += ['price' => $has ? (int)$r['price'] : null, 'shipping' => (int)$r['shipping'], 'amount' => $has ? $r['price'] + $r['shipping'] : null, 'unit' => $has ? $this->unit($r) : null];
         }
         $out += array_diff_key($this->trackView($r), ['log' => 1]);
+        $out['stock'] = $r['stock'] === null ? null : (int)$r['stock'];
         $out['stage'] = $r['status'] !== 'bought' ? $r['status'] : ($r['carrier'] === null ? 'ordered' : 'shipping');
         $out['wait_days'] = $r['status'] === 'wait' ? Lead::days($r['asked_on'], date('Y-m-d')) : null;
         $out['buy_days'] = Lead::days($r['asked_on'], $r['bought_on']);
@@ -693,7 +717,20 @@ class SupplyController
         } else {
             Db::insert('supply_options', ['kind' => 'shop', 'name' => $data['shop']]);
         }
+        if (array_key_exists('stock', $in)) { // 재고 관리 여부 (12-28 사용자). 빈 값이면 품목 카테고리를 따름
+            $data['stock'] = (string)$in['stock'] === '' ? null : Input::bool($in, 'stock');
+        }
         return $data + ['shipping' => $this->whole($in, 'shipping') ?? 0, 'buy_note' => Input::str($in, 'buy_note', 500)];
+    }
+
+    /** 고른 카테고리. 비면 미분류 */
+    public static function category(array $in): ?string
+    {
+        $v = Input::str($in, 'category', 12);
+        if ($v !== null && !isset(self::CATEGORIES[$v])) {
+            throw HttpException::validation(['category' => '카테고리를 다시 골라 주세요.']);
+        }
+        return $v;
     }
 
     private function option(string $kind, string $name, ?string $old): void

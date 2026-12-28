@@ -2,6 +2,8 @@
 import { api, esc, fail, formData, icon, md, mdhm, modal, num, showErrors, toast, today } from './core.js';
 
 export const MAX_PHOTOS = 4;
+/** 품목 카테고리 (12-28 사용자). goods 만 재고 관리. 서버의 SupplyController::CATEGORIES 와 같음 */
+export const CATEGORIES = [{ id: 'welfare', name: '복리후생비' }, { id: 'expendable', name: '소모품비' }, { id: 'goods', name: '비품구매' }];
 const LEVELS = [['배송 정보 없음', ''], ['배송 준비', ''], ['집화', 'navy'], ['배송 중', 'navy'], ['지점 도착', 'navy'], ['배송 출발', 'navy'], ['배달 완료', 'green']];
 const DONE = 6;
 const day = s => s ? md(`${s} 00:00:00`) : '';

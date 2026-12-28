@@ -1,4 +1,5 @@
 <?php
+use App\Modules\Supply\StockController;
 use App\Modules\Supply\SupplyController;
 
 /** @var App\Core\Router $router */
@@ -6,6 +7,12 @@ $router->add('GET', '/supplies', [SupplyController::class, 'index'], 'supply.req
 $router->add('GET', '/supplies/meta', [SupplyController::class, 'meta'], 'supply.request');
 $router->add('GET', '/supplies/count', [SupplyController::class, 'count'], 'supply.request');
 $router->add('GET', '/supplies/stats', [SupplyController::class, 'stats'], 'supply.manage');
+$router->add('GET', '/supplies/stock', [StockController::class, 'index'], 'supply.request');
+$router->add('GET', '/supplies/stock/log', [StockController::class, 'log'], 'supply.request');
+$router->add('POST', '/supplies/stock/move', [StockController::class, 'move'], 'supply.request');
+$router->add('POST', '/supplies/stock/count', [StockController::class, 'count'], 'supply.manage');
+$router->add('DELETE', '/supplies/stock/moves/{id}', [StockController::class, 'cancel'], 'supply.request');
+$router->add('POST', '/supplies/categories', [StockController::class, 'categories'], 'supply.manage');
 $router->add('POST', '/supplies', [SupplyController::class, 'store'], 'supply.request');
 $router->add('POST', '/supplies/options', [SupplyController::class, 'saveOption'], 'supply.manage');
 $router->add('POST', '/supplies/options/{id}/password', [SupplyController::class, 'shopPassword'], 'supply.login');

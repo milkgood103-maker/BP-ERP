@@ -5,7 +5,7 @@ import { isMobile } from '../mobile.js';
 import { copyText } from '../share.js';
 import { bindSignature, signatureField } from '../signature.js';
 import { receiptModal } from '../supply-receipt.js';
-import { arriveModal, askTrack, canAsk, photoGrid, stagePhotos, trackLink, trackLog, trackPill } from '../supply-parts.js';
+import { arriveModal, askTrack, canAsk, CATEGORIES, photoGrid, stagePhotos, trackLink, trackLog, trackPill } from '../supply-parts.js';
 import { download, makeStyledXlsx } from '../xlsx.js';
 
 export const OWN = 'BP프렌즈';
@@ -20,7 +20,7 @@ const names = (meta, kind) => meta.options.filter(o => o.kind === kind && o.acti
 const named = list => list.map(x => ({ id: x, name: x }));
 const month = (n = 0) => { const [y, m] = today().split('-').map(Number), x = new Date(Date.UTC(y, m - 1 + n, 1)), e = new Date(Date.UTC(y, m + n, 0)); return [x.toISOString().slice(0, 10), e.toISOString().slice(0, 10)]; };
 const RANGES = { all: ['전체 기간', () => ['', '']], this: ['이번 달', () => month()], last: ['지난달', () => month(-1)], year: ['올해', () => [`${today().slice(0, 4)}-01-01`, `${today().slice(0, 4)}-12-31`]] };
-const f = { tab: '', from: '', to: '', center: '', bill: '', q: '' }; // 다른 화면에 다녀와도 조건을 그대로
+const f = { tab: '', from: '', to: '', center: '', bill: '', category: '', q: '' }; // 다른 화면에 다녀와도 조건을 그대로
 
 export async function render(page, actions) {
   const manage = can('supply.manage'), login = can('supply.login');
@@ -39,7 +39,8 @@ export async function render(page, actions) {
       <div class="filters" data-period><div class="seg" role="group" aria-label="요청일 빠른 선택">${Object.entries(RANGES).map(([k, [l]]) => `<button type="button" data-range="${k}">${l}</button>`).join('')}</div>
         <div class="${isMobile() ? 'grid g2' : 'filters'}"><label class="field inline">요청일 시작<input type="date" class="inp sm" name="from"></label><label class="field inline">끝<input type="date" class="inp sm" name="to"></label></div></div>
       <div class="${isMobile() ? 'grid g2' : 'filters'}"><label class="field inline">센터<select class="inp sm" name="center"></select></label>
-      <label class="field inline">청구처<select class="inp sm" name="bill"></select></label></div>
+      <label class="field inline">청구처<select class="inp sm" name="bill"></select></label>
+      <label class="field inline">카테고리<select class="inp sm" name="category">${options([...CATEGORIES, { id: 'none', name: '미분류' }], f.category, { empty: '전체' })}</select></label></div>
       <label class="field inline">찾기<input type="search" class="inp sm" name="q" placeholder="품목, 비고, 신청자, 쇼핑몰, 운송장"></label>
     </div><div data-list></div>`;
   const box = page.querySelector('[data-list]');
@@ -59,7 +60,7 @@ export async function render(page, actions) {
   async function load() {
     const mine = ++seq;
     try {
-      const got = await api('/supplies', { query: { status: f.tab, from: f.from, to: f.to, center: f.center, bill: f.bill, q: f.q } });
+      const got = await api('/supplies', { query: { status: f.tab, from: f.from, to: f.to, center: f.center, bill: f.bill, category: f.category, q: f.q } });
       if (mine !== seq) return; // 늦게 온 앞의 답은 버림
       r = got; draw();
     } catch (e) { fail(e); }
@@ -126,6 +127,9 @@ export async function render(page, actions) {
   const shopOf = name => meta.options.find(o => o.kind === 'shop' && o.name === name);
   const isShopUrl = url => url === NAVER[1] || meta.options.some(o => o.kind === 'shop' && o.url === url);
   const where = x => x.status === 'wait' && x.shop ? `<div class="sub">${esc(x.shop)}</div>` : '';
+  const catOf = item => meta.options.find(o => o.kind === 'item' && o.name === item)?.category || '', catName = item => CATEGORIES.find(c => c.id === catOf(item))?.name || '미분류';
+  /** 구매할 때 고른 값이 먼저, 없으면 품목 카테고리 */
+  const stocked = x => x.stock == null ? catOf(x.item) === 'goods' : !!x.stock;
   const pill = x => `<span class="pill ${STAGE[x.stage][1]}">${STAGE[x.stage][0]}</span>`;
   const age = x => x.wait_days == null ? '' : `<span class="sub${x.wait_days >= LATE ? ' o' : ''}">${x.wait_days ? `${x.wait_days}일째` : '오늘 요청'}</span>`;
   const mailed = x => x.status === 'wait' && x.mail_at ? `<span class="sub" title="${esc(x.mail_by || '')} ${esc(x.mail_at.slice(0, 16))}">승인 메일 ${day(x.mail_at.slice(0, 10))}</span>` : '';
@@ -308,7 +312,7 @@ export async function render(page, actions) {
     const b = (k, l, c = '') => `<button type="button" class="btn${c}" data-a="${k}">${l}</button>`;
     const m = modal(x.item, `<div class="m-kv" style="display:flex;flex-direction:column;gap:9px">
       ${kv('상태', pill(x) + (x.wait_days != null ? ` ${age(x)}` : ''))}${kv('요청', `${day(x.asked_on)} ${esc(x.asked_by)}${x.qty ? ` · ${num(x.qty)}개` : ''}`)}${kv('센터', esc(x.center))}${kv('청구처', esc(x.own_bill ? `${OWN} (당사 부담)` : x.bill))}
-      ${kv('비고', esc(x.note || ''))}${kv('상품', link(x))}
+      ${kv('카테고리', `${catName(x.item)}${x.status === 'rejected' ? '' : ` <span class="sub">${stocked(x) ? '재고 관리함' : '재고 관리 안 함'}</span>`}`)}${kv('비고', esc(x.note || ''))}${kv('상품', link(x))}
       ${kv(x.status === 'wait' ? '쇼핑몰' : '구매', [day(x.bought_on), esc(x.shop || ''), x.buy_qty && `${num(x.buy_qty)}개`].filter(Boolean).join(' · '))}
       ${x.amount == null ? '' : kv('금액', `${won(x.price)}원`) + kv('배송비', `${won(x.shipping)}원`) + kv('합계', `<b>${won(x.amount)}원</b>${x.unit ? ` <span class="sub">개당 ${num(x.unit)}원</span>` : ''}`)}
       ${kv('구매 주기', cycle(x, ' '))}${kv('주문번호', esc(x.order_no || ''))}${kv('배송', x.carrier ? `${trackLink(x, meta.carriers)} ${trackPill(x)}` : '')}
@@ -352,6 +356,7 @@ export async function render(page, actions) {
         <label class="field">구매 수량 (낱개)<input class="inp num" name="buy_qty" inputmode="numeric" value="${x.buy_qty == null ? '' : num(x.buy_qty)}"></label>
         <div class="field">합계 (금액 + 배송비)<div class="ct-v" data-sum></div></div></div>
       <label class="field">쇼핑몰 주문번호<input class="inp" name="order_no" maxlength="50" autocomplete="off" placeholder="적어 두면 같은 주문의 운송장번호를 한 번에 넣을 수 있음" value="${esc(x.order_no || '')}"></label>
+      <label class="m-row" style="align-items:flex-start"><input type="checkbox" name="stock"${stocked(x) ? ' checked' : ''} style="margin-top:3px"><span><b>재고 관리</b> <span class="sub">켜면 도착한 수량이 비품 관리의 재고에 들어갑니다. 이 품목의 카테고리는 ${catName(x.item)}입니다.</span></span></label>
       <label class="field">구매 비고<input class="inp" name="buy_note" maxlength="500" value="${esc(x.buy_note || '')}"></label>
       <datalist id="sup-shops">${names(meta, 'shop').map(s => `<option value="${esc(s)}">`).join('')}</datalist></form>`, { footer: FOOT(), onClose: () => shots.done() }), form = m.el.querySelector('form');
     const val = k => Number(form.elements[k].value.replace(/\D/g, '')) || 0;
@@ -367,7 +372,10 @@ export async function render(page, actions) {
     if (x.buy_photos.length) photoGrid(m.el.querySelector('[data-old]'), x, { manage, key: 'buy_photos', onChange: shots.draw });
     submit(m, form, async () => {
       const body = new FormData();
-      for (const [k, v] of Object.entries(formData(form))) if (k) body.append(k, v);
+      for (const [k, v] of Object.entries(formData(form))) if (k && k !== 'stock') body.append(k, v);
+      // 미분류 품목을 끈 채로 두면 정하지 않은 것으로 보고, 나중에 고른 카테고리를 따름
+      const keep = form.elements.stock.checked;
+      body.append('stock', keep ? '1' : catOf(x.item) || x.stock === 1 ? '0' : '');
       shots.files.forEach(p => body.append('files[]', p.file, p.file.name));
       await api(`/supplies/${x.id}/buy`, { method: 'POST', body }); m.close(); await again('구매 내역을 저장했습니다.');
     });
@@ -402,7 +410,7 @@ export async function render(page, actions) {
       m.el.querySelector('.seg').innerHTML = [['item', '품목'], ['center', '센터'], ['shop', '쇼핑몰'], ...(login ? [['track', '배송 조회']] : [])].map(([k, l]) => `<button type="button" data-k="${k}" aria-pressed="${k === kind}">${l}</button>`).join('');
       m.el.querySelectorAll('[data-k]').forEach(b => { b.onclick = () => { kind = b.dataset.k; show(); }; });
       if (kind === 'track') return trackerForm(m.el.querySelector('[data-body]'));
-      const row = o => `<form class="m-row" data-id="${o.id || ''}"><input class="inp sm" name="name" maxlength="50" aria-label="이름" value="${esc(o.name || '')}" placeholder="${o.id ? '' : '새 이름'}">${o.id ? `<label class="m-row sub" style="flex:none"><input type="checkbox" name="active"${o.active ? ' checked' : ''}>사용</label>` : ''}<button class="btn sm">${o.id ? '저장' : '추가'}</button>${o.id ? '<button type="button" class="btn sm" data-del>삭제</button>' : ''}</form>`;
+      const row = o => `<form class="m-row" data-id="${o.id || ''}"><input class="inp sm" name="name" maxlength="50" aria-label="이름" value="${esc(o.name || '')}" placeholder="${o.id ? '' : '새 이름'}">${kind === 'item' ? `<select class="inp sm" name="category" aria-label="카테고리" style="width:112px;flex:none">${options(CATEGORIES, o.category, { empty: '미분류' })}</select>` : ''}${o.id ? `<label class="m-row sub" style="flex:none"><input type="checkbox" name="active"${o.active ? ' checked' : ''}>사용</label>` : ''}<button class="btn sm">${o.id ? '저장' : '추가'}</button>${o.id ? '<button type="button" class="btn sm" data-del>삭제</button>' : ''}</form>`;
       // 쇼핑몰은 주소·아이디·패스워드까지. type=password 를 쓰면 브라우저가 ERP 로그인 정보를 채워 넣어 글자만 가림
       const shopRow = o => `<form class="m-box" data-id="${o.id || ''}"><div class="m-row"><input class="inp sm" name="name" maxlength="50" aria-label="쇼핑몰 이름" value="${esc(o.name || '')}" placeholder="${o.id ? '' : '새 쇼핑몰 이름'}">${o.id ? `<label class="m-row sub" style="flex:none"><input type="checkbox" name="active"${o.active ? ' checked' : ''}>사용</label>` : ''}</div>
         <label class="field">사이트 주소<input class="inp sm" name="url" maxlength="1000" inputmode="url" autocomplete="off" placeholder="https://" value="${esc(o.url || '')}"></label>
@@ -411,7 +419,7 @@ export async function render(page, actions) {
         ${o.has_pw ? '<label class="m-row sub"><input type="checkbox" name="pw_delete">저장한 패스워드 지우기</label>' : ''}` : ''}
         <div class="m-row"><button class="btn sm">${o.id ? '저장' : '추가'}</button>${login ? '<button type="button" class="btn sm" data-see>패스워드 보기</button>' : ''}${o.id ? '<button type="button" class="btn sm" data-del>삭제</button>' : ''}</div></form>`;
       const line = kind === 'shop' ? shopRow : row;
-      m.el.querySelector('[data-body]').innerHTML = `<div style="display:flex;flex-direction:column;gap:8px">${line({})}<span class="sub">이름을 바꾸면 지난 내역도 새 이름으로 바뀝니다. 사용을 끄거나 삭제해도 지난 내역은 그대로입니다.</span>${meta.options.filter(o => o.kind === kind).map(line).join('')}</div>`;
+      m.el.querySelector('[data-body]').innerHTML = `<div style="display:flex;flex-direction:column;gap:8px">${line({})}<span class="sub">이름을 바꾸면 지난 내역도 새 이름으로 바뀝니다. 사용을 끄거나 삭제해도 지난 내역은 그대로입니다.${kind === 'item' ? ' 비품구매로 고른 품목은 비품 관리에서 재고를 관리합니다.' : ''}</span>${meta.options.filter(o => o.kind === kind).map(line).join('')}</div>`;
       m.el.querySelectorAll('form').forEach(fm => {
         const save = async (path, opt, msg) => { try { await api(path, opt); changed = true; meta = await api('/supplies/meta'); toast(msg); show(); } catch (err) { showErrors(fm, err); } };
         fm.onsubmit = e => { e.preventDefault(); save('/supplies/options', { method: 'POST', body: { kind, id: fm.dataset.id, ...formData(fm) } }, '저장했습니다.'); };
@@ -434,10 +442,10 @@ export async function render(page, actions) {
   function excel() {
     if (!r?.items.length) return toast('내려받을 줄이 없습니다.', true);
     const h = v => ({ v, s: 'head' }), c = v => ({ v, s: 'cell' }), n = v => ({ v, s: 'num' });
-    const rows = [['상태', '요청일', '센터', '신청자', '청구처', '품목', '요청 수량', '비고', '구매일', '쇼핑몰', '구매 수량', '금액', '배송비', '합계', '개당 단가', '도착일', '구매 비고', '이전 구매일', '구매 주기(일)', '택배사', '운송장번호', '주문번호', '받은 수량', '도착 등록', '도착 비고'].map(h),
-      ...r.items.map(x => [c(STAGE[x.stage][0]), c(x.asked_on), c(x.center), c(x.asked_by), c(x.bill), c(x.item), n(x.qty), c(x.note), c(x.bought_on), c(x.shop), n(x.buy_qty), n(x.price), n(x.price == null ? null : x.shipping), n(x.amount), n(x.unit), c(x.arrived_on), c(x.buy_note), c(x.prev_on), n(x.cycle_days), c(meta.carriers.find(k => k.id === x.carrier)?.name), c(x.tracking_no), c(x.order_no), n(x.arrived_qty), c(x.arrived_by), c(x.arrive_note)])];
+    const rows = [['상태', '요청일', '센터', '신청자', '청구처', '품목', '카테고리', '재고 관리', '요청 수량', '비고', '구매일', '쇼핑몰', '구매 수량', '금액', '배송비', '합계', '개당 단가', '도착일', '구매 비고', '이전 구매일', '구매 주기(일)', '택배사', '운송장번호', '주문번호', '받은 수량', '도착 등록', '도착 비고'].map(h),
+      ...r.items.map(x => [c(STAGE[x.stage][0]), c(x.asked_on), c(x.center), c(x.asked_by), c(x.bill), c(x.item), c(catName(x.item)), c(x.status !== 'rejected' && stocked(x) ? '관리' : ''), n(x.qty), c(x.note), c(x.bought_on), c(x.shop), n(x.buy_qty), n(x.price), n(x.price == null ? null : x.shipping), n(x.amount), n(x.unit), c(x.arrived_on), c(x.buy_note), c(x.prev_on), n(x.cycle_days), c(meta.carriers.find(k => k.id === x.carrier)?.name), c(x.tracking_no), c(x.order_no), n(x.arrived_qty), c(x.arrived_by), c(x.arrive_note)])];
     const tab = TABS.find(([k]) => k === f.tab)[1];
-    download(makeStyledXlsx(rows, { sheet: '비품 구매', widths: [11, 12, 12, 10, 16, 16, 9, 26, 12, 13, 9, 12, 10, 12, 10, 12, 20, 12, 10, 14, 16, 18, 9, 10, 20], landscape: true }), `비품구매_${tab.replace(/ /g, '')}_${today()}.xlsx`);
+    download(makeStyledXlsx(rows, { sheet: '비품 구매', widths: [11, 12, 12, 10, 16, 16, 11, 10, 9, 26, 12, 13, 9, 12, 10, 12, 10, 12, 20, 12, 10, 14, 16, 18, 9, 10, 20], landscape: true }), `비품구매_${tab.replace(/ /g, '')}_${today()}.xlsx`);
   }
 
   await load(); // 위의 도우미(const)가 모두 준비된 뒤에 그림

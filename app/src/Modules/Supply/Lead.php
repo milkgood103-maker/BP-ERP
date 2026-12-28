@@ -20,13 +20,13 @@ class Lead
     }
 
     /**
-     * 한 해의 줄을 센터·청구처·품목마다 달별 금액·수량으로
-     * @param array $rows [{m 1~12, center, bill, item, amount, buy_qty}]
+     * 한 해의 줄을 카테고리·센터·청구처·품목마다 달별 금액·수량으로
+     * @param array $rows [{m 1~12, category, center, bill, item, amount, buy_qty}]
      * @return array<string, array<array{name:string, won:int[], qty:int[], won_sum:int, qty_sum:int}>>
      */
     public static function months(array $rows): array
     {
-        $out = ['center' => [], 'bill' => [], 'item' => []];
+        $out = ['category' => [], 'center' => [], 'bill' => [], 'item' => []];
         foreach ($rows as $r) {
             foreach (array_keys($out) as $by) {
                 $x = $out[$by][$r[$by]] ?? ['name' => (string)$r[$by], 'won' => array_fill(0, 12, 0), 'qty' => array_fill(0, 12, 0), 'won_sum' => 0, 'qty_sum' => 0];
