@@ -13,7 +13,7 @@ class Calc
 {
     /** 새 도급사의 처음 값. 디앤비로지스 2026년 10월 정산서의 단가 */
     public const DEFAULTS = ['base' => 3200000, 'lead' => 300000, 'hourly' => 10320, 'holiday' => 190000, 'fee' => 125044, 'ot_x' => 1.5, 'night_x' => 2.0,
-        'health' => 3.595, 'care' => 13.14, 'pension' => 4.75, 'accident' => 2.0, 'employ' => 0.9, 'vat' => 10.0, 'fee_days' => 0];
+        'health' => 3.595, 'care' => 13.14, 'pension' => 4.75, 'accident' => 2.0, 'employ' => 0.9, 'vat' => 10.0, 'fee_days' => 1];
     /** 평일로 이만큼 이어서 출근 기록이 없으면 퇴사했는지 물음 */
     public const GONE = 5;
     /** 구분 (12-23 사용자): 조장은 기본급에 조장 수당(lead)을 더하고 나머지는 피커와 같음 */
@@ -50,7 +50,7 @@ class Calc
             $o[$k] = $o['wage'] * $r[$k] / 100;
         }
         $o['ins'] = $o['health'] + $o['care'] + $o['pension'] + $o['accident'] + $o['employ'];
-        $o['fee'] = $days > 0 || $q['holiday'] > 0 ? $r['fee'] * ($r['fee_days'] ? $inside / $total : 1) : 0; // 하루도 일하지 않은 사람은 관리비도 없음. fee_days = 입사·퇴사한 달은 날짜만큼
+        $o['fee'] = $days > 0 || $q['holiday'] > 0 ? $r['fee'] * ($r['fee_days'] ? $days / $total : 1) : 0; // 하루도 일하지 않은 사람은 관리비도 없음. fee_days = 근무일만큼 (12-28 사용자: 일할계산, 결근일도 뺌. 연차는 근무일)
         $o['total'] = $o['wage'] + $o['ins'] + $o['fee'];
         return $o;
     }
@@ -75,27 +75,35 @@ class Calc
      * 출퇴근 판정(Judge::day)으로 한 달 시간 세기
      *  - 연장은 요청사항에 적은(신청한) 것만, 하루마다 30분 단위 (5분 모자란 것은 봐줌). 22시 뒤는 심야로
      *  - 토·일·휴무일에 나오면 휴일 1일(정액)이고 연장·지각은 따로 세지 않음
-     *  - 기록이 없는 평일은 결근으로 세고 날짜를 알림 (연차면 화면에서 고침)
+     *  - 기록이 없는 평일은 결근으로 세고 날짜를 알림. 연차로 고른 날($marks)은 근무일로 침 (12-28 사용자)
      *  - list 는 날마다 어떻게 셌는지 (12-28 사용자: 급여처럼 일자별 기록). 쉬는 날과 결근도 한 줄씩
      * @param array $days 날짜 => Judge 결과
+     * @param array $marks 날짜 => leave(연차) | absent(결근). 고르지 않은 날은 결근으로 셈
      */
-    public static function hours(array $days, array $p, string $ym, array $holidays, string $today): array
+    public static function hours(array $days, array $p, string $ym, array $holidays, string $today, array $marks = []): array
     {
         $q = array_fill_keys(self::QTY, 0);
         $warn = $missing = $broken = $list = [];
-        $over = 0;
+        $over = $leave = 0;
         [$from, $to] = self::span($p, $ym);
         for ($t = strtotime($from); ($d = date('Y-m-d', $t)) <= $to; $t = strtotime('+1 day', $t)) {
             $off = date('N', $t) >= 6 || isset($holidays[$d]);
             $x = $days[$d] ?? null;
             $label = (int)substr($d, 5, 2) . '/' . (int)substr($d, 8);
             if (!$x) {
+                $mark = $marks[$d] ?? null;
                 if (!$off && $d < $today) {
-                    $q['absent']++;
-                    $missing[] = $label;
+                    if ($mark === 'leave') {
+                        $leave++;
+                    } else {
+                        $q['absent']++;
+                    }
+                    if (!$mark) {
+                        $missing[] = $label;
+                    }
                 }
                 if ($d <= $today) {
-                    $list[] = ['date' => $d, 'type' => $off ? 'off' : ($d < $today ? 'absent' : 'wait'), 'in' => null, 'out' => null];
+                    $list[] = ['date' => $d, 'type' => $off ? 'off' : ($d < $today ? 'absent' : 'wait'), 'mark' => $mark, 'in' => null, 'out' => null];
                 }
                 continue;
             }
@@ -125,7 +133,7 @@ class Calc
             $warn[] = '퇴사일 뒤에 출근 기록이 있음: ' . implode(', ', array_map(fn($d) => (int)substr($d, 5, 2) . '/' . (int)substr($d, 8), $after)) . ' (금액에 넣지 않음)';
         }
         if ($missing) {
-            $warn[] = '출근 기록이 없는 평일 ' . implode(', ', $missing) . ' → 결근으로 계산 (연차면 결근 칸을 고쳐 주세요)';
+            $warn[] = '출근 기록이 없는 평일 ' . implode(', ', $missing) . ' → 결근으로 계산 중. 결근인지 연차인지 골라 주세요';
         }
         if ($broken) {
             $warn[] = '출근이나 퇴근 기록을 확인할 날 ' . implode(', ', $broken);
@@ -133,7 +141,7 @@ class Calc
         if ($over) {
             $warn[] = '신청하지 않은 연장 ' . round($over / 60, 1) . '시간은 넣지 않음';
         }
-        return ['qty' => $q, 'warn' => $warn, 'list' => $list];
+        return ['qty' => $q, 'warn' => $warn, 'list' => $list, 'leave' => $leave, 'unset' => count($missing)];
     }
 
     /** 마지막 출근 뒤로 이어서 기록이 없는 평일 수 ($until 까지) */

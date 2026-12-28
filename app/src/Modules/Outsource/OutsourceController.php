@@ -191,6 +191,31 @@ class OutsourceController
         return $this->view($f, $ym);
     }
 
+    /** 기록 없는 평일이 결근인지 연차인지 (12-28 사용자). 빈 값이면 고르기 전으로 */
+    public function mark(Request $req): array
+    {
+        $f = $this->firm($req->id());
+        $ym = $this->ym($req->get('ym'));
+        $set = [];
+        foreach ((array)$req->get('days', []) as $d => $v) {
+            $d = $this->day($d, '날짜');
+            if (!$d || substr($d, 0, 7) !== $ym || !in_array($v, ['leave', 'absent', ''], true)) {
+                throw new HttpException(422, '이 달의 날짜에서 결근이나 연차를 골라 주세요.');
+            }
+            $set[$d] = $v;
+        }
+        $name = Db::transaction(function () use ($f, $ym, $req, $set) {
+            $b = $this->lock((int)$f['id'], $ym);
+            $p = $this->who($this->at($this->versions((int)$f['id']), $ym), $req);
+            $marks = (json_decode($b['edits'] ?? '', true) ?: [])['marks'] ?? [];
+            $marks[$p['key']] = array_filter($set + ($marks[$p['key']] ?? []));
+            $this->storeEdits($b, ['marks' => array_filter($marks)]);
+            return $p['name'];
+        });
+        Audit::log('outsource', 'bill', (int)$f['id'], 'mark', ['ym' => $ym, 'name' => $name, 'days' => $set]);
+        return $this->view($f, $ym);
+    }
+
     /** 도급사 정산서: 시간과 금액은 비교용으로 두고, 단가테이블에 없는 사람만 파일의 단가로 넣음. 이미 있는 사람의 단가는 바꾸지 않음 */
     public function import(Request $req): array
     {
@@ -324,7 +349,7 @@ class OutsourceController
         foreach ($people as $p) {
             $key = $p['key'];
             $file = $billed[$key] ?? null;
-            $scan = isset($days[$key]) ? Calc::hours($days[$key], $p, $ym, $holidays, $today) : null;
+            $scan = isset($days[$key]) ? Calc::hours($days[$key], $p, $ym, $holidays, $today, $edits['marks'][$key] ?? []) : null;
             $warn = $use === 'scan' ? ($scan['warn'] ?? ['이 달 출퇴근 기록이 없습니다. 시간을 적거나 일하지 않았으면 퇴사일을 적어 주세요']) : ($file ? [] : ['도급사 정산서에 없는 사람입니다']);
             $auto = $use === 'scan' ? ($scan['qty'] ?? null) : ($file ? array_intersect_key($file, array_flip(Calc::QTY)) : null);
             // 시간을 모르는 사람은 금액이 나가지 않게 모두 결근으로
@@ -349,7 +374,7 @@ class OutsourceController
                 array_unshift($warn, '마지막 출근 ' . (int)substr($seen, 5, 2) . '/' . (int)substr($seen, 8) . " 뒤로 평일 {$idle}일째 기록이 없습니다. 퇴사했으면 [퇴사일]을 적어 주세요");
             }
             $upto = ['left_on' => min($today, $p['left_on'] ?? '' ?: $today)] + $p;
-            $rows[] = ['key' => $key, 'name' => $p['name'], 'seen' => $seen, 'worked' => count($days[$key] ?? []), 'list' => $scan['list'] ?? null, 'span' => array_slice(Calc::span($p, $ym), 0, 2), 'gone' => $gone, 'now' => $ym === date('Y-m') ? Calc::person($v['data']['common'], $upto, $ym, $q) : null, 'auto' => $auto, 'qty' => $q, 'scan' => $scan['qty'] ?? null, 'file' => $file, 'warn' => $warn] + ['pay' => Calc::person($v['data']['common'], $p, $ym, $q)]
+            $rows[] = ['key' => $key, 'name' => $p['name'], 'seen' => $seen, 'worked' => count($days[$key] ?? []), 'list' => $scan['list'] ?? null, 'leave' => $use === 'scan' ? $scan['leave'] ?? 0 : 0, 'unset' => $use === 'scan' ? $scan['unset'] ?? 0 : 0, 'span' => array_slice(Calc::span($p, $ym), 0, 2), 'gone' => $gone, 'now' => $ym === date('Y-m') ? Calc::person($v['data']['common'], $upto, $ym, $q) : null, 'auto' => $auto, 'qty' => $q, 'scan' => $scan['qty'] ?? null, 'file' => $file, 'warn' => $warn] + ['pay' => Calc::person($v['data']['common'], $p, $ym, $q)]
                 + ['rate' => array_intersect_key($p, array_flip(['role', 'hired_on', 'left_on', 'allow'])) + array_combine(Calc::OWN, array_map(fn($k) => $p[$k] ?? $v['data']['common'][$k], Calc::OWN))];
         }
         return ['firm' => $f['name'], 'payer' => $f['payer'], 'from_ym' => $v['from_ym'] ?? null, 'common' => $v['data']['common'] ?? null, 'use' => $use, 'rows' => $rows, 'out' => $out,

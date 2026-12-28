@@ -12,6 +12,7 @@ $router->add('DELETE', '/outsource/{id}/rates', [OutsourceController::class, 'dr
 $router->add('GET', '/outsource/{id}/bill', [OutsourceController::class, 'bill'], 'payroll.manage');
 $router->add('PUT', '/outsource/{id}/bill', [OutsourceController::class, 'saveBill'], 'payroll.manage');
 $router->add('PUT', '/outsource/{id}/skip', [OutsourceController::class, 'skip'], 'payroll.manage');
+$router->add('PUT', '/outsource/{id}/mark', [OutsourceController::class, 'mark'], 'payroll.manage');
 $router->add('PUT', '/outsource/{id}/days', [OutsourceController::class, 'saveDays'], 'payroll.manage');
 $router->add('PUT', '/outsource/{id}/leave', [OutsourceController::class, 'leave'], 'payroll.manage');
 $router->add('POST', '/outsource/{id}/import', [OutsourceController::class, 'import'], 'payroll.manage');

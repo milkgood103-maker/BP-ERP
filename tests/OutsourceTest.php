@@ -27,7 +27,8 @@ check('인원별 단가', [round($r['wage']), $r['fee']], [3341280.0, 90000]);
 check('결근 1일', round(Calc::person($c, [], '2026-10', $q(['absent' => 1]))['base']), round(3200000 / 31 * 30));
 $r = Calc::person($c, ['hired_on' => '2026-10-11', 'left_on' => '2026-10-20'], '2026-10', $q());
 check('입사·퇴사한 달', [$r['days'], round($r['base'])], [10, round(3200000 / 31 * 10)]);
-check('퇴사한 달 관리비는 전액, 날짜만큼으로 바꿀 수 있음', array_map(fn($x) => round(Calc::person(['fee_days' => $x] + $c, ['left_on' => '2026-10-08'], '2026-10', $q(['absent' => 1]))['fee'], 2), [0, 1]), [125044.0, round(125044 / 31 * 8, 2)]);
+check('관리비는 근무일만큼, 결근일도 뺌', array_map(fn($x) => round(Calc::person(['fee_days' => $x] + $c, ['left_on' => '2026-10-08'], '2026-10', $q(['absent' => 1]))['fee'], 2), [1, 0]), [round(125044 / 31 * 7, 2), 125044.0]);
+check('관리비 기본은 근무일만큼', round(Calc::person($c, ['hired_on' => '2026-10-22'], '2026-10', $q())['fee'], 2), round(125044 / 31 * 10, 2));
 check('하루도 일하지 않으면 0', (float)Calc::person($c, [], '2026-10', $q(['absent' => 31]))['total'], 0.0);
 check('반올림은 합계에서 한 번', Calc::total([['total' => 100.4], ['total' => 100.4], ['total' => 100.4]], 10), ['supply' => 301, 'vat' => 30, 'sum' => 331]);
 
@@ -50,4 +51,10 @@ check('이어서 기록이 없는 평일', [Calc::idle('2026-12-04', '2026-12-27
 $l = Calc::hours($days + ['2026-12-07' => $d(['ot' => 75, 'fix' => ['ot' => 75]])], ['left_on' => '2026-12-07'], '2026-12', [], '2026-12-08')['list'];
 check('날마다 기록의 구분', array_column($l, 'type'), ['day', 'day', 'day', 'absent', 'holiday', 'off', 'day']);
 check('고친 연장은 적은 대로', [$l[6]['ot'], $l[1]['ot'], $l[1]['night']], [1.25, 5.0, 1.0]);
+// 12-28 사용자: 기록 없는 평일은 결근과 연차 가운데 고름
+$m = fn(array $x) => Calc::hours($days, ['left_on' => '2026-12-04'], '2026-12', [], '2026-12-07', $x);
+check('고르기 전에는 결근', [$m([])['qty']['absent'], $m([])['unset'], $m([])['leave']], [1, 1, 0]);
+check('연차는 결근이 아님', [$m(['2026-12-04' => 'leave'])['qty']['absent'], $m(['2026-12-04' => 'leave'])['unset'], $m(['2026-12-04' => 'leave'])['leave']], [0, 0, 1]);
+check('결근으로 고르면 확인 끝', [$m(['2026-12-04' => 'absent'])['qty']['absent'], $m(['2026-12-04' => 'absent'])['unset']], [1, 0]);
+check('출근한 날의 표시는 쓰지 않음', $m(['2026-12-01' => 'absent'])['qty']['absent'], 1);
 exit($fail ? 1 : 0);
