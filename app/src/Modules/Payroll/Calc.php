@@ -95,13 +95,7 @@ class Calc
                 $row['work'] = self::down(self::rest(isset($x['paid']) ? array_sum(array_map(fn($s) => $s[1] - $s[0], $x['paid'])) : $b - $a, $set), $set['ot_unit']);
                 $row[$row['type']] = $row['work'];
             }
-            if ($a !== null && $b !== null) {
-                // 밤 10시부터 다음 날 오전 6시까지. 신청하지 않은 연장은 뺌
-                $z = $b - ($x['unpaid'] ?? ($row['type'] === 'day' ? $x['over'] : 0));
-                foreach ($x['paid'] ?? [[$a, $z]] as [$s, $e]) {
-                    $row['night'] += ($set['night_dawn'] ? max(0, min($e, 360) - $s) : 0) + max(0, min($e, 1800) - max($s, 1320));
-                }
-            }
+            $row['night'] = self::night($x, $row['type'] === 'day', !empty($set['night_dawn']));
             if (isset($x['fix'])) {
                 $row['fix'] = $x['fix'] + ['was' => $x['was'] ?? null];
             }
@@ -340,6 +334,25 @@ class Calc
     private static function rest(int $stay, array $set): int
     {
         return $stay - ($stay >= $set['rest_60'] ? 60 : ($stay >= $set['rest_30'] ? 30 : 0));
+    }
+
+    /**
+     * 하루의 야간(분): 밤 10시부터 다음 날 오전 6시까지. 신청하지 않은 연장은 뺌. 근태 관리의 일자별 현황도 이것을 씀
+     * @param array $x Judge::day 의 결과
+     * @param bool $dawn 자정부터 오전 6시 사이에 출근한 시간도 셀지 (계산 기준 night_dawn)
+     */
+    public static function night(array $x, bool $weekday, bool $dawn): int
+    {
+        $a = self::min($x['count_from'] ?? $x['in']);
+        $b = self::min($x['out']);
+        if ($a === null || $b === null) {
+            return 0;
+        }
+        $night = 0;
+        foreach ($x['paid'] ?? [[$a, $b - ($x['unpaid'] ?? ($weekday ? $x['over'] : 0))]] as [$s, $e]) {
+            $night += ($dawn ? max(0, min($e, 360) - $s) : 0) + max(0, min($e, 1800) - max($s, 1320));
+        }
+        return $night;
     }
 
     private static function down(int $min, int $unit): int

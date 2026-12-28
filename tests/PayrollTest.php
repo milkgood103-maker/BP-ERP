@@ -115,5 +115,7 @@ check('지급일을 따로 정하면 그 전에 끝난 기간', [Settings::perio
 $p = ['base' => 2090000, 'meal' => 200000, 'car' => 200000];
 check('통상시급 기본은 합계로', [Calc::hourly($p + $base, Settings::DEFAULTS), Calc::hourly($p + $base, ['ordinary_all' => 0] + Settings::DEFAULTS)], [11914, 10000]);
 check('직접 적은 시급과 일급 직원은 그대로', [Calc::hourly(['hourly' => 13000] + $p + $base, Settings::DEFAULTS), Calc::hourly(['basis' => 'day', 'daily' => 100000] + $p + $base, Settings::DEFAULTS)], [13000, 12500]);
+$n = fn(array $x, bool $weekday = true, bool $dawn = false) => Calc::night($x + ['in' => '14:00', 'out' => '23:30', 'over' => 0], $weekday, $dawn);
+check('근태 관리와 함께 쓰는 야간', [$n([]), $n(['over' => 60]), $n(['over' => 60], false), $n(['in' => '05:00', 'out' => '14:00'], true, true), $n(['out' => null])], [90, 30, 90, 60, 0]);
 echo $fail ? "$fail 개 실패\n" : "모두 통과\n";
 exit($fail ? 1 : 0);

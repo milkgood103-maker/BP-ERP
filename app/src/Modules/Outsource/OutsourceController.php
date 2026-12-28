@@ -177,7 +177,7 @@ class OutsourceController
         } catch (\PDOException $e) {
             throw new HttpException(503, '시간 고치기 준비가 아직 끝나지 않았습니다. setup.php 로 DB 업데이트(129)를 먼저 실행해 주세요.');
         }
-        Db::transaction(function () use ($f, $ym, $req) {
+        $save = function () use ($f, $ym, $req) {
             $this->lock((int)$f['id'], $ym);
             $p = $this->who($this->at($this->versions((int)$f['id']), $ym), $req);
             // 앱으로 출퇴근을 찍으려고 가입한 도급 직원은 직원 번호로 (근태 관리에서 고친 것과 한 줄)
@@ -189,7 +189,15 @@ class OutsourceController
             }
             [$from, $to] = Calc::span($p, $ym);
             Fixes::save($user, $from, $to, $req->get('items'), Input::str($req->input(), 'reason', 200));
-        });
+        };
+        if ($req->get('preview')) {
+            // 저장하기 전에 새 값으로 계산한 표 (12-28 사용자). 아무것도 남지 않음
+            return Db::dry(function () use ($save, $f, $ym) {
+                $save();
+                return $this->view($f, $ym);
+            });
+        }
+        Db::transaction($save);
         return $this->view($f, $ym);
     }
 

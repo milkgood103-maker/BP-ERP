@@ -125,4 +125,16 @@ class Db
             throw $e;
         }
     }
+
+    /** 저장했을 때의 결과만 미리 보기: 실행한 뒤 늘 되돌리고 결과를 돌려줌 */
+    public static function dry(callable $fn)
+    {
+        $pdo = self::pdo();
+        $pdo->beginTransaction();
+        try {
+            return $fn();
+        } finally {
+            $pdo->rollBack();
+        }
+    }
 }

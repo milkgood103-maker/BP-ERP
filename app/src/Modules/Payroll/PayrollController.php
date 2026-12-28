@@ -74,14 +74,25 @@ class PayrollController
     {
         $this->ready();
         $t = $this->fromBody($req);
-        Db::transaction(function () use ($t, $req) {
+        $save = function () use ($t, $req) {
             if ($this->lock($t)['result'] !== null) {
                 throw new HttpException(409, '확정한 급여입니다. 확정을 풀고 고쳐 주세요.');
             }
             Fixes::save($t['user'], $t['from'], $t['to'], $req->get('items'), Input::str($req->input(), 'reason', 200));
-        });
-        $this->scans = null;
-        return $this->detail($this->target($t['user_id'], $t['from'], $t['to'], $t['pay_on']));
+        };
+        $show = function () use ($t) {
+            $this->scans = null;
+            return $this->detail($this->target($t['user_id'], $t['from'], $t['to'], $t['pay_on']));
+        };
+        if ($req->get('preview')) {
+            // 저장하기 전에 새 값으로 계산한 표 (12-28 사용자). 아무것도 남지 않음
+            return Db::dry(function () use ($save, $show) {
+                $save();
+                return $show();
+            });
+        }
+        Db::transaction($save);
+        return $show();
     }
 
     /** 고른 사람만 확정. 화면에서 본 금액과 다르면 멈춤 */
@@ -711,7 +722,7 @@ class PayrollController
         $out = ['user_id' => $t['user_id'], 'name' => $done ? $r['name'] : $t['user']['name'], 'from' => $t['from'], 'to' => $t['to'], 'pay_on' => $t['pay_on'],
             'id' => $s ? (int)$s['id'] : null, 'status' => $done ? 'confirmed' : ((int)($s['hold'] ?? 0) ? 'hold' : 'draft'),
             'confirmed_at' => $s['confirmed_at'] ?? null, 'sent_at' => $s['sent_at'] ?? null, 'seen_at' => $s['seen_at'] ?? null,
-            'edits' => $done ? $r['edits'] : $t['edits'], 'profile' => $done ? $r['profile'] : $t['profile'], 'result' => ['days' => $this->asked($t, $r['days'] ?? [])] + $r, 'changed' => $done ? $this->changed($t, $r) : [], 'redo' => $done ? $this->redo($t, $r) : null, 'late_cut' => Settings::policy()['late_cut'],
+            'edits' => $done ? $r['edits'] : $t['edits'], 'profile' => $done ? $r['profile'] : $t['profile'], 'result' => ['days' => $this->asked($t, $r['days'] ?? [])] + $r, 'changed' => $done ? $this->changed($t, $r) : [], 'redo' => $done ? $this->redo($t, $r) : null, 'late_cut' => Settings::policy()['late_cut'], 'holidays' => array_values(array_filter(array_keys(Settings::holidays()), fn($d) => $d >= $t['from'] && $d <= $t['to'])),
             'slip' => self::paper($r + ['name' => $t['user']['name'], 'paid_on' => $t['pay_on'], 'profile' => $t['profile']], $t['user_id'])];
         return $out;
     }

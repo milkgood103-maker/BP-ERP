@@ -12,6 +12,8 @@ use App\Core\LoginGuard;
 use App\Core\Parts;
 use App\Core\Request;
 use App\Modules\Core\Affiliation;
+use App\Modules\Payroll\Calc;
+use App\Modules\Payroll\Settings;
 
 /** 근태 관리: 구글 시트에서 받은 출퇴근 기록 조회. 찍힌 기록은 구글 시트에서 고치고, 급여 관리에서 고친 시간(Fixes)은 따로 저장해 겹쳐 봄 */
 class AttendanceController
@@ -29,6 +31,23 @@ class AttendanceController
             throw new HttpException(422, '기간은 두 달 안으로 골라 주세요.');
         }
         $set = $this->all();
+        return [
+            'items' => $this->items($from, $to, $set),
+            // 시트에서 사라져 계산에서 빠진 기록
+            'removed' => Db::all('SELECT scanned_at, work_date, worker, kind, center, removed_at FROM attendance_scans
+                WHERE work_date BETWEEN ? AND ? AND removed_at IS NOT NULL ORDER BY removed_at DESC, scanned_at', [$from, $to]),
+            'today' => date('Y-m-d'),
+            'holidays' => array_values(array_filter(array_keys(Overtime::holidays()), fn($d) => $d >= $from && $d <= $to)),
+            'sync' => $this->sync($set),
+            'grace' => $this->grace($set),
+            'users' => Auth::can('attendance.edit') ? $this->fixable() : (object)[],
+            'me' => PunchController::workerKey(Auth::user()),
+        ];
+    }
+
+    /** 사람별·날짜별 판정. $only 는 한 사람만 볼 때 그 근태 이름 키 */
+    private function items(string $from, string $to, array $set, ?string $only = null): array
+    {
         $group = $phones = [];
         $app = LoginGuard::ready() ? ', user_id, place, distance_m, mock, device_hash' : ''; // 앱에서 찍은 기록 (080)
         foreach (Fixes::apply(Db::all("SELECT scanned_at, work_date, worker, worker_key, kind, center, job, company, shift, note, extra$app
@@ -36,7 +55,9 @@ class AttendanceController
             if (!empty($s['device_hash'])) {
                 $phones[$s['work_date'] . $s['device_hash']][$s['user_id']] = true;
             }
-            $group[$s['work_date'] . '|' . $s['worker_key']][] = $s;
+            if ($only === null || $only === $s['worker_key']) {
+                $group[$s['work_date'] . '|' . $s['worker_key']][] = $s;
+            }
         }
         $now = time();
         $overtime = Overtime::load($from, $to);
@@ -44,17 +65,25 @@ class AttendanceController
         // 등록한 직원은 직원 등록의 소속, 아니면 설문에 적은 소속. 급여 지급처 이름은 보내지 않음
         $staff = Affiliation::byWorker();
         $company = fn(array $s) => (array_key_exists($s['worker_key'], $staff) ? $staff[$s['worker_key']] : Affiliation::shown($s['company'])) ?? '없음';
-        return [
-            'items' => array_map(fn($scans) => ['company' => $company($scans[0])] + Judge::day($scans, $this->grace($set), $now, $overtime->rule($scans[0]['worker_key'], $scans[0]['work_date'])) + ['asks' => $asks[$scans[0]['worker_key']][$scans[0]['work_date']] ?? [], 'app' => self::appInfo($scans, $phones)], array_values($group)),
-            // 시트에서 사라져 계산에서 빠진 기록
-            'removed' => Db::all('SELECT scanned_at, work_date, worker, kind, center, removed_at FROM attendance_scans
-                WHERE work_date BETWEEN ? AND ? AND removed_at IS NOT NULL ORDER BY removed_at DESC, scanned_at', [$from, $to]),
-            'today' => date('Y-m-d'),
-            'sync' => $this->sync($set),
-            'grace' => $this->grace($set),
-            'users' => Auth::can('attendance.edit') ? $this->fixable() : (object)[],
-            'me' => PunchController::workerKey(Auth::user()),
-        ];
+        $grace = $this->grace($set);
+        $holidays = Overtime::holidays();
+        try {
+            $dawn = !empty(Settings::policy()['night_dawn']);
+        } catch (\PDOException $e) {
+            $dawn = false; // 급여 표(090)가 없는 곳
+        }
+        $out = [];
+        foreach ($group as $scans) {
+            [$key, $date] = [$scans[0]['worker_key'], $scans[0]['work_date']];
+            $x = Judge::day($scans, $grace, $now, $overtime->rule($key, $date));
+            if (isset($x['fix'])) {
+                $raw = $scans[0]['fix']['raw'];
+                $x['fix']['was'] = $raw ? array_intersect_key(Judge::day($raw, $grace, $now), ['in' => 1, 'out' => 1]) : null;
+            }
+            $off = $x['holiday'] || Overtime::isOff($date, $holidays);
+            $out[] = ['company' => $company($scans[0])] + $x + ['off' => $off, 'night' => Calc::night($x, !$off, $dawn), 'asks' => $asks[$key][$date] ?? [], 'app' => self::appInfo($scans, $phones)];
+        }
+        return $out;
     }
 
     /** 출퇴근·연장 시간을 고칠 수 있는 직원 {근태 이름 키: 직원 번호}. 직원 등록이 없는 사람은 빠짐 */
@@ -90,7 +119,15 @@ class AttendanceController
         }
         $from = $this->date($req->get('from'), date('Y-m-01'));
         $to = $this->date($req->get('to'), date('Y-m-t'));
-        Db::transaction(fn() => Fixes::save($user, $from, $to, $req->get('items'), Input::str($req->input(), 'reason', 200)));
+        $save = fn() => Fixes::save($user, $from, $to, $req->get('items'), Input::str($req->input(), 'reason', 200));
+        if ($req->get('preview')) {
+            // 저장하기 전에 새 값으로 계산한 그 직원의 줄 (12-28 사용자). 아무것도 남지 않음
+            return Db::dry(function () use ($save, $from, $to, $user) {
+                $save();
+                return ['items' => $this->items($from, $to, $this->all(), PunchController::workerKey($user))];
+            });
+        }
+        Db::transaction($save);
         return ['ok' => true];
     }
 

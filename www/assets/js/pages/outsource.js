@@ -4,8 +4,8 @@ import { colName, download, makeFormBook, readBook } from '../xlsx.js';
 import { comma, liveComma } from './quotes.js';
 import { settleMonth } from '../settle-import.js';
 import { once } from '../payslip.js';
-import { dayForm } from '../day-form.js';
-import { askCell, askClicks, WORK_NOTE, workText, workTotal } from '../day-status.js';
+import { dayTable } from '../day-form.js';
+import { WORK_NOTE } from '../day-status.js';
 
 const TABS = [['bill', '월 정산'], ['rates', '단가테이블']];
 const QTY = [['absent', '결근', '일'], ['ot', '연장', '시간'], ['night', '심야', '시간'], ['holiday', '휴일', '일'], ['late', '지각·조퇴', '시간']];
@@ -72,42 +72,53 @@ async function bill(box, actions, f, ym, go) {
     if (!x) return;
     let typed = false;
     const tag = { off: '쉬는 날', wait: '아직 기록 없음', holiday: '휴일근무 1일' };
-    const hour = v => v ? `${n(v)}시간` : '—';
-    const was = y => { const w = y.fix.was, t = y.fix.in || y.fix.out ? `원래 ${w ? `${w.in || '기록 없음'} ~ ${w.out || '기록 없음'}` : '기록 없음'}` : '연장 시간만 고침'; return [t, y.fix.by, y.fix.reason].filter(Boolean).join(' · '); };
     /** 기록 없는 평일: 결근과 연차 가운데 고르기 (12-28 사용자). 고르기 전에는 결근으로 계산 */
     const pick = y => done ? `<b class="sub${y.mark === 'leave' ? '' : ' o'}">${y.mark === 'leave' ? '연차' : '결근'}</b>` : `<span class="seg" role="group" aria-label="${md(y.date)} 결근·연차" style="display:inline-flex;width:auto;vertical-align:middle">${[['absent', '결근'], ['leave', '연차']].map(([k, l]) => `<button type="button" data-mark="${k}" data-date="${y.date}" aria-pressed="${y.mark === k}">${l}</button>`).join('')}</span>${y.mark ? '' : ' <span class="pill orange">확인 필요</span>'}`;
+    const hour = v => v ? `${n(v)}시간` : '—';
     const body = () => { const list = x.list || [], hand = Object.keys(r.edits[key] || {}).length, unset = list.filter(y => y.type === 'absent' && !y.mark); return `<div class="sub">근무 ${x.pay.days}/${x.pay.month_days}일 = ${md(x.span?.[0] || `${ym}-01`)}부터 ${md(x.span?.[1] || `${ym}-${x.pay.month_days}`)}까지의 날수에서 결근 ${n(x.qty.absent)}일을 뺀 것. 쉬는 토·일·휴무일${r.open ? ', 아직 오지 않은 날' : ''}, 연차는 근무일에 들어갑니다.</div>
       ${unset.length && !done ? `<div class="notice">${icon.shield}<div>기록이 없는 평일 <b>${unset.length}일</b>을 결근으로 계산하고 있습니다. 날마다 결근이나 연차를 골라 주세요. 누르면 바로 저장됩니다.<div style="display:flex;gap:6px;margin-top:8px"><button type="button" class="btn sm" data-all="absent">남은 날 모두 결근</button><button type="button" class="btn sm" data-all="leave">남은 날 모두 연차</button></div></div></div>` : ''}
       ${hand && !done ? '<div class="sub o">표에 직접 적은 시간이 있습니다. 그 칸은 일자별 현황이 아니라 적은 숫자로 계산합니다.</div>' : ''}${r.use === 'file' ? '<div class="sub o">이 달 금액은 도급사 정산서의 시간으로 계산했습니다. 아래는 ERP 근태입니다.</div>' : ''}
-      ${list.length ? `<div class="scroll-x"><table class="t"><thead><tr><th>날짜</th><th>출근</th><th>퇴근</th><th class="r">지각·조퇴</th><th class="r">연장</th><th>신청·승인</th><th class="r">심야</th><th class="r">근무시간</th><th>구분</th></tr></thead><tbody>${list.map(y => `<tr><td>${md(y.date)}(${wd(y.date)})</td><td>${esc(y.in || '—')}</td><td>${esc(y.out || '—')}</td><td class="r">${hour(y.late)}</td><td class="r">${hour(y.ot)}</td><td>${askCell(y)}</td><td class="r">${hour(y.night)}</td><td class="r">${workText(y)}</td><td class="wrap">${y.type === 'absent' ? pick(y) : tag[y.type] ? `<span class="sub">${tag[y.type]}</span>` : ''} ${y.check ? '<span class="pill orange">확인 필요</span>' : ''} ${y.why ? `<span class="sub o">${esc(y.why)}</span>` : ''} ${y.fix ? `<span class="pill navy">고침</span> <span class="sub">${esc(was(y))}</span>` : ''}</td></tr>`).join('')}</tbody><tfoot><tr><td><b>합계</b></td><td colspan="2">${list.filter(y => y.in || y.out).length}일 출근</td>${['late', 'ot'].map(k => `<td class="r"><b>${hour(sum(list, y => y[k]))}</b></td>`).join('')}<td></td><td class="r"><b>${hour(sum(list, y => y.night))}</b></td><td class="r">${workTotal(list)}</td><td>${n(sum(list, y => y.type === 'holiday' ? 1 : 0))}일 휴일근무</td></tr></tfoot></table></div><span class="sub">${WORK_NOTE} 도급비 금액은 근무일과 연장·심야·휴일로 계산합니다.</span>` : `<div class="empty">${done ? '확정할 때 일자별 현황을 남기지 않은 달입니다.' : '이 달 출퇴근 기록이 없습니다.'}</div>`}`; };
+      ${list.length ? `<div data-table></div><span class="sub">${WORK_NOTE} 도급비 금액은 근무일과 연장·심야·휴일로 계산합니다.</span>` : `<div class="empty">${done ? '확정할 때 일자별 현황을 남기지 않은 달입니다.' : '이 달 출퇴근 기록이 없습니다.'}</div>`}`; };
     const m = modal(`${x.name} · ${ymText(ym)} 일자별 현황`, body(),
     { wide: true, footer: `<button type="button" class="btn" data-close>닫기</button>${done ? '' : '<button type="button" class="btn primary" data-fix>출퇴근·연장 고치기</button>'}`, canClose: () => !typed || confirm('적던 내용을 버리고 닫을까요?') });
-    m.el.style.maxWidth = '1080px';
-    const asks = () => askClicks(m.el, { name: x.name, find: d => x.list.find(y => y.date === d), leave: m.close, note: '도급비의 연장은 설문에 적은 시간으로 계산합니다. 여기서 승인해도 도급비 금액은 바뀌지 않습니다.', stop: () => dirty ? '표에서 고친 시간을 먼저 저장해 주세요.' : '', done: async () => {
-      r = await api(`/outsource/${f.id}/bill`, { query: { ym } }); draw(); x = r.rows.find(y => y.key === key) || x; m.el.querySelector('.mb').innerHTML = body(); asks();
-    } });
-    asks();
-    m.el.querySelector('.mb').onclick = async e => {
+    m.el.style.maxWidth = '1280px';
+    const mb = m.el.querySelector('.mb');
+    const again = () => { typed = false; m.close(); dayModal(key); };
+    const find = v => v.rows.find(y => y.key === key) || x;
+    const fresh = async () => { r = await api(`/outsource/${f.id}/bill`, { query: { ym } }); draw(); x = find(r); };
+    const redraw = () => { mb.innerHTML = body(); show(); };
+    /** 보기와 고치기가 같은 표 (12-28 사용자) */
+    const show = (edit = false) => {
+      const box = mb.querySelector('[data-table]') || (edit ? mb.appendChild(document.createElement('div')) : null);
+      if (!box) return;
+      const shape = list => (list || []).map(y => ({ ...y, ot: (y.ot || 0) * 60, night: (y.night || 0) * 60, dayOff: ['off', 'holiday'].includes(y.type), offText: y.type === 'holiday' ? '1일' : '',
+        tail: [y.type === 'absent' ? (edit ? `<span class="sub${y.mark === 'leave' ? '' : ' o'}">${y.mark === 'leave' ? '연차' : y.mark ? '결근' : '결근 (고르기 전)'}</span>` : pick(y)) : tag[y.type] ? `<span class="sub">${tag[y.type]}</span>` : '', y.why ? `<span class="sub o">${esc(y.why)}</span>` : ''].filter(Boolean).join(' ') }));
+      const send = more => api(`/outsource/${f.id}/days`, { method: 'PUT', body: { ym, key, ...more } });
+      dayTable(box, {
+        edit, from: x.span?.[0], to: x.span?.[1], rows: () => shape(x.list), noOff: true, late: hour, labels: { night: '심야', tail: '구분' }, foot: list => `${list.filter(y => y.type === 'holiday').length}일 휴일근무`,
+        hint: '연장 칸에는 밤 10시 뒤 심야까지 더한 시간을 적습니다. 토·일·휴무일은 나오면 시간과 상관없이 휴일 1일입니다.',
+        ask: { name: x.name, leave: m.close, note: '도급비의 연장은 설문에 적은 시간으로 계산합니다. 여기서 승인해도 도급비 금액은 바뀌지 않습니다.', stop: () => dirty ? '표에서 고친 시간을 먼저 저장해 주세요.' : '' },
+        fresh: edit ? fresh : async () => { await fresh(); redraw(); },
+        cancel: again, preview: async items => shape(find(await send({ items, preview: 1 })).list),
+        save: async b => { r = await send(b); draw(); again(); toast(`${b.items.length}일을 저장하고 다시 계산했습니다.`); },
+      });
+    };
+    show();
+    mb.onclick = async e => {
       const b = e.target.closest('[data-mark], [data-all]');
       if (!b || b.disabled) return;
       if (dirty) return toast('표에서 고친 시간을 먼저 저장해 주세요.', true);
       const days = b.dataset.all ? Object.fromEntries(x.list.filter(y => y.type === 'absent' && !y.mark).map(y => [y.date, b.dataset.all])) : { [b.dataset.date]: b.getAttribute('aria-pressed') === 'true' ? '' : b.dataset.mark };
       m.el.querySelectorAll('[data-mark], [data-all]').forEach(i => { i.disabled = true; });
-      try { r = await api(`/outsource/${f.id}/mark`, { method: 'PUT', body: { ym, key, days } }); draw(); x = r.rows.find(y => y.key === key) || x; } catch (err) { fail(err); }
-      m.el.querySelector('.mb').innerHTML = body();
-      asks();
+      try { r = await api(`/outsource/${f.id}/mark`, { method: 'PUT', body: { ym, key, days } }); draw(); x = find(r); } catch (err) { fail(err); }
+      redraw();
     };
     m.el.querySelector('[data-fix]')?.addEventListener('click', () => {
       if (dirty) return toast('표에서 고친 시간을 먼저 저장해 주세요.', true);
-      const mb = m.el.querySelector('.mb');
-      mb.onclick = null;
       m.el.querySelector('.mf').remove();
       mb.addEventListener('input', () => { typed = true; });
-      const again = () => { typed = false; m.close(); dayModal(key); };
-      dayForm(mb, { from: x.span[0], to: x.span[1], days: (x.list || []).filter(y => y.in || y.out), cancel: again, offNote: '토·일·휴무일은 나오면 시간과 상관없이 휴일 1일입니다.', save: async b => {
-        r = await api(`/outsource/${f.id}/days`, { method: 'PUT', body: { ym, key, ...b } });
-        draw(); again(); toast(`${b.items.length}일을 저장하고 다시 계산했습니다.`);
-      } });
+      mb.innerHTML = '<div data-table></div>';
+      show(true);
     });
   }
 

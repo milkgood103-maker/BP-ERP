@@ -1,8 +1,8 @@
 // 근태 관리: 구글 시트(출퇴근 설문 응답)에서 받은 기록을 일별·월별로 보기. 찍힌 기록은 시트에서, 계산에 쓰는 시간은 직원 창의 [출퇴근·연장 고치기]에서 고침
 import { api, can, d, esc, fail, formData, icon, md, mdhm, modal, options, pad, showErrors, toast } from '../core.js';
 import { download, makeFormBook, readBook } from '../xlsx.js';
-import { dayForm } from '../day-form.js';
-import { askCell, askClicks, WORK_NOTE, workText, workTotal } from '../day-status.js';
+import { dayTable } from '../day-form.js';
+import { askCell, WORK_NOTE } from '../day-status.js';
 import { sheetScript } from '../attendance-script.js';
 import { isMobile } from '../mobile.js';
 import { far, position } from '../geo.js';
@@ -238,21 +238,36 @@ export async function render(page, actions) {
     if (!w) return;
     let typed = false;
     const id = !isMobile() && data.users[w.key], ym = f.date.slice(0, 7); // 고치기는 PC에서, 직원 등록이 있는 사람만
-    const box = modal(`${w.worker} · ${Number(ym.slice(5))}월 일자별 현황`, `<div class="kpis" style="grid-template-columns:repeat(${isMobile() ? 2 : 4},1fr);gap:8px">${[['출근', `${w.count}일`], ['지각', `${w.late}회 ${w.lateMin ? `(${w.lateMin}분)` : ''}`], ['추가근무', dur(w.ot)], ['인정 시간', `${hours(w.work)}시간`]].map(([l, v]) => `<div class="kpi" style="padding:12px"><span class="l">${l}</span><b>${v}</b></div>`).join('')}</div>
-      ${isMobile() ? `<div class="m-list">${[...w.days].reverse().map(x => card(x, `<b class="m-cust">${md(x.date)} (${weekday(x.date)})</b>`, [x.center, shiftText(x)], 'div')).join('')}</div>` : `<div class="scroll-x"><table class="t"><thead><tr><th>날짜</th><th>근무지</th><th>근무조</th><th>출근</th><th>퇴근</th><th>상태</th><th>연장</th><th>신청·승인</th><th class="r">근무시간</th><th>요청사항</th></tr></thead><tbody>${w.days.map(x => `<tr><td>${md(x.date)} (${weekday(x.date)})</td><td>${esc(x.center || '—')}</td><td>${esc(shiftText(x))}</td><td>${x.in || '—'}</td><td>${x.out || '—'}</td><td>${pills(x)}${x.why ? `<div class="sub o" style="white-space:normal">${esc(x.why)}</div>` : ''}</td><td>${x.ot ? `<b>${dur(x.ot)}</b>` : '—'}</td><td>${askCell(x)}</td><td class="r">${workText(x)}</td><td class="wrap">${esc(x.note)}</td></tr>`).join('')}</tbody><tfoot><tr><td><b>합계</b></td><td colspan="5">${w.count}일</td><td><b>${dur(w.ot)}</b></td><td></td><td class="r">${workTotal(w.days)}</td><td></td></tr></tfoot></table></div>`}
-      <span class="sub">${WORK_NOTE} 잘못된 기록은 구글 시트에서 고치면 10분 안에 여기에도 바뀝니다(최근 100일 기록). "시간 고침"은 ERP에서 출퇴근·연장을 고친 날이고, 시트가 다시 들어와도 고친 값이 그대로입니다.${!editable || isMobile() || id ? '' : w.key === data.me ? ' 본인 시간은 다른 수석이나 대표가 고칩니다.' : ' 직원 등록이 없는 사람은 ERP에서 시간을 고칠 수 없습니다.'}</span>`,
+    const kpis = days => {
+      const x = byWorker(days)[0] || { count: 0, late: 0, lateMin: 0, work: 0 }, off = sum(days.filter(y => y.off), 'work');
+      return [['출근', `${x.count}일`], ['지각', `${x.late}회 ${x.lateMin ? `(${x.lateMin}분)` : ''}`], ['연장', dur(sum(days.filter(y => !y.off), 'ot'))], ['토·휴일', dur(off)], ['근무시간', dur(x.work)]].map(([l, v]) => `<div class="kpi" style="padding:12px"><span class="l">${l}</span><b>${v}</b></div>`).join('');
+    };
+    const box = modal(`${w.worker} · ${Number(ym.slice(5))}월 일자별 현황`, `<div class="kpis" style="grid-template-columns:repeat(${isMobile() ? 2 : 5},1fr);gap:8px">${kpis(w.days)}</div>
+      ${isMobile() ? `<div class="m-list">${[...w.days].reverse().map(x => card(x, `<b class="m-cust">${md(x.date)} (${weekday(x.date)})</b>`, [x.center, shiftText(x)], 'div')).join('')}</div>` : '<div data-table></div>'}
+      <span class="sub" data-note>${WORK_NOTE} 잘못된 기록은 구글 시트에서 고치면 10분 안에 여기에도 바뀝니다(최근 100일 기록). "고침"은 ERP에서 출퇴근·연장을 고친 날이고, 시트가 다시 들어와도 고친 값이 그대로입니다.${!editable || isMobile() || id ? '' : w.key === data.me ? ' 본인 시간은 다른 수석이나 대표가 고칩니다.' : ' 직원 등록이 없는 사람은 ERP에서 시간을 고칠 수 없습니다.'}</span>`,
       { wide: true, footer: id ? '<button type="button" class="btn" data-close>닫기</button><button type="button" class="btn primary" data-edit>출퇴근·연장 고치기</button>' : '', canClose: () => !typed || confirm('적던 내용을 버리고 닫을까요?') });
-    box.el.style.maxWidth = '1160px';
-    const reopen = () => { typed = false; box.close(); person(byWorker(month()).find(x => x.key === w.key)); };
-    askClicks(box.el, { name: w.worker, find: date => w.days.find(x => x.date === date), leave: box.close, done: async () => { await load(true); reopen(); } });
+    if (isMobile()) return;
+    box.el.style.maxWidth = '1400px';
+    const mine = () => month().filter(x => x.key === w.key), reopen = () => { typed = false; box.close(); person(byWorker(month()).find(x => x.key === w.key)); };
+    /** 보기와 고치기가 같은 표 (12-28 사용자) */
+    const show = edit => {
+      const shape = list => list.map(x => ({ ...x, raw: x, dayOff: x.off, late: x.late + x.early, ot: x.off ? 0 : x.ot, off: x.off ? x.work : 0, auto: x.off ? x.work : x.ot, shift: `${esc(shiftText(x))}<div class="sub">${esc(x.center || '')}</div>`,
+        tail: [pills({ ...x, fix: null }), x.why ? `<span class="sub o">${esc(x.why)}</span>` : '', x.note ? `<div class="sub">${esc(x.note)}</div>` : ''].filter(Boolean).join(' ') }));
+      const send = more => api('/attendance/days', { method: 'PUT', body: { user_id: id, from: `${ym}-01`, to: monthEnd(ym), ...more } });
+      dayTable(box.el.querySelector('[data-table]'), {
+        edit, from: `${ym}-01`, to: monthEnd(ym), holidays: data.holidays, rows: () => shape(mine()), shift: true, labels: { tail: '상태·요청사항' },
+        ask: { name: w.worker, leave: box.close }, fresh: edit ? () => load(true) : async () => { await load(true); reopen(); }, cancel: reopen,
+        preview: async items => shape((await send({ items, preview: 1 })).items),
+        painted: rows => { box.el.querySelector('.kpis').innerHTML = kpis(rows.filter(x => x.raw).map(x => x.raw)); },
+        save: async b => { await send(b); await load(true); reopen(); toast(`${b.items.length}일을 고쳤습니다.`); },
+      });
+    };
+    show(false);
     box.el.querySelector('[data-edit]')?.addEventListener('click', () => {
-      const mb = box.el.querySelector('.mb');
       box.el.querySelector('.mf').remove();
-      mb.addEventListener('input', () => { typed = true; });
-      dayForm(mb, { from: `${ym}-01`, to: monthEnd(ym), days: w.days.map(x => ({ ...x, auto: x.holiday ? x.work : x.ot, check: has(x, ...NEEDS) })), cancel: reopen, save: async b => {
-        await api('/attendance/days', { method: 'PUT', body: { user_id: id, from: `${ym}-01`, to: monthEnd(ym), ...b } });
-        await load(true); reopen(); toast(`${b.items.length}일을 고쳤습니다.`);
-      } });
+      box.el.querySelector('[data-note]').remove();
+      box.el.querySelector('.mb').addEventListener('input', () => { typed = true; });
+      show(true);
     });
   }
 
