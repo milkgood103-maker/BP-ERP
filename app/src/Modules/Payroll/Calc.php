@@ -8,6 +8,7 @@ namespace App\Modules\Payroll;
  * 기준은 사용자가 만들던 엑셀 "BP_근태 및 급여 관리 내역"(11월)이고, 엑셀에 없는 것은 "정규직 및 임시직 급여 운영 서식"(10월)을 따름.
  *  - 기본급·식대·차량유지비 = 월액 × 출근한 평일 ÷ 기간의 평일(휴무일 제외). 일급·시급은 나온 만큼
  *  - 추가수당 = 시급 × 배율 × 시간. 토요일·휴일은 첫 출근부터 마지막 퇴근까지에서 휴게시간을 빼고 단위 시간 아래는 버림
+ *  - 임시직은 토요일·일요일·휴무일에도 계약한 일급·시급만 (12-28 사용자: 1.5배 없음). 직원별 설정이나 그 지급에서 배율을 주도록 고를 수 있음. 일급은 8시간을 하루로 봄
  *  - 공제: 정규직은 간이세액표와 4대보험, 임시직은 3%와 0.3% (12-22 사용자: 임시직은 3.3%로만). 10원 아래는 버림
  * 엑셀과 다른 것 (12-22 사용자): 지각·조퇴는 규정이 없어 빼지 않고 분만 보여 줌. 빼도록 바꾸면 실제 분만큼만. 신청하지 않은 연장은 넣지 않고 확인할 것에 남김
  */
@@ -34,6 +35,11 @@ class Calc
         $start = max($from, $p['hired_on'] ?? $from);
         $end = min($to, $p['left_on'] ?? $to);
         $hour = self::hourly($p, $set);
+        $temp = $p['kind'] === 'business';
+        $plain = $temp && (isset($edits['temp_extra']) ? $edits['temp_extra'] !== 'yes' : empty($p['temp_extra'])); // 토·휴일도 계약 단가만
+        if ($plain) {
+            $set['sat_rate'] = $set['hol_rate'] = $set['hol_over_rate'] = 1;
+        }
         $leave = array_flip($edits['leave'] ?? []);
 
         $n = ['weekdays' => 0, 'worked' => 0.0, 'leave' => 0, 'late' => 0, 'regular' => 0, 'ot' => 0, 'sat' => 0, 'hol' => 0, 'hol_over' => 0, 'night' => 0, 'over' => 0, 'days' => 0, 'total' => 0];
@@ -161,19 +167,24 @@ class Calc
         $add('car', '차량유지비', $p['car'] * $part, $how($p['car']));
         $free = min(self::FREE, (int)floor($p['meal'] * $part + 1e-6)) + min(self::FREE, (int)floor($p['car'] * $part + 1e-6));
         $times = function (string $key, string $name, float $rate) use ($q, $hour, $add) {
-            $add($key, $name, $hour * $rate * $q[$key], self::won($hour) . " × $rate × " . self::num($q[$key]) . '시간', ['hours' => $q[$key]]);
+            $add($key, $name, $hour * $rate * $q[$key], self::won($hour) . ($rate == 1 ? '' : " × $rate") . ' × ' . self::num($q[$key]) . '시간', ['hours' => $q[$key]]);
         };
         $times('ot', '평일 연장근무', $set['ot_rate']);
+        // 임시직 일급: 시급으로 나누며 생기는 우수리 없이 8시간이면 일급 그대로
+        $daily = function (string $key, string $name, float $rate) use ($q, $p, $add) {
+            $add($key, $name, $p['daily'] * $rate * $q[$key] / 8, self::won($p['daily']) . ($rate == 1 ? '' : " × $rate") . ' × ' . self::num($q[$key]) . '시간 ÷ 8시간', ['hours' => $q[$key]]);
+        };
+        $weekend = $temp && $p['basis'] === 'day' ? $daily : $times;
         if ($p['weekend_daily'] > 0) {
             // 직원별로 정한 주말 하루 금액: 8시간을 하루로 봄
             foreach (['sat' => '토요일 근무', 'hol' => '휴일근무'] as $k => $name) {
                 $add($k, $name, $p['weekend_daily'] * $q[$k] / 8, self::won($p['weekend_daily']) . ' × ' . self::num($q[$k]) . '시간 ÷ 8시간', ['hours' => $q[$k]]);
             }
         } else {
-            $times('sat', '토요일 근무', $set['sat_rate']);
-            $times('hol', '휴일근무', $set['hol_rate']);
+            $weekend('sat', '토요일 근무', $set['sat_rate']);
+            $weekend('hol', '휴일근무', $set['hol_rate']);
         }
-        $times('hol_over', '휴일 8시간 초과', $set['hol_over_rate']);
+        $weekend('hol_over', '휴일 8시간 초과', $set['hol_over_rate']);
         $times('night', '야간근무 가산', $set['night_rate']);
         $add('weekly', '주휴수당', $hour * $hours / 5 * $q['weeks'], self::won($hour) . ' × ' . self::num($hours / 5) . "시간 × {$q['weeks']}주");
         if ($p['basis'] !== 'hour' && $set['late_cut']) {
@@ -261,8 +272,11 @@ class Calc
         if ($n['over'] >= 30) {
             $warn[] = '신청하거나 승인되지 않은 근무 ' . self::num(self::h($n['over'])) . '시간은 넣지 않았습니다';
         }
-        if ($q['hol_over'] > 0 && $set['hol_over_rate'] < 2) {
+        if (!$plain && $q['hol_over'] > 0 && $set['hol_over_rate'] < 2) {
             $warn[] = '휴일에 8시간을 넘긴 ' . self::num($q['hol_over']) . "시간을 {$set['hol_over_rate']}배로 계산했습니다 (5명 이상 사업장은 법정 2배)";
+        }
+        if ($plain && !isset($edits['temp_extra']) && ($long = self::long($days, $rows, $start, $end))) {
+            $warn[] = '임시직이 ' . implode(', ', $long) . ' 일했습니다. 토·휴일을 1.5배 없이 계산했으니, 더 주려면 [임시직 토·휴일]에서 고르세요';
         }
         if ($gross - $off < 0) {
             $warn[] = '공제가 지급보다 많습니다';
@@ -275,6 +289,40 @@ class Calc
             'work' => ['weekdays' => $n['weekdays'], 'worked' => $n['worked'], 'leave' => $n['leave'], 'days' => $n['days'], 'total' => self::h($n['total']), 'over' => $n['over']],
             'missing' => $missing, 'days' => $rows, 'warn' => $warn,
         ];
+    }
+
+    /**
+     * 하루 8시간이나 한 주(월~일) 40시간을 넘긴 날과 주. 기간 앞에서 시작한 주는 그 앞의 날도 셈
+     * @return string[]
+     */
+    private static function long(array $days, array $rows, string $start, string $end): array
+    {
+        $min = [];
+        foreach ($days as $x) {
+            if ($x['date'] < $start) {
+                $min[$x['date']] = (int)$x['work'];
+            }
+        }
+        $out = [];
+        foreach ($rows as $x) {
+            $min[$x['date']] = $x['work'] + $x['ot'];
+            if ($min[$x['date']] > 480) {
+                $out[] = date('n/j', strtotime($x['date'])) . ' ' . self::num(self::h($min[$x['date']])) . '시간';
+            }
+        }
+        $week = [];
+        foreach ($min as $date => $m) {
+            $t = strtotime($date);
+            $monday = date('Y-m-d', strtotime('-' . ((int)date('N', $t) - 1) . ' day', $t));
+            $week[$monday] = ($week[$monday] ?? 0) + $m;
+        }
+        ksort($week);
+        foreach ($week as $monday => $m) {
+            if ($m > 2400 && $monday <= $end && date('Y-m-d', strtotime('+6 day', strtotime($monday))) >= $start) {
+                $out[] = date('n/j', strtotime($monday)) . ' 주 ' . self::num(self::h($m)) . '시간';
+            }
+        }
+        return $out;
     }
 
     /** 통상시급. 월급은 209시간(주 40시간)으로 나눔 */

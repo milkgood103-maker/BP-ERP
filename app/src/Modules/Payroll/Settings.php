@@ -9,7 +9,7 @@ use App\Core\HttpException;
 /** 급여 계산 기준, 지급 조건(정산기간·지급일), 요율, 휴무일. 모두 화면에서 바꿈 */
 class Settings
 {
-    /** 사용자 엑셀의 값. 토·휴일 모두 1.5배, 지각은 규정이 없어 빼지 않음 (12-22 사용자). 시간은 분 */
+    /** 사용자 엑셀의 값. 토·휴일 모두 1.5배(임시직은 12-28부터 계약 단가만, 직원·지급마다 고름), 지각은 규정이 없어 빼지 않음 (12-22 사용자). 시간은 분 */
     public const DEFAULTS = [
         'month_hours' => 209, 'ordinary_all' => 1,
         'ot_rate' => 1.5, 'sat_rate' => 1.5, 'hol_rate' => 1.5, 'hol_over_rate' => 1.5, 'night_rate' => 0.5,

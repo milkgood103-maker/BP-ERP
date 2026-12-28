@@ -51,6 +51,7 @@ class Profile
             'base' => $won('base'), 'daily' => $won('daily'), 'hourly' => $won('hourly'), 'annual' => $won('annual'), // 연봉은 적어 두는 값이고 계산에는 쓰지 않음
             'meal' => $won('meal'), 'car' => $won('car'),
             'weekend_daily' => $won('weekend_daily'),
+            'temp_extra' => ($in['kind'] ?? '') === 'business' && !empty($in['temp_extra']), // 임시직 토·휴일도 1.5배 (기본은 계약 단가만, 12-28 사용자)
             'week_hours' => $int('week_hours', 1, 52, 40),
             'weekly_pay' => ($in['weekly_pay'] ?? '') === 'pay' ? 'pay' : 'included', // 일당에 포함 (12-22 사용자)
             'full' => !empty($in['full']),
@@ -104,6 +105,9 @@ class Profile
                 throw $bad('시간은 0 이상의 숫자로 적어 주세요.');
             }
             $out['qty'][$k] = in_array($k, ['late', 'weeks'], true) ? (int)$v : round((float)$v, 2);
+        }
+        if (in_array($in['temp_extra'] ?? '', ['yes', 'no'], true)) {
+            $out['temp_extra'] = $in['temp_extra']; // 이번 지급만 임시직 토·휴일 1.5배를 주거나 주지 않음
         }
         foreach ((array)($in['leave'] ?? []) as $d) {
             $out['leave'][] = Settings::day($d, '유급휴가');
