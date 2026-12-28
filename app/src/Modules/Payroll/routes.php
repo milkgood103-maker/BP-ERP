@@ -9,6 +9,7 @@ $router->add('GET', '/payroll/my/{id}', [PayrollController::class, 'mySlip']);
 $router->add('GET', '/payroll', [PayrollController::class, 'index'], 'payroll.manage');
 $router->add('GET', '/payroll/slip', [PayrollController::class, 'show'], 'payroll.manage');
 $router->add('PUT', '/payroll/slip', [PayrollController::class, 'save'], 'payroll.manage');
+$router->add('PUT', '/payroll/days', [PayrollController::class, 'saveDays'], 'payroll.manage');
 $router->add('POST', '/payroll/confirm', [PayrollController::class, 'confirm'], 'payroll.manage');
 $router->add('POST', '/payroll/send', [PayrollController::class, 'send'], 'payroll.manage');
 $router->add('POST', '/payroll/{id}/release', [PayrollController::class, 'release'], 'payroll.manage');

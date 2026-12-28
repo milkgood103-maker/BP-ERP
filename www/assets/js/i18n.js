@@ -70,7 +70,7 @@ const TEXT = [
   ['아직 찍은 기록이 없습니다', 'Hali yozuv yo‘q', 'No records yet'],
   ['근무조', 'Smena', 'Shift'],
   ['요청사항', 'Izoh', 'Note'], ['추가근무·요청사항', 'Qo‘shimcha ish va izoh', 'Overtime and note'],
-  ['추가근무', 'Qo‘shimcha ish', 'Overtime'], ['휴일특근', 'Dam olish kunidagi ish', 'Holiday work'], ['반차', 'Yarim kun ta’til', 'Half day off'],
+  ['추가근무', 'Qo‘shimcha ish', 'Overtime'], ['휴일특근', 'Dam olish kunidagi ish', 'Holiday work'], ['시간 고침', 'Vaqt tuzatilgan', 'Time corrected'], ['반차', 'Yarim kun ta’til', 'Half day off'],
   ['예: 오전 반차', 'Izoh yozing', 'Write a note'], ['예: 18:00~20:00 잔업, 오전 반차', 'Masalan: 18:00~20:00', 'For example: 18:00~20:00'],
   ['누르는 순간에만 위치를 확인합니다.', 'Joylashuv faqat tugma bosilganda tekshiriladi.', 'Your location is checked only when you press a button.'],
   ['추가 근무 신청', 'Qo‘shimcha ishga ariza', 'Request overtime'], ['추가 근무 신청 · 승인 대기 {0}건', 'Qo‘shimcha ishga ariza · {0} ta kutilmoqda', 'Request overtime · {0} waiting'],

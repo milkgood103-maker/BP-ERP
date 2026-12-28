@@ -15,10 +15,11 @@ class Settings
         'ot_rate' => 1.5, 'sat_rate' => 1.5, 'hol_rate' => 1.5, 'hol_over_rate' => 1.5, 'night_rate' => 0.5,
         'ot_unit' => 30, 'rest_30' => 270, 'rest_60' => 540,
         'late_cut' => 0, 'late_grace' => 0, 'early_grace' => 10,
+        'night_dawn' => 0, // 야간은 밤 10시부터 이어서 일한 것만. 1이면 아침 6시 전에 나온 시간도 셈 (12-28 사용자: 출근 시각과 무관하게)
     ];
     private const LIMITS = [
         'month_hours' => [1, 300], 'ordinary_all' => [0, 1], 'ot_rate' => [1, 5], 'sat_rate' => [1, 5], 'hol_rate' => [1, 5], 'hol_over_rate' => [1, 5], 'night_rate' => [0, 5],
-        'ot_unit' => [1, 60], 'rest_30' => [0, 1440], 'rest_60' => [0, 1440], 'late_cut' => [0, 1], 'late_grace' => [0, 120], 'early_grace' => [0, 120],
+        'ot_unit' => [1, 60], 'rest_30' => [0, 1440], 'rest_60' => [0, 1440], 'late_cut' => [0, 1], 'late_grace' => [0, 120], 'early_grace' => [0, 120], 'night_dawn' => [0, 1],
     ];
     /** 지급 조건. month: start 일부터 한 달(1이면 전월 1일~말일), pay 일 지급. week: 지난주 월~토, pay 요일(0 일 ~ 6 토) 지급 */
     public const RULES = [

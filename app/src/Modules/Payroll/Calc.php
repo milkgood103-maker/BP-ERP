@@ -65,7 +65,9 @@ class Calc
             if ($row['check']) {
                 $check[] = $date;
             }
-            [$a, $b] = [self::min($x['in']), self::min($x['out'])];
+            $a = self::min($x['count_from'] ?? $x['in']); // 이른 출근은 근무를 세기 시작하는 시각부터
+            $b = self::min($x['out']);
+            $fixed = $x['fix']['ot'] ?? null; // 화면에서 고친 시간은 단위로 버리지 않고 그대로
             $n['days']++;
             $row['type'] = $dow === 0 || isset($holidays[$date]) || ($x['holiday'] && $dow !== 6) ? 'hol' : ($dow === 6 ? 'sat' : 'day');
             if ($row['type'] === 'day') {
@@ -73,7 +75,7 @@ class Calc
                 $n['over'] += $x['over'];
                 $half = in_array('half', $x['flags'], true);
                 $n['worked'] += $half && $p['basis'] !== 'month' ? 0.5 : 1;
-                $row['ot'] = self::down((int)$x['ot'], $set['ot_unit']);
+                $row['ot'] = $fixed ?? self::down((int)$x['ot'], $set['ot_unit']);
                 $row['work'] = max(0, (int)$x['work'] - (int)$x['ot']);
                 $row['late'] = ($x['late'] > $set['late_grace'] ? $x['late'] : 0) + ($x['early'] > $set['early_grace'] ? $x['early'] : 0);
             } else {
@@ -81,16 +83,21 @@ class Calc
                 $row['over'] = isset($x['paid']) ? $x['over'] : 0;
                 $n['over'] += $row['over'];
             }
-            if ($row['type'] !== 'day' && $a !== null && $b !== null && $b > $a) {
+            if ($row['type'] !== 'day' && $fixed !== null) {
+                $row['work'] = $row[$row['type']] = $fixed;
+            } elseif ($row['type'] !== 'day' && $a !== null && $b !== null && $b > $a) {
                 $row['work'] = self::down(self::rest(isset($x['paid']) ? array_sum(array_map(fn($s) => $s[1] - $s[0], $x['paid'])) : $b - $a, $set), $set['ot_unit']);
                 $row[$row['type']] = $row['work'];
             }
             if ($a !== null && $b !== null) {
-                // 밤 10시~오전 6시. 신청하지 않은 연장은 뺌
-                $z = $row['type'] === 'day' ? $b - $x['over'] : $b;
+                // 밤 10시부터 다음 날 오전 6시까지. 신청하지 않은 연장은 뺌
+                $z = $b - ($x['unpaid'] ?? ($row['type'] === 'day' ? $x['over'] : 0));
                 foreach ($x['paid'] ?? [[$a, $z]] as [$s, $e]) {
-                    $row['night'] += max(0, min($e, 360) - $s) + max(0, min($e, 1800) - max($s, 1320));
+                    $row['night'] += ($set['night_dawn'] ? max(0, min($e, 360) - $s) : 0) + max(0, min($e, 1800) - max($s, 1320));
                 }
+            }
+            if (isset($x['fix'])) {
+                $row['fix'] = $x['fix'] + ['was' => $x['was'] ?? null];
             }
             $n['late'] += $row['late'];
             $n['regular'] += $row['type'] === 'day' ? $row['work'] : 0;

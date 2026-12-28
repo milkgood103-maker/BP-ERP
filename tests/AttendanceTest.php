@@ -4,7 +4,11 @@ declare(strict_types=1);
 date_default_timezone_set('Asia/Seoul');
 require dirname(__DIR__) . '/app/src/Modules/Attendance/SheetRows.php';
 require dirname(__DIR__) . '/app/src/Modules/Attendance/Judge.php';
+require dirname(__DIR__) . '/app/src/Core/HttpException.php';
+require dirname(__DIR__) . '/app/src/Modules/Attendance/Fixes.php';
 
+use App\Core\HttpException;
+use App\Modules\Attendance\Fixes;
 use App\Modules\Attendance\Judge;
 use App\Modules\Attendance\SheetRows;
 
@@ -103,5 +107,44 @@ $x = $day($sat, rule: $ok([[540, 1080]], true, true));
 check('승인된 토요일은 실제 일한 시간만', [$x['work'], $x['over'], $x['paid'], $x['holiday'], $x['ot']], [330, 0, [[540, 900]], true, 0]);
 check('시작일 전 토요일은 그대로', $day($sat, rule: $ok([], false, true)), $day($sat));
 check('시작일 전 평일은 그대로', $day($late, rule: $ok([], false)), $day($late));
+// 12-28 사용자: 출근은 6시부터. 그 전에 찍은 시간은 근무가 아님
+$six = function (array $rows, array $rule = [], array $fix = []) use ($head): array {
+    $scans = array_values(SheetRows::parse(array_merge([$head], $rows))['rows']);
+    if ($fix) {
+        $scans = Fixes::day($scans, $fix + ['work_date' => $scans[0]['work_date'], 'in_min' => null, 'out_min' => null, 'ot_min' => null]);
+    }
+    return Judge::day($scans, ['late_grace' => 0, 'early_grace' => 10, 'work_from' => 360], strtotime('2026-12-10 12:00:00'), $rule);
+};
+$x = $six([$row('2026-12-03 05:35:00', 'in', '06:00 ~ 15:00'), $row('2026-12-03 18:36:00', 'out', '06:00 ~ 15:00', '', '추가근무')]);
+check('6시 전 출근: 찍은 시각은 그대로, 연장은 퇴근 쪽만', [$x['in'], $x['count_from'], $x['ot'], $x['late']], ['05:35', '06:00', 216, 0]);
+$x = $six([$row('2026-12-05 05:30:00', 'in'), $row('2026-12-05 12:00:00', 'out')], ['strict' => true, 'off' => true, 'ok' => [[300, 720]]]);
+check('승인된 휴일 근무도 6시부터', $x['paid'], [[360, 720]]);
+$x = $six([$row('2026-12-03 05:35:00', 'in', '05:30 ~ 14:30'), $row('2026-12-03 14:31:00', 'out', '05:30 ~ 14:30')]);
+check('6시 기준 때문에 지각이 되지 않음', $x['late'], 5);
+$x = $six([$row('2026-12-03 22:00:00', 'in', '22:00 ~ 06:00'), $row('2026-12-04 06:10:00', 'out', '22:00 ~ 06:00')]);
+check('밤 근무는 그대로', [$x['in'], $x['out'], isset($x['count_from'])], ['22:00', '익일 06:10', false]);
+// 화면에서 고친 시간
+$a = [$row('2026-12-02 18:55:00', 'out')];
+$x = $six($a, [], ['in_min' => 480, 'out_min' => 1135]);
+check('빠진 출근을 넣으면 확인할 것이 없어짐', [$x['in'], $x['out'], $x['flags'], $x['over'], $x['fix']['in']], ['08:00', '18:55', [], 115, true]);
+$x = $six($a, [], ['in_min' => 480, 'out_min' => 1135, 'ot_min' => 90]);
+check('연장을 고치면 그대로', [$x['ot'], $x['over'], $x['work'], $x['unpaid']], [90, 0, 570, 25]);
+$x = $six([$row('2026-12-02 07:50:00', 'in'), $row('2026-12-02 17:58:00', 'in')], [], ['in_min' => 480, 'out_min' => 1080]);
+check('출근을 두 번 찍은 날', [$x['in'], $x['out'], $x['flags']], ['08:00', '18:00', []]);
+$x = $six([$row('2026-12-05 08:00:00', 'in'), $row('2026-12-05 17:00:00', 'out')], [], ['ot_min' => 240]);
+check('토요일은 고친 시간이 일한 시간', [$x['ot'], $x['work']], [0, 240]);
+$near = [['shift' => '06:00~15:00'], ['shift' => '09:00~18:00'], ['shift' => null]];
+check('기록 없던 날은 적은 출근 시각에 가까운 근무조', [Fixes::nearest($near, 540)['shift'], Fixes::nearest($near, 350)['shift'], Fixes::nearest($near, null)['shift'], Fixes::nearest([], 540)], ['09:00~18:00', '06:00~15:00', '06:00~15:00', null]);
+check('적은 시각 읽기', [Fixes::minutes('7:57', ''), Fixes::minutes('0757', ''), Fixes::minutes('익일 02:10', ''), Fixes::minutes('26:10', ''), Fixes::minutes(' ', '')], [477, 477, 1570, 1570, null]);
+check('저장할 값', [Fixes::clean(['in' => '08:00', 'out' => '18:55'], [480, 1135], ''), Fixes::clean(['in' => '08:00', 'out' => '18:55'], [null, 1135], ''), Fixes::clean(['in' => '13:00', 'out' => '01:00', 'ot' => '1.5'], [780, null], '')],
+    [null, ['in_min' => 480, 'out_min' => 1135, 'ot_min' => null], ['in_min' => 780, 'out_min' => 1500, 'ot_min' => 90]]);
+foreach ([['in' => '8시'], ['in' => '08:00', 'ot' => '-1'], ['ot' => '2'], ['in' => '09:00', 'out' => '08:00']] as $bad) {
+    try {
+        Fixes::clean($bad, [null, null], '');
+        check('틀린 값은 거절 ' . json_encode($bad, JSON_UNESCAPED_UNICODE), true, false);
+    } catch (HttpException $e) {
+        check('틀린 값은 거절', $e->getCode(), 422);
+    }
+}
 echo $fail ? "$fail 건 실패\n" : "모두 통과\n";
 exit($fail ? 1 : 0);

@@ -12,6 +12,8 @@ namespace App\Modules\Attendance;
  * - 추가근무: 추가근무를 골랐거나 요청사항에 "08:00~18:30"·"잔업"을 적은 날만. 적지 않고 늦게 퇴근하면 over(미신청)로만 표시
  * - 앱에서 신청해 승인된 추가근무($rule)는 실제로 일한 시간과 겹치는 만큼만. 설문에도 적었으면 겹친 시간을 한 번만 셈
  * - $rule 의 strict 인 날은 승인된 것만 셈: 설문의 추가근무는 보지 않고, 토요일·휴일은 승인된 시간만. 나머지는 over(미승인)로 보여 줌
+ * - work_from(기본 06:00) 전에 찍은 출근은 그 시각부터 일한 것으로 셈 (12-28 사용자). 찍은 시각은 그대로 보여 줌. 밤을 넘기는 근무조와 그 전에 퇴근한 날은 빼고 셈
+ * - 화면에서 고친 날(scans 의 fix, Fixes::apply): 고친 연장 시간이 있으면 그대로 쓰고, 시각을 고쳤으면 확인 필요를 지움
  * - 3시간 넘게 차이 나는 기록은 지각으로 치지 않고 확인 필요로 둠 (근무조를 잘못 고른 경우가 많음)
  */
 class Judge
@@ -26,7 +28,7 @@ class Judge
 
     /**
      * @param array $scans 같은 사람·같은 날의 attendance_scans 줄
-     * @param array $set late_grace, early_grace (분)
+     * @param array $set late_grace, early_grace, work_from (분)
      * @param array $rule Overtime::rule: strict, off(토·일·휴일), ok(승인된 [시작, 끝] 분)
      */
     public static function day(array $scans, array $set, int $now, array $rule = []): array
@@ -69,6 +71,12 @@ class Judge
             if ($end <= $start) {
                 $end += 1440;
             }
+        }
+        // 이른 출근
+        $clock = $inAt;
+        $dayFrom = (int)($set['work_from'] ?? 0);
+        if ($inAt !== null && $inAt < $dayFrom && ($end === null || $end <= 1440) && ($outAt === null || $outAt > $dayFrom)) {
+            $inAt = $dayFrom;
         }
         $ruleEnd = null;
         foreach (self::ENDS as $r) {
@@ -118,8 +126,8 @@ class Judge
         }
 
         $late = 0;
-        if ($inAt !== null && $start !== null && !$half && $inAt - $start > (int)$set['late_grace']) {
-            $late = $inAt - $start;
+        if ($inAt !== null && $start !== null && !$half && $clock - $start > (int)$set['late_grace']) {
+            $late = $clock - $start;
             if ($late >= self::FAR) {
                 $late = 0;
                 $flags[] = 'check';
@@ -197,6 +205,25 @@ class Judge
             }
         }
 
+        $fix = $first['fix'] ?? null;
+        $unpaid = null;
+        if ($fix && $fix['ot'] !== null) {
+            if ($holiday || !empty($rule['off']) || date('N', $zero) >= 6) {
+                // 토·휴일은 고친 값이 일한 시간 전부
+                $unpaid = $inAt !== null && $outAt !== null ? max(0, $outAt - $inAt - $fix['ot'] - 60) : 0;
+                [$work, $ot] = [$fix['ot'], 0];
+            } else {
+                $unpaid = max(0, $over + $ot - $fix['ot']);
+                $work = $work === null ? null : max(0, $work - $ot) + $fix['ot'];
+                $ot = $fix['ot'];
+            }
+            [$over, $paid] = [0, null];
+        }
+        if ($fix && ($fix['in'] || $fix['out'])) {
+            $flags = array_diff($flags, ['check']);
+            $why = [];
+        }
+
         if ($outAt === null) {
             $nowMin = intdiv($now - $zero, 60);
             $flags[] = $nowMin < max(1440, ($end ?? 0) + self::FAR) && $date === date('Y-m-d', $now) ? 'working' : 'no_out';
@@ -215,7 +242,7 @@ class Judge
             'shift' => $base['shift'],
             'start' => $own ? self::hm($start) : null,
             'end' => $own ? null : $ruleEnd,
-            'in' => $inAt === null ? null : self::hm($inAt),
+            'in' => $clock === null ? null : self::hm($clock),
             'out' => $outAt === null ? null : self::hm($outAt),
             'late' => $late,
             'early' => $early,
@@ -228,7 +255,10 @@ class Judge
             'note' => implode(' / ', array_unique($notes)),
         ] + ($paid !== null ? ['paid' => $paid] : []) // 급여에서 밤·주말 시간을 셀 때 씀
           + ($ok ? ['approved' => implode(', ', array_map(fn($x) => self::hm($x[0]) . '~' . self::hm($x[1]), $ok))] : [])
-          + ($strict ? ['strict' => true] : []);
+          + ($strict ? ['strict' => true] : [])
+          + ($inAt !== $clock ? ['count_from' => self::hm($inAt)] : [])
+          + ($unpaid !== null ? ['unpaid' => $unpaid] : []) // 고친 연장에 들지 않은 시간 (급여의 야간 계산에서 뺌)
+          + ($fix ? ['fix' => array_diff_key($fix, ['raw' => 1])] : []);
     }
 
     /** 겹치는 시간을 합침. 끝이 시작보다 이른 것은 버림 */

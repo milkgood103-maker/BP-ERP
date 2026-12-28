@@ -9,6 +9,8 @@ use App\Core\Db;
 use App\Core\HttpException;
 use App\Core\Input;
 use App\Core\Request;
+use App\Modules\Attendance\AttendanceController;
+use App\Modules\Attendance\Fixes;
 use App\Modules\Attendance\Judge;
 use App\Modules\Attendance\Overtime;
 use App\Modules\Attendance\PunchController;
@@ -64,6 +66,58 @@ class PayrollController
             Db::update('payroll_slips', ['edits' => json_encode($edits, JSON_UNESCAPED_UNICODE), 'hold' => $hold, 'pay_on' => $t['pay_on']], (int)$slip['id']);
             Audit::log('payroll', 'slip', (int)$slip['id'], 'update', ['user_id' => $t['user_id'], 'from' => $t['from'], 'to' => $t['to'], 'edited' => array_keys(array_filter($edits)), 'hold' => $hold]);
         });
+        return $this->detail($this->target($t['user_id'], $t['from'], $t['to'], $t['pay_on']));
+    }
+
+    /** 날마다 기록에서 고친 출퇴근·연장 시간 (12-28 사용자). 찍힌 기록은 그대로 두고 근태 관리에도 고친 값으로 보임 */
+    public function saveDays(Request $req): array
+    {
+        $this->ready();
+        if (!Fixes::ready()) {
+            throw new HttpException(503, '시간 고치기 준비가 아직 끝나지 않았습니다. setup.php 로 DB 업데이트(128)를 먼저 실행해 주세요.');
+        }
+        $t = $this->fromBody($req);
+        $reason = Input::str($req->input(), 'reason', 200);
+        $items = $req->get('items');
+        if (!is_array($items) || !$items || count($items) > 62) {
+            throw new HttpException(422, '고친 날이 없습니다.');
+        }
+        Db::transaction(function () use ($t, $items, $reason) {
+            $slip = $this->lock($t);
+            if ($slip['result'] !== null) {
+                throw new HttpException(409, '확정한 급여입니다. 확정을 풀고 고쳐 주세요.');
+            }
+            $this->load([$t]);
+            $key = PunchController::workerKey($t['user']);
+            $min = fn(?string $hm) => Fixes::minutes($hm, '');
+            foreach ($items as $x) {
+                $day = Settings::day(is_array($x) ? $x['date'] ?? null : null, '날짜');
+                if ($day < $t['from'] || $day > $t['to'] || $day > date('Y-m-d')) {
+                    throw new HttpException(422, '정산기간 안의 지난 날짜만 고칠 수 있습니다.');
+                }
+                $label = (int)substr($day, 5, 2) . '/' . (int)substr($day, 8);
+                if (Db::value('SELECT id FROM payroll_slips WHERE user_id = ? AND result IS NOT NULL AND ? BETWEEN period_from AND period_to LIMIT 1', [$t['user_id'], $day])) {
+                    throw new HttpException(409, "$label 이 든 급여를 이미 확정했습니다. 그 급여의 확정을 풀고 고쳐 주세요.");
+                }
+                $scans = $this->scans[$key][$day] ?? [];
+                $scans = $scans ? $scans[0]['fix']['raw'] ?? $scans : [];
+                $raw = $scans ? Judge::day($scans, ['late_grace' => 0, 'early_grace' => 0], time()) : ['in' => null, 'out' => null];
+                $new = empty($x['reset']) ? Fixes::clean($x, [$min($raw['in']), $min($raw['out'])], $label) : null;
+                $old = Db::one('SELECT id, in_min, out_min, ot_min, reason FROM attendance_fixes WHERE user_id = ? AND work_date = ? FOR UPDATE', [$t['user_id'], $day]);
+                $before = $old ? array_map(fn($v) => $v === null ? null : (int)$v, array_intersect_key($old, ['in_min' => 1, 'out_min' => 1, 'ot_min' => 1])) : null;
+                if ($before === $new) {
+                    continue;
+                }
+                if ($new) {
+                    $row = $new + ['reason' => $reason, 'updated_by' => Auth::id(), 'updated_at' => date('Y-m-d H:i:s')];
+                    $old ? Db::update('attendance_fixes', $row, (int)$old['id']) : Db::insert('attendance_fixes', ['user_id' => $t['user_id'], 'work_date' => $day] + $row);
+                } else {
+                    Db::query('DELETE FROM attendance_fixes WHERE id = ?', [$old['id']]);
+                }
+                Audit::log('attendance', 'day_fix', $t['user_id'], $new ? 'update' : 'delete', ['date' => $day, 'recorded' => [$raw['in'], $raw['out']], 'before' => $before, 'after' => $new, 'reason' => $reason]);
+            }
+        });
+        $this->scans = null;
         return $this->detail($this->target($t['user_id'], $t['from'], $t['to'], $t['pay_on']));
     }
 
@@ -369,6 +423,7 @@ class PayrollController
     /** 명세서에 찍히는 것만 (회사 부담금·확인할 것·메모는 직원에게 보이지 않음) */
     private static function paper(array $r, int $userId): array
     {
+        $r['days'] = array_map(fn($x) => array_diff_key($x, ['fix' => 1]), $r['days'] ?? []); // 고친 사람·사유는 본인에게 보내지 않음
         return array_intersect_key($r, array_flip(['name', 'paid_on', 'from', 'to', 'pay', 'deduct', 'gross', 'off', 'net', 'hourly', 'qty', 'work', 'days']))
             + ['employer' => $r['profile']['employer'], 'emp_no' => $r['profile']['emp_no'] ?: (string)$userId, 'kind' => Calc::KINDS[$r['profile']['kind']], 'basis' => $r['profile']['basis']];
     }
@@ -507,7 +562,7 @@ class PayrollController
         } catch (\PDOException $e) {
             throw new HttpException(503, '근태 관리 표가 아직 준비되지 않았습니다. setup.php 로 DB 업데이트(070·071)를 먼저 실행해 주세요.');
         }
-        foreach ($rows as $s) {
+        foreach (Fixes::apply($rows, $from, max(array_column($targets, 'to'))) as $s) {
             $this->scans[$s['worker_key']][$s['work_date']][] = $s;
         }
     }
@@ -520,10 +575,13 @@ class PayrollController
         $out = [];
         $from = date('Y-m-d', strtotime('-7 day', strtotime($t['from'])));
         $key = PunchController::workerKey($t['user']);
+        $workFrom = AttendanceController::graceSet()['work_from'];
         foreach ($this->scans[$key] ?? [] as $day => $scans) {
             if ($day >= $from && $day <= $t['to']) {
                 // 봐주는 시간은 급여 기준에서 따로 봄
-                $out[] = Judge::day($scans, ['late_grace' => 0, 'early_grace' => 0], time(), $this->overtime->rule($key, $day));
+                $judge = fn(array $s) => Judge::day($s, ['late_grace' => 0, 'early_grace' => 0, 'work_from' => $workFrom], time(), $this->overtime->rule($key, $day));
+                $raw = $scans[0]['fix']['raw'] ?? [];
+                $out[] = $judge($scans) + ($raw ? ['was' => array_intersect_key($judge($raw), ['in' => 1, 'out' => 1])] : []);
             }
         }
         return $out;

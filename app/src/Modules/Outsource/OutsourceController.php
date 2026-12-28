@@ -10,6 +10,7 @@ use App\Core\HttpException;
 use App\Core\Input;
 use App\Core\Request;
 use App\Modules\Attendance\AttendanceController;
+use App\Modules\Attendance\Fixes;
 use App\Modules\Attendance\Judge;
 use App\Modules\Core\Affiliation;
 use App\Modules\Core\SignupController;
@@ -261,7 +262,8 @@ class OutsourceController
         $keys = array_flip(array_column($people, 'key'));
         $norm = fn(?string $s) => mb_strtolower(preg_replace('/\s+|\(주\)|㈜|주식회사/u', '', (string)$s));
         $group = $others = [];
-        foreach (Db::all('SELECT * FROM attendance_scans WHERE work_date BETWEEN ? AND ? AND removed_at IS NULL ORDER BY work_date, scanned_at', ["$ym-01", date('Y-m-t', strtotime("$ym-01"))]) as $s) {
+        $span = ["$ym-01", date('Y-m-t', strtotime("$ym-01"))];
+        foreach (Fixes::apply(Db::all('SELECT * FROM attendance_scans WHERE work_date BETWEEN ? AND ? AND removed_at IS NULL ORDER BY work_date, scanned_at', $span), ...$span) as $s) {
             if (isset($keys[$s['worker_key']])) {
                 $group[$s['worker_key']][$s['work_date']][] = $s;
             } elseif ($norm($s['company']) === $norm($company)) {

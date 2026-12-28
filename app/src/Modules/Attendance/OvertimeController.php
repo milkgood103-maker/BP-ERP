@@ -164,7 +164,7 @@ class OvertimeController
             $wait[$r['user_id'] . '|' . $r['work_date']] = true;
         }
         $group = [];
-        foreach (Db::all('SELECT * FROM attendance_scans WHERE work_date BETWEEN ? AND ? AND removed_at IS NULL ORDER BY work_date DESC, scanned_at', [$from, $today]) as $s) {
+        foreach (array_reverse(Fixes::apply(Db::all('SELECT * FROM attendance_scans WHERE work_date BETWEEN ? AND ? AND removed_at IS NULL ORDER BY work_date, scanned_at', [$from, $today]), $from, $today)) as $s) {
             if (isset($who[$s['worker_key']]) && !isset($wait[$who[$s['worker_key']]['id'] . '|' . $s['work_date']])) {
                 $group[$s['work_date'] . '|' . $s['worker_key']][] = $s;
             }
@@ -181,7 +181,7 @@ class OvertimeController
             }
             $min = fn(string $t) => (str_starts_with($t, '익일') ? 1440 : 0) + (int)substr($t, -5, 2) * 60 + (int)substr($t, -2);
             $out[] = ['user_id' => (int)$who[$key]['id'], 'name' => $who[$key]['name'], 'date' => $date, 'in' => $x['in'], 'out' => $x['out'], 'over' => $x['over'], 'off' => $rule['off'],
-                'from' => substr($rule['off'] ? $x['in'] : Judge::hm($min($x['out']) - $x['over']), -5), 'to' => substr($x['out'], -5)];
+                'from' => substr($rule['off'] ? $x['count_from'] ?? $x['in'] : Judge::hm($min($x['out']) - $x['over']), -5), 'to' => substr($x['out'], -5)];
         }
         return $out;
     }

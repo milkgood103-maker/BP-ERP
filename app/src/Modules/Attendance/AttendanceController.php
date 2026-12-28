@@ -12,10 +12,10 @@ use App\Core\Parts;
 use App\Core\Request;
 use App\Modules\Core\Affiliation;
 
-/** 근태 관리: 구글 시트에서 받은 출퇴근 기록 조회. 기록을 고치는 곳은 구글 시트 한 곳 */
+/** 근태 관리: 구글 시트에서 받은 출퇴근 기록 조회. 찍힌 기록은 구글 시트에서 고치고, 급여 관리에서 고친 시간(Fixes)은 따로 저장해 겹쳐 봄 */
 class AttendanceController
 {
-    private const GRACE = ['late_grace' => 0, 'early_grace' => 10];
+    private const GRACE = ['late_grace' => 0, 'early_grace' => 10, 'work_from' => 360]; // work_from: 이보다 일찍 찍은 출근은 이 시각부터 셈 (12-28 사용자: 6시)
     private const MAX_ROWS = 50000;
 
     /** 기간 안의 사람별·날짜별 판정 (from, to: YYYY-MM-DD, 최대 두 달) */
@@ -30,8 +30,8 @@ class AttendanceController
         $set = $this->all();
         $group = $phones = [];
         $app = LoginGuard::ready() ? ', user_id, place, distance_m, mock, device_hash' : ''; // 앱에서 찍은 기록 (080)
-        foreach (Db::all("SELECT scanned_at, work_date, worker, worker_key, kind, center, job, company, shift, note, extra$app
-            FROM attendance_scans WHERE work_date BETWEEN ? AND ? AND removed_at IS NULL ORDER BY work_date, scanned_at", [$from, $to]) as $s) {
+        foreach (Fixes::apply(Db::all("SELECT scanned_at, work_date, worker, worker_key, kind, center, job, company, shift, note, extra$app
+            FROM attendance_scans WHERE work_date BETWEEN ? AND ? AND removed_at IS NULL ORDER BY work_date, scanned_at", [$from, $to]), $from, $to) as $s) {
             if (!empty($s['device_hash'])) {
                 $phones[$s['work_date'] . $s['device_hash']][$s['user_id']] = true;
             }
@@ -72,6 +72,11 @@ class AttendanceController
             }
             $data[$k] = (int)$v;
         }
+        $v = Fixes::minutes($req->get('work_from'), '근무를 세기 시작하는');
+        if ($v === null || $v > 720) {
+            throw HttpException::validation(['work_from' => '00:00~12:00 사이의 시각을 적어 주세요.']);
+        }
+        $data['work_from'] = $v;
         $this->save($data);
         Audit::log('attendance', 'settings', null, 'update', Audit::diff($before, $data));
         return ['ok' => true];
@@ -207,7 +212,7 @@ class AttendanceController
         $out = [];
         foreach ($scans as $s) {
             if (!empty($s['user_id'])) {
-                $out[] = ['kind' => $s['kind'], 'at' => substr($s['scanned_at'], 11, 5), 'place' => $s['place'], 'distance' => $s['distance_m'], 'mock' => (int)$s['mock'] === 1,
+                $out[] = ['kind' => $s['kind'], 'at' => substr($s['recorded_at'] ?? $s['scanned_at'], 11, 5), 'place' => $s['place'], 'distance' => $s['distance_m'], 'mock' => (int)$s['mock'] === 1,
                     'shared' => $s['device_hash'] !== null && count($phones[$s['work_date'] . $s['device_hash']]) > 1];
             }
         }

@@ -30,15 +30,21 @@ class PunchController
         $u = $this->user();
         $key = self::workerKey($u);
         $from = date('Y-m-01', strtotime('-7 days'));
-        $group = [];
-        foreach (Db::all('SELECT scanned_at, work_date, worker, worker_key, kind, center, job, company, shift, note, extra, source, place, distance_m
-            FROM attendance_scans WHERE worker_key = ? AND work_date >= ? AND removed_at IS NULL ORDER BY work_date, scanned_at', [$key, $from]) as $s) {
+        $group = $recent = [];
+        $rows = Db::all('SELECT scanned_at, work_date, worker, worker_key, kind, center, job, company, shift, note, extra, source, place, distance_m
+            FROM attendance_scans WHERE worker_key = ? AND work_date >= ? AND removed_at IS NULL ORDER BY work_date, scanned_at', [$key, $from]);
+        foreach ($rows as $s) {
+            $recent[$s['work_date']][] = $s;
+        }
+        foreach (Fixes::apply($rows, $from, date('Y-m-d'), $key) as $s) {
             $group[$s['work_date']][] = $s;
         }
         $grace = AttendanceController::graceSet();
         $company = Affiliation::shown($u['company'] ?? null);
         $overtime = Overtime::load($from, date('Y-m-d'));
         $days = array_map(fn($scans) => ['company' => $company] + Judge::day($scans, $grace, time(), $overtime->rule($key, $scans[0]['work_date'])), array_values($group));
+        // 본인에게는 고쳤다는 것만 알리고 고친 사람·사유는 보내지 않음
+        $days = array_map(fn($x) => isset($x['fix']) ? ['fix' => ['in' => $x['fix']['in'], 'out' => $x['fix']['out'], 'ot' => $x['fix']['ot']]] + $x : $x, $days);
         $last = $this->last($key, (int)$u['id']);
         $names = fn(string $col) => array_column(Db::all("SELECT $col AS v, COUNT(*) n FROM attendance_scans WHERE $col IS NOT NULL AND work_date > CURDATE() - INTERVAL 100 DAY GROUP BY $col ORDER BY n DESC LIMIT 40"), 'v');
         $shifts = $names('shift') ?: self::SHIFTS;
@@ -55,7 +61,7 @@ class PunchController
             'shifts' => $shifts,
             'last' => $last ? array_intersect_key($last, array_flip(['kind', 'scanned_at', 'shift', 'work_date'])) : null,
             'days' => array_reverse($days),
-            'recent' => array_map(fn($s) => array_intersect_key($s, array_flip(['kind', 'scanned_at', 'center', 'source', 'place', 'distance_m'])), array_reverse(array_merge(...array_slice(array_values($group), -2) ?: [[]]))),
+            'recent' => array_map(fn($s) => array_intersect_key($s, array_flip(['kind', 'scanned_at', 'center', 'source', 'place', 'distance_m'])), array_reverse(array_merge(...array_slice(array_values($recent), -2) ?: [[]]))),
         ];
     }
 

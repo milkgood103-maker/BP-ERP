@@ -10,6 +10,7 @@ use App\Core\HttpException;
 use App\Core\Input;
 use App\Core\Request;
 use App\Modules\Attendance\AttendanceController;
+use App\Modules\Attendance\Fixes;
 use App\Modules\Attendance\Judge;
 use App\Modules\Core\Affiliation;
 use App\Modules\Core\SignupController;
@@ -349,7 +350,7 @@ class LaborController
         $grace = AttendanceController::graceSet();
         $today = date('Y-m-d');
         $group = $names = $list = $others = $lost = [];
-        foreach (Db::all('SELECT * FROM attendance_scans WHERE work_date BETWEEN ? AND ? AND removed_at IS NULL ORDER BY work_date, scanned_at', [$from, $to]) as $s) {
+        foreach (Fixes::apply(Db::all('SELECT * FROM attendance_scans WHERE work_date BETWEEN ? AND ? AND removed_at IS NULL ORDER BY work_date, scanned_at', [$from, $to]), $from, $to) as $s) {
             $group[$s['worker_key'] . '|' . $s['work_date']][] = $s;
             $names[$s['worker_key']] = $s['worker'];
         }

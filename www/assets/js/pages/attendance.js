@@ -1,4 +1,4 @@
-// 근태 관리: 구글 시트(출퇴근 설문 응답)에서 받은 기록을 일별·월별로 보기. 기록은 시트에서만 고침
+// 근태 관리: 구글 시트(출퇴근 설문 응답)에서 받은 기록을 일별·월별로 보기. 찍힌 기록은 시트에서, 계산에 쓰는 시간은 급여 관리의 [날마다 기록]에서 고침
 import { api, can, d, esc, fail, formData, icon, md, mdhm, modal, options, pad, showErrors, toast } from '../core.js';
 import { download, makeFormBook, readBook } from '../xlsx.js';
 import { sheetScript } from '../attendance-script.js';
@@ -45,6 +45,7 @@ export function pills(x) {
     if (a.mock) list.push(`<span class="pill orange">${k} 가짜 위치 의심</span>`);
   }
   if ((x.app || []).some(a => a.shared)) list.push('<span class="pill orange" title="같은 날 이 휴대폰으로 다른 직원도 찍었습니다">같은 휴대폰</span>');
+  if (x.fix) list.push(`<span class="pill navy"${x.fix.by ? ` title="${esc([`${x.fix.by} ${x.fix.at.slice(0, 16)}`, x.fix.reason].filter(Boolean).join(' · '))}"` : ''}>시간 고침</span>`);
   if (x.holiday) list.push('<span class="pill violet">휴일특근</span>');
   return `<div style="display:flex;gap:4px;flex-wrap:wrap">${list.join('')}</div>`;
 }
@@ -236,7 +237,7 @@ export async function render(page, actions) {
     if (!w) return;
     modal(`${w.worker} · ${Number(f.date.slice(5, 7))}월 근태`, `<div class="kpis" style="grid-template-columns:repeat(${isMobile() ? 2 : 4},1fr);gap:8px">${[['출근', `${w.count}일`], ['지각', `${w.late}회 ${w.lateMin ? `(${w.lateMin}분)` : ''}`], ['추가근무', dur(w.ot)], ['인정 시간', `${hours(w.work)}시간`]].map(([l, v]) => `<div class="kpi" style="padding:12px"><span class="l">${l}</span><b>${v}</b></div>`).join('')}</div>
       ${isMobile() ? `<div class="m-list">${[...w.days].reverse().map(x => card(x, `<b class="m-cust">${md(x.date)} (${weekday(x.date)})</b>`, [x.center, shiftText(x)], 'div')).join('')}</div>` : `<div class="scroll-x"><table class="t"><thead><tr><th>날짜</th><th>근무지</th><th>근무조</th><th>출근</th><th>퇴근</th><th>상태</th><th>추가근무</th><th>요청사항</th></tr></thead><tbody>${w.days.map(x => `<tr><td>${md(x.date)} (${weekday(x.date)})</td><td>${esc(x.center || '—')}</td><td>${esc(shiftText(x))}</td><td>${x.in || '—'}</td><td>${x.out || '—'}</td><td>${pills(x)}</td><td>${extraText(x)}</td><td class="wrap">${esc(x.note)}</td></tr>`).join('')}</tbody></table></div>`}
-      <span class="sub">잘못된 기록은 구글 시트에서 고치면 10분 안에 여기에도 바뀝니다(최근 100일 기록).</span>`, { wide: true }).el.style.maxWidth = '980px';
+      <span class="sub">잘못된 기록은 구글 시트에서 고치면 10분 안에 여기에도 바뀝니다(최근 100일 기록). "시간 고침"은 급여 관리에서 고친 날이고, 시트가 다시 들어와도 고친 값이 그대로입니다.</span>`, { wide: true }).el.style.maxWidth = '980px';
   }
 
   function excel() {
@@ -329,8 +330,9 @@ export async function render(page, actions) {
         <span class="sub">코드 안에 연결 키가 들어 있습니다. 카톡이나 메일로 보내거나 이 프로젝트를 공유하지 마세요.</span></section>
       <section style="border-top:1px solid var(--line);padding-top:14px"><b>판정 기준</b><form class="grid g2" data-f style="margin-top:8px">
         <label class="field">지각 봐주는 시간 (분)<input class="inp num" name="late_grace" inputmode="numeric" value="${s.grace.late_grace}"></label>
-        <label class="field">조기퇴근 봐주는 시간 (분)<input class="inp num" name="early_grace" inputmode="numeric" value="${s.grace.early_grace}"></label></form>
-        <span class="sub">0이면 1분만 늦어도 지각입니다. 바꾸면 지난 기록에도 같은 기준이 적용됩니다.${s.ends.map(r => `<br>${esc(r.center)} ${esc(r.job)}은 근무조와 상관없이 ${esc(r.end)} 퇴근을 정상으로 봅니다.`).join('')}</span></section>
+        <label class="field">조기퇴근 봐주는 시간 (분)<input class="inp num" name="early_grace" inputmode="numeric" value="${s.grace.early_grace}"></label>
+        <label class="field">근무를 세기 시작하는 시각<input class="inp num" name="work_from" value="${pad(Math.floor(s.grace.work_from / 60))}:${pad(s.grace.work_from % 60)}"></label></form>
+        <span class="sub">0이면 1분만 늦어도 지각입니다. 바꾸면 지난 기록에도 같은 기준이 적용됩니다.<br>시작하는 시각보다 일찍 찍은 출근은 그 시각부터 일한 것으로 셉니다. 밤을 넘기는 근무조는 빼고 적용하고, 00:00으로 두면 찍은 시각부터 셉니다.${s.ends.map(r => `<br>${esc(r.center)} ${esc(r.job)}은 근무조와 상관없이 ${esc(r.end)} 퇴근을 정상으로 봅니다.`).join('')}</span></section>
       <section style="border-top:1px solid var(--line);padding-top:14px"><b>지난 기록 올리기</b><p class="sub" style="margin:4px 0 8px">시트를 엑셀이나 CSV로 내려받아 올립니다. 이미 있는 기록은 두 번 들어가지 않습니다. 이름이 같은 직원은 한 사람으로 합쳐지니 설문에 "홍길동B"처럼 구분해 적어 주세요.</p><input type="file" accept=".xlsx,.csv" data-file aria-label="근태 파일"></section>`,
     { wide: true, footer: `${c.connected ? '<button type="button" class="btn warn" data-drop>연결 끊기</button><span class="spacer"></span>' : ''}<button type="button" class="btn" data-close>닫기</button><button type="button" class="btn primary" data-save>기준 저장</button>` });
     const $ = q => m.el.querySelector(q);

@@ -178,12 +178,15 @@ async function slip(page, actions, [user, from, to, payOn]) {
           <b>뺄 금액</b><span class="sub">법이나 노사 합의로 정한 것, 직원이 동의한 가불금 등만 뺄 수 있습니다.</span><div data-cuts style="display:grid;gap:6px">${e.cuts.map(x => line('cuts', x)).join('')}</div><button type="button" class="btn sm" data-more="cuts" style="align-self:flex-start">${icon.plus}항목 추가</button></div></section>
         <section class="card"><div class="card-h"><h2>세금·보험 직접 넣기</h2><span class="sub">비워 두면 자동 계산</span></div><div class="card-b"><div class="grid g3">${DED.map(([k, l]) => `<label class="field">${l}${money(`d_${k}`, e.ded[k], won(r.deduct.find(x => x.key === k)?.amount || 0))}</label>`).join('')}</div></div></section>
         <section class="card"><div class="card-b"><label class="field">메모 (직원에게 보이지 않음)<textarea class="inp" name="memo" maxlength="500">${esc(e.memo)}</textarea></label><button class="btn primary">저장하고 다시 계산</button></div></section></form>`}
-        <section class="card"><div class="card-h"><h2>날마다 기록</h2><span class="sub">${r.days.length}일</span></div><div class="scroll-x"><table class="t"><thead><tr><th>날짜</th><th>출근</th><th>퇴근</th><th class="r">지각·조퇴</th><th class="r">연장</th><th class="r">토·휴일</th><th class="r">야간</th><th></th></tr></thead><tbody>${r.days.map(x => `<tr><td>${md(x.date)}(${wd(x.date)})</td><td>${esc(x.in || '—')}</td><td>${esc(x.out || '—')}</td><td class="r">${x.late ? `${x.late}분` : '—'}</td><td class="r">${x.ot ? `${n(x.ot / 60)}시간` : '—'}</td><td class="r">${x.sat || x.hol ? `${n((x.sat || x.hol) / 60)}시간` : '—'}</td><td class="r">${x.night ? `${n(x.night / 60)}시간` : '—'}</td><td>${x.check ? '<span class="pill orange">확인 필요</span>' : ''}${x.over ? `<span class="sub o">미신청 연장 ${x.over}분</span>` : ''}</td></tr>`).join('') || '<tr><td colspan="8" class="empty">출퇴근 기록이 없습니다.</td></tr>'}</tbody></table></div></section>
+        <section class="card" data-days></section>
       </div><div style="flex:1 1 600px;min-width:0" data-paper>${slipHtml(s.slip, { draft: !done })}</div></div>`;
     const $ = q => page.querySelector(q), A = q => actions.querySelector(q);
     A('[data-print]').onclick = () => printSlip(s.slip);
     once(A('[data-pdf]'), async () => download(await slipPdf(page), `${slipName(s.slip)}${done ? '' : '_확정전'}.pdf`));
     const reload = async () => { s = await api('/payroll/slip', { query: { user_id: user, from, to, pay_on: payOn } }); draw(); };
+    let dirty = false;
+    const days = $('[data-days]');
+    showDays();
     if (done) {
       A('[data-send]')?.addEventListener('click', () => sendSlips([s], reload));
       once(A('[data-release]'), async () => {
@@ -199,13 +202,53 @@ async function slip(page, actions, [user, from, to, payOn]) {
       return { qty: Object.fromEntries(Object.entries(v).filter(([k]) => k.startsWith('q_')).map(([k, x]) => [k.slice(2), x])), ded: Object.fromEntries(DED.map(([k]) => [k, v[`d_${k}`]])), leave: [...form.querySelectorAll('[data-leave]:checked')].map(x => x.value), adds: lines('adds'), cuts: lines('cuts'), memo: v.memo };
     };
     const save = async hold => { s = await api('/payroll/slip', { method: 'PUT', body: { user_id: user, from, to, pay_on: payOn, edits: read(), hold } }); draw(); };
-    let dirty = false;
     form.addEventListener('input', () => { dirty = true; });
-    form.onsubmit = async ev => { ev.preventDefault(); try { await save(s.status === 'hold'); toast('저장하고 다시 계산했습니다.'); } catch (err) { toast(err.message, true); } };
+    form.onsubmit = async ev => { ev.preventDefault(); if (days.querySelector('form')) return toast('날마다 기록에서 고치던 것을 먼저 저장하거나 취소해 주세요.', true); try { await save(s.status === 'hold'); toast('저장하고 다시 계산했습니다.'); } catch (err) { toast(err.message, true); } };
     form.querySelectorAll('[data-more]').forEach(b => { b.onclick = () => { form.querySelector(`[data-${b.dataset.more}]`).insertAdjacentHTML('beforeend', line(b.dataset.more)); }; });
     form.addEventListener('click', ev => { if (ev.target.closest('[data-del]')) { ev.target.closest('[data-line]').remove(); dirty = true; } });
-    once(A('[data-hold]'), async () => { await save(s.status !== 'hold'); toast(s.status === 'hold' ? '보류했습니다. 다음 지급일에 다시 나타납니다.' : '보류를 풀었습니다.'); });
-    A('[data-confirm]').onclick = () => dirty ? toast('고친 값을 먼저 저장해 주세요.', true) : confirmPay([{ ...s, gross: r.gross, net: r.net, warn: r.warn }], payOn, reload);
+    once(A('[data-hold]'), async () => { if (days.querySelector('form')) return toast('날마다 기록에서 고치던 것을 먼저 저장하거나 취소해 주세요.', true); await save(s.status !== 'hold'); toast(s.status === 'hold' ? '보류했습니다. 다음 지급일에 다시 나타납니다.' : '보류를 풀었습니다.'); });
+    A('[data-confirm]').onclick = () => dirty || days.querySelector('form') ? toast('고친 값을 먼저 저장해 주세요.', true) : confirmPay([{ ...s, gross: r.gross, net: r.net, warn: r.warn }], payOn, reload);
+
+    /** 고친 날 아래에 원래 기록과 고친 사람 */
+    function fixed(x) {
+      const w = x.fix.was, time = x.fix.in || x.fix.out ? `원래 ${w ? `${w.in || '기록 없음'} ~ ${w.out || '기록 없음'}` : '기록 없음'}` : '연장 시간만 고침';
+      return `<span class="pill navy">고침</span> <span class="sub">${esc([time, `${x.fix.by || ''} ${md(x.fix.at.slice(0, 10))} ${x.fix.at.slice(11, 16)}`.trim(), x.fix.reason].filter(Boolean).join(' · '))}</span>`;
+    }
+    function showDays() {
+      const hand = Object.keys(e.qty).some(k => ['ot', 'sat', 'hol', 'hol_over', 'night'].includes(k));
+      days.innerHTML = `<div class="card-h"><h2>날마다 기록</h2><span class="sub">${r.days.length}일</span>${done ? '<span class="sub">고치려면 확정을 먼저 푸세요</span>' : '<button type="button" class="btn sm" data-edit>출퇴근·연장 고치기</button>'}</div>
+        ${hand && !done ? '<div class="card-b"><span class="sub o">[시간 고치기]에 직접 적은 시간이 있습니다. 급여는 날마다 기록이 아니라 그 시간으로 계산합니다.</span></div>' : ''}
+        <div class="scroll-x"><table class="t"><thead><tr><th>날짜</th><th>출근</th><th>퇴근</th><th class="r">지각·조퇴</th><th class="r">연장</th><th class="r">토·휴일</th><th class="r">야간</th></tr></thead><tbody>${r.days.map(x => `<tr${x.check || x.over || x.fix ? ' style="--line-l:transparent"' : ''}><td>${md(x.date)}(${wd(x.date)})</td><td>${esc(x.in || '—')}</td><td>${esc(x.out || '—')}</td><td class="r">${x.late ? `${x.late}분` : '—'}</td><td class="r">${x.ot ? `${n(x.ot / 60)}시간` : '—'}</td><td class="r">${x.sat || x.hol ? `${n((x.sat || x.hol) / 60)}시간` : '—'}</td><td class="r">${x.night ? `${n(x.night / 60)}시간` : '—'}</td></tr>${x.check || x.over || x.fix ? `<tr><td colspan="7" style="padding-top:0;white-space:normal">${x.check ? '<span class="pill orange">확인 필요</span> ' : ''}${x.over ? `<span class="sub o">미신청 연장 ${x.over}분</span> ` : ''}${x.fix ? fixed(x) : ''}</td></tr>` : ''}`).join('') || '<tr><td colspan="7" class="empty">출퇴근 기록이 없습니다.</td></tr>'}</tbody></table></div>`;
+      const b = days.querySelector('[data-edit]');
+      if (b) b.onclick = () => dirty ? toast('위에서 고친 값을 먼저 저장해 주세요.', true) : editDays();
+    }
+    /** 정산기간의 지난 날을 모두 펼쳐 칸으로 바꿈. 기록이 없는 날도 적을 수 있음 */
+    function editDays() {
+      const by = Object.fromEntries(r.days.map(x => [x.date, x])), last = to < today() ? to : today(), list = [];
+      for (const x = new Date(`${from}T00:00:00Z`); x.toISOString().slice(0, 10) <= last; x.setUTCDate(x.getUTCDate() + 1)) list.push(x.toISOString().slice(0, 10));
+      const auto = x => !x ? '자동' : x.type === 'day' ? n(x.ot / 60) : n((x.sat || x.hol) / 60);
+      const cell = (k, label, v, ph, w) => `<input class="inp sm num" data-k="${k}" value="${esc(v)}" data-was="${esc(v)}" placeholder="${esc(ph)}" aria-label="${label}" style="width:${w}px" autocomplete="off"${k === 'ot' ? ' inputmode="decimal"' : ''}>`;
+      days.innerHTML = `<form><div class="card-h"><h2>날마다 기록 고치기</h2></div><div class="card-b"><span class="sub">시각은 08:00처럼, 자정을 넘긴 퇴근은 익일 02:00처럼 적습니다. 시간 칸은 1시간 30분이면 1.5이고, 비워 두면 출퇴근으로 자동 계산합니다(흐린 숫자). 토·휴일은 그날 일한 시간 전체를 적습니다. 찍힌 원래 기록은 지워지지 않고, 고친 날은 [원래대로]를 골라 저장하면 되돌아갑니다.</span></div>
+        <div class="scroll-x"><table class="t"><thead><tr><th>날짜</th><th>출근</th><th>퇴근</th><th>연장·토휴일 (시간)</th><th></th></tr></thead><tbody>${list.map(d => { const x = by[d]; return `<tr data-d="${d}"><td>${md(d)}(${wd(d)})</td><td>${cell('in', `${md(d)} 출근`, x?.in || '', '없음', 76)}</td><td>${cell('out', `${md(d)} 퇴근`, x?.out || '', '없음', 76)}</td><td>${cell('ot', `${md(d)} 연장·토휴일 시간`, x?.fix && x.fix.ot !== null ? n(x.fix.ot / 60) : '', auto(x), 64)}</td><td>${x?.check ? '<span class="pill orange">확인 필요</span>' : ''}${x?.fix ? '<label class="sub" style="white-space:nowrap"><input type="checkbox" data-reset> 원래대로</label>' : ''}</td></tr>`; }).join('')}</tbody></table></div>
+        <div class="card-b"><label class="field">고친 이유 (선택)<input class="inp" name="reason" maxlength="200" placeholder="예: 퇴근을 찍지 않음, 본인 확인"></label><div style="display:flex;gap:8px"><button type="button" class="btn" data-cancel>취소</button><button class="btn primary">저장하고 다시 계산</button></div></div></form>`;
+      const f = days.querySelector('form');
+      f.querySelector('[data-cancel]').onclick = showDays;
+      f.onsubmit = async ev => {
+        ev.preventDefault();
+        if (dirty) return toast('위에서 고친 값을 먼저 저장해 주세요.', true);
+        const items = [...f.querySelectorAll('[data-d]')].map(tr => {
+          const box = [...tr.querySelectorAll('[data-k]')], reset = tr.querySelector('[data-reset]')?.checked;
+          return reset || box.some(i => i.value.trim() !== i.dataset.was) ? { date: tr.dataset.d, reset, ...Object.fromEntries(box.map(i => [i.dataset.k, i.value.trim()])) } : null;
+        }).filter(Boolean);
+        if (!items.length) return toast('고친 날이 없습니다.', true);
+        const b = f.querySelector('.primary');
+        b.disabled = true;
+        try {
+          s = await api('/payroll/days', { method: 'PUT', body: { user_id: user, from, to, pay_on: payOn, reason: f.reason.value, items } });
+          draw(); toast(`${items.length}일을 저장하고 다시 계산했습니다.`);
+        } catch (err) { toast(err.message, true); b.disabled = false; }
+      };
+    }
   }
 }
 
@@ -393,10 +436,10 @@ async function settings(box, actions) {
   box.innerHTML = `
     <section class="card"><div class="card-h"><h2>정산기간과 지급일</h2><span class="sub">정산기간은 직원마다 이 가운데 하나를 고르고, 지급일은 직원마다 따로 바꿀 수 있습니다</span></div><div class="scroll-x"><table class="t"><thead><tr><th>이름</th><th>주기</th><th>정산기간</th><th>기본 지급일</th><th></th></tr></thead><tbody data-rules>${r.rules.map(ruleRow).join('')}</tbody></table></div><div class="card-b"><span class="sub">시작일이 1일이면 지난달 1일부터 말일까지, 21일이면 21일부터 다음 달 20일까지입니다. 지급일 전에 끝난 가장 가까운 기간을 줍니다.</span><div style="display:flex;gap:8px"><button type="button" class="btn sm" data-add-rule>${icon.plus}기준 추가</button><button type="button" class="btn sm primary" data-save-rules>저장</button></div></div></section>
     <section class="card"><div class="card-h"><h2>수당과 시간</h2><span class="sub">토·휴일 1.5배, 지각은 빼지 않음으로 시작합니다</span></div><form class="card-b" data-policy>
-      <div class="grid g3">${num('ot_rate', '평일 연장', '배')}${num('sat_rate', '토요일', '배')}${num('hol_rate', '휴일 8시간까지', '배')}${num('hol_over_rate', '휴일 8시간 초과', '배')}${num('night_rate', '야간(밤 10시~오전 6시) 더하기', '배')}${num('month_hours', '월급을 시급으로 나누는 시간', '시간')}</div>
-      <div class="grid g3">${sel('ordinary_all', '월급 직원의 시급 계산', [[0, '기본급만'], [1, '기본급 + 식대 + 차량유지비']])}${sel('late_cut', '지각·조퇴한 시간', [[1, '실제 분만큼 뺌'], [0, '빼지 않음']])}${num('ot_unit', '연장·토·휴일 시간을 버리는 단위', '분')}${num('late_grace', '지각 봐주는 시간', '분')}${num('early_grace', '조퇴 봐주는 시간', '분')}</div>
+      <div class="grid g3">${num('ot_rate', '평일 연장', '배')}${num('sat_rate', '토요일', '배')}${num('hol_rate', '휴일 8시간까지', '배')}${num('hol_over_rate', '휴일 8시간 초과', '배')}${num('night_rate', '야간 더하기', '배')}${num('month_hours', '월급을 시급으로 나누는 시간', '시간')}</div>
+      <div class="grid g3">${sel('ordinary_all', '월급 직원의 시급 계산', [[0, '기본급만'], [1, '기본급 + 식대 + 차량유지비']])}${sel('late_cut', '지각·조퇴한 시간', [[1, '실제 분만큼 뺌'], [0, '빼지 않음']])}${num('ot_unit', '연장·토·휴일 시간을 버리는 단위', '분')}${num('late_grace', '지각 봐주는 시간', '분')}${num('early_grace', '조퇴 봐주는 시간', '분')}${sel('night_dawn', '야간으로 세는 시간', [[0, '밤 10시부터 이어서 일한 시간만'], [1, '아침 6시 전에 나온 시간도']])}</div>
       <div class="grid g3">${num('rest_30', '토·휴일 휴게 30분: 머문 시간', '분')}${num('rest_60', '토·휴일 휴게 1시간: 머문 시간', '분')}</div>
-      <div class="notice"><div><b>노무사에게 확인할 것</b><div>연장근로를 30분 단위로 버리면 실제 일한 시간보다 적게 줄 수 있습니다. 1로 바꾸면 분 단위로 계산합니다.</div><div>휴일에 8시간을 넘겨 일한 시간은 5명 이상 사업장이면 2배가 법정 기준입니다.</div><div>매달 똑같이 주는 식대·차량유지비는 통상시급에 넣어야 할 수 있습니다.</div></div></div>
+      <div class="notice"><div><b>노무사에게 확인할 것</b><div>연장근로를 30분 단위로 버리면 실제 일한 시간보다 적게 줄 수 있습니다. 1로 바꾸면 분 단위로 계산합니다.</div><div>법에서 야간은 밤 10시부터 다음 날 아침 6시까지입니다. 아침 6시 전에 실제로 일을 시켰다면 그 시간도 근무와 야간에 넣어야 합니다. 근무를 세기 시작하는 시각은 근태 관리의 [시트 연결]에서 바꿉니다.</div><div>휴일에 8시간을 넘겨 일한 시간은 5명 이상 사업장이면 2배가 법정 기준입니다.</div><div>매달 똑같이 주는 식대·차량유지비는 통상시급에 넣어야 할 수 있습니다.</div></div></div>
       <button class="btn primary" style="align-self:flex-start">저장</button></form></section>
     <section class="card"><div class="card-h"><h2>최저임금과 보험 요율</h2><span class="sub">간이세액표는 ${r.tax_since} 시행본</span></div><div class="scroll-x"><table class="t"><thead><tr><th>적용 시작</th>${RATES.map(([, l]) => `<th class="r">${l}</th>`).join('')}<th>메모</th></tr></thead><tbody>${r.rates.map((x, i) => `<tr class="click" data-rate="${i}"><td><b>${x.effective_on}</b></td>${RATES.map(([k, , u]) => `<td class="r">${u === '%' ? `${pct(x.data[k])}%` : won(x.data[k])}</td>`).join('')}<td class="wrap" style="min-width:260px">${esc(x.note || '')}</td></tr>`).join('')}</tbody></table></div><div class="card-b"><button type="button" class="btn sm" data-new-rate style="align-self:flex-start">${icon.plus}새 요율</button><span class="sub">보험 요율은 지급일, 최저임금은 정산기간 끝 날로 고릅니다. 확정한 급여는 바뀌지 않습니다.</span></div></section>
     <section class="card"><div class="card-h"><h2>휴무일</h2><span class="sub">이 날 일하면 휴일근무, 쉬면 급여에서 빠지지 않습니다. 일요일은 넣지 않아도 됩니다</span></div><div class="card-b"><div data-hols style="display:grid;gap:6px">${r.holidays.map(holRow).join('')}</div><div style="display:flex;gap:8px"><button type="button" class="btn sm" data-add-hol>${icon.plus}휴무일 추가</button><button type="button" class="btn sm primary" data-save-hols>저장</button></div></div></section>`;

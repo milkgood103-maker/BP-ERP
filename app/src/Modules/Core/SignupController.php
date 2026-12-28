@@ -11,6 +11,7 @@ use App\Core\Input;
 use App\Core\LoginGuard;
 use App\Core\Password;
 use App\Core\Request;
+use App\Modules\Attendance\Fixes;
 use App\Modules\Attendance\PunchController;
 
 /**
@@ -202,7 +203,7 @@ class SignupController
                 }
                 Db::query('UPDATE users SET login_id = ? WHERE id = ?', ["moved-$old", $old]); // 아이디는 하나뿐이라 먼저 비움
                 Db::update('users', $data + ['no_login' => 0, 'self_signup' => 1] + array_intersect_key($u, array_flip(['login_id', 'password_hash', 'phone', 'weak_password', 'location_consent_at', 'last_login_at'])), $link); // 이름은 회사가 등록한 것을 씀
-                foreach (['api_tokens', 'login_devices', 'attendance_scans', 'punch_requests', 'overtime_requests'] as $t) {
+                foreach (array_merge(['api_tokens', 'login_devices', 'attendance_scans', 'punch_requests', 'overtime_requests'], Fixes::ready() ? ['attendance_fixes'] : []) as $t) {
                     Db::query("UPDATE $t SET user_id = ? WHERE user_id = ?", [$link, $old]);
                 }
                 Db::query("DELETE FROM permission_overrides WHERE scope = 'user' AND target = ?", [(string)$old]);
