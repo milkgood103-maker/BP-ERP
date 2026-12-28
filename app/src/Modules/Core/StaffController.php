@@ -52,9 +52,6 @@ class StaffController
                 'regular' => $p ? $p['regular'] : null, // 급여 설정의 정규직·임시직. 설정이 없으면 화면이 직급으로 봄
             ] + MailProfile::of($u);
         }
-        // 직급 순 (12-23 사용자): 권한표에 적은 순서. 퇴사는 뒤로, 같은 직급은 이름 순
-        $rank = array_flip(array_keys($labels));
-        usort($items, fn($a, $b) => [$b['active'], $rank[$a['role']] ?? 99] <=> [$a['active'], $rank[$b['role']] ?? 99]);
         // 출퇴근 기록에는 있는데 등록하지 않은 이름
         $missing = [];
         foreach (Db::all('SELECT worker, worker_key, company, center, work_date FROM attendance_scans WHERE removed_at IS NULL AND work_date > CURDATE() - INTERVAL 60 DAY ORDER BY scanned_at DESC') as $s) {
@@ -63,7 +60,7 @@ class StaffController
             }
         }
         return [
-            'items' => $items, 'missing' => array_values($missing), 'companies' => SignupController::companyNames(),
+            'items' => Affiliation::sortStaff($items), 'missing' => array_values($missing), 'companies' => SignupController::companyNames(),
             'roles' => array_diff_key($labels, ['ceo' => 1, 'carrier' => 1, 'customer' => 1]),
             'waiting' => SignupController::newcomers(),
         ];

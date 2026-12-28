@@ -200,7 +200,9 @@ class PayrollController
         $key = fn(?string $s) => mb_strtolower(preg_replace('/\s+/u', '', (string)$s));
         $before = $this->transferred();
         $groups = $skip = $files = [];
-        foreach (Db::all("SELECT id, user_id, result FROM payroll_slips WHERE id IN ($marks) ORDER BY id", $ids) as $s) {
+        $slips = Db::all("SELECT id, user_id, result FROM payroll_slips WHERE id IN ($marks) ORDER BY id", $ids);
+        usort($slips, fn($a, $b) => $this->place((int)$a['user_id']) <=> $this->place((int)$b['user_id']));
+        foreach ($slips as $s) {
             $r = json_decode($s['result'] ?? '', true);
             $id = (int)$s['user_id'];
             $name = $r['name'] ?? $this->users()[$id]['name'] ?? '';
@@ -260,11 +262,13 @@ class PayrollController
         if (!preg_match('/^20\d\d$/', $y)) {
             throw new HttpException(422, '연도를 확인해 주세요.');
         }
+        $slips = Db::all('SELECT * FROM payroll_slips WHERE result IS NOT NULL AND pay_on BETWEEN ? AND ? ORDER BY id', ["$y-01-01", "$y-12-31"]);
+        usort($slips, fn($a, $b) => [$b['pay_on'], $this->place((int)$a['user_id'])] <=> [$a['pay_on'], $this->place((int)$b['user_id'])]);
         return ['year' => (int)$y, 'items' => array_map(function ($s) {
             $r = json_decode($s['result'], true);
             return ['id' => (int)$s['id'], 'user_id' => (int)$s['user_id'], 'name' => $r['name'], 'employer' => Affiliation::payer($r['profile']['employer']), 'kind' => $r['profile']['kind'], 'pay_on' => $s['pay_on'], 'paid_on' => $r['paid_on'],
                 'from' => $s['period_from'], 'to' => $s['period_to'], 'gross' => $r['gross'], 'off' => $r['off'], 'net' => $r['net'], 'company_total' => $r['company_total'], 'sent_at' => $s['sent_at'], 'seen_at' => $s['seen_at']];
-        }, Db::all('SELECT * FROM payroll_slips WHERE result IS NOT NULL AND pay_on BETWEEN ? AND ? ORDER BY pay_on DESC, id', ["$y-01-01", "$y-12-31"]))];
+        }, $slips)];
     }
 
     public function staff(Request $req): array
@@ -278,7 +282,7 @@ class PayrollController
         $groups = Groups::view($this->users(), $prof);
         $items = [];
         foreach ($this->users() as $u) {
-            $items[] = ['id' => (int)$u['id'], 'name' => $u['name'], 'work_name' => PunchController::workerName($u), 'role_label' => Auth::perm()['labels'][$u['role']] ?? '직원', 'phone' => $u['phone'], 'payer' => in_array($co = Affiliation::payer($u['company'] ?? null), $payers, true) ? $co : null, 'emp_no' => $u['emp_no'] ?? null, 'hired_on' => $u['hired_on'] ?? null, 'no_login' => (int)($u['no_login'] ?? 0), 'active' => (int)$u['active'], 'profiles' => $prof[(int)$u['id']] ?? [],
+            $items[] = ['id' => (int)$u['id'], 'name' => $u['name'], 'work_name' => PunchController::workerName($u), 'belong' => Affiliation::shown($u['company'] ?? null), 'role_label' => Auth::perm()['labels'][$u['role']] ?? '직원', 'phone' => $u['phone'], 'payer' => in_array($co = Affiliation::payer($u['company'] ?? null), $payers, true) ? $co : null, 'emp_no' => $u['emp_no'] ?? null, 'hired_on' => $u['hired_on'] ?? null, 'no_login' => (int)($u['no_login'] ?? 0), 'active' => (int)$u['active'], 'profiles' => $prof[(int)$u['id']] ?? [],
                 'private' => $private[(int)$u['id']] ?? ['rrn' => null, 'address' => null, 'bank' => null, 'account' => null, 'holder' => null], 'work' => $work[(int)$u['id']] ?? null] + $groups[(int)$u['id']];
         }
         return ['items' => $items, 'rules' => Settings::rules(), 'set' => array_intersect_key(Settings::policy(), ['month_hours' => 1, 'ordinary_all' => 1]), 'payers' => $payers, 'banks' => StaffPrivate::BANKS, 'kinds' => Groups::KINDS, 'firms' => Groups::firms()];
@@ -498,9 +502,9 @@ class PayrollController
         }
         $items = array_map(function ($s) {
             $r = json_decode($s['result'], true);
-            return ['id' => (int)$s['id'], 'mine' => (int)$s['user_id'] === (int)Auth::id(), 'name' => $r['name'], 'paid_on' => $r['paid_on'], 'from' => $r['from'], 'to' => $r['to'], 'gross' => $r['gross'], 'off' => $r['off'], 'net' => $r['net'], 'seen_at' => $s['seen_at']];
+            return ['id' => (int)$s['id'], 'place' => $this->place((int)$s['user_id']), 'belong' => Affiliation::shown($this->users()[(int)$s['user_id']]['company'] ?? null), 'mine' => (int)$s['user_id'] === (int)Auth::id(), 'name' => $r['name'], 'paid_on' => $r['paid_on'], 'from' => $r['from'], 'to' => $r['to'], 'gross' => $r['gross'], 'off' => $r['off'], 'net' => $r['net'], 'seen_at' => $s['seen_at']];
         }, Db::all('SELECT id, user_id, result, seen_at FROM payroll_slips WHERE result IS NOT NULL AND sent_at IS NOT NULL AND pay_on BETWEEN ? AND ?', ["$y-01-01", "$y-12-31"]));
-        usort($items, fn($a, $b) => [$b['paid_on'], $a['name'], $a['id']] <=> [$a['paid_on'], $b['name'], $b['id']]);
+        usort($items, fn($a, $b) => [$b['paid_on'], $a['place'], $a['id']] <=> [$a['paid_on'], $b['place'], $b['id']]);
         return ['year' => (int)$y, 'items' => $items];
     }
 
@@ -554,7 +558,7 @@ class PayrollController
         static $list = null;
         if ($list === null) {
             $list = [];
-            foreach (Db::all("SELECT * FROM users WHERE role NOT IN ('carrier', 'customer') ORDER BY active DESC, name, id") as $u) {
+            foreach (Affiliation::sortStaff(Db::all("SELECT * FROM users WHERE role NOT IN ('carrier', 'customer')")) as $u) {
                 if (!empty($u['link_pending'])) {
                     continue; // 앱에서 가입했지만 누구인지 아직 확인하지 않음
                 }
@@ -563,6 +567,14 @@ class PayrollController
             }
         }
         return $list;
+    }
+
+    /** 직원 목록과 같은 차례 (소속 순). 목록에 없는 직원은 맨 뒤 */
+    private function place(int $userId): int
+    {
+        static $at = null;
+        $at ??= array_flip(array_keys($this->users()));
+        return $at[$userId] ?? count($at);
     }
 
     /** 이 날 지급할 사람: 지급 조건이 맞는 직원 + 이 지급일로 확정한 직원 + 지난 지급일에 보류한 직원 */
@@ -816,7 +828,7 @@ class PayrollController
         }, []);
         unset($d['result'], $d['slip'], $d['profile'], $d['edits'], $d['late_cut']);
         $p = $t['slip']['result'] ?? null ? $r['profile'] : $t['profile'];
-        return $d + ['employer' => Affiliation::payer($p['employer']), 'kind' => $p['kind'], 'emp_no' => $p['emp_no'], 'late_hold' => $d['status'] === 'hold' && $t['slip']['pay_on'] < $t['pay_on'],
+        return $d + ['belong' => Affiliation::shown($t['user']['company'] ?? null), 'employer' => Affiliation::payer($p['employer']), 'kind' => $p['kind'], 'emp_no' => $p['emp_no'], 'late_hold' => $d['status'] === 'hold' && $t['slip']['pay_on'] < $t['pay_on'],
             'gross' => $r['gross'], 'off' => $r['off'], 'net' => $r['net'], 'taxable' => $r['taxable'], 'pay' => $by($r['pay']), 'deduct' => $by($r['deduct']), 'company' => $r['company'], 'company_total' => $r['company_total'],
             'qty' => $r['qty'], 'work' => $r['work'], 'warn' => $r['warn'], 'open' => $t['to'] >= date('Y-m-d')];
     }

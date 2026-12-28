@@ -32,6 +32,10 @@ const has = (x, ...f) => x.flags.some(k => f.includes(k));
 const sum = (list, k) => list.reduce((a, x) => a + (x[k] || 0), 0);
 const uniq = list => [...new Set(list.filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ko'));
 
+/** 소속 순 (12-28 사용자): 서버가 준 차례(rank), 같으면 이름. 소속 없음은 맨 뒤 */
+const bySide = (a, b) => a.rank - b.rank || (a.company || '').localeCompare(b.company || '', 'ko');
+const sides = list => [...new Set([...list].sort(bySide).map(x => x.company))];
+
 export function pills(x) {
   const list = x.flags.map(k => {
     const [label, color] = FLAG[k];
@@ -62,8 +66,8 @@ export function byWorker(items) {
   }
   return [...map.values()].map(w => {
     const last = w.days.at(-1), n = (...f) => w.days.filter(x => has(x, ...f)).length;
-    return { ...w, worker: last.worker, center: last.center, company: last.company, job: last.job, count: w.days.length, late: n('late'), lateMin: sum(w.days, 'late'), early: n('early'), half: n('half'), needs: n(...NEEDS), ot: sum(w.days, 'ot'), over: sum(w.days, 'over'), holiday: w.days.filter(x => x.holiday).length, work: sum(w.days, 'work') };
-  }).sort((a, b) => (a.center || '').localeCompare(b.center || '', 'ko') || (a.company || '').localeCompare(b.company || '', 'ko') || a.worker.localeCompare(b.worker, 'ko'));
+    return { ...w, worker: last.worker, center: last.center, company: last.company, rank: last.rank, job: last.job, count: w.days.length, late: n('late'), lateMin: sum(w.days, 'late'), early: n('early'), half: n('half'), needs: n(...NEEDS), ot: sum(w.days, 'ot'), over: sum(w.days, 'over'), holiday: w.days.filter(x => x.holiday).length, work: sum(w.days, 'work') };
+  }).sort((a, b) => bySide(a, b) || (a.center || '').localeCompare(b.center || '', 'ko') || a.worker.localeCompare(b.worker, 'ko'));
 }
 
 export async function render(page, actions) {
@@ -106,7 +110,7 @@ export async function render(page, actions) {
           ${f.view === 'day' ? `<input class="inp sm" type="date" name="date" value="${f.date}" aria-label="날짜" style="width:150px">` : `<input class="inp sm" type="month" name="month" value="${f.date.slice(0, 7)}" aria-label="월" style="width:150px">`}
           <button type="button" class="btn sm" data-move="1" aria-label="다음">›</button><button type="button" class="btn sm" data-today>${f.view === 'day' ? '오늘' : '이번 달'}</button></div>
         <select class="inp sm" name="center" aria-label="근무지" style="width:150px">${options(uniq(data.items.map(x => x.center)).map(x => ({ id: x, name: x })), f.center, { empty: '근무지 전체' })}</select>
-        <select class="inp sm" name="company" aria-label="소속" style="width:150px">${options(uniq(data.items.map(x => x.company)).map(x => ({ id: x, name: x === '없음' ? '소속 없음' : x })), f.company, { empty: '소속 전체' })}</select>
+        <select class="inp sm" name="company" aria-label="소속" style="width:150px">${options(sides(data.items).map(x => ({ id: x, name: x === '없음' ? '소속 없음' : x })), f.company, { empty: '소속 전체' })}</select>
         <input class="inp sm" name="q" value="${esc(f.q)}" placeholder="이름 찾기" aria-label="이름 찾기" style="width:140px">
         <span class="spacer"></span>${s.at ? `<span class="sub">시트에서 받은 시각 ${esc(mdhm(s.at))}</span>` : ''}
       </div></div></section>
@@ -197,7 +201,7 @@ export async function render(page, actions) {
   /** 소속별 × 근무지별 인원 (협력사 인건비 확인용) */
   function headcount(all) {
     if (!all.length) return '';
-    const centers = uniq(all.map(x => x.center)), companies = uniq(all.map(x => x.company));
+    const centers = uniq(all.map(x => x.center)), companies = sides(all);
     const cnt = (c, p) => all.filter(x => (c == null || x.center === c) && (p == null || x.company === p)).length;
     const row = (label, p, tag = 'td') => `<tr><${tag}>${esc(label)}</${tag}>${centers.map(c => `<td class="r">${cnt(c, p) || '—'}</td>`).join('')}<td class="r"><b>${cnt(null, p)}</b></td></tr>`;
     return `<section class="card"><div class="card-h"><h2>소속별 인원</h2></div><div class="scroll-x"><table class="t"><thead><tr><th>소속</th>${centers.map(c => `<th class="r">${esc(c)}</th>`).join('')}<th class="r">합계</th></tr></thead><tbody>${companies.map(p => row(p === '없음' ? '소속 없음' : p, p)).join('')}</tbody><tfoot>${row('합계', null)}</tfoot></table></div></section>`;

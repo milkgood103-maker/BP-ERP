@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Core;
 
+use App\Core\Auth;
 use App\Core\Db;
 use App\Core\LoginGuard;
 
@@ -74,6 +75,23 @@ class Affiliation
             $out[SignupController::nameKey($u['attendance_name'] ?: $u['name'])] = self::shown($u['company']);
         }
         return $out;
+    }
+
+    /** 소속의 차례: [소속 목록]에 적은 순서, 목록에 없는 이름은 그 뒤, 소속 없음은 맨 뒤. 급여 지급처는 소속 없음으로 봄 */
+    public static function rank(?string $name): int
+    {
+        static $order = null;
+        $order ??= array_flip(array_map([self::class, 'key'], LoginGuard::ready() ? SignupController::companyNames() : []));
+        return ($name = self::shown($name)) === null ? 9999 : $order[self::key($name)] ?? 9000;
+    }
+
+    /** 직원 목록의 순서 (12-28 사용자): 소속 순. 같은 소속은 직급 순(12-23 사용자), 이름 순. 퇴사는 뒤로 */
+    public static function sortStaff(array $users): array
+    {
+        $role = array_flip(array_keys(Auth::perm()['labels']));
+        $at = fn(array $u) => [-(int)$u['active'], self::rank($u['company'] ?? null), self::shown($u['company'] ?? null) ?? '', $role[$u['role']] ?? 99, $u['name'], (int)$u['id']];
+        usort($users, fn($a, $b) => $at($a) <=> $at($b));
+        return $users;
     }
 
     /** 이름 비교용: 띄어쓰기·대소문자·(주) 무시 */

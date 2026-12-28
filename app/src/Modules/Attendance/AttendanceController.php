@@ -81,8 +81,10 @@ class AttendanceController
                 $x['fix']['was'] = $raw ? array_intersect_key(Judge::day($raw, $grace, $now), ['in' => 1, 'out' => 1]) : null;
             }
             $off = $x['holiday'] || Overtime::isOff($date, $holidays);
-            $out[] = ['company' => $company($scans[0])] + $x + ['off' => $off, 'night' => Calc::night($x, !$off, $dawn), 'asks' => $asks[$key][$date] ?? [], 'app' => self::appInfo($scans, $phones)];
+            $out[] = ['company' => $co = $company($scans[0]), 'rank' => Affiliation::rank($co === '없음' ? null : $co)] + $x + ['off' => $off, 'night' => Calc::night($x, !$off, $dawn), 'asks' => $asks[$key][$date] ?? [], 'app' => self::appInfo($scans, $phones)];
         }
+        // 날짜 안에서는 소속 순 (12-28 사용자), 같은 소속은 근무지, 이름 순
+        usort($out, fn($a, $b) => [$a['date'], $a['rank'], $a['company'], (string)$a['center'], $a['worker']] <=> [$b['date'], $b['rank'], $b['company'], (string)$b['center'], $b['worker']]);
         return $out;
     }
 
