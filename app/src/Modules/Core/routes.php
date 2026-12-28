@@ -59,5 +59,15 @@ $router->add('GET', '/config', function () {
     ];
 }, 'public');
 
+// 메뉴 숫자 알림을 한 번에 (12-28: 1분마다 세 번 묻던 것을 하나로). 볼 수 없는 것은 null
+$router->add('GET', '/alerts', function (App\Core\Request $req): array {
+    $can = fn(string $p) => App\Core\Auth::can($p);
+    return [
+        'submissions' => App\Core\Auth::isInternal() && $can('transport.dispatch.edit') ? (new App\Modules\Transport\MessageController())->pendingSubmissions($req)['items'] : null,
+        'overtime' => in_array(App\Core\Auth::user()['role'], ['ceo', 'lead'], true) ? (new App\Modules\Attendance\OvertimeController())->count($req) : null,
+        'supplies' => $can('supply.request') ? (new App\Modules\Supply\SupplyController())->count($req) : null,
+    ];
+});
+
 // 권한 관리: 대표만 수정 (컨트롤러에서 확인)
 $router->add('PUT', '/permissions', [\App\Modules\Core\PermissionController::class, 'save'], 'users.manage');

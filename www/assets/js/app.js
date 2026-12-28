@@ -164,60 +164,73 @@ function foldMenu(current) {
 
 async function logout() {
   try { await api('/auth/logout', { method: 'POST' }); } catch {}
-  setToken(null); state.user = null; lastOvertime = lastNew = null; clearDraft(); location.hash = '#/login';
+  setToken(null); state.user = null; lastOvertime = lastNew = lastSubCount = null; alerts = null; alertsFor = null; clearDraft(); location.hash = '#/login';
 }
 
-/** 협력사 입력 도착 알림 (1분마다 확인) */
+/**
+ * 메뉴 숫자 알림: 협력사 입력·추가 근무·비품을 한 번에 물음 (12-28, 요청이 많아 카페24가 사무실 IP를 막음).
+ * 보는 탭은 1분마다, 안 보는 탭은 5분마다. 메뉴를 옮길 때는 1분 안에 받아 둔 숫자를 다시 그리고, 그 사이 무언가 저장했으면 새로 물음
+ */
+const FRESH = 60e3, HIDDEN = 300e3;
+let alerts = null, alertsAt = 0, alertsFor = null, asking = null;
+async function pollAlerts(force = false) {
+  const me = state.user, old = Date.now() - alertsAt, had = alerts;
+  if (!me || !(me.internal || can('supply.request'))) return;
+  if (alertsFor !== me.id) { alerts = null; alertsFor = me.id; force = true; }
+  if (force || old >= (document.hidden ? HIDDEN : FRESH) - 5e3 || state.savedAt > alertsAt) {
+    if (asking) return asking;
+    alertsAt = Date.now(); // 실패해도 다음 차례까지 기다림
+    asking = api('/alerts').then(r => { if (state.user?.id === me.id) alerts = r; }, () => {}).finally(() => { asking = null; });
+    await asking;
+  }
+  if (!alerts || state.user?.id !== me.id) return;
+  if (alerts.submissions) showSubmissions(alerts.submissions, alerts !== had);
+  if (alerts.overtime) showOvertime(alerts.overtime);
+  if (alerts.supplies) showSupplies(alerts.supplies);
+}
+
+/** 협력사 입력 도착 알림 */
 let lastSubCount = null;
-async function pollSubmissions() {
+function showSubmissions(items, fresh) {
   if (!state.user?.internal || !can('transport.dispatch.edit')) return; // 협력사 입력 확인은 배차 수정 권한이 있는 직원만
-  try {
-    const r = await api('/transport/submissions');
-    const n = r.items.length;
-    const badge = document.querySelector('[data-sub-badge]');
-    if (badge) { badge.hidden = !n; badge.textContent = n; badge.title = `협력사 입력 도착 ${n}건`; }
-    const mb = document.querySelector('[data-m-badge]');
-    if (mb) { mb.hidden = !n; mb.textContent = n; }
-    if (isMobile() && lastSubCount !== null && n > lastSubCount) toast(`협력사 입력 도착: ${r.items[0].dispatch_no} ${r.items[0].plate_no || ''}`);
-    if (lastSubCount !== null && n > lastSubCount && 'Notification' in window && Notification.permission === 'granted') {
-      const it = r.items[0];
-      new Notification('협력사 입력 도착', { body: `${it.dispatch_no} ${it.carrier_name} · ${it.plate_no} ${it.driver_name}`, icon: 'assets/img/favicon.png' });
-    }
-    lastSubCount = n;
-    window.dispatchEvent(new CustomEvent('bp:submissions', { detail: r.items }));
-  } catch {}
+  const r = { items }, n = items.length;
+  const badge = document.querySelector('[data-sub-badge]');
+  if (badge) { badge.hidden = !n; badge.textContent = n; badge.title = `협력사 입력 도착 ${n}건`; }
+  const mb = document.querySelector('[data-m-badge]');
+  if (mb) { mb.hidden = !n; mb.textContent = n; }
+  if (isMobile() && lastSubCount !== null && n > lastSubCount) toast(`협력사 입력 도착: ${r.items[0].dispatch_no} ${r.items[0].plate_no || ''}`);
+  if (lastSubCount !== null && n > lastSubCount && 'Notification' in window && Notification.permission === 'granted') {
+    const it = r.items[0];
+    new Notification('협력사 입력 도착', { body: `${it.dispatch_no} ${it.carrier_name} · ${it.plate_no} ${it.driver_name}`, icon: 'assets/img/favicon.png' });
+  }
+  lastSubCount = n;
+  if (fresh) window.dispatchEvent(new CustomEvent('bp:submissions', { detail: items })); // 받아 둔 것으로 배차 화면이 방금 읽은 것을 덮지 않게
 }
 
 /** 내가 승인할 추가 근무 신청 수 (수석, 대표는 수석 본인 신청만)와 확인할 새 가입자 수 */
 let lastOvertime = null, lastNew = null;
-async function pollOvertime() {
+function showOvertime({ n, newcomers = 0 }) {
   if (!canSee('overtime') || !['ceo', 'lead'].includes(state.user.role)) return;
-  try {
-    const { n, newcomers = 0 } = await api('/attendance/overtime/count');
-    document.querySelectorAll('[data-new-badge]').forEach(b => { b.hidden = !newcomers; b.textContent = newcomers; b.title = `확인할 새 가입자 ${newcomers}명`; });
-    if (lastNew !== null && newcomers > lastNew) toast('앱에 새로 가입한 직원이 있습니다. 권한 관리에서 확인해 주세요.');
-    lastNew = newcomers;
-    document.querySelectorAll('[data-ot-badge]').forEach(b => { b.hidden = !n; b.textContent = n; b.title = `승인할 추가 근무 ${n}건`; });
-    if (lastOvertime !== null && n > lastOvertime) {
-      if (isMobile()) toast('추가 근무 신청이 들어왔습니다.');
-      else if ('Notification' in window && Notification.permission === 'granted') new Notification('추가 근무 신청', { body: `승인을 기다리는 신청 ${n}건`, icon: 'assets/img/favicon.png' });
-    }
-    lastOvertime = n;
-  } catch {}
+  document.querySelectorAll('[data-new-badge]').forEach(b => { b.hidden = !newcomers; b.textContent = newcomers; b.title = `확인할 새 가입자 ${newcomers}명`; });
+  if (lastNew !== null && newcomers > lastNew) toast('앱에 새로 가입한 직원이 있습니다. 권한 관리에서 확인해 주세요.');
+  lastNew = newcomers;
+  document.querySelectorAll('[data-ot-badge]').forEach(b => { b.hidden = !n; b.textContent = n; b.title = `승인할 추가 근무 ${n}건`; });
+  if (lastOvertime !== null && n > lastOvertime) {
+    if (isMobile()) toast('추가 근무 신청이 들어왔습니다.');
+    else if ('Notification' in window && Notification.permission === 'granted') new Notification('추가 근무 신청', { body: `승인을 기다리는 신청 ${n}건`, icon: 'assets/img/favicon.png' });
+  }
+  lastOvertime = n;
 }
-window.addEventListener('bp:overtime', pollOvertime);
+window.addEventListener('bp:overtime', () => pollAlerts(true));
 
 /** 구매를 기다리는 비품 요청 수 (구매 담당)와 도착대기 수 (휴대폰) */
-async function pollSupplies() {
+function showSupplies({ n, ordered, shipping }) {
   if (!can('supply.manage') && !(isMobile() && can('supply.request'))) return;
-  try {
-    const { n, ordered, shipping } = await api('/supplies/count');
-    document.querySelectorAll('[data-supply-badge]').forEach(b => { b.hidden = !n; b.textContent = n; b.title = `구매대기 ${n}건`; });
-    document.querySelectorAll('[data-arrive-badge]').forEach(b => { b.hidden = !shipping; b.textContent = shipping; b.title = `도착대기 ${shipping}건`; });
-    document.querySelectorAll('[data-arrive-text]').forEach(b => { b.textContent = `도착대기 ${shipping}건 · 구매확정 ${ordered}건`; });
-  } catch {}
+  document.querySelectorAll('[data-supply-badge]').forEach(b => { b.hidden = !n; b.textContent = n; b.title = `구매대기 ${n}건`; });
+  document.querySelectorAll('[data-arrive-badge]').forEach(b => { b.hidden = !shipping; b.textContent = shipping; b.title = `도착대기 ${shipping}건`; });
+  document.querySelectorAll('[data-arrive-text]').forEach(b => { b.textContent = `도착대기 ${shipping}건 · 구매확정 ${ordered}건`; });
 }
-window.addEventListener('bp:supplies', pollSupplies);
+window.addEventListener('bp:supplies', () => pollAlerts(true));
 
 function loginView(id = '') {
   const saved = isMobile() ? savedId() : ''; // 저장은 휴대폰만 (사무실 PC 는 여럿이 쓸 수 있음)
@@ -278,7 +291,7 @@ async function route() {
       state.user = me.user; state.config = cfg;
     } catch { return; }
     clearInterval(pollTimer);
-    pollTimer = setInterval(() => { pollSubmissions(); pollOvertime(); pollSupplies(); }, 60000);
+    pollTimer = setInterval(() => pollAlerts(), FRESH);
     if ('Notification' in window && Notification.permission === 'default' && state.user.internal) {
       document.addEventListener('click', () => Notification.requestPermission(), { once: true });
     }
@@ -292,7 +305,7 @@ async function route() {
   keepMenu(menuAt);
   try { await ROUTES[key].page.render(page, actions, rest); }
   catch (e) { page.innerHTML = `<div class="card empty">${esc(e.message)}</div>`; }
-  pollSubmissions(); pollOvertime(); pollSupplies();
+  pollAlerts();
 }
 
 window.addEventListener('hashchange', route);
@@ -300,6 +313,7 @@ window.addEventListener('bp:toast', e => toast(e.detail, true));
 document.addEventListener('click', e => { if (isMobile() && !e.target.closest('.side')) document.querySelector('.side.open')?.classList.remove('open'); });
 // 휴대폰 어플은 닫지 않으면 처음 불러온 화면을 며칠씩 계속 씀(12-24 새 메뉴가 안 보임). 다시 열거나 화면을 옮길 때 새 버전이 올라왔는지 보고 새로 불러옴
 const VERSION = new URL(import.meta.url).searchParams.get('v');
+document.addEventListener('visibilitychange', () => { if (!document.hidden && token()) pollAlerts(); }); // 안 보던 탭으로 돌아오면 바로
 let touched = false, checked = Date.now();
 async function staleReload() {
   if (!VERSION || Date.now() - checked < 60e3) return false;

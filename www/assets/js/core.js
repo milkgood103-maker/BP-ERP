@@ -35,6 +35,7 @@ export async function api(path, { method = 'GET', body, query, raw } = {}) {
     location.hash = '#/login';
   }
   if (!res.ok) throw new ApiError(res.status, data);
+  if (method !== 'GET') state.savedAt = Date.now(); // 메뉴 숫자 알림을 새로 묻게 (app.js pollAlerts)
   return data;
 }
 
