@@ -2,11 +2,12 @@
 // 실행: php tests/PayrollTest.php  (이름·금액·시각은 모두 지어낸 값, 세액은 2026-03-01 간이세액표의 공개된 값)
 declare(strict_types=1);
 date_default_timezone_set('Asia/Seoul');
-foreach (['Core/HttpException', 'Modules/Payroll/TaxTable', 'Modules/Payroll/Calc', 'Modules/Payroll/Settings', 'Modules/Payroll/Profile'] as $f) {
+foreach (['Core/HttpException', 'Modules/Payroll/TaxTable', 'Modules/Payroll/Calc', 'Modules/Payroll/Settings', 'Modules/Payroll/Profile', 'Modules/Payroll/Leaving'] as $f) {
     require dirname(__DIR__) . "/app/src/$f.php";
 }
 
 use App\Modules\Payroll\Calc;
+use App\Modules\Payroll\Leaving;
 use App\Modules\Payroll\Settings;
 use App\Modules\Payroll\TaxTable;
 
@@ -117,5 +118,47 @@ check('통상시급 기본은 합계로', [Calc::hourly($p + $base, Settings::DE
 check('직접 적은 시급과 일급 직원은 그대로', [Calc::hourly(['hourly' => 13000] + $p + $base, Settings::DEFAULTS), Calc::hourly(['basis' => 'day', 'daily' => 100000] + $p + $base, Settings::DEFAULTS)], [13000, 12500]);
 $n = fn(array $x, bool $weekday = true, bool $dawn = false) => Calc::night($x + ['in' => '14:00', 'out' => '23:30', 'over' => 0], $weekday, $dawn);
 check('근태 관리와 함께 쓰는 야간', [$n([]), $n(['over' => 60]), $n(['over' => 60], false), $n(['in' => '05:00', 'out' => '14:00'], true, true), $n(['out' => null])], [90, 30, 90, 60, 0]);
+// 퇴사 정산 (12-28 사용자)
+$m21 = ['type' => 'month', 'start' => 21, 'pay' => 26];
+$m1 = ['type' => 'month', 'start' => 1, 'pay' => 26];
+$w1 = ['type' => 'week', 'start' => 1, 'pay' => 1];
+$plan = function (array $rule, string $left, string $since = '2026-01-01', array $slips = []): array {
+    $f = Leaving::plan($rule, $left, $since, $slips);
+    return $f['done'] ? ['done'] : [$f['from'], $f['to'], $f['pay_on'], $f['due'], count($f['segs']), $f['taken']];
+};
+$slip = fn(string $from, string $to, string $pay, bool $ins = true) => ['from' => $from, 'to' => $to, 'pay_on' => $pay, 'insured' => $ins];
+check('앞 급여가 확정 전이면 퇴사일까지 한 번에', $plan($m21, '2026-12-22', '2026-12-01'), ['2026-11-21', '2026-12-22', '2026-12-26', '2027-01-05', 2, null]);
+check('앞 급여를 확정했으면 남은 날만, 보험료는 이미 뺌', $plan($m21, '2026-12-22', '2026-12-01', [$slip('2026-11-21', '2026-12-20', '2026-12-26')]), ['2026-12-21', '2026-12-22', '2026-12-26', '2027-01-05', 1, '2026-12-26']);
+check('확정한 앞 급여에서 보험료를 빼지 않았으면 여기서 뺌', $plan($m21, '2026-12-22', '2026-12-01', [$slip('2026-11-21', '2026-12-20', '2026-12-26', false)])[5], null);
+check('지급일 뒤 퇴사: 다음 지급일을 기다리지 않고 기한에, 같은 달 보험료는 앞 급여에서', $plan($m21, '2026-12-28'), ['2026-12-21', '2026-12-28', '2027-01-11', '2027-01-11', 1, '2026-12-26']);
+check('다음 달로 넘어간 퇴사는 그달 보험료', $plan($m21, '2027-01-05'), ['2026-12-21', '2027-01-05', '2027-01-19', '2027-01-19', 1, null]);
+check('정산기간 안의 퇴사', $plan($m21, '2026-12-15'), ['2026-11-21', '2026-12-15', '2026-12-26', '2026-12-29', 1, null]);
+check('정산기간 끝 날 퇴사', $plan($m21, '2026-12-20'), ['2026-11-21', '2026-12-20', '2026-12-26', '2027-01-03', 1, null]);
+check('두 번째 기간에 입사하면 그 기간만', $plan($m21, '2026-12-24', '2026-12-21'), ['2026-12-21', '2026-12-24', '2026-12-26', '2027-01-07', 1, null]);
+check('1일~말일: 기한이 지급일보다 빠르면 기한에', $plan($m1, '2026-12-10'), ['2026-11-01', '2026-12-10', '2026-12-24', '2026-12-24', 2, null]);
+check('주급', $plan($w1, '2026-12-23'), ['2026-12-21', '2026-12-23', '2026-12-28', '2027-01-06', 1, null]);
+check('주급 일요일 퇴사', $plan($w1, '2026-12-27'), ['2026-12-21', '2026-12-27', '2026-12-28', '2027-01-10', 1, null]);
+check('주급 월요일 지급일에 퇴사', $plan($w1, '2026-12-21'), ['2026-12-21', '2026-12-21', '2026-12-28', '2027-01-04', 1, null]);
+check('퇴사일까지 확정했으면 끝', $plan($m21, '2026-12-22', '2026-12-01', [$slip('2026-11-21', '2026-12-22', '2026-12-26')]), ['done']);
+
+$left = ['hired_on' => '2026-12-01', 'left_on' => '2026-12-22', 'base' => 2310000, 'car' => 200000];
+$all = array_filter($week, fn($d) => $d >= '2026-12-01', ARRAY_FILTER_USE_KEY) + ['2026-12-21' => $day('2026-12-21'), '2026-12-22' => $day('2026-12-22')];
+$go = fn(string $from, string $to, ?array $f, array $p = []) => Calc::run($p + $left + $base, $from, $to, array_values($all), [], Settings::DEFAULTS, $rate, ['2026-12-25' => '성탄절', '2027-01-01' => '신정'], $f);
+$f = Leaving::plan($m21, '2026-12-22', '2026-12-01', []);
+$one = $go($f['from'], $f['to'], $f);
+$a = $go('2026-11-21', '2026-12-20', null);
+$b = $go('2026-12-21', '2027-01-20', null);
+check('한 번에 정산해도 지급액은 나눠 계산한 합과 같음', [$one['gross'], $one['taxable']], [$a['gross'] + $b['gross'], $a['taxable'] + $b['taxable']]);
+check('기간마다 분모가 따로', array_column($one['pay'], 'how', 'name')['기본급 (12/21~12/22)'], '월 2,310,000 × 2일 ÷ 21일');
+$ded = fn(array $r, string $k) => $won($r['deduct'])[$k] ?? 0;
+check('국민연금·건강보험은 한 달치만', array_map(fn($k) => $ded($one, $k), ['pension', 'health', 'care']), array_map(fn($k) => $ded($a, $k), ['pension', 'health', 'care']));
+check('고용보험은 전체에', $ded($one, 'employ'), (int)(floor($one['taxable'] * .009 / 10) * 10));
+$f = Leaving::plan($m21, '2026-12-22', '2026-12-01', [$slip('2026-11-21', '2026-12-20', '2026-12-26')]);
+$rest = $go($f['from'], $f['to'], $f);
+check('남은 날만 정산: 지급액 같고 보험료 없음', [$rest['gross'], $ded($rest, 'pension'), $ded($rest, 'health'), $ded($rest, 'care')], [$b['gross'], 0, 0, 0]);
+check('퇴사 뒤 평일을 빠진 날로 세지 않음', $rest['missing'], []);
+$t = $go('2026-11-21', '2026-12-22', Leaving::plan($m21, '2026-12-22', '2026-12-01', []), ['kind' => 'business', 'basis' => 'day', 'daily' => 100000, 'base' => 0, 'meal' => 0, 'car' => 0]);
+check('임시직 일급', [$t['gross'], $won($t['deduct'])], [1600000, ['tax' => 48000, 'local' => 4800]]);
+
 echo $fail ? "$fail 개 실패\n" : "모두 통과\n";
 exit($fail ? 1 : 0);

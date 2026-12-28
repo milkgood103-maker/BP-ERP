@@ -15,6 +15,7 @@ use App\Modules\Attendance\Judge;
 use App\Modules\Attendance\Overtime;
 use App\Modules\Attendance\PunchController;
 use App\Modules\Core\Affiliation;
+use App\Modules\Outsource\Calc as OutsourceCalc;
 
 /**
  * 급여 (12-22 사용자). 엑셀처럼 지급일 하나로 조회 → 확인 → [확정] → [명세서 공개].
@@ -36,7 +37,7 @@ class PayrollController
         foreach ($targets as $t) {
             $items[] = $this->row($t);
         }
-        return ['pay_on' => $payOn, 'items' => $items, 'unknown' => $this->unknown($targets, $payOn), 'next' => $this->nextDays(), 'today' => date('Y-m-d')];
+        return ['pay_on' => $payOn, 'items' => $items, 'unknown' => $this->unknown($targets, $payOn), 'next' => $this->nextDays(), 'leavers' => $this->leavers(), 'today' => date('Y-m-d')];
     }
 
     public function show(Request $req): array
@@ -56,6 +57,14 @@ class PayrollController
             if ($d < $t['from'] || $d > $t['to']) {
                 throw new HttpException(422, '유급휴가 날짜가 정산기간 밖입니다.');
             }
+        }
+        if (!$t['final'] || ($edits['pay_on'] ?? null) === $t['final']['default_on']) {
+            unset($edits['pay_on']);
+        } elseif (isset($edits['pay_on']) && $edits['pay_on'] <= $t['to']) {
+            throw new HttpException(422, '지급일은 마지막 근무일 뒤로 골라 주세요.');
+        }
+        if ($t['final']) {
+            $t['pay_on'] = $edits['pay_on'] ?? $t['final']['default_on'];
         }
         $hold = Input::bool($req->input(), 'hold');
         Db::transaction(function () use ($t, $edits, $hold) {
@@ -108,6 +117,9 @@ class PayrollController
         $targets = [];
         foreach ($items as $x) {
             $t = $this->target((int)($x['user_id'] ?? 0), Settings::day($x['from'] ?? null, '시작일'), Settings::day($x['to'] ?? null, '끝일'), $payOn);
+            if ($t['pay_on'] !== $payOn) {
+                throw new HttpException(409, "{$t['user']['name']} 직원의 지급일이 {$t['pay_on']}로 바뀌었습니다. 새로고침하고 다시 확인해 주세요.");
+            }
             $targets[$t['user_id'] . '|' . $t['from']] = $t + ['seen' => [(int)($x['gross'] ?? -1), (int)($x['net'] ?? -1)]];
         }
         $this->load($targets);
@@ -136,7 +148,7 @@ class PayrollController
                 if ($r['net'] < 0) {
                     throw new HttpException(422, "$name 직원은 공제가 지급보다 많습니다.");
                 }
-                $snap = $r + ['name' => $name, 'paid_on' => $paidOn, 'profile' => $t['profile'], 'edits' => $t['edits']];
+                $snap = $r + ['name' => $name, 'paid_on' => $paidOn, 'profile' => $t['profile'], 'edits' => $t['edits']] + ($t['final'] ? ['final' => $t['final']] : []);
                 Db::update('payroll_slips', ['result' => json_encode($snap, JSON_UNESCAPED_UNICODE), 'pay_on' => $payOn, 'confirmed_at' => date('Y-m-d H:i:s'), 'confirmed_by' => Auth::id()], (int)$slip['id']);
                 Audit::log('payroll', 'slip', (int)$slip['id'], 'confirm', ['user_id' => $t['user_id'], 'from' => $t['from'], 'to' => $t['to']]);
             }
@@ -266,7 +278,7 @@ class PayrollController
         usort($slips, fn($a, $b) => [$b['pay_on'], $this->place((int)$a['user_id'])] <=> [$a['pay_on'], $this->place((int)$b['user_id'])]);
         return ['year' => (int)$y, 'items' => array_map(function ($s) {
             $r = json_decode($s['result'], true);
-            return ['id' => (int)$s['id'], 'user_id' => (int)$s['user_id'], 'name' => $r['name'], 'employer' => Affiliation::payer($r['profile']['employer']), 'kind' => $r['profile']['kind'], 'pay_on' => $s['pay_on'], 'paid_on' => $r['paid_on'],
+            return ['id' => (int)$s['id'], 'user_id' => (int)$s['user_id'], 'name' => $r['name'], 'employer' => Affiliation::payer($r['profile']['employer']), 'kind' => $r['profile']['kind'], 'pay_on' => $s['pay_on'], 'paid_on' => $r['paid_on'], 'left_on' => $r['left_on'] ?? null,
                 'from' => $s['period_from'], 'to' => $s['period_to'], 'gross' => $r['gross'], 'off' => $r['off'], 'net' => $r['net'], 'company_total' => $r['company_total'], 'sent_at' => $s['sent_at'], 'seen_at' => $s['seen_at']];
         }, $slips)];
     }
@@ -333,6 +345,10 @@ class PayrollController
     {
         $targets = [];
         foreach ($this->users() as $id => $u) {
+            $final = $this->final($id, $prof[$id] ?? []);
+            if ($final && !$final['done']) {
+                $targets[$id] = $this->make($u, $final['from'], $final['to'], $final['pay_on'], $prof[$id], $this->slip($id, $final['from'], $final['to']), $final);
+            }
             for ($i = 0; $i <= 62 && !isset($targets[$id]) && isset($prof[$id]); $i++) {
                 $payOn = date('Y-m-d', strtotime("+$i day"));
                 foreach ($prof[$id] as $row) {
@@ -447,6 +463,25 @@ class PayrollController
         return ['ok' => true, 'count' => count($ids)];
     }
 
+    /** 퇴사일(마지막 근무일)만 적기·지우기. 퇴사 정산은 가장 나중 급여 설정의 퇴사일을 봄 */
+    public function saveLeave(Request $req): array
+    {
+        $id = $this->staffId($req);
+        $left = ($req->get('left_on') ?? '') === '' ? null : Settings::day($req->get('left_on'), '퇴사일');
+        $row = (Profile::all()[$id] ?? [])[0] ?? null;
+        if (!$row) {
+            throw new HttpException(422, '급여 설정이 없는 직원입니다.');
+        }
+        if ($left && $left < ($row['data']['hired_on'] ?? '')) {
+            throw HttpException::validation(['left_on' => '퇴사일이 입사일보다 빠릅니다.']);
+        }
+        Db::transaction(function () use ($id, $left, $row) {
+            Db::query('UPDATE payroll_profiles SET data = ? WHERE user_id = ? AND effective_on = ?', [json_encode(['left_on' => $left] + $row['data'], JSON_UNESCAPED_UNICODE), $id, $row['effective_on']]);
+            Audit::log('payroll', 'profile', $id, 'update', ['effective_on' => $row['effective_on'], 'changed' => ['left_on'], 'left_on' => $left]);
+        });
+        return ['ok' => true];
+    }
+
     public function settings(Request $req): array
     {
         $this->ready();
@@ -527,7 +562,7 @@ class PayrollController
     private static function paper(array $r, int $userId): array
     {
         $r['days'] = array_map(fn($x) => array_diff_key($x, ['fix' => 1]), $r['days'] ?? []); // 고친 사람·사유는 본인에게 보내지 않음
-        return array_intersect_key($r, array_flip(['name', 'paid_on', 'from', 'to', 'pay', 'deduct', 'gross', 'off', 'net', 'hourly', 'qty', 'work', 'days']))
+        return array_intersect_key($r, array_flip(['name', 'paid_on', 'from', 'to', 'pay', 'deduct', 'gross', 'off', 'net', 'hourly', 'qty', 'work', 'days', 'left_on']))
             + ['employer' => $r['profile']['employer'], 'emp_no' => $r['profile']['emp_no'] ?: (string)$userId, 'kind' => Calc::KINDS[$r['profile']['kind']], 'basis' => $r['profile']['basis']];
     }
 
@@ -588,6 +623,7 @@ class PayrollController
         $out = [];
         foreach ($this->users() as $id => $u) {
             $done = [];
+            $final = $this->final($id, $prof[$id] ?? []);
             foreach ($prof[$id] ?? [] as $row) {
                 $rule = Settings::ruleOf($row['data']);
                 $per = $rule ? Settings::period($rule, $payOn) : null;
@@ -595,21 +631,93 @@ class PayrollController
                 if (!$per || $row['effective_on'] > $per[1]) {
                     continue;
                 }
+                if ($final && $per[0] <= $final['left_on'] && $per[1] >= $final['start']) {
+                    continue; // 퇴사 정산에 들어감. 이미 확정한 것은 아래에서 넣음
+                }
                 $p = $this->profileAt($prof[$id], $per[1]);
                 if ($p['effective_on'] === $row['effective_on'] && ($p['data']['hired_on'] ?? '') <= $per[1] && ($p['data']['left_on'] ?? '9999-12-31') >= $per[0]) {
                     $done[$id . '|' . $per[0] . '|' . $per[1]] = $per;
                 }
             }
             foreach ($slips as $k => $s) {
-                if ((int)$s['user_id'] === $id && ($s['result'] !== null || (int)$s['hold'])) {
+                $covered = $final && $s['period_from'] <= $final['left_on'] && $s['period_to'] >= $final['start'];
+                if ((int)$s['user_id'] === $id && ($s['result'] !== null || ((int)$s['hold'] && !$covered))) {
                     $done[$k] = [$s['period_from'], $s['period_to']];
                 }
             }
             foreach ($done as $k => [$from, $to]) {
-                $t = $this->make($u, $from, $to, $payOn, $prof[$id] ?? [], $slips[$k] ?? Db::one('SELECT * FROM payroll_slips WHERE user_id = ? AND period_from = ? AND period_to = ?', [$id, $from, $to]));
+                $t = $this->make($u, $from, $to, $payOn, $prof[$id] ?? [], $slips[$k] ?? $this->slip($id, $from, $to));
                 if (!$t['away'] || ($t['slip']['result'] ?? null) !== null) {
                     $out[$k] = $t;
                 }
+            }
+            if ($final && !$final['done']) {
+                $s = $this->slip($id, $final['from'], $final['to']);
+                if ($final['pay_on'] === $payOn || ((int)($s['hold'] ?? 0) && $final['pay_on'] < $payOn)) {
+                    $out["$id|{$final['from']}|{$final['to']}"] = $this->make($u, $final['from'], $final['to'], $payOn, $prof[$id], $s, $final);
+                }
+            }
+        }
+        return $out;
+    }
+
+    /** 이 기간의 명세서. 퇴사일을 적거나 고쳐 끝 날이 바뀌었으면 시작일이 같은 확정 전 명세서(적어 둔 시간·메모·보류)를 이어 씀 */
+    private function slip(int $userId, string $from, string $to): ?array
+    {
+        return Db::one('SELECT * FROM payroll_slips WHERE user_id = ? AND period_from = ? AND (period_to = ? OR result IS NULL) ORDER BY period_to = ? DESC, id DESC LIMIT 1', [$userId, $from, $to, $to]) ?: null;
+    }
+
+    /** 퇴사 정산 (12-28 사용자). 퇴사일이 없거나 그때 우리 직원이 아니면 null. done 이면 더 줄 것이 없음 */
+    private function final(int $id, array $prof): ?array
+    {
+        $left = $prof[0]['data']['left_on'] ?? null;
+        $at = $left ? $this->profileAt($prof, $left) ?? end($prof) : null;
+        $rule = $at ? Settings::ruleOf($at['data']) : null;
+        $own = $rule ? Groups::own(Groups::all()[$id] ?? [], Leaving::add($left, -100), $left) : null;
+        if (!$own) {
+            return null;
+        }
+        $slips = array_map(function ($s) {
+            $r = json_decode($s['result'], true);
+            return ['from' => $s['period_from'], 'to' => $s['period_to'], 'pay_on' => $s['pay_on'], 'insured' => (bool)array_intersect(['pension', 'health'], array_column($r['deduct'], 'key'))];
+        }, Db::all('SELECT period_from, period_to, pay_on, result FROM payroll_slips WHERE user_id = ? AND result IS NOT NULL', [$id]));
+        $f = Leaving::plan($rule, $left, max($prof[0]['data']['hired_on'] ?? '', $own[0]), $slips);
+        if (!$f || $f['done']) {
+            return $f;
+        }
+        $f['default_on'] = $f['pay_on'];
+        $set = json_decode($this->slip($id, $f['from'], $f['to'])['edits'] ?? '[]', true)['pay_on'] ?? null;
+        if ($set && $set > $left) {
+            $f['pay_on'] = $set;
+        }
+        return $f;
+    }
+
+    /** 확정하지 않은 퇴사 정산과, 퇴사일이 비었는데 출근 기록이 끊긴 직원 */
+    private function leavers(): array
+    {
+        $today = date('Y-m-d');
+        $last = array_column(Db::all('SELECT worker_key, MAX(work_date) AS d FROM attendance_scans WHERE removed_at IS NULL AND work_date BETWEEN ? AND ? GROUP BY worker_key', [Leaving::add($today, -60), $today]), 'd', 'worker_key');
+        $until = min(Leaving::add($today, -1), $last ? max($last) : $today); // 근태 전송이 멈춘 날을 퇴사로 보지 않게
+        $holidays = Settings::holidays();
+        $out = ['final' => [], 'gone' => []];
+        $prof = Profile::all();
+        foreach ($this->users() as $id => $u) {
+            $p = $prof[$id][0]['data'] ?? null;
+            if (!$p) {
+                continue;
+            }
+            $row = ['user_id' => $id, 'name' => $u['name'], 'belong' => Affiliation::shown($u['company'] ?? null)];
+            if (!empty($p['left_on'])) {
+                $f = $p['left_on'] >= Leaving::add($today, -90) ? $this->final($id, $prof[$id]) : null;
+                if ($f && !$f['done']) {
+                    $out['final'][] = $row + array_intersect_key($f, ['left_on' => 1, 'due' => 1, 'from' => 1, 'to' => 1, 'pay_on' => 1]) + ['hold' => (int)($this->slip($id, $f['from'], $f['to'])['hold'] ?? 0)];
+                }
+                continue;
+            }
+            $seen = $last[PunchController::workerKey($u)] ?? null;
+            if ($seen && !$p['full'] && (Groups::at(Groups::all()[$id] ?? [], $today)['kind'] ?? 'own') === 'own' && ($idle = OutsourceCalc::idle($seen, $until, $holidays)) >= OutsourceCalc::GONE) {
+                $out['gone'][] = $row + ['seen' => $seen, 'idle' => $idle];
             }
         }
         return $out;
@@ -625,13 +733,18 @@ class PayrollController
         return null;
     }
 
-    private function make(array $u, string $from, string $to, string $payOn, array $prof, ?array $slip): array
+    private function make(array $u, string $from, string $to, string $payOn, array $prof, ?array $slip, ?array $final = null): array
     {
         $at = $this->profileAt($prof, $to);
+        // 확정한 퇴사 정산은 그때의 방식으로 다시 견줌
+        $final ??= isset($slip['result']) ? json_decode($slip['result'], true)['final'] ?? null : null;
+        if ($final && ($at ??= end($prof) ?: null)) {
+            $at['data']['left_on'] = $prof[0]['data']['left_on'] ?? $final['left_on'];
+        }
         $changed = $at && $at['effective_on'] > $from && $this->profileAt($prof, $from);
         // 도급사나 외국인 임시직으로 고른 날은 급여에서 뺌 (12-28 사용자)
         $own = Groups::own(Groups::all()[(int)$u['id']] ?? [], $from, $to);
-        return ['user_id' => (int)$u['id'], 'user' => $u, 'from' => $from, 'to' => $to, 'pay_on' => $payOn, 'slip' => $slip, 'profile' => $own ? $at['data'] ?? null : null, 'own' => $own, 'away' => !$own,
+        return ['user_id' => (int)$u['id'], 'user' => $u, 'from' => $from, 'to' => $to, 'pay_on' => $payOn, 'slip' => $slip, 'final' => $final, 'profile' => $own ? $at['data'] ?? null : null, 'own' => $own, 'away' => !$own,
             'changed_on' => $changed ? $at['effective_on'] : null, 'edits' => json_decode($slip['edits'] ?? '[]', true) ?: []];
     }
 
@@ -642,12 +755,20 @@ class PayrollController
             throw new HttpException(404, '직원이 없습니다.');
         }
         $slip = Db::one('SELECT * FROM payroll_slips WHERE user_id = ? AND period_from = ? AND period_to = ?', [$userId, $from, $to]);
-        $t = $this->make($u, $from, $to, $payOn, Profile::all()[$userId] ?? [], $slip);
+        $prof = Profile::all()[$userId] ?? [];
+        $final = ($slip['result'] ?? null) === null ? $this->final($userId, $prof) : null;
+        if ($final && ($final['done'] || [$final['from'], $final['to']] !== [$from, $to])) {
+            $final = null;
+        }
+        if ($final) {
+            $payOn = $final['pay_on'];
+        }
+        $t = $this->make($u, $from, $to, $payOn, $prof, $slip ?: $this->slip($userId, $from, $to), $final);
         if (!$t['profile'] && ($slip['result'] ?? null) === null) {
             throw new HttpException(422, $t['away'] ? "{$u['name']} 직원은 이 기간에 도급사나 외국인 임시직으로 정해져 급여를 계산하지 않습니다." : "{$u['name']} 직원의 급여 설정이 없습니다.");
         }
         // 주소를 바꿔 아무 기간이나 만들지 못하게: 지급 조건에 맞는 기간이거나 이미 있는 명세서(보류)만
-        if (!$slip && Settings::period(Settings::ruleOf($t['profile']) ?? ['type' => 'month', 'start' => 1, 'pay' => 0], $payOn) !== [$from, $to]) {
+        if (!$slip && !$final && Settings::period(Settings::ruleOf($t['profile']) ?? ['type' => 'month', 'start' => 1, 'pay' => 0], $payOn) !== [$from, $to]) {
             throw new HttpException(422, '이 지급일의 정산기간이 아닙니다.');
         }
         return $t;
@@ -660,6 +781,9 @@ class PayrollController
 
     private function lock(array $t): array
     {
+        if ($t['slip'] && $t['slip']['result'] === null && $t['slip']['period_to'] !== $t['to']) {
+            Db::query('UPDATE payroll_slips SET period_to = ?, pay_on = ? WHERE id = ? AND result IS NULL', [$t['to'], $t['pay_on'], $t['slip']['id']]); // 퇴사일이 바뀐 확정 전 명세서
+        }
         Db::query('INSERT IGNORE INTO payroll_slips (user_id, period_from, period_to, pay_on) VALUES (?, ?, ?, ?)', [$t['user_id'], $t['from'], $t['to'], $t['pay_on']]);
         return Db::one('SELECT * FROM payroll_slips WHERE user_id = ? AND period_from = ? AND period_to = ? FOR UPDATE', [$t['user_id'], $t['from'], $t['to']]);
     }
@@ -705,7 +829,13 @@ class PayrollController
 
     private function calc(array $t): array
     {
-        $r = Calc::run($this->within($t['profile'], $t), $t['from'], $t['to'], $this->days($t), $t['edits'], Settings::policy(), Settings::rate($t['pay_on'], $t['to']), Settings::holidays());
+        $r = Calc::run($this->within($t['profile'], $t), $t['from'], $t['to'], $this->days($t), $t['edits'], Settings::policy(), Settings::rate($t['pay_on'], $t['to']), Settings::holidays(), $t['final']);
+        if ($t['final'] && $t['pay_on'] > $t['final']['due']) {
+            $r['warn'][] = "지급일이 퇴사 뒤 14일({$t['final']['due']})을 넘습니다. 직원과 합의한 것이 아니면 지급일을 당겨 주세요";
+        }
+        if ($t['final'] && ($t['profile']['hired_on'] ?? '') !== '' && Leaving::add($t['final']['left_on'], -364) >= $t['profile']['hired_on']) {
+            $r['notes'][] = '1년 이상 일한 직원이라 퇴직금이 따로 있을 수 있습니다. 이 정산에는 들어 있지 않습니다';
+        }
         if ($t['own'] !== [$t['from'], $t['to']]) {
             $r['warn'][] = "직원 구분이 바뀌어 우리 직원인 {$t['own'][0]}~{$t['own'][1]}만 계산했습니다";
         }
@@ -766,6 +896,7 @@ class PayrollController
         $out = ['user_id' => $t['user_id'], 'name' => $done ? $r['name'] : $t['user']['name'], 'from' => $t['from'], 'to' => $t['to'], 'pay_on' => $t['pay_on'],
             'id' => $s ? (int)$s['id'] : null, 'status' => $done ? 'confirmed' : ((int)($s['hold'] ?? 0) ? 'hold' : 'draft'),
             'confirmed_at' => $s['confirmed_at'] ?? null, 'sent_at' => $s['sent_at'] ?? null, 'seen_at' => $s['seen_at'] ?? null,
+            'left_on' => $r['left_on'] ?? null, 'final' => $t['final'] ? array_intersect_key($t['final'], ['left_on' => 1, 'due' => 1, 'default_on' => 1]) : null,
             'edits' => $done ? $r['edits'] : $t['edits'], 'profile' => $done ? $r['profile'] : $t['profile'], 'result' => ['days' => $this->asked($t, $r['days'] ?? [])] + $r, 'changed' => $done ? $this->changed($t, $r) : [], 'redo' => $done ? $this->redo($t, $r) : null, 'late_cut' => Settings::policy()['late_cut'], 'holidays' => array_values(array_filter(array_keys(Settings::holidays()), fn($d) => $d >= $t['from'] && $d <= $t['to'])),
             'slip' => self::paper($r + ['name' => $t['user']['name'], 'paid_on' => $t['pay_on'], 'profile' => $t['profile']], $t['user_id'])];
         return $out;
@@ -880,6 +1011,12 @@ class PayrollController
                 if ($p = Settings::period($rule, $d)) {
                     $out[$d][] = ['name' => $rule['name'], 'from' => $p[0], 'to' => $p[1]];
                 }
+            }
+        }
+        foreach (Profile::all() as $id => $list) {
+            $f = isset($this->users()[$id]) && ($list[0]['data']['left_on'] ?? '') >= Leaving::add(date('Y-m-d'), -90) ? $this->final($id, $list) : null;
+            if ($f && !$f['done']) {
+                $out[$f['pay_on']][] = ['name' => "퇴사 정산 {$this->users()[$id]['name']}", 'from' => $f['from'], 'to' => $f['to']];
             }
         }
         ksort($out);

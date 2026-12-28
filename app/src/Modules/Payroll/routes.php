@@ -22,6 +22,7 @@ $router->add('GET', '/payroll/staff', [PayrollController::class, 'staff'], 'payr
 $router->add('PUT', '/payroll/groups', [PayrollController::class, 'saveGroups'], 'payroll.manage');
 $router->add('PUT', '/payroll/staff', [PayrollController::class, 'saveRule'], 'payroll.manage');
 $router->add('PUT', '/payroll/staff/{id}', [PayrollController::class, 'saveStaff'], 'payroll.manage');
+$router->add('PUT', '/payroll/staff/{id}/leave', [PayrollController::class, 'saveLeave'], 'payroll.manage');
 $router->add('GET', '/payroll/staff/{id}/private', [PayrollController::class, 'staffPrivate'], 'payroll.manage');
 $router->add('POST', '/payroll/staff/{id}/rrn', [PayrollController::class, 'revealRrn'], 'payroll.manage');
 $router->add('POST', '/payroll/staff/{id}/account', [PayrollController::class, 'revealAccount'], 'payroll.manage');

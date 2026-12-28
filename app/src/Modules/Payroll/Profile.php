@@ -109,6 +109,9 @@ class Profile
         if (in_array($in['temp_extra'] ?? '', ['yes', 'no'], true)) {
             $out['temp_extra'] = $in['temp_extra']; // 이번 지급만 임시직 토·휴일 1.5배를 주거나 주지 않음
         }
+        if (($in['pay_on'] ?? '') !== '' && $in['pay_on'] !== null) {
+            $out['pay_on'] = Settings::day($in['pay_on'], '지급일'); // 퇴사 정산의 지급일을 사람이 정함
+        }
         foreach ((array)($in['leave'] ?? []) as $d) {
             $out['leave'][] = Settings::day($d, '유급휴가');
         }

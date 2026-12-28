@@ -14,7 +14,7 @@ export function slipHtml(s, { draft = false } = {}) {
     <div class="qd-block"><table><tbody>
       <tr><th>성명</th><td>${esc(s.name)}</td><th>사원번호</th><td>${esc(s.emp_no)}</td></tr>
       <tr><th>지급처</th><td>${esc(s.employer)}</td><th>지급일</th><td>${day(s.paid_on)}</td></tr>
-      <tr><th>정산기간</th><td colspan="3">${day(s.from)} ~ ${day(s.to)}</td></tr></tbody></table></div>
+      <tr><th>정산기간</th><td colspan="3">${day(s.from)} ~ ${day(s.to)}${s.left_on ? ' (퇴사 정산)' : ''}</td></tr></tbody></table></div>
     ${table('지급 내역', s.pay, s.gross, '지급할 금액이 없습니다.')}
     ${table('공제 내역', s.deduct, s.off, '공제가 없습니다.')}
     <div class="slip-net"><span>차인지급액</span><b>${won(s.net)}원</b></div>
