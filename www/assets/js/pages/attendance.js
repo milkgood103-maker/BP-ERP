@@ -7,6 +7,7 @@ import { sheetScript } from '../attendance-script.js';
 import { isMobile } from '../mobile.js';
 import { far, position } from '../geo.js';
 import { copyText } from '../share.js';
+import { shiftSetup } from '../shift-setup.js';
 
 const INSTALL_URL = 'https://erp.bpfriends.co.kr/erp/install.html';
 /** 앱 설치 안내 PDF (install.html 을 인쇄한 것. 그 페이지를 고치면 www/download 의 PDF 도 다시 만들 것) */
@@ -76,7 +77,7 @@ export async function render(page, actions) {
   let data = null, today = '', loaded = '', waiting = [];
 
   // 휴대폰은 보기만: 엑셀 저장과 시트 연결은 PC 에서
-  const sitesBtn = editable ? `<button type="button" class="btn" data-sites>${icon.pin}근무지 위치</button>` : '';
+  const sitesBtn = editable ? `<button type="button" class="btn" data-sites>${icon.pin}근무지 위치</button><button type="button" class="btn" data-shifts>${icon.clock}근무조 설정</button>` : '';
   const urlBtn = `<button type="button" class="btn" data-app-url>${icon.link}앱설치주소공유</button>`;
   actions.innerHTML = isMobile() ? urlBtn + sitesBtn : `<button type="button" class="btn" data-app-pdf>${icon.down}앱설치메뉴얼</button>${urlBtn}${sitesBtn}<button type="button" class="btn" data-xlsx>${icon.down}월간 근태 엑셀</button>${editable ? `<button type="button" class="btn" data-link>${icon.link}시트 연결</button>` : ''}`;
   actions.querySelector('[data-app-pdf]')?.addEventListener('click', installManual);
@@ -84,6 +85,7 @@ export async function render(page, actions) {
   actions.querySelector('[data-xlsx]')?.addEventListener('click', excel);
   actions.querySelector('[data-link]')?.addEventListener('click', () => connect().catch(fail));
   actions.querySelector('[data-sites]')?.addEventListener('click', () => sites().catch(fail));
+  actions.querySelector('[data-shifts]')?.addEventListener('click', () => shiftSetup().catch(fail));
 
   // 그 달 전체 + 앞 7일(최근에 나온 사람 확인용)을 한 번에 받아 화면에서 나눔
   async function load(force) {

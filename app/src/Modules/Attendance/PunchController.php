@@ -49,6 +49,7 @@ class PunchController
         $names = fn(string $col) => array_column(Db::all("SELECT $col AS v, COUNT(*) n FROM attendance_scans WHERE $col IS NOT NULL AND work_date > CURDATE() - INTERVAL 100 DAY GROUP BY $col ORDER BY n DESC LIMIT 40"), 'v');
         $shifts = $names('shift') ?: self::SHIFTS;
         sort($shifts);
+        $places = self::places($u, $shifts);
         return [
             'now' => date('Y-m-d H:i:s'), 'name' => self::workerName($u), 'company' => $company,
             'consent' => !empty($u['location_consent_at']),
@@ -58,7 +59,7 @@ class PunchController
                 'strict' => $overtime->rule($key, date('Y-m-d'))['strict'], 'to_decide' => Overtime::waiting($u),
                 'wait' => (int)Db::value("SELECT COUNT(*) FROM overtime_requests WHERE user_id = ? AND status = 'wait'", [$u['id']]),
             ] : null,
-            'shifts' => $shifts,
+            'shifts' => $shifts, 'centers' => $places, 'center' => self::homeCenter($u, $last, array_column($places, 'name')), 'fixed' => Shifts::fixed($key, date('Y-m-d')),
             'last' => $last ? array_intersect_key($last, array_flip(['kind', 'scanned_at', 'shift', 'work_date'])) : null,
             'days' => array_reverse($days),
             'recent' => array_map(fn($s) => array_intersect_key($s, array_flip(['kind', 'scanned_at', 'center', 'source', 'place', 'distance_m'])), array_reverse(array_merge(...array_slice(array_values($recent), -2) ?: [[]]))),
@@ -97,8 +98,11 @@ class PunchController
         }
         $last = $this->last($key, (int)$u['id']);
         $shift = Input::str($in, 'shift', 20);
-        if ($shift !== null && !preg_match('/^([01]\d|2[0-3]):[0-5]\d~([01]\d|2[0-3]):[0-5]\d$/', $shift)) {
+        if ($shift !== null && !preg_match(Shifts::RE, $shift)) {
             throw HttpException::validation(['shift' => '근무조가 올바르지 않습니다.']);
+        }
+        if ($kind === 'in') {
+            $shift = Shifts::fixed($key, date('Y-m-d')) ?? $shift;
         }
         if ($kind === 'in' && $shift === null) {
             throw HttpException::validation(['shift' => '근무조를 골라 주세요.']);
@@ -109,13 +113,18 @@ class PunchController
             $shift = $open['shift'];
         }
         [$place, $site, $distance, $accuracy] = $this->locate($in);
+        // 근무지 밖이거나 위치를 모르면 직원이 고른 센터로 봄
+        $center = $place === 'in' ? $site : ($kind === 'in' ? self::chosen($in) : null);
+        if ($kind === 'in' && $center !== null) {
+            $this->assertShift($u, $key, $center, $shift);
+        }
         $early = SheetRows::previousDay($now, $kind, $shift);
         $extra = array_values(array_intersect(['추가근무', '휴일특근'], is_array($in['extra'] ?? null) ? $in['extra'] : []));
         $row = [
             'scan_key' => sha1("app|{$u['id']}|$now|$kind"), 'source' => 'app', 'scanned_at' => $now,
             'work_date' => date('Y-m-d', strtotime(substr($now, 0, 10) . ($early ? ' -1 day' : ''))),
             'worker' => mb_substr($name, 0, 80), 'worker_key' => mb_substr($key, 0, 80), 'kind' => $kind,
-            'center' => ($place === 'in' ? $site : null) ?? ($last['center'] ?? null), 'job' => self::lastJob($key),
+            'center' => $center ?? ($last['center'] ?? null), 'job' => self::lastJob($key),
             'company' => ($u['company'] ?? null) ?: ($last['company'] ?? null), 'shift' => $shift, 'note' => Input::str($in, 'note', 500), 'extra' => $extra ? implode(', ', $extra) : null,
             'user_id' => $u['id'], 'place' => $place, 'distance_m' => $distance, 'accuracy_m' => $accuracy, 'mock' => Input::bool($in, 'mock'),
             'device_hash' => ($h = LoginGuard::deviceHash($in['device_id'] ?? null)) !== '' ? substr($h, 0, 16) : null,
@@ -127,6 +136,74 @@ class PunchController
         }
         Db::insert('attendance_scans', $row);
         return array_intersect_key($row, array_flip(['scanned_at', 'kind', 'center', 'place', 'distance_m']));
+    }
+
+    /** 앱에서 고를 센터와 그 센터의 근무조. 등록하지 않은 센터·구분은 예전처럼 $common 을 모두 보여 줌 @return array [{name, shifts, main}] */
+    private static function places(array $u, array $common): array
+    {
+        $rows = Shifts::all() ?? [];
+        $kind = $rows ? Shifts::kindOf($u) : null;
+        return array_map(function ($s) use ($rows, $kind, $common) {
+            $p = Shifts::pick($rows, (int)$s['id'], $kind);
+            return ['name' => $s['name'], 'shifts' => $p['shifts'] ?: $common, 'main' => $p['main']];
+        }, Db::all('SELECT id, name FROM attendance_sites WHERE active = 1 ORDER BY name'));
+    }
+
+    /** 처음 골라 둘 센터: 마지막으로 찍은 곳, 직원 등록의 센터, 하나뿐이면 그곳 */
+    private static function homeCenter(array $u, ?array $last, array $names): ?string
+    {
+        $mine = $u['center_id'] ? Db::value('SELECT name FROM centers WHERE id = ?', [$u['center_id']]) : null;
+        foreach ([$last['center'] ?? null, $mine, count($names) === 1 ? $names[0] : null] as $c) {
+            if ($c && in_array($c, $names, true)) {
+                return $c;
+            }
+        }
+        return null;
+    }
+
+    private static function chosen(array $in): ?string
+    {
+        $name = Input::str($in, 'center', 100);
+        return $name === null ? null : (Db::value('SELECT name FROM attendance_sites WHERE active = 1 AND name = ?', [$name]) ?: null);
+    }
+
+    /** 그 센터에 등록한 근무조만 받음. 다른 센터를 고르고 왔으면 앱이 실제 센터의 근무조로 바꿔 다시 고르게 함 */
+    private function assertShift(array $u, string $key, string $center, string $shift): void
+    {
+        $rows = Shifts::all();
+        if (!$rows || Shifts::fixed($key, date('Y-m-d')) !== null) {
+            return;
+        }
+        $list = Shifts::pick($rows, (int)Db::value('SELECT id FROM attendance_sites WHERE name = ?', [$center]), Shifts::kindOf($u))['shifts'];
+        if ($list && !in_array($shift, $list, true)) {
+            throw new HttpException(422, "지금 계신 곳은 {$center}입니다. {$center}의 근무조를 골라 다시 눌러 주세요.", ['center' => $center]);
+        }
+    }
+
+    // ───────── 앱에 나올 근무조 (근태 수정 권한) ─────────
+
+    public function shifts(Request $req): array
+    {
+        $this->ready();
+        return ['ready' => Shifts::all() !== null, 'kinds' => Shifts::KINDS, 'items' => Shifts::all() ?? [],
+            'sites' => Db::all('SELECT id, name FROM attendance_sites WHERE active = 1 ORDER BY name')];
+    }
+
+    public function saveShifts(Request $req): array
+    {
+        $before = Shifts::all() ?? throw new HttpException(503, '근무조를 저장할 표가 아직 없습니다. setup.php 로 DB 업데이트(133)를 먼저 실행해 주세요.');
+        $sites = array_map('intval', array_column(Db::all('SELECT id FROM attendance_sites WHERE active = 1'), 'id'));
+        $items = Shifts::clean((array)$req->get('items', []), $sites);
+        Db::transaction(function () use ($items, $sites) {
+            foreach ($sites as $id) { // 쓰지 않는 근무지의 근무조는 그대로 둠
+                Db::query('DELETE FROM attendance_shifts WHERE site_id = ?', [$id]);
+            }
+            foreach ($items as $x) {
+                Db::insert('attendance_shifts', $x);
+            }
+        });
+        Audit::log('attendance', 'shifts', null, 'update', ['before' => $before, 'after' => $items]);
+        return ['ok' => true];
     }
 
     // ───────── 근무지 위치 (근태 수정 권한) ─────────

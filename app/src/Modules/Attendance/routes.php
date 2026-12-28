@@ -23,6 +23,8 @@ $router->add('POST', '/attendance/punch/{id}/reason', [PunchController::class, '
 $router->add('GET', '/attendance/requests', [PunchController::class, 'requests'], 'attendance.edit');
 $router->add('POST', '/attendance/requests/{id}', [PunchController::class, 'decide'], 'attendance.edit');
 $router->add('GET', '/attendance/sites', [PunchController::class, 'sites'], 'attendance.edit');
+$router->add('GET', '/attendance/shifts', [PunchController::class, 'shifts'], 'attendance.edit');
+$router->add('PUT', '/attendance/shifts', [PunchController::class, 'saveShifts'], 'attendance.edit');
 $router->add('POST', '/attendance/sites', [PunchController::class, 'saveSite'], 'attendance.edit');
 $router->add('PUT', '/attendance/sites/rule', [PunchController::class, 'saveRule'], 'attendance.edit');
 $router->add('PUT', '/attendance/sites/{id}', [PunchController::class, 'saveSite'], 'attendance.edit');

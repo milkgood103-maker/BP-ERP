@@ -7,12 +7,15 @@ require dirname(__DIR__) . '/app/src/Modules/Attendance/Judge.php';
 require dirname(__DIR__) . '/app/src/Core/HttpException.php';
 require dirname(__DIR__) . '/app/src/Modules/Attendance/Fixes.php';
 require dirname(__DIR__) . '/app/src/Modules/Attendance/Hours.php';
+require dirname(__DIR__) . '/app/src/Core/Auth.php';
+require dirname(__DIR__) . '/app/src/Modules/Attendance/Shifts.php';
 
 use App\Core\HttpException;
 use App\Modules\Attendance\Fixes;
 use App\Modules\Attendance\Hours;
 use App\Modules\Attendance\Judge;
 use App\Modules\Attendance\SheetRows;
+use App\Modules\Attendance\Shifts;
 
 $fail = 0;
 function check(string $name, $got, $want): void
@@ -177,4 +180,19 @@ check('퇴근 전', array_slice($fixed('16:34', null), 0, 5), ['17:00~21:00', 0,
 $h = Hours::put(Hours::put([], '2026-12-01', 1020, 1260), '2027-01-01', null, null);
 check('날짜마다 정해진 시간', [Hours::on($h, '2026-11-30'), Hours::on($h, '2026-12-31'), Hours::on($h, '2027-01-02'), Hours::put([], '2026-12-01', null, null)], [null, [1020, 1260], null, []]);
 echo $fail ? "$fail 건 실패\n" : "모두 통과\n";
+// 앱에 나올 근무조
+$list = [['site_id' => 1, 'kind' => 'regular', 'shift' => '09:00~18:00', 'main' => 1], ['site_id' => 1, 'kind' => 'regular', 'shift' => '08:00~17:00', 'main' => 0], ['site_id' => 1, 'kind' => 'temp', 'shift' => '09:00~18:00', 'main' => 0], ['site_id' => 2, 'kind' => 'temp', 'shift' => '22:00~06:00', 'main' => 0]];
+check('근무조: 기본이 골라짐', Shifts::pick($list, 1, 'regular'), ['shifts' => ['08:00~17:00', '09:00~18:00'], 'main' => '09:00~18:00']);
+check('근무조: 하나면 고정', Shifts::pick($list, 1, 'temp'), ['shifts' => ['09:00~18:00'], 'main' => '09:00~18:00']);
+check('근무조: 구분을 모르면 모두, 기본 없음', Shifts::pick($list, 1, null), ['shifts' => ['08:00~17:00', '09:00~18:00'], 'main' => null]);
+check('근무조: 등록 안 한 구분', Shifts::pick($list, 2, 'outsource'), ['shifts' => [], 'main' => null]);
+$whole = [...$list, ['site_id' => 3, 'kind' => 'all', 'shift' => '08:00~17:00', 'main' => 1], ['site_id' => 3, 'kind' => 'temp', 'shift' => '10:00~19:00', 'main' => 0]];
+check('근무조: 구분에 없으면 센터 전체', [Shifts::pick($whole, 3, 'regular')['main'], Shifts::pick($whole, 3, 'temp')['main']], ['08:00~17:00', '10:00~19:00']);
+check('근무조: 센터 전체만 정한 곳은 구분을 몰라도 기본이 나옴', Shifts::pick([['site_id' => 3, 'kind' => 'all', 'shift' => '08:00~17:00', 'main' => 1], ['site_id' => 3, 'kind' => 'all', 'shift' => '06:00~15:00', 'main' => 0]], 3, null)['main'], '08:00~17:00');
+check('구분', [Shifts::kind('outsource', null, 'worker'), Shifts::kind('labor', null, 'worker'), Shifts::kind('own', 'regular', 'worker'), Shifts::kind(null, 'daily', 'worker'), Shifts::kind(null, null, 'worker'), Shifts::kind(null, null, 'temp'), Shifts::kind(null, null, 'lead')], ['outsource', 'temp', 'regular', 'temp', null, 'temp', 'regular']);
+$bad = function (array $x): string { try { Shifts::clean($x, [1]); return 'ok'; } catch (HttpException $e) { return (string)$e->getCode(); } };
+$one = ['site_id' => 1, 'kind' => 'temp', 'shift' => '09:00~18:00'];
+check('근무조 저장 확인', [$bad([$one]), $bad([$one, $one]), $bad([['site_id' => 9] + $one]), $bad([['kind' => 'x'] + $one]), $bad([['shift' => '~'] + $one]), $bad([['shift' => '09:00~09:00'] + $one])], ['ok', '422', '422', '422', '422', '422']);
+check('기본은 하나만', array_column(Shifts::clean([['main' => 1] + $one, ['main' => 1, 'shift' => '10:00~19:00'] + $one], [1]), 'main'), [1, 0]);
+
 exit($fail ? 1 : 0);

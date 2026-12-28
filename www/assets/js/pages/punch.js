@@ -1,5 +1,5 @@
 // 출퇴근 찍기 (12-22 사용자: 앱에서 GPS 로). 시각은 서버 시각, 위치는 버튼을 누른 순간에만 확인
-import { api, can, d, esc, fail, hm, icon, md, modal, options, pad, showErrors, state, toast } from '../core.js';
+import { api, can, d, esc, fail, hm, icon, md, modal, pad, showErrors, state, toast } from '../core.js';
 import { deviceId, far, position } from '../geo.js';
 import { installHint, isMobile } from '../mobile.js';
 import { LOCATION, passwordModal } from '../account.js';
@@ -12,7 +12,8 @@ const dur = m => [Math.floor(m / 60) && `${Math.floor(m / 60)}시간`, m % 60 &&
 const placeText = x => x.source && x.source !== 'app' ? '설문' : x.place === 'in' ? esc(x.center || '근무지') : x.place === 'out' ? `<span class="o">센터 밖${x.distance_m != null ? ` ${far(x.distance_m)}` : ''}</span>` : '<span class="o">위치 모름</span>';
 let timer = null;
 
-export async function render(page, actions) {
+/** at: 센터를 바꿔 다시 고르게 할 때 (다른 센터의 근무조로 찍으려 한 경우) */
+export async function render(page, actions, rest, at) {
   actions.innerHTML = '';
   clearInterval(timer);
   const r = await api('/attendance/me');
@@ -26,7 +27,7 @@ export async function render(page, actions) {
   page.innerHTML = `${langBar()}${isMobile() ? installHint() : ''}
     <section class="card punch"><div class="punch-now"><span data-date></span><b data-clock></b>
       <span class="sub">${working ? `${esc(md(r.last.scanned_at))} ${esc(hm(r.last.scanned_at))}에 출근했습니다` : r.last ? `마지막 기록 ${esc(md(r.last.scanned_at))} ${esc(hm(r.last.scanned_at))} ${KIND[r.last.kind]}` : '아직 찍은 기록이 없습니다'}</span></div>
-      <form data-f><div class="grid"><label class="field">근무조<select class="inp" name="shift">${options(r.shifts.map(x => ({ id: x, name: x.replace('~', ' ~ ') })), r.last?.shift, { empty: '선택' })}</select></label></div>
+      <form data-f><div class="field" data-pick></div>
         <details><summary>${strict ? '요청사항' : '추가근무·요청사항'}</summary><div class="punch-more">${strict ? '' : '<label class="ck"><input type="checkbox" value="추가근무" data-extra> 추가근무</label><label class="ck"><input type="checkbox" value="휴일특근" data-extra> 휴일특근</label>'}${lang === 'ko' ? '' : '<label class="ck"><input type="checkbox" data-half> 반차</label>'}
           <input class="inp" name="note" maxlength="300" placeholder="${strict ? '예: 오전 반차' : '예: 18:00~20:00 잔업, 오전 반차'}" aria-label="요청사항"></div></details></form>
       <div class="punch-btns">${button('in')}${button('out')}</div>
@@ -52,12 +53,31 @@ export async function render(page, actions) {
   tick(); timer = setInterval(tick, 1000);
   page.querySelector('[data-pw]').onclick = passwordModal;
 
+  // 센터와 근무조 (12-28 사용자: 근무조를 고르고 출근). 등록한 것이 하나면 고정, 여러 개면 기본이 골라져 있음
+  const pickBox = page.querySelector('[data-pick]');
+  let center = at || r.center, shift = null;
+  const setup = () => r.centers.find(x => x.name === center) || { shifts: r.centers.length > 1 ? [] : r.shifts, main: null };
+  const choose = name => {
+    center = name;
+    const c = setup(), last = r.last?.shift;
+    shift = r.fixed || (working && c.shifts.includes(last) ? last : c.main || (c.shifts.includes(last) ? last : null));
+    drawPick();
+  };
+  function drawPick() {
+    const c = setup(), many = r.centers.length > 1, list = r.fixed ? [r.fixed] : c.shifts;
+    pickBox.innerHTML = `${many ? `<span>센터</span><div class="pick-btns" role="group" aria-label="센터">${r.centers.map(x => `<button type="button" data-center="${esc(x.name)}" aria-pressed="${x.name === center}">${esc(x.name)}</button>`).join('')}</div>` : ''}
+      <span>근무조</span>${list.length ? `<div class="pick-btns" role="group" aria-label="근무조">${list.map(x => `<button type="button" data-shift="${esc(x)}" aria-pressed="${x === shift}">${esc(x.replace('~', ' ~ '))}</button>`).join('')}</div>` : '<span class="sub">센터를 먼저 골라 주세요.</span>'}`;
+    pickBox.querySelectorAll('[data-center]').forEach(b => { b.onclick = () => choose(b.dataset.center); });
+    pickBox.querySelectorAll('[data-shift]').forEach(b => { b.onclick = () => { shift = b.dataset.shift; drawPick(); }; });
+  }
+  choose(center);
+
   const f = page.querySelector('[data-f]'), msg = page.querySelector('[data-msg]');
   const buttons = [...page.querySelectorAll('[data-punch]')];
   buttons.forEach(b => { b.onclick = () => start(b.dataset.punch); });
 
   async function start(kind) {
-    if (kind === 'in' && !f.shift.value) { toast('근무조를 골라 주세요.', true); f.shift.focus(); return; }
+    if (kind === 'in' && !shift) { toast('근무조를 골라 주세요.', true); pickBox.scrollIntoView({ block: 'center' }); return; }
     if (!r.consent && !await askConsent()) return;
     r.consent = true;
     const recent = r.last && now() - d(r.last.scanned_at) < 3600e3 && r.last.kind === kind;
@@ -76,7 +96,7 @@ export async function render(page, actions) {
     }
     try {
       msg.textContent = '저장하는 중입니다…';
-      const done = await api('/attendance/punch', { method: 'POST', body: { kind, ...at, shift: f.shift.value, note: [f.querySelector('[data-half]')?.checked && '반차', f.note.value.trim()].filter(Boolean).join(' '), // 근태 판정이 요청사항의 '반차'를 읽음
+      const done = await api('/attendance/punch', { method: 'POST', body: { kind, ...at, shift, center, note: [f.querySelector('[data-half]')?.checked && '반차', f.note.value.trim()].filter(Boolean).join(' '), // 근태 판정이 요청사항의 '반차'를 읽음
         extra: [...f.querySelectorAll('[data-extra]:checked')].map(x => x.value), device_id: deviceId() } });
       if (done.request_id) {
         const sent = await askReason(done);
@@ -92,6 +112,7 @@ export async function render(page, actions) {
       page.prepend(box); window.scrollTo(0, 0);
     } catch (e) {
       fail(e);
+      if (e.fields?.center) { await render(page, actions, rest, e.fields.center); return; }
       buttons.forEach(b => { b.disabled = false; });
       msg.textContent = e.status ? `저장되지 않았습니다. ${e.message}` : '저장되지 않았습니다. 인터넷 연결을 확인하고 다시 눌러 주세요.';
     }
