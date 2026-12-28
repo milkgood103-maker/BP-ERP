@@ -2,6 +2,7 @@
 import { api, can, d, esc, fail, formData, icon, md, mdhm, modal, options, pad, showErrors, toast } from '../core.js';
 import { download, makeFormBook, readBook } from '../xlsx.js';
 import { dayForm } from '../day-form.js';
+import { askCell, askClicks, WORK_NOTE, workText, workTotal } from '../day-status.js';
 import { sheetScript } from '../attendance-script.js';
 import { isMobile } from '../mobile.js';
 import { far, position } from '../geo.js';
@@ -50,7 +51,6 @@ export function pills(x) {
   if (x.holiday) list.push('<span class="pill violet">휴일특근</span>');
   return `<div style="display:flex;gap:4px;flex-wrap:wrap">${list.join('')}</div>`;
 }
-const extraText = x => x.ot ? `<b>${dur(x.ot)}</b>${x.strict && x.over ? ` <span class="sub o">미승인 ${dur(x.over)}</span>` : ''}` : x.over ? `<span class="sub${x.strict ? ' o' : ''}">${x.strict ? '미승인' : '미신청'} ${dur(x.over)}</span>` : '—';
 const shiftText = x => x.start ? `${x.start} 출근` : (x.end ? `${x.shift.split('~')[0]}~${x.end}` : x.shift || '—').replace('~', ' ~ ');
 
 /** 사람별 한 달 합계 */
@@ -176,7 +176,7 @@ export async function render(page, actions) {
     <div class="split"><section class="card list"><div class="card-h"><h2>${md(f.date)} (${weekday(f.date)}) 직원별 출퇴근</h2><span class="sub">${list.length}명 · 줄을 누르면 한 달 기록</span></div>
       ${list.length && isMobile() ? `<div class="m-list" style="padding:12px">${list.map(x => card(x, `<b class="m-cust">${esc(x.worker)}</b>`, [x.center, x.company === '없음' ? '' : x.company, shiftText(x)])).join('')}</div>`
       : list.length ? `<div class="scroll-x"><table class="t"><thead><tr><th>직원</th><th>근무지</th><th>근무조</th><th>출근</th><th>퇴근</th><th>상태</th><th>추가근무</th><th>요청사항</th></tr></thead><tbody>
-      ${list.map(x => `<tr class="click" data-w="${esc(x.key)}"><td><div class="stack"><b>${esc(x.worker)}</b><span class="sub">${esc([x.company === '없음' ? '소속 없음' : x.company, x.job].filter(Boolean).join(' · '))}</span></div></td><td>${esc(x.center || '—')}</td><td>${esc(shiftText(x))}</td><td>${x.in || '—'}</td><td>${x.out || '—'}</td><td>${pills(x)}${x.why ? `<span class="sub o">${esc(x.why)}</span>` : ''}</td><td>${extraText(x)}</td><td class="wrap">${esc(x.note || '')}</td></tr>`).join('')}
+      ${list.map(x => `<tr class="click" data-w="${esc(x.key)}"><td><div class="stack"><b>${esc(x.worker)}</b><span class="sub">${esc([x.company === '없음' ? '소속 없음' : x.company, x.job].filter(Boolean).join(' · '))}</span></div></td><td>${esc(x.center || '—')}</td><td>${esc(shiftText(x))}</td><td>${x.in || '—'}</td><td>${x.out || '—'}</td><td>${pills(x)}${x.why ? `<span class="sub o">${esc(x.why)}</span>` : ''}</td><td>${x.ot ? `<b>${dur(x.ot)}</b> ` : ''}${x.ot && askCell(x, true) === '—' ? '' : askCell(x, true)}</td><td class="wrap">${esc(x.note || '')}</td></tr>`).join('')}
       </tbody></table></div>` : `<div class="empty">${all.length ? '이 조건에 맞는 직원이 없습니다.' : '이 날 출퇴근 기록이 없습니다.'}</div>`}</section>
     <aside style="flex:1 1 280px;min-width:0;display:flex;flex-direction:column;gap:16px">
       ${headcount(all)}
@@ -190,7 +190,7 @@ export async function render(page, actions) {
   /** 휴대폰: 하루 기록 한 장 */
   function card(x, title, info, tag = 'button') {
     return `<${tag} class="m-card"${tag === 'button' ? ` type="button" data-w="${esc(x.key)}"` : ''}><span class="m-row">${title}<b class="m-time">${x.in || '—'} ~ ${x.out || '—'}</b></span>
-      <span class="sub">${esc(info.filter(Boolean).join(' · '))}</span><span class="m-row" style="flex-wrap:wrap">${pills(x)}${x.ot || x.over ? `<span class="sub">추가근무</span>${extraText(x)}` : ''}</span>
+      <span class="sub">${esc(info.filter(Boolean).join(' · '))}</span><span class="m-row" style="flex-wrap:wrap">${pills(x)}${x.ot || x.over || x.survey || x.asks.length ? `<span class="sub">추가근무</span>${x.ot ? `<b>${dur(x.ot)}</b> ` : ''}${askCell(x, true)}` : ''}</span>
       ${x.why || x.note ? `<span class="sub">${esc([x.why, x.note].filter(Boolean).join(' · '))}</span>` : ''}</${tag}>`;
   }
 
@@ -238,12 +238,13 @@ export async function render(page, actions) {
     if (!w) return;
     let typed = false;
     const id = !isMobile() && data.users[w.key], ym = f.date.slice(0, 7); // 고치기는 PC에서, 직원 등록이 있는 사람만
-    const box = modal(`${w.worker} · ${Number(ym.slice(5))}월 근태`, `<div class="kpis" style="grid-template-columns:repeat(${isMobile() ? 2 : 4},1fr);gap:8px">${[['출근', `${w.count}일`], ['지각', `${w.late}회 ${w.lateMin ? `(${w.lateMin}분)` : ''}`], ['추가근무', dur(w.ot)], ['인정 시간', `${hours(w.work)}시간`]].map(([l, v]) => `<div class="kpi" style="padding:12px"><span class="l">${l}</span><b>${v}</b></div>`).join('')}</div>
-      ${isMobile() ? `<div class="m-list">${[...w.days].reverse().map(x => card(x, `<b class="m-cust">${md(x.date)} (${weekday(x.date)})</b>`, [x.center, shiftText(x)], 'div')).join('')}</div>` : `<div class="scroll-x"><table class="t"><thead><tr><th>날짜</th><th>근무지</th><th>근무조</th><th>출근</th><th>퇴근</th><th>상태</th><th>추가근무</th><th>요청사항</th></tr></thead><tbody>${w.days.map(x => `<tr><td>${md(x.date)} (${weekday(x.date)})</td><td>${esc(x.center || '—')}</td><td>${esc(shiftText(x))}</td><td>${x.in || '—'}</td><td>${x.out || '—'}</td><td>${pills(x)}</td><td>${extraText(x)}</td><td class="wrap">${esc(x.note)}</td></tr>`).join('')}</tbody></table></div>`}
-      <span class="sub">잘못된 기록은 구글 시트에서 고치면 10분 안에 여기에도 바뀝니다(최근 100일 기록). "시간 고침"은 ERP에서 출퇴근·연장을 고친 날이고, 시트가 다시 들어와도 고친 값이 그대로입니다.${!editable || isMobile() || id ? '' : w.key === data.me ? ' 본인 시간은 다른 수석이나 대표가 고칩니다.' : ' 직원 등록이 없는 사람은 ERP에서 시간을 고칠 수 없습니다.'}</span>`,
+    const box = modal(`${w.worker} · ${Number(ym.slice(5))}월 일자별 현황`, `<div class="kpis" style="grid-template-columns:repeat(${isMobile() ? 2 : 4},1fr);gap:8px">${[['출근', `${w.count}일`], ['지각', `${w.late}회 ${w.lateMin ? `(${w.lateMin}분)` : ''}`], ['추가근무', dur(w.ot)], ['인정 시간', `${hours(w.work)}시간`]].map(([l, v]) => `<div class="kpi" style="padding:12px"><span class="l">${l}</span><b>${v}</b></div>`).join('')}</div>
+      ${isMobile() ? `<div class="m-list">${[...w.days].reverse().map(x => card(x, `<b class="m-cust">${md(x.date)} (${weekday(x.date)})</b>`, [x.center, shiftText(x)], 'div')).join('')}</div>` : `<div class="scroll-x"><table class="t"><thead><tr><th>날짜</th><th>근무지</th><th>근무조</th><th>출근</th><th>퇴근</th><th>상태</th><th>연장</th><th>신청·승인</th><th class="r">근무시간</th><th>요청사항</th></tr></thead><tbody>${w.days.map(x => `<tr><td>${md(x.date)} (${weekday(x.date)})</td><td>${esc(x.center || '—')}</td><td>${esc(shiftText(x))}</td><td>${x.in || '—'}</td><td>${x.out || '—'}</td><td>${pills(x)}${x.why ? `<div class="sub o" style="white-space:normal">${esc(x.why)}</div>` : ''}</td><td>${x.ot ? `<b>${dur(x.ot)}</b>` : '—'}</td><td>${askCell(x)}</td><td class="r">${workText(x)}</td><td class="wrap">${esc(x.note)}</td></tr>`).join('')}</tbody><tfoot><tr><td><b>합계</b></td><td colspan="5">${w.count}일</td><td><b>${dur(w.ot)}</b></td><td></td><td class="r">${workTotal(w.days)}</td><td></td></tr></tfoot></table></div>`}
+      <span class="sub">${WORK_NOTE} 잘못된 기록은 구글 시트에서 고치면 10분 안에 여기에도 바뀝니다(최근 100일 기록). "시간 고침"은 ERP에서 출퇴근·연장을 고친 날이고, 시트가 다시 들어와도 고친 값이 그대로입니다.${!editable || isMobile() || id ? '' : w.key === data.me ? ' 본인 시간은 다른 수석이나 대표가 고칩니다.' : ' 직원 등록이 없는 사람은 ERP에서 시간을 고칠 수 없습니다.'}</span>`,
       { wide: true, footer: id ? '<button type="button" class="btn" data-close>닫기</button><button type="button" class="btn primary" data-edit>출퇴근·연장 고치기</button>' : '', canClose: () => !typed || confirm('적던 내용을 버리고 닫을까요?') });
-    box.el.style.maxWidth = '980px';
+    box.el.style.maxWidth = '1160px';
     const reopen = () => { typed = false; box.close(); person(byWorker(month()).find(x => x.key === w.key)); };
+    askClicks(box.el, { name: w.worker, find: date => w.days.find(x => x.date === date), leave: box.close, done: async () => { await load(true); reopen(); } });
     box.el.querySelector('[data-edit]')?.addEventListener('click', () => {
       const mb = box.el.querySelector('.mb');
       box.el.querySelector('.mf').remove();

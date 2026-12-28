@@ -111,7 +111,7 @@ class Calc
             if ($check) {
                 $broken[] = $label;
             }
-            $row = ['date' => $d, 'type' => $off ? 'holiday' : 'day', 'in' => $x['in'], 'out' => $x['out'], 'late' => 0, 'ot' => 0, 'night' => 0, 'over' => $off ? 0 : $x['over'], 'check' => $check, 'fix' => $x['fix'] ?? null, 'auto' => $x['ot']];
+            $row = ['date' => $d, 'type' => $off ? 'holiday' : 'day', 'in' => $x['in'], 'out' => $x['out'], 'late' => 0, 'ot' => 0, 'night' => 0, 'over' => $off ? 0 : $x['over'], 'check' => $check, 'fix' => $x['fix'] ?? null, 'auto' => $x['ot'], 'work' => $x['work'] ?? null, 'real' => $x['real'] ?? null, 'survey' => $x['survey'] ?? null, 'why' => $check ? $x['why'] ?? '' : ''];
             if ($off) {
                 $q['holiday']++;
                 $list[] = $row;

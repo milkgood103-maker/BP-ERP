@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace App\Modules\Attendance;
 
+use App\Core\Auth;
 use App\Core\Db;
 use App\Modules\Payroll\Settings;
 
@@ -61,6 +62,33 @@ class Overtime
         }
         $o->holidays = self::holidays();
         return $o;
+    }
+
+    /**
+     * 일자별 현황에 보여 줄 추가 근무 신청 (12-28 사용자). 계산에는 쓰지 않음. 취소한 신청은 뺌
+     * @return array<string, array<string, array>> 이름 키 => 날짜 => 신청 목록
+     */
+    public static function asks(string $from, string $to): array
+    {
+        $rows = self::ready() ? Db::all("SELECT r.*, d.name AS decided_name FROM overtime_requests r LEFT JOIN users d ON d.id = r.decided_by
+            WHERE r.status <> 'canceled' AND r.work_date BETWEEN ? AND ? ORDER BY r.work_date, r.from_min, r.id", [$from, $to]) : [];
+        if (!$rows) {
+            return [];
+        }
+        $ids = array_values(array_unique(array_column($rows, 'user_id')));
+        $keys = [];
+        foreach (Db::all('SELECT * FROM users WHERE id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')', $ids) as $u) {
+            $keys[(int)$u['id']] = PunchController::workerKey($u);
+        }
+        $me = Auth::user();
+        $out = [];
+        foreach ($rows as $r) {
+            if (isset($keys[(int)$r['user_id']])) {
+                $out[$keys[(int)$r['user_id']]][$r['work_date']][] = ['id' => (int)$r['id'], 'from' => Judge::hm((int)$r['from_min']), 'to' => Judge::hm((int)$r['to_min']), 'min' => (int)$r['to_min'] - (int)$r['from_min'],
+                    'status' => $r['status'], 'reason' => $r['reason'], 'created_at' => $r['created_at'], 'by' => $r['decided_name'], 'at' => $r['decided_at'], 'answer' => $r['answer'], 'can' => $r['status'] === 'wait' && self::canDecide($me, (int)$r['user_id'])];
+            }
+        }
+        return $out;
     }
 
     /** Judge::day 의 $rule */
