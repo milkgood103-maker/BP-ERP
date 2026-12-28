@@ -63,7 +63,13 @@ class SupplyController
             'arrived', 'rejected' => ["r.status = '$tab' AND $period", $periodArgs],
             default => [$period, $periodArgs],
         };
-        $order = in_array($tab, ['wait', 'bought', 'ordered', 'shipping', 'nocost'], true) ? 'r.asked_on, r.id' : 'r.asked_on DESC, r.id DESC';
+        // 전체는 상태 순서 (12-28 사용자): 구매대기 → 구매확정 → 도착대기 → 도착완료 → 승인취소. 처리할 것은 오래된 요청부터, 끝난 것은 최근 요청부터 (탭마다의 순서와 같음)
+        $done = "r.status IN ('arrived', 'rejected')";
+        $order = match ($tab) {
+            'wait', 'bought', 'ordered', 'shipping', 'nocost' => 'r.asked_on, r.id',
+            'arrived', 'rejected' => 'r.asked_on DESC, r.id DESC',
+            default => "CASE r.status WHEN 'wait' THEN 1 WHEN 'bought' THEN IF(r.carrier IS NULL, 2, 3) WHEN 'arrived' THEN 4 ELSE 5 END, IF($done, NULL, r.asked_on), IF($done, NULL, r.id), r.asked_on DESC, r.id DESC",
+        };
         $rows = Db::all('SELECT r.*, ' . self::BILL . ' AS bill ' . self::FROM . " WHERE $where AND $more ORDER BY $order LIMIT 2000", array_merge($args, $moreArgs));
         if (!$money) {
             unset($counts['nocost']);
