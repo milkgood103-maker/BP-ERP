@@ -7,6 +7,7 @@ use App\Core\Audit;
 use App\Core\Auth;
 use App\Core\Db;
 use App\Core\HttpException;
+use App\Modules\Core\SignupController;
 
 /**
  * 화면에서 고친 출퇴근·연장 시간 (12-28 사용자).
@@ -40,21 +41,25 @@ class Fixes
         if (!$fixes) {
             return $rows;
         }
-        $ids = array_values(array_unique(array_column($fixes, 'user_id')));
+        $ids = array_values(array_unique(array_filter(array_column($fixes, 'user_id'))));
         $who = [];
-        foreach (Db::all('SELECT * FROM users WHERE id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')', $ids) as $u) {
+        foreach ($ids ? Db::all('SELECT * FROM users WHERE id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')', $ids) : [] as $u) {
             $who[(int)$u['id']] = [PunchController::workerKey($u), PunchController::workerName($u)];
         }
         $group = [];
         foreach ($rows as $s) {
             $group[$s['work_date'] . '|' . $s['worker_key']][] = $s;
         }
+        // 이름으로 고친 뒤 직원으로 등록했으면 직원 쪽에 고친 값을 씀
+        usort($fixes, fn($a, $b) => ($a['user_id'] === null) <=> ($b['user_id'] === null));
+        $done = [];
         foreach ($fixes as $f) {
-            [$key, $name] = $who[(int)$f['user_id']] ?? [null, null];
-            if ($key === null || ($only !== null && $only !== $key)) {
+            [$key, $name] = $f['user_id'] === null ? [$f['worker_key'], $f['worker']] : $who[(int)$f['user_id']] ?? [null, null];
+            $id = $f['work_date'] . '|' . $key;
+            if ($key === null || ($only !== null && $only !== $key) || isset($done[$id])) {
                 continue;
             }
-            $id = $f['work_date'] . '|' . $key;
+            $done[$id] = true;
             $like = null;
             if (!isset($group[$id])) {
                 $like = (self::like($key, $f) ?? ['center' => null, 'job' => null, 'company' => null, 'shift' => null])
@@ -169,7 +174,7 @@ class Fixes
 
     /**
      * 한 직원의 여러 날을 저장. 급여 관리와 근태 관리가 함께 씀. 트랜잭션 안에서 부를 것
-     * @param array $user users 한 줄
+     * @param array $user users 한 줄. 직원 등록이 없는 도급사 직원은 id 없이 근태 이름만 ['name' => ..]
      * @param mixed $items [{date, in, out, ot, reset}]
      */
     public static function save(array $user, string $from, string $to, $items, ?string $reason): void
@@ -180,9 +185,11 @@ class Fixes
         if (!is_array($items) || !$items || count($items) > 62) {
             throw new HttpException(422, '고친 날이 없습니다.');
         }
-        $id = (int)$user['id'];
+        $id = isset($user['id']) ? (int)$user['id'] : null;
+        $key = $id === null ? SignupController::nameKey($user['name']) : PunchController::workerKey($user);
+        [$col, $val] = $id === null ? ['worker_key', $key] : ['user_id', $id];
         $scans = [];
-        foreach (Db::all('SELECT * FROM attendance_scans WHERE worker_key = ? AND work_date BETWEEN ? AND ? AND removed_at IS NULL ORDER BY scanned_at', [PunchController::workerKey($user), $from, $to]) as $s) {
+        foreach (Db::all('SELECT * FROM attendance_scans WHERE worker_key = ? AND work_date BETWEEN ? AND ? AND removed_at IS NULL ORDER BY scanned_at', [$key, $from, $to]) as $s) {
             $scans[$s['work_date']][] = $s;
         }
         foreach ($items as $x) {
@@ -191,23 +198,23 @@ class Fixes
                 throw new HttpException(422, '화면에 보이는 기간의 지난 날짜만 고칠 수 있습니다.');
             }
             $label = (int)$m[2] . '/' . (int)$m[3];
-            if (self::confirmed($id, $day)) {
+            if ($id !== null && self::confirmed($id, $day)) {
                 throw new HttpException(409, "$label 이 든 급여를 이미 확정했습니다. 대표가 그 급여의 확정을 풀어야 고칠 수 있습니다.");
             }
             $raw = isset($scans[$day]) ? Judge::day($scans[$day], ['late_grace' => 0, 'early_grace' => 0], time()) : ['in' => null, 'out' => null];
             $new = empty($x['reset']) ? self::clean($x, [self::minutes($raw['in'], ''), self::minutes($raw['out'], '')], $label) : null;
-            $old = Db::one('SELECT id, in_min, out_min, ot_min FROM attendance_fixes WHERE user_id = ? AND work_date = ? FOR UPDATE', [$id, $day]);
+            $old = Db::one("SELECT id, in_min, out_min, ot_min FROM attendance_fixes WHERE $col = ? AND work_date = ? FOR UPDATE", [$val, $day]);
             $before = $old ? array_map(fn($v) => $v === null ? null : (int)$v, array_diff_key($old, ['id' => 1])) : null;
             if ($before === $new) {
                 continue;
             }
             if ($new) {
                 $row = $new + ['reason' => $reason, 'updated_by' => Auth::id(), 'updated_at' => date('Y-m-d H:i:s')];
-                $old ? Db::update('attendance_fixes', $row, (int)$old['id']) : Db::insert('attendance_fixes', ['user_id' => $id, 'work_date' => $day] + $row);
+                $old ? Db::update('attendance_fixes', $row, (int)$old['id']) : Db::insert('attendance_fixes', [$col => $val, 'work_date' => $day] + ($id === null ? ['worker' => $user['name']] : []) + $row);
             } else {
                 Db::query('DELETE FROM attendance_fixes WHERE id = ?', [$old['id']]);
             }
-            Audit::log('attendance', 'day_fix', $id, $new ? 'update' : 'delete', ['date' => $day, 'recorded' => [$raw['in'], $raw['out']], 'before' => $before, 'after' => $new, 'reason' => $reason]);
+            Audit::log('attendance', 'day_fix', $id, $new ? 'update' : 'delete', ['date' => $day, 'recorded' => [$raw['in'], $raw['out']], 'before' => $before, 'after' => $new, 'reason' => $reason] + ($id === null ? ['worker' => $user['name']] : []));
         }
     }
 

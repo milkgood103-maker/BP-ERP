@@ -4,6 +4,7 @@ import { colName, download, makeFormBook, readBook } from '../xlsx.js';
 import { comma, liveComma } from './quotes.js';
 import { settleMonth } from '../settle-import.js';
 import { once } from '../payslip.js';
+import { dayForm } from '../day-form.js';
 
 const TABS = [['bill', '월 정산'], ['rates', '단가테이블']];
 const QTY = [['absent', '결근', '일'], ['ot', '연장', '시간'], ['night', '심야', '시간'], ['holiday', '휴일', '일'], ['late', '지각·조퇴', '시간']];
@@ -13,6 +14,8 @@ const OWN = ['base', 'hourly', 'holiday', 'fee']; // 사람마다 다르게 적�
 const PCT = [['ot_x', '연장 배수', '배'], ['night_x', '심야 배수', '배'], ['health', '건강보험', '%'], ['care', '요양보험 (건강보험의)', '%'], ['pension', '국민연금', '%'], ['accident', '산재보험', '%'], ['employ', '고용보험', '%'], ['vat', '부가세', '%']];
 const n = v => Number(v || 0).toLocaleString('ko-KR', { maximumFractionDigits: 2 });
 const w = v => won(Math.round(v || 0));
+const md = s => `${Number(s.slice(5, 7))}/${Number(s.slice(8, 10))}`;
+const wd = s => '일월화수목금토'[new Date(`${s}T00:00:00`).getDay()];
 const ymText = s => `${s.slice(0, 4)}년 ${Number(s.slice(5))}월`;
 
 export async function render(page, actions, [tab = 'bill', firmId, month]) {
@@ -58,8 +61,34 @@ function firmModal(firms, f, done) {
 
 /* ---------- 월 정산 ---------- */
 async function bill(box, actions, f, ym, go) {
-  let r = await api(`/outsource/${f.id}/bill`, { query: { ym } });
+  let r = await api(`/outsource/${f.id}/bill`, { query: { ym } }), dirty = false;
   draw();
+
+  /** 한 사람의 날마다 기록 (12-28 사용자: 급여처럼). 확정한 달은 확정할 때의 기록 */
+  function dayModal(key) {
+    const done = !!r.confirmed_at, x = r.rows.find(y => y.key === key);
+    if (!x) return;
+    const list = x.list || [], hand = r.edits[key] && Object.keys(r.edits[key]).length;
+    let typed = false;
+    const tag = { off: '쉬는 날', absent: '결근', wait: '아직 기록 없음', holiday: '휴일근무 1일' };
+    const hour = v => v ? `${n(v)}시간` : '—';
+    const was = y => { const w = y.fix.was, t = y.fix.in || y.fix.out ? `원래 ${w ? `${w.in || '기록 없음'} ~ ${w.out || '기록 없음'}` : '기록 없음'}` : '연장 시간만 고침'; return [t, y.fix.by, y.fix.reason].filter(Boolean).join(' · '); };
+    const m = modal(`${x.name} · ${ymText(ym)} 날마다 기록`, `<div class="sub">근무 ${x.pay.days}/${x.pay.month_days}일 = ${md(x.span?.[0] || `${ym}-01`)}부터 ${md(x.span?.[1] || `${ym}-${x.pay.month_days}`)}까지의 날수에서 결근 ${n(x.qty.absent)}일을 뺀 것. 쉬는 토·일·휴무일${r.open ? '과 아직 오지 않은 날' : ''}도 들어 있습니다.</div>
+      ${hand && !done ? '<div class="sub o">표에 직접 적은 시간이 있습니다. 그 칸은 날마다 기록이 아니라 적은 숫자로 계산합니다.</div>' : ''}${r.use === 'file' ? '<div class="sub o">이 달 금액은 도급사 정산서의 시간으로 계산했습니다. 아래는 ERP 근태입니다.</div>' : ''}
+      ${list.length ? `<div class="scroll-x"><table class="t"><thead><tr><th>날짜</th><th>출근</th><th>퇴근</th><th class="r">지각·조퇴</th><th class="r">연장</th><th class="r">심야</th><th>구분</th></tr></thead><tbody>${list.map(y => `<tr><td>${md(y.date)}(${wd(y.date)})</td><td>${esc(y.in || '—')}</td><td>${esc(y.out || '—')}</td><td class="r">${hour(y.late)}</td><td class="r">${hour(y.ot)}</td><td class="r">${hour(y.night)}</td><td class="wrap">${y.type === 'absent' ? '<b class="sub o">결근</b>' : tag[y.type] ? `<span class="sub">${tag[y.type]}</span>` : ''} ${y.check ? '<span class="pill orange">확인 필요</span>' : ''} ${y.over ? `<span class="sub o">미신청 연장 ${y.over}분</span>` : ''} ${y.fix ? `<span class="pill navy">고침</span> <span class="sub">${esc(was(y))}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>` : `<div class="empty">${done ? '확정할 때 날마다 기록을 남기지 않은 달입니다.' : '이 달 출퇴근 기록이 없습니다.'}</div>`}`,
+    { wide: true, footer: `<button type="button" class="btn" data-close>닫기</button>${done ? '' : '<button type="button" class="btn primary" data-fix>출퇴근·연장 고치기</button>'}`, canClose: () => !typed || confirm('적던 내용을 버리고 닫을까요?') });
+    m.el.querySelector('[data-fix]')?.addEventListener('click', () => {
+      if (dirty) return toast('표에서 고친 시간을 먼저 저장해 주세요.', true);
+      const mb = m.el.querySelector('.mb');
+      m.el.querySelector('.mf').remove();
+      mb.addEventListener('input', () => { typed = true; });
+      const again = () => { typed = false; m.close(); dayModal(key); };
+      dayForm(mb, { from: x.span[0], to: x.span[1], days: list.filter(y => y.in || y.out), cancel: again, offNote: '토·일·휴무일은 나오면 시간과 상관없이 휴일 1일입니다.', save: async b => {
+        r = await api(`/outsource/${f.id}/days`, { method: 'PUT', body: { ym, key, ...b } });
+        draw(); again(); toast(`${b.items.length}일을 저장하고 다시 계산했습니다.`);
+      } });
+    });
+  }
 
   function draw() {
     const done = !!r.confirmed_at, T = r.total, diff = r.billed == null ? null : r.billed - T.supply;
@@ -74,23 +103,26 @@ async function bill(box, actions, f, ym, go) {
       ${!r.common ? `<div class="notice">${icon.shield}<div>${ymText(ym)}에 적용할 단가테이블이 없습니다. <a href="#/outsource/rates/${f.id}/${ym}">[단가테이블]</a>에 단가를 넣거나, 도급사 정산서를 올리면 파일의 인원과 단가로 채웁니다.</div></div>` : ''}
       ${lost.length && !done ? `<div class="notice">${icon.shield}<div><b>단가테이블에 없어 금액에서 빠진 사람 ${lost.length}명</b><div>${lost.map(esc).join(', ')}</div>${r.common ? '<button type="button" class="btn sm" data-add style="margin-top:8px">단가테이블에 공통 단가로 넣기</button>' : ''}</div></div>` : ''}
       ${r.rows.length ? `<div class="kpis" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">
-        <div class="kpi dark"><span class="l">공급가액</span><span class="v">${won(T.supply)}<small>원</small></span><span class="sub">${esc(r.payer || '주는 회사 미정')} → ${esc(r.firm)}</span></div>
+        <div class="kpi dark"><span class="l">${r.open ? '월말 예상 공급가액' : '공급가액'}</span><span class="v">${won(T.supply)}<small>원</small></span><span class="sub">${esc(r.payer || '주는 회사 미정')} → ${esc(r.firm)}</span></div>
         <div class="kpi"><span class="l">부가세</span><span class="v">${won(T.vat)}<small>원</small></span><span class="sub">합계 ${won(T.sum)}원</span></div>
+        ${r.now ? `<div class="kpi"><span class="l">오늘까지 공급가액</span><span class="v">${won(r.now.supply)}<small>원</small></span><span class="sub">남은 날은 빼고 계산</span></div>` : ''}
         <div class="kpi"><span class="l">인원</span><span class="v">${r.rows.filter(x => x.pay.total > 0).length}<small>명</small></span><span class="sub">단가 ${ymText(r.from_ym)}부터</span></div>
         ${diff == null ? '' : `<div class="kpi${diff ? ' warn' : ''}"><span class="l">도급사 청구와 차이</span><span class="v">${diff > 0 ? '+' : ''}${won(diff)}<small>원</small></span><span class="sub">청구 공급가액 ${won(r.billed)}원</span></div>`}
         <div class="kpi${warn.length && !done ? ' warn' : ''}"><span class="l">확인 필요</span><span class="v">${warn.length}<small>명</small></span></div></div>
       <section class="card"><div class="card-h"><h2>${ymText(ym)} 도급비</h2>${r.billed != null && !done ? `<label class="sub">시간 기준 <select class="inp sm" data-use style="width:auto;display:inline-block">${options([{ id: 'scan', name: 'ERP 근태' }, { id: 'file', name: '도급사 정산서' }], r.use)}</select></label>` : `<span class="sub">시간은 ${used} 기준</span>`}${done ? '' : '<button type="button" class="btn sm primary" data-save disabled>고친 시간 저장</button>'}</div>
       <form data-f><div class="scroll-x"><table class="t os-list"><thead><tr><th>이름</th>${QTY.map(([, l, u]) => `<th class="r">${l}<br><span class="sub">${u}</span></th>`).join('')}<th class="r">기본급</th><th class="r">연장</th><th class="r">심야</th><th class="r">휴일</th><th class="r">지각·조퇴</th><th class="r">지급액</th><th class="r">보험</th><th class="r">관리비</th><th class="r">공급가액</th>${r.billed == null ? '' : '<th class="r">청구 금액</th><th class="r">차이</th>'}<th>확인할 것</th></tr></thead><tbody>
-      ${r.rows.map(x => { const p = x.pay, d = x.file ? Math.round(x.file.total) - Math.round(p.total) : null; return `<tr data-k="${esc(x.key)}"><td><div class="stack"><b>${esc(x.name)}</b><span class="sub">${x.rate.role ? `${ROLES[x.rate.role]} · ` : ''}근무 ${p.days}/${p.month_days}일</span></div></td>
+      ${r.rows.map(x => { const p = x.pay, d = x.file ? Math.round(x.file.total) - Math.round(p.total) : null; return `<tr data-k="${esc(x.key)}"><td><div class="stack"><button type="button" class="btn link" data-days style="padding:0;height:auto;justify-content:flex-start;font-weight:700" title="날마다 기록 보기">${esc(x.name)}</button><span class="sub">${x.rate.role ? `${ROLES[x.rate.role]} · ` : ''}근무 ${p.days}/${p.month_days}일</span>${x.now && x.now.days !== p.days ? `<span class="sub">오늘까지 ${x.now.days}일</span>` : ''}${x.rate.left_on ? `<span class="sub">퇴사 ${esc(x.rate.left_on)}</span>` : x.gone && !done ? '<b class="sub o">퇴사?</b>' : ''}${done ? '' : `<span style="display:flex;gap:4px;margin-top:4px"><button type="button" class="btn sm" data-leave>퇴사일</button><button type="button" class="btn sm" data-skip>빼기</button></span>`}</div></td>
         ${QTY.map(([k, l]) => `<td class="r">${done ? n(x.qty[k]) : `<input class="inp sm num" data-q="${k}" value="${esc(r.edits[x.key]?.[k] ?? '')}" placeholder="${n(x.auto[k])}" inputmode="decimal" aria-label="${esc(x.name)} ${l}" style="width:58px">`}<div>${other(x, k)}</div></td>`).join('')}
-        ${['base', 'ot', 'night', 'holiday', 'late'].map(k => `<td class="r">${w(p[k])}</td>`).join('')}<td class="r"><b>${w(p.wage)}</b></td><td class="r" title="건강 ${w(p.health)} · 요양 ${w(p.care)} · 연금 ${w(p.pension)} · 산재 ${w(p.accident)} · 고용 ${w(p.employ)}">${w(p.ins)}</td><td class="r">${w(p.fee)}</td><td class="r"><b>${w(p.total)}</b></td>
+        ${['base', 'ot', 'night', 'holiday', 'late'].map(k => `<td class="r">${w(p[k])}</td>`).join('')}<td class="r"><b>${w(p.wage)}</b></td><td class="r" title="건강 ${w(p.health)} · 요양 ${w(p.care)} · 연금 ${w(p.pension)} · 산재 ${w(p.accident)} · 고용 ${w(p.employ)}">${w(p.ins)}</td><td class="r">${w(p.fee)}</td><td class="r"><b>${w(p.total)}</b>${x.now && x.now.days !== p.days ? `<div class="sub">오늘까지 ${w(x.now.total)}</div>` : ''}</td>
         ${r.billed == null ? '' : `<td class="r">${x.file ? w(x.file.total) : '—'}</td><td class="r">${d == null ? '—' : d ? `<b class="sub o">${d > 0 ? '+' : ''}${won(d)}</b>` : '0'}</td>`}<td class="wrap" style="min-width:320px">${x.warn.map(t => `<div class="sub o">${esc(t)}</div>`).join('') || '<span class="sub">없음</span>'}</td></tr>`; }).join('')}
       </tbody><tfoot><tr><td><b>합계</b></td>${QTY.map(([k]) => `<td class="r"><b>${n(sum(r.rows, x => x.qty[k]))}</b></td>`).join('')}${['base', 'ot', 'night', 'holiday', 'late', 'wage', 'ins', 'fee'].map(k => `<td class="r"><b>${w(sum(r.rows, x => x.pay[k]))}</b></td>`).join('')}<td class="r"><b>${won(T.supply)}</b></td>${r.billed == null ? '' : `<td class="r"><b>${won(r.billed)}</b></td><td class="r"><b>${won(diff)}</b></td>`}<td></td></tr></tfoot></table></div>
       <div class="card-b">${done ? (r.memo ? `<div>메모: ${esc(r.memo)}</div>` : '') : `<label class="field">메모<input class="inp" name="memo" maxlength="500" value="${esc(r.memo)}"></label><span class="sub">시간 칸을 비우면 흐린 숫자(${used})로 계산합니다. ERP 근태의 연장은 설문 요청사항에 적은 것만 하루 30분 단위로 세고, 토·일·휴무일에 나오면 휴일 1일로 봅니다.</span>`}</div></form></section>`
-    : r.common && !lost.length ? '<section class="card"><div class="empty">이 달에 정산할 사람이 없습니다. 단가테이블에 인원을 넣어 주세요.</div></section>' : ''}`;
+    : r.common && !lost.length ? '<section class="card"><div class="empty">이 달에 정산할 사람이 없습니다. 단가테이블에 인원을 넣어 주세요.</div></section>' : ''}
+      ${r.out.length ? `<section class="card"><div class="card-h"><h2>이번 달에서 뺀 사람 ${r.out.length}명</h2><span class="sub">금액에 들어가지 않음. 출퇴근 기록은 그대로 있음</span></div><div class="card-b">${r.out.map(x => `<div style="display:flex;align-items:center;gap:10px"><b>${esc(x.name)}</b><span class="sub">출근 ${x.days}일</span>${done ? '' : `<button type="button" class="btn sm" data-back="${esc(x.key)}">되돌리기</button>`}</div>`).join('')}</div></section>` : ''}`;
 
     const $ = q => box.querySelector(q), A = q => actions.querySelector(q);
     if (r.rows.length) once(A('[data-xlsx]'), async () => sheet(r, ym));
+    box.querySelectorAll('[data-days]').forEach(b => { b.onclick = () => dayModal(b.closest('[data-k]').dataset.k); });
     if (done) {
       once(A('[data-release]'), async () => { if (confirm(`${ymText(ym)} 도급비 확정을 풀까요?`)) { r = await api(`/outsource/${f.id}/release`, { method: 'POST', body: { ym } }); draw(); } });
       return;
@@ -116,9 +148,27 @@ async function bill(box, actions, f, ym, go) {
         toast('넣었습니다. 단가와 입사일이 다른 사람은 단가테이블에서 고쳐 주세요.'); go();
       } catch (e) { fail(e); }
     });
+    dirty = false;
+    const put = async (path, body, msg) => { r = await api(`/outsource/${f.id}/${path}`, { method: 'PUT', body: { ym, ...body } }); draw(); toast(msg); };
+    const row = b => r.rows.find(x => x.key === b.closest('[data-k]').dataset.k);
+    const clean = () => !dirty || (toast('고친 시간을 먼저 저장해 주세요.', true), false);
+    box.querySelectorAll('[data-back]').forEach(b => once(b, async () => { if (clean()) await put('skip', { key: b.dataset.back, out: 0 }, '되돌렸습니다.'); }));
+    box.querySelectorAll('[data-skip]').forEach(b => once(b, async () => {
+      const x = row(b), days = x.worked;
+      if (clean() && confirm(`${x.name}: ${ymText(ym)} 도급비에서 뺄까요?\n${days ? `이 달에 ${days}일 출근한 기록이 있습니다. 빼면 이 사람의 도급비가 0원이 됩니다. 중간에 그만뒀으면 [퇴사일]을 적어 주세요.\n` : ''}이 달에서만 빠지고, 표 아래에서 되돌릴 수 있습니다.`)) await put('skip', { key: x.key, out: 1 }, '이번 달에서 뺐습니다.');
+    }));
+    box.querySelectorAll('[data-leave]').forEach(b => { b.onclick = () => { if (clean()) leave(row(b)); }; });
+    const leave = x => {
+      const on = x.rate.left_on;
+      const m = modal(`${esc(x.name)} 퇴사일`, `<label class="field">마지막 근무일<input class="inp" type="date" name="left_on" value="${esc(on || x.seen || '')}"></label>
+        <span class="sub">${x.seen ? `출근 기록이 있는 마지막 날은 ${esc(x.seen)}입니다. ` : '출근 기록이 없습니다. '}기본급을 이 날까지의 날짜만큼만 계산하고, 다음 달부터는 표에 나오지 않습니다. 단가테이블의 퇴사일에도 적힙니다.${r.edits[x.key]?.absent != null ? ' 직접 적은 결근 일수는 지우고 다시 셉니다.' : ''}</span>`,
+      { footer: `${on ? '<button type="button" class="btn warn" data-none>퇴사일 지우기</button>' : ''}<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>저장</button>` });
+      const save = async v => { await put('leave', { key: x.key, left_on: v }, v ? '퇴사일을 적고 다시 계산했습니다.' : '퇴사일을 지웠습니다.'); m.close(); };
+      once(m.el.querySelector('[data-ok]'), async () => { const v = m.el.querySelector('[name=left_on]').value; if (v) await save(v); else toast('마지막 근무일을 골라 주세요.', true); });
+      if (on) once(m.el.querySelector('[data-none]'), () => save(''));
+    };
     if (!r.rows.length) return;
     const form = $('[data-f]'), save = $('[data-save]');
-    let dirty = false;
     form.oninput = () => { dirty = true; save.disabled = false; };
     const store = async use => {
       const qty = {};
@@ -132,6 +182,7 @@ async function bill(box, actions, f, ym, go) {
     A('[data-confirm]').onclick = () => {
       if (dirty) return toast('고친 시간을 먼저 저장해 주세요.', true);
       const m = modal('도급비 확정', `<div>${ymText(ym)} ${esc(r.firm)} ${r.rows.filter(x => x.pay.total > 0).length}명, 공급가액 <b>${won(T.supply)}원</b>을 확정합니다. 부가세 ${won(T.vat)}원은 따로입니다. 이 화면은 돈을 이체하지 않습니다.</div>
+        ${r.out.length ? `<div>이번 달에서 뺀 사람: ${r.out.map(x => `${esc(x.name)} (출근 ${x.days}일)`).join(', ')}</div>` : ''}
         ${warn.length || lost.length ? `<div class="notice">${icon.shield}<div><b>확인할 것이 남아 있습니다.</b>${lost.length ? `<div>금액에서 빠진 사람: ${lost.map(esc).join(', ')}</div>` : ''}${warn.map(x => `<div>${esc(x.name)}: ${esc(x.warn.join(', '))}</div>`).join('')}</div></div>` : ''}`,
       { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>확정</button>' });
       once(m.el.querySelector('[data-ok]'), async () => { r = await api(`/outsource/${f.id}/confirm`, { method: 'POST', body: { ym, supply: T.supply } }); m.close(); draw(); toast('확정했습니다.'); });
@@ -184,7 +235,7 @@ function sheet(r, ym) {
     ['건강보험', p('health'), 1], ['요양보험', p('care'), 1], ['국민연금', p('pension'), 1], ['산재보험', p('accident'), 1], ['고용보험', p('employ'), 1], ['간접비계', p('ins'), 1, ['건강보험', '고용보험']], ['관리비', p('fee'), 1], ['공급가액', p('total'), 1, 'total']];
   const L = name => colName(cols.findIndex(c => c[0] === name));
   const cell = (v, s, fx) => ({ v, s, ...(fx ? { fx } : {}) }), first = 4, end = first + r.rows.length - 1;
-  const rows = [[cell(`${ymText(ym)} 도급비 현황 (${r.firm})`, { sz: 14, b: true })], [cell(`공급가액 ${won(r.total.supply)}원 · 부가세 ${won(r.total.vat)}원 · 합계 ${won(r.total.sum)}원${r.confirmed_at ? '' : ' · 확정 전'}`, { sz: 9 })],
+  const rows = [[cell(`${ymText(ym)} 도급비 현황 (${r.firm})`, { sz: 14, b: true })], [cell(`공급가액 ${won(r.total.supply)}원 · 부가세 ${won(r.total.vat)}원 · 합계 ${won(r.total.sum)}원${r.confirmed_at ? '' : ` · 확정 전${r.open ? ' (월말 예상)' : ''}`}`, { sz: 9 })],
     cols.map(([l]) => cell(l, { ...base, b: true, bg: 'B4C6E7' })),
     ...r.rows.map((x, i) => cols.map(([, g, m, fx]) => cell(g(x, i), m === 1 ? money : base, !fx ? null : fx === 'total' ? `${L('지급액계')}${first + i}+${L('간접비계')}${first + i}+${L('관리비')}${first + i}` : `SUM(${L(fx[0])}${first + i}:${L(fx[1])}${first + i})`))),
     cols.map(([l, g, m], i) => i === 1 ? cell('합계', { ...base, b: true }) : m && i > 7 ? cell(sum(r.rows, x => g(x)), { ...(m === 1 ? money : base), b: true }, `SUM(${colName(i)}${first}:${colName(i)}${end})`) : cell('', base))];
@@ -206,7 +257,7 @@ async function rates(box, actions, f, ym, go) {
       <form data-f style="display:flex;flex-direction:column;gap:16px">
       <section class="card"><div class="card-h"><h2>공통 단가</h2><span class="sub">조장은 조장 수당만 더해지고 나머지는 같습니다</span></div><div class="card-b">
         <div class="filters">${r.items.length ? `<label class="field">저장한 단가<select class="inp sm" data-v style="width:190px">${options(r.items.map(x => ({ id: x.from_ym, name: `${ymText(x.from_ym)}부터` })), cur.from_ym)}</select></label>` : ''}${r.items.length > 1 ? '<button type="button" class="btn sm" data-drop style="align-self:flex-end">이 단가 지우기</button>' : ''}</div>
-        <div class="grid g3">${cur.fresh ? `<label class="field">적용 시작월<input class="inp sm" type="month" name="from_ym" value="${cur.from_ym}"></label>` : ''}${WON.map(([k, l]) => `<label class="field">${l}<span class="unit-wrap"><input class="inp sm num" name="${k}" data-won value="${comma(c[k])}" inputmode="numeric"><i>원</i></span></label>`).join('')}${PCT.map(([k, l, u]) => `<label class="field">${l}<span class="unit-wrap"><input class="inp sm num" name="${k}" value="${c[k]}" inputmode="decimal"><i>${u}</i></span></label>`).join('')}</div>
+        <div class="grid g3">${cur.fresh ? `<label class="field">적용 시작월<input class="inp sm" type="month" name="from_ym" value="${cur.from_ym}"></label>` : ''}${WON.map(([k, l]) => `<label class="field">${l}<span class="unit-wrap"><input class="inp sm num" name="${k}" data-won value="${comma(c[k])}" inputmode="numeric"><i>원</i></span></label>`).join('')}${PCT.map(([k, l, u]) => `<label class="field">${l}<span class="unit-wrap"><input class="inp sm num" name="${k}" value="${c[k]}" inputmode="decimal"><i>${u}</i></span></label>`).join('')}<label class="field">입사·퇴사한 달의 관리비<select class="inp sm" name="fee_days">${options([{ id: 0, name: '한 달치 전액' }, { id: 1, name: '날짜만큼' }], c.fee_days)}</select></label></div>
         <span class="sub">공급가액 = 지급액(기본급 + 조장 수당을 근무일만큼 + 연장 + 심야 + 휴일 − 지각·조퇴) + 지급액의 보험 % + 관리비</span></div></section>
       <section class="card"><div class="card-h"><h2>인원</h2><span class="sub">${Object.entries(ROLES).map(([k, l]) => `${l} ${cur.data.people.filter(p => (p.role || 'picker') === k).length}명`).join(' · ')}</span><label class="sub" style="white-space:nowrap"><input type="checkbox" data-diff${cur.data.people.some(p => OWN.some(k => p[k] != null)) ? ' checked' : ''}> 사람마다 다른 단가</label><button type="button" class="btn sm" data-more>${icon.plus}인원 추가</button></div>
         <div class="scroll-x"><table class="t"><thead><tr><th>이름 (출퇴근 설문과 같게)</th><th>구분</th><th>입사일</th><th>퇴사일</th><th data-own>기본급</th><th data-own>시급</th><th data-own>휴일 1일</th><th data-own>관리비</th><th></th></tr></thead><tbody data-people>${cur.data.people.map(row).join('') || row()}</tbody></table></div>

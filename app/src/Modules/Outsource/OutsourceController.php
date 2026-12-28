@@ -12,6 +12,7 @@ use App\Core\Request;
 use App\Modules\Attendance\AttendanceController;
 use App\Modules\Attendance\Fixes;
 use App\Modules\Attendance\Judge;
+use App\Modules\Attendance\PunchController;
 use App\Modules\Core\Affiliation;
 use App\Modules\Core\SignupController;
 use App\Modules\Payroll\Settings;
@@ -103,9 +104,90 @@ class OutsourceController
         $use = in_array($req->get('use'), ['scan', 'file'], true) ? $req->get('use') : null;
         Db::transaction(function () use ($f, $ym, $qty, $use, $req) {
             $b = $this->lock((int)$f['id'], $ym);
-            Db::update('outsource_bills', ['edits' => json_encode(['use' => $use, 'qty' => $qty, 'memo' => Input::str($req->input(), 'memo', 500)], JSON_UNESCAPED_UNICODE)], (int)$b['id']);
+            $this->storeEdits($b, ['use' => $use, 'qty' => $qty, 'memo' => Input::str($req->input(), 'memo', 500)]);
         });
         Audit::log('outsource', 'bill', (int)$f['id'], 'update', ['ym' => $ym, 'edited' => array_keys($qty)]);
+        return $this->view($f, $ym);
+    }
+
+    /** 이 달 도급비에서만 사람을 빼거나(out = 1) 되돌림. 단가테이블과 출퇴근 기록은 그대로 */
+    public function skip(Request $req): array
+    {
+        $f = $this->firm($req->id());
+        $ym = $this->ym($req->get('ym'));
+        $out = (bool)$req->get('out');
+        $name = Db::transaction(function () use ($f, $ym, $req, $out) {
+            $b = $this->lock((int)$f['id'], $ym);
+            $p = $this->who($this->at($this->versions((int)$f['id']), $ym), $req);
+            $list = array_values(array_diff((json_decode($b['edits'] ?? '', true) ?: [])['out'] ?? [], [$p['key']]));
+            $this->storeEdits($b, ['out' => $out ? [...$list, $p['key']] : $list]);
+            return $p['name'];
+        });
+        Audit::log('outsource', 'bill', (int)$f['id'], $out ? 'skip' : 'unskip', ['ym' => $ym, 'name' => $name]);
+        return $this->view($f, $ym);
+    }
+
+    /** 퇴사일(마지막 근무일) 적기·지우기. 단가테이블의 퇴사일을 고치므로 다음 달부터는 나오지 않음 */
+    public function leave(Request $req): array
+    {
+        $f = $this->firm($req->id());
+        $ym = $this->ym($req->get('ym'));
+        $name = Db::transaction(function () use ($f, $ym, $req) {
+            $b = $this->lock((int)$f['id'], $ym);
+            $all = $this->versions((int)$f['id']);
+            $p = $this->who($this->at($all, $ym), $req);
+            $on = $this->day($req->get('left_on'), $p['name']);
+            if ($on && ($p['hired_on'] ?? null) && $on < $p['hired_on']) {
+                throw new HttpException(422, "{$p['name']} 의 퇴사일이 입사일보다 빠릅니다.");
+            }
+            $old = $p['left_on'] ?? null;
+            foreach ($all as $v) {
+                $hit = false;
+                foreach ($v['data']['people'] as &$x) {
+                    // 다른 적용월의 단가에도 같이 적음. 다시 입사해 따로 적은 줄은 그대로
+                    if ($x['key'] === $p['key'] && ($x['left_on'] ?? null) === $old && ($x['hired_on'] ?? null) === ($p['hired_on'] ?? null)) {
+                        $x['left_on'] = $on;
+                        $hit = true;
+                    }
+                }
+                unset($x);
+                if ($hit) {
+                    $this->storeRates((int)$f['id'], $v['from_ym'], $this->clean($v['data']['common'], $v['data']['people']));
+                }
+            }
+            // 직접 적은 결근은 퇴사 뒤의 날까지 센 숫자일 수 있어 지움 (두 번 빠지지 않게)
+            $qty = (json_decode($b['edits'] ?? '', true) ?: [])['qty'] ?? [];
+            unset($qty[$p['key']]['absent']);
+            $this->storeEdits($b, ['qty' => array_filter($qty)]);
+            return $p['name'];
+        });
+        Audit::log('outsource', 'rate', (int)$f['id'], 'leave', ['ym' => $ym, 'name' => $name, 'left_on' => $req->get('left_on') ?: null]);
+        return $this->view($f, $ym);
+    }
+
+    /** 날마다 출퇴근·연장 고치기 (12-28 사용자). 찍힌 기록은 그대로 두고 급여 관리와 같은 곳(attendance_fixes)에 적음 */
+    public function saveDays(Request $req): array
+    {
+        $f = $this->firm($req->id());
+        $ym = $this->ym($req->get('ym'));
+        try {
+            Db::value('SELECT worker_key FROM attendance_fixes LIMIT 1');
+        } catch (\PDOException $e) {
+            throw new HttpException(503, '시간 고치기 준비가 아직 끝나지 않았습니다. setup.php 로 DB 업데이트(129)를 먼저 실행해 주세요.');
+        }
+        Db::transaction(function () use ($f, $ym, $req) {
+            $this->lock((int)$f['id'], $ym);
+            $p = $this->who($this->at($this->versions((int)$f['id']), $ym), $req);
+            // 앱으로 출퇴근을 찍으려고 가입한 도급 직원은 직원 번호로 (근태 관리에서 고친 것과 한 줄)
+            $user = ['name' => $p['name']];
+            foreach (Db::all("SELECT * FROM users WHERE role NOT IN ('carrier', 'customer') ORDER BY active, id") as $u) {
+                if (PunchController::workerKey($u) === $p['key']) {
+                    $user = $u;
+                }
+            }
+            [$from, $to] = Calc::span($p, $ym);
+            Fixes::save($user, $from, $to, $req->get('items'), Input::str($req->input(), 'reason', 200));
+        });
         return $this->view($f, $ym);
     }
 
@@ -201,7 +283,7 @@ class OutsourceController
         $b = Db::one('SELECT * FROM outsource_bills WHERE firm_id = ? AND ym = ?', [$f['id'], $ym]);
         $r = ($b['result'] ?? null) !== null ? json_decode($b['result'], true) : $this->calc($f, $ym, $b);
         $edits = json_decode($b['edits'] ?? '', true) ?: [];
-        return $r + ['ym' => $ym, 'edits' => (object)($edits['qty'] ?? []), 'memo' => $edits['memo'] ?? '', 'confirmed_at' => $b['confirmed_at'] ?? null, 'open' => $ym >= date('Y-m')];
+        return $r + ['now' => null, 'out' => [], 'ym' => $ym, 'edits' => (object)($edits['qty'] ?? []), 'memo' => $edits['memo'] ?? '', 'confirmed_at' => $b['confirmed_at'] ?? null, 'open' => $ym >= date('Y-m')];
     }
 
     private function calc(array $f, string $ym, ?array $b): array
@@ -223,12 +305,26 @@ class OutsourceController
             $use = 'scan';
         }
         $holidays = Settings::holidays();
+        $today = date('Y-m-d');
+        // 이 달에서 뺀 사람 (12-28 사용자)
+        $skip = array_flip($edits['out'] ?? []);
+        $out = [];
+        foreach ($people as $p) {
+            if (isset($skip[$p['key']])) {
+                $out[] = ['key' => $p['key'], 'name' => $p['name'], 'days' => count($days[$p['key']] ?? [])];
+            }
+        }
+        $keys = array_column($people, 'key');
+        $people = array_values(array_filter($people, fn($p) => !isset($skip[$p['key']])));
+        $last = $this->lastDays(array_column($people, 'key'), $days);
+        // 전송이 멈춘 날을 퇴사로 보지 않게, 근태를 마지막으로 받은 날까지만
+        $until = min(date('Y-m-d', strtotime('-1 day')), date('Y-m-t', strtotime("$ym-01")), Db::value('SELECT MAX(work_date) FROM attendance_scans WHERE removed_at IS NULL') ?: $today);
         $paid = $this->onPayroll();
         $rows = [];
         foreach ($people as $p) {
             $key = $p['key'];
             $file = $billed[$key] ?? null;
-            $scan = isset($days[$key]) ? Calc::hours($days[$key], $p, $ym, $holidays, date('Y-m-d')) : null;
+            $scan = isset($days[$key]) ? Calc::hours($days[$key], $p, $ym, $holidays, $today) : null;
             $warn = $use === 'scan' ? ($scan['warn'] ?? ['이 달 출퇴근 기록이 없습니다. 시간을 적거나 일하지 않았으면 퇴사일을 적어 주세요']) : ($file ? [] : ['도급사 정산서에 없는 사람입니다']);
             $auto = $use === 'scan' ? ($scan['qty'] ?? null) : ($file ? array_intersect_key($file, array_flip(Calc::QTY)) : null);
             // 시간을 모르는 사람은 금액이 나가지 않게 모두 결근으로
@@ -245,11 +341,20 @@ class OutsourceController
                     }
                 }
             }
-            $rows[] = ['key' => $key, 'name' => $p['name'], 'auto' => $auto, 'qty' => $q, 'scan' => $scan['qty'] ?? null, 'file' => $file, 'warn' => $warn] + ['pay' => Calc::person($v['data']['common'], $p, $ym, $q)]
+            $seen = $last[$key] ?? null;
+            $idle = $seen && empty($p['left_on']) ? Calc::idle($seen, $until, $holidays) : 0;
+            $gone = $idle >= Calc::GONE;
+            if ($gone) {
+                $warn = $use === 'scan' && !$scan ? [] : $warn; // 이 달 기록이 없다는 말과 겹침
+                array_unshift($warn, '마지막 출근 ' . (int)substr($seen, 5, 2) . '/' . (int)substr($seen, 8) . " 뒤로 평일 {$idle}일째 기록이 없습니다. 퇴사했으면 [퇴사일]을 적어 주세요");
+            }
+            $upto = ['left_on' => min($today, $p['left_on'] ?? '' ?: $today)] + $p;
+            $rows[] = ['key' => $key, 'name' => $p['name'], 'seen' => $seen, 'worked' => count($days[$key] ?? []), 'list' => $scan['list'] ?? null, 'span' => array_slice(Calc::span($p, $ym), 0, 2), 'gone' => $gone, 'now' => $ym === date('Y-m') ? Calc::person($v['data']['common'], $upto, $ym, $q) : null, 'auto' => $auto, 'qty' => $q, 'scan' => $scan['qty'] ?? null, 'file' => $file, 'warn' => $warn] + ['pay' => Calc::person($v['data']['common'], $p, $ym, $q)]
                 + ['rate' => array_intersect_key($p, array_flip(['role', 'hired_on', 'left_on', 'allow'])) + array_combine(Calc::OWN, array_map(fn($k) => $p[$k] ?? $v['data']['common'][$k], Calc::OWN))];
         }
-        $keys = array_column($people, 'key');
-        return ['firm' => $f['name'], 'payer' => $f['payer'], 'from_ym' => $v['from_ym'] ?? null, 'common' => $v['data']['common'] ?? null, 'use' => $use, 'rows' => $rows,
+        return ['firm' => $f['name'], 'payer' => $f['payer'], 'from_ym' => $v['from_ym'] ?? null, 'common' => $v['data']['common'] ?? null, 'use' => $use, 'rows' => $rows, 'out' => $out,
+            // 이 달은 아직 끝나지 않아 total 은 남은 날도 근무로 본 월말 예상, now 는 오늘까지
+            'now' => $ym === date('Y-m') ? Calc::total(array_column($rows, 'now'), (float)($v['data']['common']['vat'] ?? 10)) : null,
             'total' => Calc::total(array_column($rows, 'pay'), (float)($v['data']['common']['vat'] ?? 10)),
             'billed' => $billed ? (int)round(array_sum(array_column($billed, 'total'))) : null,
             // 단가테이블에 없는 사람: 정산서에만 있거나, 이 도급사 소속으로 출퇴근한 사람
@@ -273,9 +378,47 @@ class OutsourceController
         }
         $grace = AttendanceController::graceSet(); // 봐주는 시간은 근태 관리의 판정 기준과 같게
         foreach ($group as $k => $days) {
-            $group[$k] = array_map(fn($x) => Judge::day($x, $grace, time()), $days);
+            $group[$k] = array_map(function ($x) use ($grace) {
+                $o = Judge::day($x, $grace, time());
+                if (isset($o['fix'])) {
+                    $raw = $x[0]['fix']['raw'];
+                    $o['fix']['was'] = $raw ? array_intersect_key(Judge::day($raw, $grace, time()), ['in' => 1, 'out' => 1]) : null;
+                }
+                return $o;
+            }, $days);
         }
         return [$group, array_values(array_map(fn($x) => ['name' => $x['name'], 'days' => count($x['on'])], $others))];
+    }
+
+    /** 사람마다 마지막으로 출근한 날 [이름 키 => 날짜]. 화면에서 고친 날도 봄 */
+    private function lastDays(array $keys, array $days): array
+    {
+        $out = [];
+        if ($keys) {
+            foreach (Db::all('SELECT worker_key, MAX(work_date) AS d FROM attendance_scans WHERE removed_at IS NULL AND worker_key IN (' . implode(',', array_fill(0, count($keys), '?')) . ') GROUP BY worker_key', $keys) as $r) {
+                $out[$r['worker_key']] = $r['d'];
+            }
+        }
+        foreach ($days as $k => $x) {
+            $out[$k] = max($out[$k] ?? '', max(array_keys($x)));
+        }
+        return $out;
+    }
+
+    /** 화면에서 고른 사람 (이 달 단가테이블에서) */
+    private function who(?array $v, Request $req): array
+    {
+        foreach ($v['data']['people'] ?? [] as $p) {
+            if ($p['key'] === $req->get('key')) {
+                return $p;
+            }
+        }
+        throw new HttpException(404, '단가테이블에 없는 사람입니다. 새로고침하고 다시 해 주세요.');
+    }
+
+    private function storeEdits(array $b, array $set): void
+    {
+        Db::update('outsource_bills', ['edits' => json_encode($set + (json_decode($b['edits'] ?? '', true) ?: []), JSON_UNESCAPED_UNICODE)], (int)$b['id']);
     }
 
     /** 급여 설정이 있는 우리 직원의 근태 이름 */
