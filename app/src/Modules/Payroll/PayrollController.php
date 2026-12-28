@@ -198,9 +198,9 @@ class PayrollController
         $items = [];
         foreach ($this->users() as $u) {
             $items[] = ['id' => (int)$u['id'], 'name' => $u['name'], 'role_label' => Auth::perm()['labels'][$u['role']] ?? '직원', 'phone' => $u['phone'], 'payer' => in_array($co = Affiliation::payer($u['company'] ?? null), $payers, true) ? $co : null, 'emp_no' => $u['emp_no'] ?? null, 'hired_on' => $u['hired_on'] ?? null, 'no_login' => (int)($u['no_login'] ?? 0), 'active' => (int)$u['active'], 'profiles' => $prof[(int)$u['id']] ?? [],
-                'private' => $private[(int)$u['id']] ?? ['rrn' => null, 'address' => null], 'work' => $work[(int)$u['id']] ?? null];
+                'private' => $private[(int)$u['id']] ?? ['rrn' => null, 'address' => null, 'bank' => null, 'account' => null, 'holder' => null], 'work' => $work[(int)$u['id']] ?? null];
         }
-        return ['items' => $items, 'rules' => Settings::rules(), 'set' => array_intersect_key(Settings::policy(), ['month_hours' => 1, 'ordinary_all' => 1]), 'payers' => $payers];
+        return ['items' => $items, 'rules' => Settings::rules(), 'set' => array_intersect_key(Settings::policy(), ['month_hours' => 1, 'ordinary_all' => 1]), 'payers' => $payers, 'banks' => StaffPrivate::BANKS];
     }
 
     /** 지급처 목록 고치기. 급여 설정에 쓰고 있는 이름은 지워도 목록에 다시 나옴 */
@@ -272,6 +272,12 @@ class PayrollController
     {
         header('Cache-Control: no-store');
         return ['rrn' => StaffPrivate::reveal($this->staffId($req))];
+    }
+
+    public function revealAccount(Request $req): array
+    {
+        header('Cache-Control: no-store');
+        return ['account' => StaffPrivate::revealAccount($this->staffId($req))];
     }
 
     private function staffId(Request $req): int

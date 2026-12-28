@@ -9,7 +9,7 @@ use App\Core\Db;
 use App\Core\HttpException;
 
 /**
- * 직원 주민등록번호·주소 (12-23 사용자). 원천세·4대보험 신고에 쓰는 정보.
+ * 직원 주민등록번호·주소 (12-23 사용자)와 급여 받을 계좌 (12-28 사용자). 신고와 급여 지급에만 쓰는 정보.
  *  - 암호문만 저장하고, 키는 DB 와 따로 app/config/private_key.php 에 둠 (처음 저장할 때 자동으로 만듦)
  *  - 화면에는 뒷자리를 가려 보내고, 전체는 [전체 보기]를 눌렀을 때만. 누가 언제 봤는지 이력에 남김 (번호는 남기지 않음)
  *  - 급여 확정 결과·명세서·엑셀에는 넣지 않음
@@ -18,11 +18,14 @@ class StaffPrivate
 {
     private const KEY_FILE = APP_ROOT . '/config/private_key.php';
 
-    /** 직원 목록용: 번호는 뒷자리를 가림. 풀지 못한 값은 목록을 막지 않고 표시만 @return array<int, array{rrn:?string,address:?string}> */
+    public const BANKS = ['국민은행', '신한은행', '우리은행', '하나은행', '농협은행', '지역농축협', '기업은행', '카카오뱅크', '토스뱅크', '케이뱅크', '새마을금고', '신협', '우체국', '수협은행', 'SC제일은행', '한국씨티은행', 'iM뱅크(대구은행)', '부산은행', '경남은행', '광주은행', '전북은행', '제주은행', '산업은행', '산림조합', '저축은행'];
+    private const EMPTY = ['rrn' => null, 'address' => null, 'bank' => null, 'account' => null, 'holder' => null];
+
+    /** 직원 목록용: 번호는 가림. 풀지 못한 값은 목록을 막지 않고 표시만 @return array<int, array{rrn:?string,address:?string,bank:?string,account:?string,holder:?string}> */
     public static function all(): array
     {
         try {
-            $rows = Db::all('SELECT user_id, rrn, address FROM staff_private');
+            $rows = Db::all('SELECT * FROM staff_private');
         } catch (\PDOException $e) {
             return []; // 092 전
         }
@@ -32,7 +35,7 @@ class StaffPrivate
             try {
                 $out[$id] = self::masked($r, $id);
             } catch (HttpException $e) {
-                $out[$id] = ['rrn' => '풀지 못함', 'address' => '풀지 못함'];
+                $out[$id] = ['rrn' => '풀지 못함', 'address' => '풀지 못함', 'account' => '풀지 못함'] + self::EMPTY;
             }
         }
         return $out;
@@ -46,7 +49,26 @@ class StaffPrivate
     private static function masked(array $r, int $userId): array
     {
         $rrn = self::open($r['rrn'] ?? null, "rrn:$userId");
-        return ['rrn' => $rrn === null ? null : substr($rrn, 0, 6) . '-*******', 'address' => self::open($r['address'] ?? null, "address:$userId")];
+        $out = ['rrn' => $rrn === null ? null : substr($rrn, 0, 6) . '-*******'];
+        foreach (['address', 'bank', 'account', 'holder'] as $k) {
+            $out[$k] = self::open($r[$k] ?? null, "$k:$userId"); // 계좌 칸은 130 전에는 없음
+        }
+        $out['account'] = $out['account'] === null ? null : self::tail($out['account']);
+        return $out;
+    }
+
+    /** 계좌번호는 뒤 4자리만 */
+    public static function tail(#[\SensitiveParameter] string $account): string
+    {
+        return '****' . substr(str_replace('-', '', $account), -4);
+    }
+
+    /** 전체 계좌번호. 이력을 먼저 남기고 보여 줌 */
+    public static function revealAccount(int $userId): string
+    {
+        $v = self::open(self::row($userId)['account'] ?? null, "account:$userId") ?? throw new HttpException(404, '저장한 계좌번호가 없습니다.');
+        Audit::log('payroll', 'private', $userId, 'view', ['item' => 'account']);
+        return $v;
     }
 
     /** 전체 번호. 이력을 먼저 남기고 보여 줌 */
@@ -60,7 +82,7 @@ class StaffPrivate
         return substr($rrn, 0, 6) . '-' . substr($rrn, 6);
     }
 
-    /** 입력 확인만. 번호 칸이 비면 지금 값을 그대로 둠 @return array{rrn?:?string,address?:?string} */
+    /** 입력 확인만. 번호 칸이 비면 지금 값을 그대로 둠 @return array{rrn?:?string,address?:?string,bank?:?string,account?:?string,holder?:?string} */
     public static function clean(array $in): array
     {
         $out = $err = [];
@@ -83,6 +105,29 @@ class StaffPrivate
             }
             $out['address'] = $address === '' ? null : $address;
         }
+        if (!empty($in['account_delete'])) {
+            $out['bank'] = $out['account'] = $out['holder'] = null;
+        } elseif (array_key_exists('bank', $in)) {
+            $bank = trim((string)$in['bank']);
+            if ($bank !== '' && !in_array($bank, self::BANKS, true)) {
+                $err['bank'] = '은행을 골라 주세요.';
+            }
+            $holder = trim((string)preg_replace('/\s+/u', ' ', (string)($in['holder'] ?? '')));
+            if (mb_strlen($holder) > 50) {
+                $err['holder'] = '예금주는 50자까지 적을 수 있습니다.';
+            }
+            $out['bank'] = $bank === '' ? null : $bank;
+            $out['holder'] = $holder === '' ? null : $holder;
+            $account = trim((string)($in['account'] ?? ''));
+            if ($account !== '') {
+                if (!preg_match('/^\d[\d-]*\d$/', $account) || strlen($n = str_replace('-', '', $account)) < 8 || strlen($n) > 16) {
+                    $err['account'] = '계좌번호를 확인해 주세요. 숫자 8~16자리입니다.';
+                } elseif ($bank === '') {
+                    $err['bank'] = '은행을 골라 주세요.';
+                }
+                $out['account'] = $account;
+            }
+        }
         if ($err) {
             throw HttpException::validation($err);
         }
@@ -93,6 +138,19 @@ class StaffPrivate
     public static function save(int $userId, array $v): void
     {
         $r = self::row($userId);
+        if (array_key_exists('bank', $v) && !isset($v['account'])) {
+            // 계좌번호를 새로 적지 않음: 저장한 번호가 있으면 은행이 있어야 하고, 없으면 은행만 남기지 않음
+            $has = ($r['account'] ?? null) !== null;
+            if ($has && $v['bank'] === null && !array_key_exists('account', $v)) {
+                throw HttpException::validation(['bank' => '은행을 골라 주세요.']);
+            }
+            if (!$has && $v['bank'] !== null) {
+                throw HttpException::validation(['account' => '계좌번호를 적어 주세요.']);
+            }
+            if (!$has) {
+                $v['holder'] = null;
+            }
+        }
         $set = [];
         foreach ($v as $k => $x) {
             // 지우기는 풀지 않고 바로 (키를 잃었거나 값이 깨져도 지울 수 있게)
@@ -101,11 +159,18 @@ class StaffPrivate
                     $set[$k] = null;
                 }
             } elseif (self::open($r[$k] ?? null, "$k:$userId") !== $x) {
-                $set[$k] = $x === null ? null : self::seal($x, "$k:$userId");
+                $set[$k] = self::seal($x, "$k:$userId");
             }
         }
         if (!$set) {
             return;
+        }
+        if (isset($set['account'])) {
+            try {
+                Db::value('SELECT account FROM staff_private LIMIT 1');
+            } catch (\PDOException $e) {
+                throw new HttpException(503, '계좌번호 칸이 아직 준비되지 않았습니다. setup.php 로 DB 업데이트(130)를 먼저 실행해 주세요.');
+            }
         }
         Db::query('INSERT IGNORE INTO staff_private (user_id) VALUES (?)', [$userId]);
         Db::query('UPDATE staff_private SET ' . implode(', ', array_map(fn($k) => "$k = ?", array_keys($set))) . ', updated_by = ? WHERE user_id = ?', [...array_values($set), Auth::id(), $userId]);
@@ -115,7 +180,7 @@ class StaffPrivate
     private static function row(int $userId): array
     {
         try {
-            return Db::one('SELECT rrn, address FROM staff_private WHERE user_id = ?', [$userId]) ?? [];
+            return Db::one('SELECT * FROM staff_private WHERE user_id = ?', [$userId]) ?? [];
         } catch (\PDOException $e) {
             throw new HttpException(503, '주민등록번호·주소 표가 아직 준비되지 않았습니다. setup.php 로 DB 업데이트(092)를 먼저 실행해 주세요.');
         }
@@ -148,13 +213,13 @@ class StaffPrivate
     /** 이 키로 암호화해 둔 값이 있는지 (직원 정보, 비품 쇼핑몰 패스워드 110, 배송 조회 인증키 112) */
     private static function used(): bool
     {
-        foreach (['SELECT 1 FROM staff_private WHERE rrn IS NOT NULL OR address IS NOT NULL LIMIT 1', 'SELECT 1 FROM supply_options WHERE login_pw IS NOT NULL LIMIT 1', 'SELECT 1 FROM supply_tracker WHERE api_key IS NOT NULL LIMIT 1'] as $sql) {
+        foreach (['SELECT 1 FROM staff_private WHERE rrn IS NOT NULL OR address IS NOT NULL LIMIT 1', 'SELECT 1 FROM staff_private WHERE account IS NOT NULL LIMIT 1', 'SELECT 1 FROM supply_options WHERE login_pw IS NOT NULL LIMIT 1', 'SELECT 1 FROM supply_tracker WHERE api_key IS NOT NULL LIMIT 1'] as $sql) {
             try {
                 if (Db::value($sql)) {
                     return true;
                 }
             } catch (\PDOException $e) {
-                // 092·110·112 전
+                // 092·110·112·130 전
             }
         }
         return false;
@@ -169,7 +234,7 @@ class StaffPrivate
             }
             // 다 쓴 임시 파일을 이름만 붙임: 동시에 저장해도 키는 하나이고, 반만 쓴 파일이 읽히지 않음
             $tmp = self::KEY_FILE . '.' . bin2hex(random_bytes(6)) . '.php';
-            $body = "<?php\n// 직원 주민등록번호·주소와 비품 쇼핑몰 패스워드 암호화 키. 지우거나 바꾸면 저장한 값을 다시 볼 수 없음. 다른 곳에 한 부 보관할 것\nreturn '" . base64_encode(random_bytes(32)) . "';\n";
+            $body = "<?php\n// 직원 주민등록번호·주소·계좌와 비품 쇼핑몰 패스워드 암호화 키. 지우거나 바꾸면 저장한 값을 다시 볼 수 없음. 다른 곳에 한 부 보관할 것\nreturn '" . base64_encode(random_bytes(32)) . "';\n";
             $ok = @file_put_contents($tmp, $body) === strlen($body) && @chmod($tmp, 0600);
             $made = $ok && (@link($tmp, self::KEY_FILE) || (!is_file(self::KEY_FILE) && @rename($tmp, self::KEY_FILE)));
             @unlink($tmp);

@@ -42,6 +42,14 @@ check('지우기', StaffPrivate::clean(['rrn' => '', 'rrn_delete' => 1]), ['rrn'
 foreach (['900101-123456', '901301-1234567', '900101-9234567', '990101-3234567', '900101-*******'] as $x) {
     check("틀린 번호 $x", $bad(fn() => StaffPrivate::clean(['rrn' => $x])), true);
 }
+// 급여 계좌 (12-28)
+check('계좌', StaffPrivate::clean(['bank' => '국민은행', 'account' => '123-456-789012', 'holder' => ' 김  가상 ']), ['bank' => '국민은행', 'holder' => '김 가상', 'account' => '123-456-789012']);
+check('번호를 비우면 번호는 그대로', StaffPrivate::clean(['bank' => '신협', 'account' => '', 'holder' => '']), ['bank' => '신협', 'holder' => null]);
+check('계좌 지우기', StaffPrivate::clean(['account_delete' => 1, 'bank' => '신협', 'account' => '12345678']), ['holder' => null, 'account' => null, 'bank' => null]);
+check('뒤 4자리만', StaffPrivate::tail('123-456-78-9012'), '****9012');
+foreach ([['없는은행', '123-456-789012'], ['', '123-456-789012'], ['국민은행', '123-45'], ['국민은행', '12345678901234567'], ['국민은행', '1234가5678'], ['국민은행', '****9012']] as [$b, $a]) {
+    check("틀린 계좌 $b $a", $bad(fn() => StaffPrivate::clean(['bank' => $b, 'account' => $a])), true);
+}
 unlink(APP_ROOT . '/config/private_key.php');
 rmdir(APP_ROOT . '/config');
 rmdir(APP_ROOT);

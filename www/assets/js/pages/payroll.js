@@ -248,15 +248,17 @@ async function staff(box, actions) {
   const pay = p => p.basis === 'month' ? `월 ${won(p.base)}` : p.basis === 'day' ? `일급 ${won(p.daily)}` : `시급 ${won(p.hourly)}`;
   /** 같은 지급처에서 사원번호가 같은 다른 직원 */
   const same = (u, p) => r.items.some(x => x.id !== u.id && at(x)?.data.emp_no === p.emp_no && at(x).data.employer === p.employer);
+  /** 예금주가 직원 이름과 다른지 (띄어쓰기·대소문자는 보지 않음) */
+  const other = (name, holder) => { const k = x => String(x || '').replace(/\s/g, '').toLowerCase(); return !!holder && k(holder) !== k(name); };
   const none = r.items.filter(u => u.active && !u.profiles.length);
   actions.innerHTML = '<button type="button" class="btn" data-payers>지급처 목록</button>';
   actions.querySelector('[data-payers]').onclick = payersModal;
-  box.innerHTML = `<div class="notice navy">${icon.shield}<div>목록에 없는 직원은 [직원 등록]에서 먼저 등록해 주세요. 주민등록번호와 주소는 암호화해 저장하고, 급여 권한이 있는 사람만 봅니다. 명세서와 엑셀에는 나오지 않습니다.<br>지급처(급여가 나가는 회사)는 급여 관리와 본인 급여명세서에만 나옵니다. 직원 등록과 근태 관리에는 소속만 보입니다.<br>근무일수는 다음 지급일의 정산기간에 근태 관리에서 출근한 날을 센 것입니다. 토·휴일에 나온 날도 들어갑니다.</div></div>
+  box.innerHTML = `<div class="notice navy">${icon.shield}<div>목록에 없는 직원은 [직원 등록]에서 먼저 등록해 주세요. 주민등록번호, 주소, 계좌번호는 암호화해 저장하고, 급여 권한이 있는 사람만 봅니다. 명세서와 엑셀에는 나오지 않습니다.<br>지급처(급여가 나가는 회사)는 급여 관리와 본인 급여명세서에만 나옵니다. 직원 등록과 근태 관리에는 소속만 보입니다.<br>근무일수는 다음 지급일의 정산기간에 근태 관리에서 출근한 날을 센 것입니다. 토·휴일에 나온 날도 들어갑니다.</div></div>
     <section class="card"><div class="card-h"><h2>직원 ${r.items.length}명</h2>${none.length ? `<span class="pill orange">설정 전 ${none.length}명</span>` : ''}<button type="button" class="btn sm" data-rule disabled>고른 직원 정산기간·지급일·지급처 바꾸기</button></div>
-    <div class="scroll-x"><table class="t pr-list"><thead><tr><th><input type="checkbox" data-all aria-label="모두 고르기"></th><th>직원</th><th>사원번호</th><th>지급처</th><th>구분</th><th>정산기간</th><th>지급일</th><th class="r">근무일수</th><th class="r">급여 (계산 기준)</th><th class="r">식대</th><th class="r">차량유지비</th><th class="r">합계</th><th class="r">시급</th><th class="r">일급</th><th class="r">연봉</th><th>입사일</th><th>주민번호</th><th>주소</th><th>적용 시작</th></tr></thead><tbody>
+    <div class="scroll-x"><table class="t pr-list"><thead><tr><th><input type="checkbox" data-all aria-label="모두 고르기"></th><th>직원</th><th>사원번호</th><th>지급처</th><th>구분</th><th>정산기간</th><th>지급일</th><th class="r">근무일수</th><th class="r">급여 (계산 기준)</th><th class="r">식대</th><th class="r">차량유지비</th><th class="r">합계</th><th class="r">시급</th><th class="r">일급</th><th class="r">연봉</th><th>입사일</th><th>주민번호</th><th>주소</th><th>급여 계좌</th><th>적용 시작</th></tr></thead><tbody>
     ${r.items.map(u => { const a = at(u), p = a?.data, w = u.work, no = '<span class="sub o">없음</span>'; return `<tr class="click" data-u="${u.id}"><td data-stop><input type="checkbox" data-pick aria-label="${esc(u.name)} 고르기"${p ? '' : ' disabled'}></td><td><div class="stack"><b>${esc(u.name)}</b><span class="sub">${esc(u.role_label)}${u.no_login ? ' · 가입 전' : ''}${u.active ? '' : u.no_login ? ' · 퇴사' : ' · 로그인 중지'}</span></div></td>${p ? `<td>${p.emp_no ? `${esc(p.emp_no)}${same(u, p) ? '<div class="sub o">번호 겹침</div>' : ''}` : no}</td><td>${esc(p.employer)}</td><td>${KINDS[p.kind]}</td><td>${esc(rule(p.rule)?.name || '—')}</td><td>${payText(rule(p.rule), p.pay)}</td>
       <td class="r">${w ? `<div class="stack" style="align-items:flex-end"><b>${n(w.days)}일</b><span class="sub">${md(w.from)} ~ ${md(w.to)}</span></div>` : '—'}</td><td class="r">${pay(p)}</td><td class="r">${won(p.meal)}</td><td class="r">${won(p.car)}</td><td class="r">${p.basis === 'month' ? `<b>${won(p.base + p.meal + p.car)}</b>` : w ? `<div class="stack" style="align-items:flex-end"><b>${won(w.sum)}</b><span class="sub">일한 만큼</span></div>` : '—'}</td>${(() => { const x = figures(p, r.set); return `<td class="r">${won(x.hourly)}</td><td class="r">${won(x.daily)}</td><td class="r">${p.basis === 'month' ? won(x.annual) : '—'}</td>`; })()}
-      <td>${esc(p.hired_on || '—')}${p.left_on ? `<div class="sub o">퇴사 ${esc(p.left_on)}</div>` : ''}</td><td>${u.private.rrn ? esc(u.private.rrn) : no}</td><td title="${esc(u.private.address || '')}"><div style="max-width:220px;overflow:hidden;text-overflow:ellipsis">${u.private.address ? esc(u.private.address) : no}</div></td><td>${esc(a.effective_on)}</td>` : '<td colspan="17"><span class="sub">급여 설정 전. 눌러서 넣어 주세요.</span></td>'}</tr>`; }).join('')}</tbody></table></div></section>`;
+      <td>${esc(p.hired_on || '—')}${p.left_on ? `<div class="sub o">퇴사 ${esc(p.left_on)}</div>` : ''}</td><td>${u.private.rrn ? esc(u.private.rrn) : no}</td><td title="${esc(u.private.address || '')}"><div style="max-width:220px;overflow:hidden;text-overflow:ellipsis">${u.private.address ? esc(u.private.address) : no}</div></td><td>${u.private.account ? `<div class="stack"><span>${esc(u.private.bank || '')} ${esc(u.private.account)}</span>${other(u.name, u.private.holder) ? `<span class="sub o">예금주 ${esc(u.private.holder)}</span>` : ''}</div>` : no}</td><td>${esc(a.effective_on)}</td>` : '<td colspan="18"><span class="sub">급여 설정 전. 눌러서 넣어 주세요.</span></td>'}</tr>`; }).join('')}</tbody></table></div></section>`;
   const again = () => staff(box, actions);
   const btn = box.querySelector('[data-rule]');
   const picked = () => [...box.querySelectorAll('[data-u]')].filter(t => t.querySelector('[data-pick]').checked).map(t => Number(t.dataset.u));
@@ -294,6 +296,13 @@ async function staff(box, actions) {
           <label class="field" style="grid-column:span 2">주소<span style="display:flex;gap:6px"><input class="inp" name="address" autocomplete="off" maxlength="255" value="${esc(own.address || '')}"><button type="button" class="btn" data-find>주소 검색</button></span></label></div>
         <span class="sub">${plainHttp ? '주민등록번호는 https 주소로 접속해야 넣고 볼 수 있습니다.' : `원천세와 4대보험 신고에만 쓰세요. ${own.rrn ? '번호는 비워 두면 그대로이고, 새로 적으면 바뀝니다. 전체를 보면 이력에 남습니다.' : '저장하면 뒷자리는 가려집니다.'}`}</span>
         ${own.rrn ? '<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="rrn_delete"> 저장된 주민등록번호 지우기</label>' : ''}</div>
+      <div style="display:grid;gap:10px;border-bottom:1px solid var(--line);padding-bottom:14px"><b>급여 받을 계좌</b>
+        <div class="grid g3"><label class="field">은행<select class="inp" name="bank"${plainHttp ? ' disabled' : ''}>${nameOptions(r.banks, own.bank, '골라 주세요')}</select></label>
+          <label class="field">계좌번호<span style="display:flex;gap:6px"><input class="inp" name="account" inputmode="numeric" autocomplete="off" maxlength="24" placeholder="${esc(own.account || '숫자와 - 만')}"${plainHttp ? ' disabled' : ''}>${own.account && !plainHttp ? '<button type="button" class="btn" data-reveal-account>전체 보기</button>' : ''}</span></label>
+          <label class="field">예금주<input class="inp" name="holder" autocomplete="off" maxlength="50" value="${esc(own.holder || u.name)}"${plainHttp ? ' disabled' : ''}></label></div>
+        <span class="sub o" data-other hidden>예금주가 직원 이름과 다릅니다. 맞는지 확인해 주세요.</span>
+        <span class="sub">${plainHttp ? '계좌번호는 https 주소로 접속해야 넣고 볼 수 있습니다.' : own.account ? '계좌번호는 비워 두면 그대로이고, 새로 적으면 바뀝니다. 전체를 보면 이력에 남습니다.' : '저장하면 뒤 4자리만 보입니다.'}</span>
+        ${own.account ? '<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="account_delete"> 저장된 계좌 지우기</label>' : ''}</div>
       <div class="grid g3">${sel('kind', '구분', Object.entries(KINDS))}${sel('basis', '급여 형태 (계산 기준)', [['month', '월급'], ['day', '일급'], ['hour', '시급']])}</div>
       <div class="grid g3">${sel('rule', '정산기간', r.rules.map(x => [x.key, x.name]))}<label class="field">지급일<select class="inp" name="pay"></select></label></div>
       <div style="display:grid;gap:10px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:14px 0">
@@ -367,6 +376,14 @@ async function staff(box, actions) {
     const fillPay = v => { const x = rule(f.rule.value); f.pay.innerHTML = options(payDays(x.type), v ?? x.pay); };
     f.rule.onchange = () => fillPay(); fillPay(p.pay);
     f.rrn.addEventListener('input', () => { const x = f.rrn.value.replace(/\D/g, '').slice(0, 13); f.rrn.value = x.length > 6 ? `${x.slice(0, 6)}-${x.slice(6)}` : x; });
+    f.account.addEventListener('input', () => { const x = f.account.value.replace(/[^\d-]/g, ''); if (x !== f.account.value) f.account.value = x; });
+    const holder = () => { f.querySelector('[data-other]').hidden = !other(u.name, f.holder.value); };
+    f.holder.addEventListener('input', holder); holder();
+    const acc = f.querySelector('[data-reveal-account]');
+    if (acc) once(acc, async () => {
+      if (acc.textContent === '가리기') { f.account.placeholder = own.account; acc.textContent = '전체 보기'; return; }
+      f.account.placeholder = (await api(`/payroll/staff/${u.id}/account`, { method: 'POST' })).account; acc.textContent = '가리기';
+    });
     const find = f.querySelector('[data-find]'), see = f.querySelector('[data-reveal]');
     find.onclick = async () => { try { const x = await searchAddress(); if (x) { f.address.value = `${x.address} `; f.address.focus(); } } catch (e) { toast(e.message, true); } };
     openOnClick(f.address, find);
@@ -376,13 +393,13 @@ async function staff(box, actions) {
     });
     const ok = m.el.querySelector('[data-ok]');
     ok.onclick = async () => {
-      const { rrn, rrn_delete, address, ...v } = formData(f);
+      const { rrn, rrn_delete, address, bank, account, account_delete, holder, ...v } = formData(f);
       for (const k of auto) if (k !== MAIN[v.basis]) v[k] = ''; // 자동으로 채운 칸
       if (v.basis !== 'month') v.base = v.annual = '';
       if (v.employer === NEW) v.employer = fresh.value.trim();
       v.ins = { pension: v.ins_pension, health: v.ins_health, employ: v.ins_employ };
       ok.disabled = true;
-      try { await api(`/payroll/staff/${u.id}`, { method: 'PUT', body: { effective_on: v.effective_on, data: v, private: { rrn, rrn_delete, address } } }); m.close(); toast('저장했습니다.'); await again(); } catch (e) { showErrors(f, e); ok.disabled = false; }
+      try { await api(`/payroll/staff/${u.id}`, { method: 'PUT', body: { effective_on: v.effective_on, data: v, private: { rrn, rrn_delete, address, bank, account, account_delete, holder } } }); m.close(); toast('저장했습니다.'); await again(); } catch (e) { showErrors(f, e); ok.disabled = false; }
     };
   }
 }
