@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace App\Modules\Attendance;
 
 use App\Core\Audit;
+use App\Core\Auth;
 use App\Core\Db;
 use App\Core\HttpException;
 use App\Core\Input;
@@ -50,7 +51,46 @@ class AttendanceController
             'today' => date('Y-m-d'),
             'sync' => $this->sync($set),
             'grace' => $this->grace($set),
+            'users' => Auth::can('attendance.edit') ? $this->fixable() : (object)[],
+            'me' => PunchController::workerKey(Auth::user()),
         ];
+    }
+
+    /** 출퇴근·연장 시간을 고칠 수 있는 직원 {근태 이름 키: 직원 번호}. 직원 등록이 없는 사람은 빠짐 */
+    private function fixable(): object
+    {
+        $out = [];
+        if (Fixes::ready()) {
+            foreach (Db::all("SELECT * FROM users WHERE role NOT IN ('carrier', 'customer')") as $u) {
+                if ($this->mayFix((int)$u['id'])) {
+                    $out[PunchController::workerKey($u)] = (int)$u['id'];
+                }
+            }
+        }
+        return (object)$out;
+    }
+
+    /** 추가 근무 승인과 같은 규칙: 수석 본인의 시간은 다른 수석이나 대표가 고침 */
+    private function mayFix(int $userId): bool
+    {
+        return Auth::user()['role'] === 'ceo' || $userId !== Auth::id();
+    }
+
+    /** 근태 관리에서 고친 출퇴근·연장 시간 (12-28 사용자: 수석도). 급여 금액은 오가지 않음 */
+    public function saveDays(Request $req): array
+    {
+        $this->ready();
+        $user = Db::one("SELECT * FROM users WHERE id = ? AND role NOT IN ('carrier', 'customer')", [(int)$req->get('user_id')]);
+        if (!$user) {
+            throw new HttpException(404, '없는 직원입니다.');
+        }
+        if (!$this->mayFix((int)$user['id'])) {
+            throw new HttpException(403, '본인 시간은 다른 수석이나 대표가 고쳐야 합니다.');
+        }
+        $from = $this->date($req->get('from'), date('Y-m-01'));
+        $to = $this->date($req->get('to'), date('Y-m-t'));
+        Db::transaction(fn() => Fixes::save($user, $from, $to, $req->get('items'), Input::str($req->input(), 'reason', 200)));
+        return ['ok' => true];
     }
 
     public function settings(Request $req): array

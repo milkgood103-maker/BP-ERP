@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace App\Modules\Attendance;
 
+use App\Core\Audit;
+use App\Core\Auth;
 use App\Core\Db;
 use App\Core\HttpException;
 
@@ -163,5 +165,61 @@ class Fixes
         // 한쪽만 고쳐도 둘 다 남김: 출근을 두 번 찍은 날처럼 원래 기록의 구분이 틀린 날도 화면에 보이던 대로 계산됨
         $same = [$in, $out] === $raw;
         return $same && $ot === null ? null : ['in_min' => $same ? null : $in, 'out_min' => $same ? null : $out, 'ot_min' => $ot];
+    }
+
+    /**
+     * 한 직원의 여러 날을 저장. 급여 관리와 근태 관리가 함께 씀. 트랜잭션 안에서 부를 것
+     * @param array $user users 한 줄
+     * @param mixed $items [{date, in, out, ot, reset}]
+     */
+    public static function save(array $user, string $from, string $to, $items, ?string $reason): void
+    {
+        if (!self::ready()) {
+            throw new HttpException(503, '시간 고치기 준비가 아직 끝나지 않았습니다. setup.php 로 DB 업데이트(128)를 먼저 실행해 주세요.');
+        }
+        if (!is_array($items) || !$items || count($items) > 62) {
+            throw new HttpException(422, '고친 날이 없습니다.');
+        }
+        $id = (int)$user['id'];
+        $scans = [];
+        foreach (Db::all('SELECT * FROM attendance_scans WHERE worker_key = ? AND work_date BETWEEN ? AND ? AND removed_at IS NULL ORDER BY scanned_at', [PunchController::workerKey($user), $from, $to]) as $s) {
+            $scans[$s['work_date']][] = $s;
+        }
+        foreach ($items as $x) {
+            $day = is_array($x) && is_string($x['date'] ?? null) ? $x['date'] : '';
+            if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $day, $m) || !checkdate((int)$m[2], (int)$m[3], (int)$m[1]) || $day < $from || $day > $to || $day > date('Y-m-d')) {
+                throw new HttpException(422, '화면에 보이는 기간의 지난 날짜만 고칠 수 있습니다.');
+            }
+            $label = (int)$m[2] . '/' . (int)$m[3];
+            if (self::confirmed($id, $day)) {
+                throw new HttpException(409, "$label 이 든 급여를 이미 확정했습니다. 대표가 그 급여의 확정을 풀어야 고칠 수 있습니다.");
+            }
+            $raw = isset($scans[$day]) ? Judge::day($scans[$day], ['late_grace' => 0, 'early_grace' => 0], time()) : ['in' => null, 'out' => null];
+            $new = empty($x['reset']) ? self::clean($x, [self::minutes($raw['in'], ''), self::minutes($raw['out'], '')], $label) : null;
+            $old = Db::one('SELECT id, in_min, out_min, ot_min FROM attendance_fixes WHERE user_id = ? AND work_date = ? FOR UPDATE', [$id, $day]);
+            $before = $old ? array_map(fn($v) => $v === null ? null : (int)$v, array_diff_key($old, ['id' => 1])) : null;
+            if ($before === $new) {
+                continue;
+            }
+            if ($new) {
+                $row = $new + ['reason' => $reason, 'updated_by' => Auth::id(), 'updated_at' => date('Y-m-d H:i:s')];
+                $old ? Db::update('attendance_fixes', $row, (int)$old['id']) : Db::insert('attendance_fixes', ['user_id' => $id, 'work_date' => $day] + $row);
+            } else {
+                Db::query('DELETE FROM attendance_fixes WHERE id = ?', [$old['id']]);
+            }
+            Audit::log('attendance', 'day_fix', $id, $new ? 'update' : 'delete', ['date' => $day, 'recorded' => [$raw['in'], $raw['out']], 'before' => $before, 'after' => $new, 'reason' => $reason]);
+        }
+    }
+
+    private static function confirmed(int $userId, string $day): bool
+    {
+        try {
+            return (bool)Db::value('SELECT id FROM payroll_slips WHERE user_id = ? AND result IS NOT NULL AND ? BETWEEN period_from AND period_to LIMIT 1 FOR UPDATE', [$userId, $day]);
+        } catch (\PDOException $e) {
+            if ($e->getCode() !== '42S02') {
+                throw $e;
+            }
+            return false; // 급여 표(090)가 없는 곳
+        }
     }
 }
