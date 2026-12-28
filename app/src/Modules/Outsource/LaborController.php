@@ -14,6 +14,7 @@ use App\Modules\Attendance\Fixes;
 use App\Modules\Attendance\Judge;
 use App\Modules\Core\Affiliation;
 use App\Modules\Core\SignupController;
+use App\Modules\Payroll\Groups;
 
 /**
  * 임시직 관리 (12-23 사용자, v204 의 이름은 외부 인력비): 센터마다 청구·지급 단가를 두고, 그날 출근을 찍은 센터의 단가로 매출·매입을 계산.
@@ -79,6 +80,9 @@ class LaborController
         }
         $pick = $v['data']['pick'];
         $key = SignupController::nameKey($name);
+        if (Groups::at(Groups::byKey()[$key]['rows'] ?? [], $due)) {
+            throw new HttpException(409, '급여 관리에서 직원 구분을 정한 사람입니다. 급여 관리 > 직원 급여 설정에서 바꿔 주세요.');
+        }
         unset($pick[$key]);
         if (in_array($req->get('to'), ['in', 'out'], true)) {
             $pick[$key] = $req->get('to');
@@ -314,7 +318,7 @@ class LaborController
             $out['dates'][] = ['date' => $date, 'locked' => isset($locked[substr($date, 0, 7)]), 'centers' => array_values(array_unique(array_column($v['data']['rules'] ?? [], 'center')))];
         }
         foreach ($d['list'] as $x) {
-            $p = $out['people'][$x['key']] ?? ['name' => $x['name'], 'listed' => $x['listed'], 'picked' => $x['picked'], 'from' => $x['from'] ?? null, 'need' => false, 'days' => 0, 'buy' => 0, 'cells' => []];
+            $p = $out['people'][$x['key']] ?? ['name' => $x['name'], 'listed' => $x['listed'], 'picked' => $x['picked'], 'group' => $x['group'] ?? false, 'from' => $x['from'] ?? null, 'need' => false, 'days' => 0, 'buy' => 0, 'cells' => []];
             $p['need'] = $p['need'] || ($x['need'] ?? false);
             $p['days'] += $x['days'];
             $p['buy'] += $x['buy'];
@@ -326,6 +330,12 @@ class LaborController
                 $p['cells'][$x['date']] = $cell;
             }
             $out['people'][$x['key']] = $p;
+        }
+        // 급여 관리에서 외국인 임시직으로 고른 사람은 이 주에 기록이 없어도 보임
+        foreach (Groups::byKey() as $key => $w) {
+            if ($w['active'] && !isset($out['people'][$key]) && (Groups::at($w['rows'], $due)['kind'] ?? null) === 'labor') {
+                $out['people'][$key] = ['name' => $w['name'], 'listed' => null, 'picked' => false, 'group' => true, 'from' => null, 'need' => false, 'days' => 0, 'buy' => 0, 'cells' => (object)[]];
+            }
         }
         usort($out['people'], fn($a, $b) => $a['name'] <=> $b['name']);
         return ['pays' => $pays[$due] ?? [], 'others' => $d['others'], 'lost' => $d['lost']] + $out;
@@ -343,6 +353,7 @@ class LaborController
             return array_key_exists($ym, $rules) ? $rules[$ym] : $rules[$ym] = ($v = $this->at($ym)) ? ['rules' => $this->byCenter($v['data']['rules']), 'pick' => $v['data']['pick']] : null;
         };
         $listed = $this->listed();
+        $kinds = Groups::byKey();
         $who = [];
         foreach (Db::all('SELECT * FROM labor_people ORDER BY from_on DESC') as $w) {
             $who[$w['worker_key']][] = $w;
@@ -374,11 +385,17 @@ class LaborController
             }
             $x = $scans ? Judge::day($scans, $grace, time()) : null;
             $edit = is_array($m['edits'][$id] ?? null) ? $m['edits'][$id] : null;
-            $pick = $r['pick'][$key] ?? null;
-            $why = $x ? LaborCalc::skip($pick, $listed[$key] ?? null, $x['company']) : null;
+            // 급여 관리에서 고른 구분이 먼저 (12-28 사용자)
+            $kind = Groups::at($kinds[$key]['rows'] ?? [], $date)['kind'] ?? null;
+            $pick = $kind ? null : $r['pick'][$key] ?? null;
+            if ($kind) {
+                $why = $kind === 'labor' ? null : '급여 관리에서 ' . Groups::KINDS[$kind] . '(으)로 고름';
+            } else {
+                $why = $x ? LaborCalc::skip($pick, $listed[$key] ?? null, $x['company']) : null;
+            }
             if ($why !== null) {
-                if (isset($r['rules'][$x['center']])) {
-                    $others[$key] ??= ['name' => $x['worker'], 'why' => $why, 'center' => $x['center'], 'job' => $x['job'], 'days' => 0, 'picked' => $pick !== null];
+                if ($x && isset($r['rules'][$x['center']])) {
+                    $others[$key] ??= ['name' => $x['worker'], 'why' => $why, 'center' => $x['center'], 'job' => $x['job'], 'days' => 0, 'picked' => $pick !== null, 'group' => $kind !== null];
                     $others[$key]['days']++;
                 }
                 continue;
@@ -402,7 +419,7 @@ class LaborController
             $rule = LaborCalc::pick($r['rules'][$center], $me);
             $list[] = ['date' => $date, 'key' => $key, 'name' => $names[$key], 'center' => $center, 'rule' => $rule['key'] ?? null, 'need' => $rule === null, 'from' => $me, 'sale' => $rule['sale'] ?? 0, 'supplier_id' => (int)($rule['supplier_id'] ?? 0), 'days' => $days, 'auto' => $x['center'] ?? null, 'edited' => $edit !== null,
                 'warn' => $warn, 'spots' => $spots, 'two' => $edit === null && count(array_unique($spots)) > 1 ? $spots : null,
-                'listed' => $listed[$key] ?? null, 'picked' => $pick !== null] + ($rule ? LaborCalc::money($rule, (float)$days) : ['sell' => 0, 'buy' => 0, 'gain' => 0]);
+                'listed' => $kind ? null : $listed[$key] ?? null, 'picked' => $pick !== null, 'group' => $kind !== null] + ($rule ? LaborCalc::money($rule, (float)$days) : ['sell' => 0, 'buy' => 0, 'gain' => 0]);
             }
         }
         foreach ($months as $m) {

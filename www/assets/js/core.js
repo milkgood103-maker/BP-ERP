@@ -220,6 +220,21 @@ export async function lookups(force = false) {
 
 export const STATUS_PILL = { waiting: 'orange', assigned: '', in_transit: 'navy', delivered: 'green', cancelled: '' };
 
+/** 다른 메뉴로 넘어가 그 사람 줄을 보여 주기 (12-28 급여 관리의 직원 구분). 이름은 주소에 적지 않음 */
+let focusName = null;
+export function goPerson(hash, name) { focusName = name; location.hash = hash; }
+/** 넘어온 사람의 줄을 화면 가운데로 옮기고 잠시 표시. 줄이 없으면 알림 */
+export function showPerson(rows, nameOf, missing) {
+  if (!focusName) return;
+  const key = s => String(s || '').replace(/\s/g, '').toLowerCase(), want = focusName;
+  focusName = null;
+  const row = [...rows].find(r => key(nameOf(r)) === key(want));
+  if (!row) { toast(`${want} 직원은 ${missing}`, true); return; }
+  row.style.cssText += ';outline:2px solid var(--navy);outline-offset:-2px';
+  row.scrollIntoView({ block: 'center' });
+  setTimeout(() => { row.style.outline = ''; }, 6000);
+}
+
 export const icon = {
   dash: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>',
   truck: '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6h12v10H2z"/><path d="M14 9h4.5L22 12.5V16h-8z"/><circle cx="6" cy="18" r="1.8"/><circle cx="17.5" cy="18" r="1.8"/></svg>',

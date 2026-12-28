@@ -1,5 +1,5 @@
 // 도급 관리 (12-23 사용자): 도급사마다 단가테이블 → 달마다 근태로 공급가액 계산 → 확정. 계산은 모두 서버(Modules/Outsource/Calc.php)
-import { api, esc, fail, formData, icon, modal, nameOptions, options, showErrors, toast, won } from '../core.js';
+import { api, esc, fail, formData, icon, modal, nameOptions, options, showErrors, showPerson, toast, won } from '../core.js';
 import { colName, download, makeFormBook, readBook } from '../xlsx.js';
 import { comma, liveComma } from './quotes.js';
 import { settleMonth } from '../settle-import.js';
@@ -282,6 +282,7 @@ async function rates(box, actions, f, ym, go) {
     // 끄면 칸만 숨기고 적은 값은 남김
     $('[data-diff]').onchange = own;
     own();
+    showPerson(form.querySelectorAll('[data-p]'), tr => tr.querySelector('[data-k=name]').value, `${f.name} 단가테이블에 없습니다. [인원 추가]로 넣어 주세요.`);
     form.onsubmit = e => e.preventDefault();
     form.addEventListener('input', e => { if (e.target.matches('[data-won]') && !e.isComposing) liveComma(e.target); if (WON.some(([k]) => k === e.target.name)) form.querySelectorAll(`[data-people] [data-k=${e.target.name}]`).forEach(i => { i.placeholder = e.target.value; }); });
     form.addEventListener('click', e => { if (e.target.closest('[data-del]')) e.target.closest('tr').remove(); });

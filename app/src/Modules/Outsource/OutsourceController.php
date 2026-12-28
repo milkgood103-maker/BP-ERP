@@ -15,6 +15,7 @@ use App\Modules\Attendance\Judge;
 use App\Modules\Attendance\PunchController;
 use App\Modules\Core\Affiliation;
 use App\Modules\Core\SignupController;
+use App\Modules\Payroll\Groups;
 use App\Modules\Payroll\Settings;
 
 /**
@@ -301,6 +302,92 @@ class OutsourceController
         return $this->view($f, $ym);
     }
 
+    // ---- 아래는 급여 관리에서 직원 구분을 고를 때 (12-28 사용자) ----
+
+    /** 이 달 단가테이블에 있는 사람 @return array<string, array> 이름 키 => [{firm_id, firm, left_on}] */
+    public function tables(string $ym): array
+    {
+        $out = [];
+        foreach (Groups::firms() as $f) {
+            foreach ($this->at($this->versions($f['id']), $ym)['data']['people'] ?? [] as $p) {
+                $out[$p['key']][] = ['firm_id' => $f['id'], 'firm' => $f['name'], 'left_on' => $p['left_on'] ?? null];
+            }
+        }
+        return $out;
+    }
+
+    /** 단가테이블에 없으면 공통 단가의 피커로 넣음. 이미 있으면 단가를 바꾸지 않음 @return bool 새로 넣었는지 */
+    public function place(int $firm, string $key, string $name, ?string $from, string $ym): bool
+    {
+        $f = $this->firm($firm);
+        $all = $this->versions($firm);
+        $now = $this->at($all, $ym);
+        if (!$now) {
+            throw new HttpException(422, "{$f['name']}에 {$ym}에 쓰는 단가테이블이 없습니다. 도급 관리에서 단가테이블을 먼저 저장해 주세요.");
+        }
+        if (in_array($key, array_column($now['data']['people'], 'key'), true)) {
+            return false;
+        }
+        if (Db::one('SELECT id FROM outsource_bills WHERE firm_id = ? AND ym >= ? AND result IS NOT NULL', [$firm, $ym])) {
+            throw new HttpException(409, "{$f['name']} {$ym} 이후 도급비를 이미 확정했습니다. 그 다음 달부터로 고르거나 확정을 풀고 바꿔 주세요.");
+        }
+        foreach ($all as $v) {
+            if ($v['from_ym'] >= $now['from_ym'] && !in_array($key, array_column($v['data']['people'], 'key'), true)) {
+                $v['data']['people'][] = ['name' => $name, 'hired_on' => $from, 'left_on' => null, 'role' => 'picker', 'since' => $from ? null : $ym];
+                $this->storeRates($firm, $v['from_ym'], $this->clean($v['data']['common'], $v['data']['people']));
+            }
+        }
+        Audit::log('outsource', 'rate', $firm, 'place', ['name' => $name, 'from' => $from ?? $ym]);
+        return true;
+    }
+
+    /** 다른 구분으로 바꾸는 날의 전날을 퇴사일로. 그 뒤 도급비에서 빠짐 @return string[] 퇴사일을 넣은 도급사 */
+    public function endRates(string $key, string $name, ?string $from, ?int $except): array
+    {
+        $done = [];
+        foreach (Groups::firms() as $f) {
+            if ($f['id'] === $except) {
+                continue;
+            }
+            foreach ($this->versions($f['id']) as $v) {
+                $hit = false;
+                foreach ($v['data']['people'] as &$p) {
+                    if ($p['key'] !== $key || (($p['left_on'] ?? null) && $from && $p['left_on'] < $from)) {
+                        continue;
+                    }
+                    if (!$from || (string)($p['hired_on'] ?? '') >= $from) {
+                        throw new HttpException(409, "$name 직원은 {$f['name']} 단가테이블에 있습니다. 바꾸는 날을 " . ($from ? '입사일보다 뒤로 ' : '') . '고르거나, 도급 관리의 단가테이블에서 먼저 지워 주세요.');
+                    }
+                    $p['left_on'] = date('Y-m-d', strtotime("$from -1 day"));
+                    $hit = true;
+                }
+                unset($p);
+                if ($hit) {
+                    $this->storeRates($f['id'], $v['from_ym'], $this->clean($v['data']['common'], $v['data']['people']));
+                    $done[$f['id']] = $f['name'];
+                }
+            }
+            if (!isset($done[$f['id']])) {
+                continue;
+            }
+            $ym = substr($from, 0, 7);
+            foreach (Db::all('SELECT ym, result FROM outsource_bills WHERE firm_id = ? AND ym >= ? AND result IS NOT NULL', [$f['id'], $ym]) as $b) {
+                if (in_array($key, array_map('strval', array_column(json_decode($b['result'], true)['rows'] ?? [], 'key')), true)) {
+                    throw new HttpException(409, "$name 직원은 {$f['name']} {$b['ym']} 도급비를 확정했습니다. 그 다음 달부터로 고르거나 확정을 풀고 바꿔 주세요.");
+                }
+            }
+            // 직접 적은 결근은 퇴사 뒤의 날까지 센 숫자일 수 있어 지움 (퇴사일 적기와 같음)
+            $b = Db::one('SELECT * FROM outsource_bills WHERE firm_id = ? AND ym = ?', [$f['id'], $ym]);
+            $qty = (json_decode($b['edits'] ?? '', true) ?: [])['qty'] ?? [];
+            if (isset($qty[$key]['absent'])) {
+                unset($qty[$key]['absent']);
+                $this->storeEdits($b, ['qty' => array_filter($qty)]);
+            }
+            Audit::log('outsource', 'rate', $f['id'], 'leave', ['name' => $name, 'left_on' => date('Y-m-d', strtotime("$from -1 day"))]);
+        }
+        return array_values($done);
+    }
+
     // ---- 아래는 계산 준비 ----
 
     private function view(array $f, string $ym): array
@@ -322,6 +409,9 @@ class OutsourceController
         // 이 달에 하루도 없는 사람(입사 전·퇴사 뒤)은 뺌
         $people = array_values(array_filter($v['data']['people'] ?? [], fn($p) => ($s = Calc::span($p, $ym))[0] <= $s[1]));
         [$days, $others] = $this->scans($people, $f['scan_name'] ?: $f['name'], $ym);
+        $kinds = Groups::byKey();
+        // 급여 관리에서 다른 구분으로 고른 사람은 빠뜨린 것이 아님
+        $others = array_values(array_filter($others, fn($x) => !($g = Groups::at($kinds[SignupController::nameKey($x['name'])]['rows'] ?? [], date('Y-m-t', strtotime("$ym-01")))) || ($g['kind'] === 'outsource' && $g['firm_id'] === (int)$f['id'])));
         // 입사일 없이 나중에 넣은 사람은 넣은 달부터. 그 전 달은 일한 기록이 있을 때만
         $people = array_values(array_filter($people, fn($p) => ($p['since'] ?? '') <= $ym || isset($days[$p['key']]) || isset($billed[$p['key']]) || !empty($edits['qty'][$p['key']])));
         // 근태를 받기 전 달은 도급사 정산서의 시간으로
@@ -344,7 +434,7 @@ class OutsourceController
         $last = $this->lastDays(array_column($people, 'key'), $days);
         // 전송이 멈춘 날을 퇴사로 보지 않게, 근태를 마지막으로 받은 날까지만
         $until = min(date('Y-m-d', strtotime('-1 day')), date('Y-m-t', strtotime("$ym-01")), Db::value('SELECT MAX(work_date) FROM attendance_scans WHERE removed_at IS NULL') ?: $today);
-        $paid = $this->onPayroll();
+        $paid = $this->elsewhere((int)$f['id'], $ym);
         $rows = [];
         foreach ($people as $p) {
             $key = $p['key'];
@@ -356,7 +446,7 @@ class OutsourceController
             $auto ??= ['absent' => Calc::span($p, $ym)[2]] + array_fill_keys(Calc::QTY, 0);
             $q = ($edits['qty'][$key] ?? []) + $auto;
             if (isset($paid[$key])) {
-                $warn[] = '급여 관리에도 있는 이름입니다. 두 번 지급되지 않는지 확인해 주세요';
+                $warn[] = $paid[$key];
             }
             if ($file && !empty($v['data'])) {
                 foreach (['base' => '기본급', 'allow' => '조장 수당', 'hourly' => '시급', 'fee' => '관리비'] as $k => $label) {
@@ -446,12 +536,22 @@ class OutsourceController
         Db::update('outsource_bills', ['edits' => json_encode($set + (json_decode($b['edits'] ?? '', true) ?: []), JSON_UNESCAPED_UNICODE)], (int)$b['id']);
     }
 
-    /** 급여 설정이 있는 우리 직원의 근태 이름 */
-    private function onPayroll(): array
+    /** 급여 관리에서 급여를 주거나 다른 구분으로 고른 사람 @return array<string, string> 근태 이름 => 알림 */
+    private function elsewhere(int $firm, string $ym): array
     {
         $out = [];
         foreach (Db::all('SELECT DISTINCT u.name, u.attendance_name FROM users u JOIN payroll_profiles p ON p.user_id = u.id WHERE u.active = 1') as $u) {
-            $out[SignupController::nameKey($u['attendance_name'] ?: $u['name'])] = true;
+            $out[SignupController::nameKey($u['attendance_name'] ?: $u['name'])] = '급여 관리에도 있는 이름입니다. 두 번 지급되지 않는지 확인해 주세요';
+        }
+        foreach (Groups::byKey() as $key => $w) {
+            $first = Groups::at($w['rows'], "$ym-01");
+            $g = Groups::at($w['rows'], date('Y-m-t', strtotime("$ym-01")));
+            $here = fn(?array $x) => $x && $x['kind'] === 'outsource' && $x['firm_id'] === $firm;
+            if ($here($g) || $here($first)) {
+                unset($out[$key]);
+            } elseif ($g) {
+                $out[$key] = '급여 관리에서 ' . Groups::KINDS[$g['kind']] . '(으)로 고른 사람입니다. 두 번 지급되지 않는지 확인해 주세요';
+            }
         }
         return $out;
     }

@@ -195,12 +195,29 @@ class PayrollController
         $private = StaffPrivate::all();
         $work = $this->workNow($prof);
         $payers = Affiliation::payers();
+        $groups = Groups::view($this->users(), $prof);
         $items = [];
         foreach ($this->users() as $u) {
-            $items[] = ['id' => (int)$u['id'], 'name' => $u['name'], 'role_label' => Auth::perm()['labels'][$u['role']] ?? '직원', 'phone' => $u['phone'], 'payer' => in_array($co = Affiliation::payer($u['company'] ?? null), $payers, true) ? $co : null, 'emp_no' => $u['emp_no'] ?? null, 'hired_on' => $u['hired_on'] ?? null, 'no_login' => (int)($u['no_login'] ?? 0), 'active' => (int)$u['active'], 'profiles' => $prof[(int)$u['id']] ?? [],
-                'private' => $private[(int)$u['id']] ?? ['rrn' => null, 'address' => null, 'bank' => null, 'account' => null, 'holder' => null], 'work' => $work[(int)$u['id']] ?? null];
+            $items[] = ['id' => (int)$u['id'], 'name' => $u['name'], 'work_name' => PunchController::workerName($u), 'role_label' => Auth::perm()['labels'][$u['role']] ?? '직원', 'phone' => $u['phone'], 'payer' => in_array($co = Affiliation::payer($u['company'] ?? null), $payers, true) ? $co : null, 'emp_no' => $u['emp_no'] ?? null, 'hired_on' => $u['hired_on'] ?? null, 'no_login' => (int)($u['no_login'] ?? 0), 'active' => (int)$u['active'], 'profiles' => $prof[(int)$u['id']] ?? [],
+                'private' => $private[(int)$u['id']] ?? ['rrn' => null, 'address' => null, 'bank' => null, 'account' => null, 'holder' => null], 'work' => $work[(int)$u['id']] ?? null] + $groups[(int)$u['id']];
         }
-        return ['items' => $items, 'rules' => Settings::rules(), 'set' => array_intersect_key(Settings::policy(), ['month_hours' => 1, 'ordinary_all' => 1]), 'payers' => $payers, 'banks' => StaffPrivate::BANKS];
+        return ['items' => $items, 'rules' => Settings::rules(), 'set' => array_intersect_key(Settings::policy(), ['month_hours' => 1, 'ordinary_all' => 1]), 'payers' => $payers, 'banks' => StaffPrivate::BANKS, 'kinds' => Groups::KINDS, 'firms' => Groups::firms()];
+    }
+
+    /** 직원 구분 정하기 (12-28 사용자): 우리 직원·도급사·외국인 임시직. 여러 명을 한 번에 */
+    public function saveGroups(Request $req): array
+    {
+        $this->ready();
+        $users = array_values(array_intersect_key($this->users(), array_flip(array_map('intval', (array)$req->get('ids', [])))));
+        if (!$users) {
+            throw new HttpException(422, '직원을 골라 주세요.');
+        }
+        $from = ($req->get('from_on') ?? '') === '' ? null : Settings::day($req->get('from_on'), '바꾸는 날');
+        $ym = (string)($req->get('ym') ?: date('Y-m'));
+        if (!preg_match('/^20\d\d-(0[1-9]|1[0-2])$/', $ym)) {
+            throw HttpException::validation(['ym' => '달을 골라 주세요.']);
+        }
+        return ['ok' => true, 'count' => count($users), 'notes' => Groups::save($users, (string)$req->get('kind', ''), Input::int($req->input(), 'firm_id'), $from, $from ? substr($from, 0, 7) : $ym)];
     }
 
     /** 지급처 목록 고치기. 급여 설정에 쓰고 있는 이름은 지워도 목록에 다시 나옴 */
@@ -246,6 +263,7 @@ class PayrollController
                 }
             }
         }
+        $targets = array_filter($targets, fn($t) => $t['profile'] || ($t['slip']['result'] ?? null) !== null);
         $out = [];
         try {
             $this->load($targets);
@@ -464,7 +482,10 @@ class PayrollController
                 }
             }
             foreach ($done as $k => [$from, $to]) {
-                $out[$k] = $this->make($u, $from, $to, $payOn, $prof[$id] ?? [], $slips[$k] ?? Db::one('SELECT * FROM payroll_slips WHERE user_id = ? AND period_from = ? AND period_to = ?', [$id, $from, $to]));
+                $t = $this->make($u, $from, $to, $payOn, $prof[$id] ?? [], $slips[$k] ?? Db::one('SELECT * FROM payroll_slips WHERE user_id = ? AND period_from = ? AND period_to = ?', [$id, $from, $to]));
+                if (!$t['away'] || ($t['slip']['result'] ?? null) !== null) {
+                    $out[$k] = $t;
+                }
             }
         }
         return $out;
@@ -484,7 +505,9 @@ class PayrollController
     {
         $at = $this->profileAt($prof, $to);
         $changed = $at && $at['effective_on'] > $from && $this->profileAt($prof, $from);
-        return ['user_id' => (int)$u['id'], 'user' => $u, 'from' => $from, 'to' => $to, 'pay_on' => $payOn, 'slip' => $slip, 'profile' => $at['data'] ?? null,
+        // 도급사나 외국인 임시직으로 고른 날은 급여에서 뺌 (12-28 사용자)
+        $own = Groups::own(Groups::all()[(int)$u['id']] ?? [], $from, $to);
+        return ['user_id' => (int)$u['id'], 'user' => $u, 'from' => $from, 'to' => $to, 'pay_on' => $payOn, 'slip' => $slip, 'profile' => $own ? $at['data'] ?? null : null, 'own' => $own, 'away' => !$own,
             'changed_on' => $changed ? $at['effective_on'] : null, 'edits' => json_decode($slip['edits'] ?? '[]', true) ?: []];
     }
 
@@ -497,7 +520,7 @@ class PayrollController
         $slip = Db::one('SELECT * FROM payroll_slips WHERE user_id = ? AND period_from = ? AND period_to = ?', [$userId, $from, $to]);
         $t = $this->make($u, $from, $to, $payOn, Profile::all()[$userId] ?? [], $slip);
         if (!$t['profile'] && ($slip['result'] ?? null) === null) {
-            throw new HttpException(422, "{$u['name']} 직원의 급여 설정이 없습니다.");
+            throw new HttpException(422, $t['away'] ? "{$u['name']} 직원은 이 기간에 도급사나 외국인 임시직으로 정해져 급여를 계산하지 않습니다." : "{$u['name']} 직원의 급여 설정이 없습니다.");
         }
         // 주소를 바꿔 아무 기간이나 만들지 못하게: 지급 조건에 맞는 기간이거나 이미 있는 명세서(보류)만
         if (!$slip && Settings::period(Settings::ruleOf($t['profile']) ?? ['type' => 'month', 'start' => 1, 'pay' => 0], $payOn) !== [$from, $to]) {
@@ -558,7 +581,10 @@ class PayrollController
 
     private function calc(array $t): array
     {
-        $r = Calc::run($t['profile'], $t['from'], $t['to'], $this->days($t), $t['edits'], Settings::policy(), Settings::rate($t['pay_on'], $t['to']), Settings::holidays());
+        $r = Calc::run($this->within($t['profile'], $t), $t['from'], $t['to'], $this->days($t), $t['edits'], Settings::policy(), Settings::rate($t['pay_on'], $t['to']), Settings::holidays());
+        if ($t['own'] !== [$t['from'], $t['to']]) {
+            $r['warn'][] = "직원 구분이 바뀌어 우리 직원인 {$t['own'][0]}~{$t['own'][1]}만 계산했습니다";
+        }
         if ($t['changed_on']) {
             $r['warn'][] = "정산기간 가운데({$t['changed_on']}) 급여 설정이 바뀌었습니다. 새 설정으로 전체를 계산했습니다";
         }
@@ -586,6 +612,15 @@ class PayrollController
             }
         }
         return $r;
+    }
+
+    /** 우리 직원인 날까지만 계산하게 (입사·퇴사와 같은 방식으로 나눔) */
+    private function within(array $p, array $t): array
+    {
+        if (!$t['own'] || $t['own'] === [$t['from'], $t['to']]) {
+            return $p;
+        }
+        return ['hired_on' => max($t['own'][0], $p['hired_on'] ?? ''), 'left_on' => min($t['own'][1], $p['left_on'] ?? '9999-12-31')] + $p;
     }
 
     /** 두 정산기간 사이에 일요일 말고 빈 날이 있는지 (주급은 월~토라 일요일이 비어 있음) */
@@ -629,7 +664,7 @@ class PayrollController
     /** 확정한 뒤 출퇴근이 바뀐 날 */
     private function changed(array $t, array $r): array
     {
-        $now = Calc::run($r['profile'], $r['from'], $r['to'], $this->days($t), $r['edits'], Settings::policy(), Settings::rate($t['pay_on'], $r['to']), Settings::holidays());
+        $now = Calc::run($this->within($r['profile'], $t), $r['from'], $r['to'], $this->days($t), $r['edits'], Settings::policy(), Settings::rate($t['pay_on'], $r['to']), Settings::holidays());
         $a = $b = [];
         foreach ($r['days'] as $x) {
             $a[$x['date']] = $x;
@@ -677,9 +712,11 @@ class PayrollController
             }
         }
         $from = min(array_column($targets, 'from'));
+        $groups = Groups::byKey();
         $out = [];
         foreach ($this->scans as $key => $days) {
-            $days = array_filter($days, fn($d) => $d >= $from, ARRAY_FILTER_USE_KEY);
+            // 도급사·외국인 임시직으로 고른 날은 빠뜨린 것이 아님
+            $days = array_filter($days, fn($d) => $d >= $from && (Groups::at($groups[$key]['rows'] ?? [], $d)['kind'] ?? 'own') === 'own', ARRAY_FILTER_USE_KEY);
             if (!isset($known[$key]) && $days) {
                 $last = end($days)[0];
                 $out[] = ['name' => $last['worker'], 'company' => $last['company'], 'center' => $last['center'], 'days' => count($days)];
@@ -693,7 +730,10 @@ class PayrollController
     private function nextDays(): array
     {
         $used = [];
-        foreach (Profile::all() as $list) {
+        foreach (Profile::all() as $id => $list) {
+            if ((Groups::at(Groups::all()[$id] ?? [], date('Y-m-d'))['kind'] ?? 'own') !== 'own') {
+                continue;
+            }
             if ($rule = Settings::ruleOf($list[0]['data'])) {
                 $used[$rule['key'] . '|' . $rule['pay']] = $rule;
             }

@@ -77,7 +77,7 @@ class Affiliation
     }
 
     /** 이름 비교용: 띄어쓰기·대소문자·(주) 무시 */
-    private static function key(string $name): string
+    public static function key(string $name): string
     {
         return mb_strtolower(preg_replace('/\s+|\(주\)|㈜|주식회사/u', '', $name));
     }
