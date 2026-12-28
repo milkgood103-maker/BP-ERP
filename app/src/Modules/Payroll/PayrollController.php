@@ -69,7 +69,7 @@ class PayrollController
         return $this->detail($this->target($t['user_id'], $t['from'], $t['to'], $t['pay_on']));
     }
 
-    /** 날마다 기록에서 고친 출퇴근·연장 시간 (12-28 사용자). 찍힌 기록은 그대로 두고 근태 관리에도 고친 값으로 보임 */
+    /** 일자별 현황에서 고친 출퇴근·연장 시간 (12-28 사용자). 찍힌 기록은 그대로 두고 근태 관리에도 고친 값으로 보임 */
     public function saveDays(Request $req): array
     {
         $this->ready();
@@ -601,9 +601,20 @@ class PayrollController
         $out = ['user_id' => $t['user_id'], 'name' => $done ? $r['name'] : $t['user']['name'], 'from' => $t['from'], 'to' => $t['to'], 'pay_on' => $t['pay_on'],
             'id' => $s ? (int)$s['id'] : null, 'status' => $done ? 'confirmed' : ((int)($s['hold'] ?? 0) ? 'hold' : 'draft'),
             'confirmed_at' => $s['confirmed_at'] ?? null, 'sent_at' => $s['sent_at'] ?? null, 'seen_at' => $s['seen_at'] ?? null,
-            'edits' => $done ? $r['edits'] : $t['edits'], 'profile' => $done ? $r['profile'] : $t['profile'], 'result' => $r, 'changed' => $done ? $this->changed($t, $r) : [], 'redo' => $done ? $this->redo($t, $r) : null, 'late_cut' => Settings::policy()['late_cut'],
+            'edits' => $done ? $r['edits'] : $t['edits'], 'profile' => $done ? $r['profile'] : $t['profile'], 'result' => ['days' => $this->asked($t, $r['days'] ?? [])] + $r, 'changed' => $done ? $this->changed($t, $r) : [], 'redo' => $done ? $this->redo($t, $r) : null, 'late_cut' => Settings::policy()['late_cut'],
             'slip' => self::paper($r + ['name' => $t['user']['name'], 'paid_on' => $t['pay_on'], 'profile' => $t['profile']], $t['user_id'])];
         return $out;
+    }
+
+    /** 일자별 현황에 연장 신청·승인과 확인할 까닭을 붙임. 볼 때마다 읽고, 확정한 결과와 본인 명세서에는 넣지 않음 */
+    private function asked(array $t, array $days): array
+    {
+        if (!$days) {
+            return [];
+        }
+        $asks = Overtime::asks($t['from'], $t['to'])[PunchController::workerKey($t['user'])] ?? [];
+        $now = array_column($this->days($t), null, 'date');
+        return array_map(fn($x) => $x + ['asks' => $asks[$x['date']] ?? [], 'survey' => $now[$x['date']]['survey'] ?? null, 'real' => $now[$x['date']]['real'] ?? null, 'why' => $x['check'] ? $now[$x['date']]['why'] ?? '' : ''], $days);
     }
 
     /** 확정한 뒤 급여 설정·계산 기준·요율·휴무일·출퇴근이 바뀌어 지금 다시 계산하면 금액이 달라질 때 그 금액. 확정한 금액은 그대로 */

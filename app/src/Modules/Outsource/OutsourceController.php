@@ -12,6 +12,7 @@ use App\Core\Request;
 use App\Modules\Attendance\AttendanceController;
 use App\Modules\Attendance\Fixes;
 use App\Modules\Attendance\Judge;
+use App\Modules\Attendance\Overtime;
 use App\Modules\Attendance\PunchController;
 use App\Modules\Core\Affiliation;
 use App\Modules\Core\SignupController;
@@ -308,6 +309,13 @@ class OutsourceController
         $b = Db::one('SELECT * FROM outsource_bills WHERE firm_id = ? AND ym = ?', [$f['id'], $ym]);
         $r = ($b['result'] ?? null) !== null ? json_decode($b['result'], true) : $this->calc($f, $ym, $b);
         $edits = json_decode($b['edits'] ?? '', true) ?: [];
+        // 추가 근무 신청은 볼 때마다 붙임 (도급비는 설문에 적은 연장으로 계산하므로 금액과는 상관없음)
+        $asks = Overtime::asks("$ym-01", date('Y-m-t', strtotime("$ym-01")));
+        foreach ($asks ? $r['rows'] : [] as $i => $x) {
+            foreach ($x['list'] ?? [] as $j => $d) {
+                $r['rows'][$i]['list'][$j]['asks'] = $asks[$x['key']][$d['date']] ?? [];
+            }
+        }
         return $r + ['now' => null, 'out' => [], 'ym' => $ym, 'edits' => (object)($edits['qty'] ?? []), 'memo' => $edits['memo'] ?? '', 'confirmed_at' => $b['confirmed_at'] ?? null, 'open' => $ym >= date('Y-m')];
     }
 

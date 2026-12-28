@@ -4,6 +4,7 @@ import { openOnClick, searchAddress } from '../address.js';
 import { download, makeFormBook } from '../xlsx.js';
 import { comma, liveComma } from './quotes.js';
 import { dayForm } from '../day-form.js';
+import { askCell, askClicks, WORK_NOTE, workText, workTotal } from '../day-status.js';
 import { once, printSlip, slipHtml, slipName, slipPdf } from '../payslip.js';
 
 const TABS = [['run', '급여 계산'], ['staff', '직원 급여 설정'], ['history', '지급내역'], ['settings', '급여 기준']];
@@ -179,8 +180,8 @@ async function slip(page, actions, [user, from, to, payOn]) {
           <b>뺄 금액</b><span class="sub">법이나 노사 합의로 정한 것, 직원이 동의한 가불금 등만 뺄 수 있습니다.</span><div data-cuts style="display:grid;gap:6px">${e.cuts.map(x => line('cuts', x)).join('')}</div><button type="button" class="btn sm" data-more="cuts" style="align-self:flex-start">${icon.plus}항목 추가</button></div></section>
         <section class="card"><div class="card-h"><h2>세금·보험 직접 넣기</h2><span class="sub">비워 두면 자동 계산</span></div><div class="card-b"><div class="grid g3">${DED.map(([k, l]) => `<label class="field">${l}${money(`d_${k}`, e.ded[k], won(r.deduct.find(x => x.key === k)?.amount || 0))}</label>`).join('')}</div></div></section>
         <section class="card"><div class="card-b"><label class="field">메모 (직원에게 보이지 않음)<textarea class="inp" name="memo" maxlength="500">${esc(e.memo)}</textarea></label><button class="btn primary">저장하고 다시 계산</button></div></section></form>`}
-        <section class="card" data-days></section>
-      </div><div style="flex:1 1 600px;min-width:0" data-paper>${slipHtml(s.slip, { draft: !done })}</div></div>`;
+      </div><div style="flex:1 1 600px;min-width:0" data-paper>${slipHtml(s.slip, { draft: !done })}</div></div>
+      <section class="card" data-days></section>`;
     const $ = q => page.querySelector(q), A = q => actions.querySelector(q);
     A('[data-print]').onclick = () => printSlip(s.slip);
     once(A('[data-pdf]'), async () => download(await slipPdf(page), `${slipName(s.slip)}${done ? '' : '_확정전'}.pdf`));
@@ -204,10 +205,10 @@ async function slip(page, actions, [user, from, to, payOn]) {
     };
     const save = async hold => { s = await api('/payroll/slip', { method: 'PUT', body: { user_id: user, from, to, pay_on: payOn, edits: read(), hold } }); draw(); };
     form.addEventListener('input', () => { dirty = true; });
-    form.onsubmit = async ev => { ev.preventDefault(); if (days.querySelector('form')) return toast('날마다 기록에서 고치던 것을 먼저 저장하거나 취소해 주세요.', true); try { await save(s.status === 'hold'); toast('저장하고 다시 계산했습니다.'); } catch (err) { toast(err.message, true); } };
+    form.onsubmit = async ev => { ev.preventDefault(); if (days.querySelector('form')) return toast('일자별 현황에서 고치던 것을 먼저 저장하거나 취소해 주세요.', true); try { await save(s.status === 'hold'); toast('저장하고 다시 계산했습니다.'); } catch (err) { toast(err.message, true); } };
     form.querySelectorAll('[data-more]').forEach(b => { b.onclick = () => { form.querySelector(`[data-${b.dataset.more}]`).insertAdjacentHTML('beforeend', line(b.dataset.more)); }; });
     form.addEventListener('click', ev => { if (ev.target.closest('[data-del]')) { ev.target.closest('[data-line]').remove(); dirty = true; } });
-    once(A('[data-hold]'), async () => { if (days.querySelector('form')) return toast('날마다 기록에서 고치던 것을 먼저 저장하거나 취소해 주세요.', true); await save(s.status !== 'hold'); toast(s.status === 'hold' ? '보류했습니다. 다음 지급일에 다시 나타납니다.' : '보류를 풀었습니다.'); });
+    once(A('[data-hold]'), async () => { if (days.querySelector('form')) return toast('일자별 현황에서 고치던 것을 먼저 저장하거나 취소해 주세요.', true); await save(s.status !== 'hold'); toast(s.status === 'hold' ? '보류했습니다. 다음 지급일에 다시 나타납니다.' : '보류를 풀었습니다.'); });
     A('[data-confirm]').onclick = () => dirty || days.querySelector('form') ? toast('고친 값을 먼저 저장해 주세요.', true) : confirmPay([{ ...s, gross: r.gross, net: r.net, warn: r.warn }], payOn, reload);
 
     /** 고친 날 아래에 원래 기록과 고친 사람 */
@@ -216,10 +217,13 @@ async function slip(page, actions, [user, from, to, payOn]) {
       return `<span class="pill navy">고침</span> <span class="sub">${esc([time, `${x.fix.by || ''} ${md(x.fix.at.slice(0, 10))} ${x.fix.at.slice(11, 16)}`.trim(), x.fix.reason].filter(Boolean).join(' · '))}</span>`;
     }
     function showDays() {
+      const list = r.days.map(x => ({ ...x, work: x.work + x.ot, asks: x.asks || [] })), total = k => list.reduce((a, x) => a + (x[k] || 0), 0), hour = m => m ? `${n(m / 60)}시간` : '—';
       const hand = Object.keys(e.qty).some(k => ['ot', 'sat', 'hol', 'hol_over', 'night'].includes(k));
-      days.innerHTML = `<div class="card-h"><h2>날마다 기록</h2><span class="sub">${r.days.length}일</span>${done ? '<span class="sub">고치려면 확정을 먼저 푸세요</span>' : '<button type="button" class="btn sm" data-edit>출퇴근·연장 고치기</button>'}</div>
-        ${hand && !done ? '<div class="card-b"><span class="sub o">[시간 고치기]에 직접 적은 시간이 있습니다. 급여는 날마다 기록이 아니라 그 시간으로 계산합니다.</span></div>' : ''}
-        <div class="scroll-x"><table class="t"><thead><tr><th>날짜</th><th>출근</th><th>퇴근</th><th class="r">지각·조퇴</th><th class="r">연장</th><th class="r">토·휴일</th><th class="r">야간</th></tr></thead><tbody>${r.days.map(x => `<tr${x.check || x.over || x.fix ? ' style="--line-l:transparent"' : ''}><td>${md(x.date)}(${wd(x.date)})</td><td>${esc(x.in || '—')}</td><td>${esc(x.out || '—')}</td><td class="r">${x.late ? `${x.late}분` : '—'}</td><td class="r">${x.ot ? `${n(x.ot / 60)}시간` : '—'}</td><td class="r">${x.sat || x.hol ? `${n((x.sat || x.hol) / 60)}시간` : '—'}</td><td class="r">${x.night ? `${n(x.night / 60)}시간` : '—'}</td></tr>${x.check || x.over || x.fix ? `<tr><td colspan="7" style="padding-top:0;white-space:normal">${x.check ? '<span class="pill orange">확인 필요</span> ' : ''}${x.over ? `<span class="sub o">미신청 연장 ${x.over}분</span> ` : ''}${x.fix ? fixed(x) : ''}</td></tr>` : ''}`).join('') || '<tr><td colspan="7" class="empty">출퇴근 기록이 없습니다.</td></tr>'}</tbody></table></div>`;
+      days.innerHTML = `<div class="card-h"><h2>일자별 현황</h2><span class="sub">${r.days.length}일</span>${done ? '<span class="sub">고치려면 확정을 먼저 푸세요</span>' : '<button type="button" class="btn sm" data-edit>출퇴근·연장 고치기</button>'}</div>
+        ${hand && !done ? '<div class="card-b"><span class="sub o">[시간 고치기]에 직접 적은 시간이 있습니다. 급여는 일자별 현황이 아니라 그 시간으로 계산합니다.</span></div>' : ''}
+        <div class="scroll-x"><table class="t"><thead><tr><th>날짜</th><th>출근</th><th>퇴근</th><th class="r">지각·조퇴</th><th class="r">연장</th><th>신청·승인</th><th class="r">토·휴일</th><th class="r">야간</th><th class="r">근무시간</th><th>확인할 것</th></tr></thead><tbody>${list.map(x => `<tr><td>${md(x.date)}(${wd(x.date)})</td><td>${esc(x.in || '—')}</td><td>${esc(x.out || '—')}</td><td class="r">${x.late ? `${x.late}분` : '—'}</td><td class="r">${hour(x.ot)}</td><td>${askCell(x)}</td><td class="r">${hour(x.sat || x.hol)}</td><td class="r">${hour(x.night)}</td><td class="r">${workText(x)}</td><td class="wrap">${x.check ? '<span class="pill orange">확인 필요</span> ' : ''}${x.why ? `<span class="sub o">${esc(x.why)}</span> ` : ''}${x.fix ? fixed(x) : ''}</td></tr>`).join('') || '<tr><td colspan="10" class="empty">출퇴근 기록이 없습니다.</td></tr>'}</tbody>
+          ${list.length ? `<tfoot><tr><td><b>합계</b></td><td colspan="2">${list.length}일</td><td class="r">${total('late') ? `<b>${total('late')}분</b>` : '—'}</td><td class="r"><b>${hour(total('ot'))}</b></td><td></td><td class="r"><b>${hour(total('sat') + total('hol'))}</b></td><td class="r"><b>${hour(total('night'))}</b></td><td class="r">${workTotal(list)}</td><td></td></tr></tfoot>` : ''}</table></div><div class="card-b"><span class="sub">${WORK_NOTE}</span></div>`;
+      askClicks(days, { name: s.name, find: date => list.find(x => x.date === date), done: reload, stop: () => done ? '확정한 급여입니다. 확정을 먼저 풀어야 승인하거나 반려할 수 있습니다.' : dirty ? '위에서 고친 값을 먼저 저장해 주세요.' : '' });
       const b = days.querySelector('[data-edit]');
       if (b) b.onclick = () => dirty ? toast('위에서 고친 값을 먼저 저장해 주세요.', true) : editDays();
     }
