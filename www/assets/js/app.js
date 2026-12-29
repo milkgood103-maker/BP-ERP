@@ -67,7 +67,7 @@ const ROUTES = {
   attendance: { page: attendance, title: '근태 관리', crumb: '인사관리', perm: 'attendance.view' },
   punch: { page: punch, title: '출퇴근', crumb: '내 근태', when: u => u.can_punch && !u.partner_id },
   overtime: { page: overtime, title: '추가 근무', crumb: '인사관리', when: u => u.can_punch && !u.partner_id },
-  leave: { page: leave, title: '연차·휴가', crumb: '인사관리', when: u => u.can_punch && !u.partner_id },
+  leave: { page: leave, title: '연차·휴가', crumb: '인사관리', when: u => u.can_punch && u.can_leave && !u.partner_id },
   expenses: { page: expenses, title: '지출 관리', crumb: '손익관리', perm: 'expense.view' },
   profit: { page: profit, title: '손익 관리', crumb: '손익관리', perm: 'profit.view' },
   staff: { page: staff, title: '직원 등록', crumb: '인사관리', perm: 'users.manage' },

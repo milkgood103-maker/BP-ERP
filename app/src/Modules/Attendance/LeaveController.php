@@ -9,13 +9,21 @@ use App\Core\Db;
 use App\Core\HttpException;
 use App\Core\Input;
 use App\Core\Request;
+use App\Modules\Outsource\OutsourceController;
+use App\Modules\Payroll\Groups;
 use App\Modules\Payroll\Profile;
 
-/** 연차·휴가 신청 → 수석·대표 승인 (추가 근무와 같은 규칙). 승인한 유급휴가는 급여의 유급일로 들어감 */
+/**
+ * 연차·휴가 신청 → 수석·대표 승인 (추가 근무와 같은 규칙). 승인한 유급휴가는 급여의 유급일로 들어감
+ * 대상은 정규직과 도급사 직원 (12-29 사용자). 임시직·외국인 임시직은 신청도 계산도 하지 않음.
+ * 도급사 직원의 연차는 도급 관리에서 고른 연차와 합치고, 직원 등록이 없는 사람도 단가테이블에서 찾아 보여 줌
+ */
 class LeaveController
 {
     public const KINDS = ['annual' => '연차', 'half' => '반차', 'paid' => '유급휴가', 'unpaid' => '무급휴가'];
     private const BACK = 60;
+    private const FOR = ['regular', 'outsource'];
+    private const NOT_FOR = '연차·휴가는 정규직과 도급사 직원만 씁니다. 임시직과 외국인 임시직은 대상이 아닙니다.';
 
     public static function ready(): bool
     {
@@ -46,6 +54,62 @@ class LeaveController
         return $all[$userId] ?? [];
     }
 
+    /**
+     * 그날의 구분. 근무조와 같은 규칙(Shifts::kind)이고, 구분과 급여 설정이 모두 없으면 도급 단가테이블을 봄
+     * @return array<int, ?string> 직원 번호 => regular, temp, outsource, 알 수 없으면 null
+     */
+    public static function kindsOf(array $users, string $day): array
+    {
+        $groups = $pays = $table = [];
+        try {
+            $groups = Groups::all();
+            $pays = Profile::all();
+            $table = (new OutsourceController())->leaves($day);
+        } catch (\PDOException $e) {
+            // 급여·도급 표 전에는 직급으로만
+        }
+        $out = [];
+        foreach ($users as $u) {
+            $id = (int)$u['id'];
+            $pay = null;
+            foreach ($pays[$id] ?? [] as $p) {
+                if ($p['effective_on'] <= $day) {
+                    $pay = $p['data']['kind'] ?? 'regular';
+                    break;
+                }
+            }
+            $group = Groups::at($groups[$id] ?? [], $day)['kind'] ?? ($pay === null && $table && isset($table[PunchController::workerKey($u)]) ? 'outsource' : null);
+            $out[$id] = Shifts::kind($group, $pay, $u['role']);
+        }
+        return $out;
+    }
+
+    /** 오늘 연차·휴가를 쓰는 사람인지 (출퇴근 화면의 단추) */
+    public static function covers(array $u): bool
+    {
+        return self::ready() && in_array(self::kindsOf([$u], date('Y-m-d'))[(int)$u['id']], self::FOR, true);
+    }
+
+    /** 메뉴를 볼 사람: 대상 직원과 승인·근태를 보는 사람 */
+    public static function opens(array $u): bool
+    {
+        return in_array($u['role'], ['ceo', 'lead'], true) || Auth::can('attendance.view', $u) || self::covers($u);
+    }
+
+    /** 도급비 계산에 넣을 승인된 휴가. 반차는 나온 날이라 넣지 않음 @return array<string, array<string, string>> 근태 이름 키 => [날짜 => leave|absent] */
+    public static function marks(): array
+    {
+        $out = [];
+        foreach (Db::all("SELECT * FROM users WHERE role NOT IN ('carrier', 'customer')") as $u) {
+            foreach (self::approved((int)$u['id']) as $d => $kind) {
+                if ($kind !== 'half') {
+                    $out[PunchController::workerKey($u)][$d] = $kind === 'unpaid' ? 'absent' : 'leave';
+                }
+            }
+        }
+        return $out;
+    }
+
     /** 내가 승인할 신청 수 */
     public static function waiting(array $me): int
     {
@@ -63,6 +127,10 @@ class LeaveController
         $people = $all ? Overtime::people() : [$me];
         $hired = $this->hired();
         $today = date('Y-m-d');
+        $kinds = self::kindsOf($people, $today);
+        $unknown = array_values(array_map(fn($u) => $u['name'], array_filter($people, fn($u) => $kinds[(int)$u['id']] === null)));
+        $people = array_values(array_filter($people, fn($u) => in_array($kinds[(int)$u['id']], self::FOR, true)));
+        $firm = $this->table($today);
         $mine = $all ? '' : ' AND r.user_id = ' . (int)$me['id'];
         $list = [];
         foreach (Db::all("SELECT r.*, u.name, b.name AS by_name, d.name AS decided_name FROM leave_requests r JOIN users u ON u.id = r.user_id
@@ -70,12 +138,39 @@ class LeaveController
             $list[] = ['id' => (int)$r['id'], 'user_id' => (int)$r['user_id'], 'dates' => json_decode($r['dates'], true) ?: [], 'days' => (float)$r['days'], 'by' => (int)$r['created_by'] !== (int)$r['user_id'] ? $r['by_name'] : null, 'can_decide' => Overtime::canDecide($me, (int)$r['user_id'])]
                 + array_intersect_key($r, array_flip(['name', 'kind', 'from_on', 'to_on', 'reason', 'status', 'answer', 'created_at', 'decided_name', 'decided_at']));
         }
-        $adjusts = Db::all('SELECT r.*, u.name AS by_name FROM leave_adjusts r LEFT JOIN users u ON u.id = r.created_by WHERE 1 = 1' . $mine . ' ORDER BY r.on_date DESC, r.id DESC');
-        $of = fn(array $rows, int $id) => array_values(array_filter($rows, fn($x) => (int)$x['user_id'] === $id));
-        $balances = array_map(fn($u) => ['user_id' => (int)$u['id'], 'name' => $u['name'], 'hired_on' => $hired[(int)$u['id']] ?? null, 'can_edit' => Overtime::canDecide($me, (int)$u['id']),
-            'term' => LeaveCalc::balance($hired[(int)$u['id']] ?? null, $today, $of($list, (int)$u['id']), $of($adjusts, (int)$u['id'])),
-            'adjusts' => array_map(fn($a) => ['id' => (int)$a['id'], 'on_date' => $a['on_date'], 'days' => (float)$a['days'], 'memo' => $a['memo'], 'by' => $a['by_name']], $of($adjusts, (int)$u['id']))], $people);
-        return ['me' => (int)$me['id'], 'role' => $me['role'], 'approver' => $approver, 'all' => $all, 'today' => $today, 'kinds' => self::KINDS, 'items' => $list, 'balances' => $balances,
+        $adjusts = Db::all('SELECT r.*, u.name AS by_name FROM leave_adjusts r LEFT JOIN users u ON u.id = r.created_by ORDER BY r.on_date DESC, r.id DESC');
+        $row = function (?array $u, ?array $t) use ($me, $kinds, $hired, $list, $adjusts, $today) {
+            $id = $u ? (int)$u['id'] : null;
+            $key = $u ? PunchController::workerKey($u) : $t['key'];
+            $items = $id ? array_values(array_filter($list, fn($x) => $x['user_id'] === $id)) : [];
+            if ($t) {
+                // 신청으로 이미 센 날은 두 번 세지 않음
+                $asked = array_merge([], ...array_column(array_filter($items, fn($x) => $x['status'] === 'approved'), 'dates'));
+                $items[] = ['kind' => 'annual', 'status' => 'approved', 'dates' => array_values(array_diff($t['dates'], $asked))];
+            }
+            $mine = array_values(array_filter($adjusts, fn($a) => ($id && (int)$a['user_id'] === $id) || ($a['user_id'] === null && (string)$a['worker_key'] === (string)$key)));
+            $on = $hired[$id ?? 0] ?? $t['hired_on'] ?? null;
+            return ['user_id' => $id, 'key' => $id ? null : $key, 'name' => $u['name'] ?? $t['name'], 'kind' => $id ? $kinds[$id] : 'outsource', 'hired_on' => $on, 'can_edit' => Overtime::canDecide($me, $id ?? 0),
+                'term' => LeaveCalc::balance($on, $today, $items, $mine),
+                'adjusts' => array_map(fn($a) => ['id' => (int)$a['id'], 'on_date' => $a['on_date'], 'days' => (float)$a['days'], 'memo' => $a['memo'], 'by' => $a['by_name']], $mine)];
+        };
+        $balances = [];
+        foreach ($people as $u) {
+            $key = PunchController::workerKey($u);
+            $balances[] = $row($u, $kinds[(int)$u['id']] === 'outsource' ? $firm[$key] ?? null : null);
+        }
+        if ($all) {
+            // 단가테이블에만 있는 사람. 계정이 있는 사람은 위에서 구분대로 이미 나왔거나 빠졌음
+            foreach (Db::all("SELECT * FROM users WHERE role NOT IN ('carrier', 'customer')") as $u) {
+                if (empty($u['no_login']) && $u['active']) {
+                    unset($firm[PunchController::workerKey($u)]);
+                }
+            }
+            foreach ($firm as $t) {
+                $balances[] = $row(null, $t);
+            }
+        }
+        return ['me' => (int)$me['id'], 'role' => $me['role'], 'approver' => $approver, 'all' => $all, 'able' => in_array($me['id'], array_column($balances, 'user_id')), 'today' => $today, 'kinds' => self::KINDS, 'items' => $list, 'balances' => $balances, 'unknown' => $unknown,
             'holidays' => array_keys(Overtime::holidays())];
     }
 
@@ -112,6 +207,7 @@ class LeaveController
         if ($err) {
             throw HttpException::validation($err);
         }
+        self::target($id, $dates);
         $approve = Input::bool($in, 'approve') && Overtime::canDecide($me, $id);
         if ($approve) {
             self::notConfirmed($id, $dates);
@@ -153,7 +249,11 @@ class LeaveController
                 throw new HttpException(409, '이미 처리한 신청입니다. 새로고침해 주세요.');
             }
             if (in_array($do, ['approve', 'revoke'], true)) {
-                self::notConfirmed((int)$r['user_id'], json_decode($r['dates'], true) ?: []);
+                $dates = json_decode($r['dates'], true) ?: [];
+                if ($do === 'approve') {
+                    self::target((int)$r['user_id'], $dates);
+                }
+                self::notConfirmed((int)$r['user_id'], $dates);
             }
             Db::update('leave_requests', ['status' => $to, 'answer' => $answer, 'decided_by' => $me['id'], 'decided_at' => date('Y-m-d H:i:s')], (int)$r['id']);
             Audit::log('attendance', 'leave', (int)$r['id'], $do, ['user_id' => (int)$r['user_id'], 'from' => $r['from_on'], 'to' => $r['to_on']]);
@@ -167,8 +267,15 @@ class LeaveController
         $me = $this->me();
         $in = $req->input();
         $id = (int)Input::int($in, 'user_id');
-        if (!Overtime::canDecide($me, $id) || !Db::value("SELECT id FROM users WHERE id = ? AND role NOT IN ('carrier', 'customer')", [$id])) {
+        $key = $id ? null : Input::str($in, 'key', 80); // 단가테이블에만 있는 도급사 직원
+        if (!Overtime::canDecide($me, $id) || ($key === null && !Db::value("SELECT id FROM users WHERE id = ? AND role NOT IN ('carrier', 'customer')", [$id]))) {
             throw new HttpException(403, '다른 직원의 연차만 수석이나 대표가 고칠 수 있습니다.');
+        }
+        if ($key !== null && !isset($this->table(date('Y-m-d'))[$key])) {
+            throw new HttpException(404, '도급 관리의 단가테이블에 없는 사람입니다.');
+        }
+        if ($id) {
+            self::target($id, [date('Y-m-d')]);
         }
         $err = [];
         $days = Input::num($in, 'days');
@@ -186,7 +293,7 @@ class LeaveController
         if ($err) {
             throw HttpException::validation($err);
         }
-        $data = ['user_id' => $id, 'on_date' => $on, 'days' => $days, 'memo' => $memo, 'created_by' => $me['id']];
+        $data = ($id ? ['user_id' => $id] : ['user_id' => null, 'worker_key' => $key]) + ['on_date' => $on, 'days' => $days, 'memo' => $memo, 'created_by' => $me['id']];
         $new = Db::insert('leave_adjusts', $data);
         Audit::log('attendance', 'leave_adjust', $new, 'create', $data);
         return ['id' => $new];
@@ -228,11 +335,44 @@ class LeaveController
         return $out;
     }
 
-    /** 확정한 급여는 바뀌지 않으므로 그 기간의 승인·승인 취소를 막음 */
+    /** 도급 단가테이블의 사람과 도급 관리에서 고른 연차 @return array<string, array> */
+    private function table(string $day): array
+    {
+        try {
+            return (new OutsourceController())->leaves($day);
+        } catch (\PDOException $e) {
+            return []; // 도급 표(100) 전
+        }
+    }
+
+    /** 쉬는 날에 정규직이나 도급사 직원이어야 함 */
+    private static function target(int $userId, array $dates): void
+    {
+        $u = Db::one('SELECT * FROM users WHERE id = ?', [$userId]);
+        foreach ($u && $dates ? array_unique([min($dates), max($dates)]) : [] as $d) {
+            $kind = self::kindsOf([$u], $d)[$userId];
+            if ($kind === null) {
+                throw new HttpException(409, $u['name'] . ' 직원의 구분을 몰라 연차 대상인지 알 수 없습니다. 급여 관리에서 직원 구분을 먼저 골라 주세요.');
+            }
+            if (!in_array($kind, self::FOR, true)) {
+                throw new HttpException(409, self::NOT_FOR);
+            }
+        }
+    }
+
+    /** 확정한 급여와 도급비는 바뀌지 않으므로 그 기간의 승인·승인 취소를 막음 */
     private static function notConfirmed(int $userId, array $dates): void
     {
         foreach ($dates as $d) {
             OvertimeController::notConfirmed($userId, $d);
+        }
+        try {
+            $done = (new OutsourceController())->confirmed(array_unique(array_map(fn($d) => substr($d, 0, 7), $dates)));
+        } catch (\PDOException $e) {
+            return;
+        }
+        if ($done && in_array(PunchController::workerKey(Db::one('SELECT * FROM users WHERE id = ?', [$userId])), $done, true)) {
+            throw new HttpException(409, '이 날이 든 달의 도급비를 이미 확정했습니다. 도급 관리에서 확정을 푼 뒤 처리하고 다시 확정해 주세요.');
         }
     }
 

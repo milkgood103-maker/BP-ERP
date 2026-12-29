@@ -240,6 +240,7 @@ class Auth
             'internal' => self::isInternal($u),
             'permissions' => self::mustChangePassword($u) ? [] : self::permissionsFor($u['role'], (int)$u['id']),
             'can_punch' => LoginGuard::ready() && (self::isInternal($u) || $u['role'] === self::WORKER),
+            'can_leave' => (self::isInternal($u) || $u['role'] === self::WORKER) && \App\Modules\Attendance\LeaveController::opens($u),
             'must_change_password' => self::mustChangePassword($u),
         ];
     }

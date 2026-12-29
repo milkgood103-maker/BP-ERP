@@ -12,6 +12,7 @@ use App\Core\Request;
 use App\Modules\Attendance\AttendanceController;
 use App\Modules\Attendance\Fixes;
 use App\Modules\Attendance\Judge;
+use App\Modules\Attendance\LeaveController;
 use App\Modules\Attendance\Overtime;
 use App\Modules\Attendance\PunchController;
 use App\Modules\Core\Affiliation;
@@ -325,6 +326,51 @@ class OutsourceController
         return $out;
     }
 
+    /**
+     * 연차·휴가 화면: 그날 단가테이블에 있는 사람과 도급비에서 연차로 고른 날 (기록이 있는 날은 빼고)
+     * @return array<string, array> 이름 키 => {key, name, hired_on, dates}
+     */
+    public function leaves(string $day): array
+    {
+        $out = $days = [];
+        foreach (Groups::firms() as $f) {
+            foreach ($f['active'] ? $this->at($this->versions($f['id']), substr($day, 0, 7))['data']['people'] ?? [] : [] as $p) {
+                if ((!($p['left_on'] ?? null) || $p['left_on'] >= $day) && (!($p['hired_on'] ?? null) || $p['hired_on'] <= $day)) {
+                    $out[$p['key']] = ['key' => (string)$p['key'], 'name' => $p['name'], 'hired_on' => $p['hired_on'] ?? null, 'dates' => []];
+                }
+            }
+        }
+        foreach ($out ? Db::all('SELECT edits FROM outsource_bills WHERE ym >= ? AND edits IS NOT NULL', [date('Y-m', strtotime("$day -13 month"))]) : [] as $b) {
+            foreach ((json_decode($b['edits'], true) ?: [])['marks'] ?? [] as $key => $marks) {
+                foreach (isset($out[$key]) ? array_keys($marks, 'leave', true) : [] as $d) {
+                    $days[$key][$d] = true;
+                }
+            }
+        }
+        if ($days) {
+            $all = array_merge(...array_map('array_keys', array_values($days)));
+            foreach (Db::all('SELECT DISTINCT worker_key, work_date FROM attendance_scans WHERE removed_at IS NULL AND work_date BETWEEN ? AND ?', [min($all), max($all)]) as $s) {
+                unset($days[$s['worker_key']][$s['work_date']]);
+            }
+        }
+        foreach ($days as $key => $x) {
+            $out[$key]['dates'] = array_keys($x);
+        }
+        return $out;
+    }
+
+    /** 도급비를 확정한 달에 들어 있는 사람 @return string[] 이름 키 */
+    public function confirmed(array $months): array
+    {
+        $out = [];
+        foreach ($months as $ym) {
+            foreach (Db::all('SELECT result FROM outsource_bills WHERE ym = ? AND result IS NOT NULL', [$ym]) as $b) {
+                $out = [...$out, ...array_map('strval', array_column(json_decode($b['result'], true)['rows'] ?? [], 'key'))];
+            }
+        }
+        return $out;
+    }
+
     /** 단가테이블에 없으면 공통 단가의 피커로 넣음. 이미 있으면 단가를 바꾸지 않음 @return bool 새로 넣었는지 */
     public function place(int $firm, string $key, string $name, ?string $from, string $ym): bool
     {
@@ -451,11 +497,12 @@ class OutsourceController
         // 전송이 멈춘 날을 퇴사로 보지 않게, 근태를 마지막으로 받은 날까지만
         $until = min(date('Y-m-d', strtotime('-1 day')), date('Y-m-t', strtotime("$ym-01")), Db::value('SELECT MAX(work_date) FROM attendance_scans WHERE removed_at IS NULL') ?: $today);
         $paid = $this->elsewhere((int)$f['id'], $ym);
+        $asked = LeaveController::marks(); // 연차·휴가에서 승인한 날. 여기서 고른 것이 먼저
         $rows = [];
         foreach ($people as $p) {
             $key = $p['key'];
             $file = $billed[$key] ?? null;
-            $scan = isset($days[$key]) ? Calc::hours($days[$key], $p, $ym, $holidays, $today, $edits['marks'][$key] ?? []) : null;
+            $scan = isset($days[$key]) ? Calc::hours($days[$key], $p, $ym, $holidays, $today, ($edits['marks'][$key] ?? []) + ($asked[$key] ?? [])) : null;
             $warn = $use === 'scan' ? ($scan['warn'] ?? ['이 달 출퇴근 기록이 없습니다. 시간을 적거나 일하지 않았으면 퇴사일을 적어 주세요']) : ($file ? [] : ['도급사 정산서에 없는 사람입니다']);
             $auto = $use === 'scan' ? ($scan['qty'] ?? null) : ($file ? array_intersect_key($file, array_flip(Calc::QTY)) : null);
             // 시간을 모르는 사람은 금액이 나가지 않게 모두 결근으로
