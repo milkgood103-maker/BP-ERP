@@ -265,11 +265,60 @@ class SignupController
     /** 근태 관리 이름은 직원마다 달라야 함 (같으면 두 사람 기록이 합쳐짐) */
     public static function assertName(string $name, int $userId): void
     {
-        foreach (Db::all('SELECT id, name, attendance_name FROM users WHERE id <> ? AND role NOT IN ("carrier", "customer")', [$userId]) as $u) {
-            if (self::nameKey($u['attendance_name'] ?: $u['name']) === self::nameKey($name)) {
-                throw HttpException::validation(['attendance_name' => '같은 근태 이름을 쓰는 직원이 있습니다. "' . $name . 'B"처럼 구분해 주세요.']);
+        if (self::taken($name, $userId, true)) {
+            throw HttpException::validation(['attendance_name' => '같은 근태 이름을 쓰는 직원이 있습니다. "' . $name . 'B"처럼 구분해 주세요.']);
+        }
+    }
+
+    /** 다른 직원(퇴사자 포함)이 쓰는 근태 이름인지. 직원마다 물으면 전 직원을 그때마다 읽으므로 요청 안에서는 한 번만 읽음. 저장할 때는 $fresh */
+    public static function taken(string $name, int $userId, bool $fresh = false): bool
+    {
+        static $names = null;
+        if ($names === null || $fresh) {
+            $names = [];
+            foreach (Db::all('SELECT id, name, attendance_name FROM users WHERE role NOT IN ("carrier", "customer")') as $u) {
+                $names[self::nameKey($u['attendance_name'] ?: $u['name'])][(int)$u['id']] = true;
             }
         }
+        return (bool)array_diff_key($names[self::nameKey($name)] ?? [], [$userId => 1]);
+    }
+
+    /** 비어 있는 근태 이름: 홍길동 → 홍길동B → 홍길동C */
+    public static function freeName(string $name, int $userId): string
+    {
+        $out = $name;
+        for ($c = 'B'; self::taken($out, $userId, $out === $name); $c++) {
+            $out = $name . $c;
+        }
+        return $out;
+    }
+
+    /**
+     * 직원을 고칠 때 출퇴근 기록이 떨어져 나가지 않게 함 (12-29: 이름만 고쳐도 급여가 0원이 되던 오류).
+     * 이름만 고쳤으면 근태 관리 이름에 예전 이름을 남기고, 근태 관리 이름을 바꾸면 한 번 더 물음($ok)
+     * @return string|null 저장한 뒤 알릴 말
+     */
+    public static function keepName(array $before, array &$data, bool $ok): ?string
+    {
+        $id = (int)$before['id'];
+        $was = PunchController::workerName($before);
+        $set = array_key_exists('attendance_name', $data) ? $data['attendance_name'] : $before['attendance_name'];
+        $now = $set ?: ($data['name'] ?? $before['name']);
+        if (self::nameKey($now) === self::nameKey($was)) {
+            return null;
+        }
+        $rows = (int)Db::value('SELECT COUNT(*) FROM attendance_scans WHERE worker_key = ? AND removed_at IS NULL', [self::nameKey($was)]);
+        if ($rows && !$set && !$before['attendance_name']) {
+            $data['attendance_name'] = $was;
+            return "출퇴근 기록 {$rows}건이 \"{$was}\"(으)로 쌓여 있어 근태 관리 이름은 \"{$was}\"(으)로 남겼습니다. 출퇴근 설문에는 전처럼 \"{$was}\"(으)로 적어야 합니다.";
+        }
+        if (self::nameKey($now) !== self::nameKey($before['attendance_name'] ?: $before['name'])) {
+            self::assertName($now, $id);
+        }
+        if ($rows && !$ok) {
+            throw new HttpException(409, "출퇴근 기록 {$rows}건이 \"{$was}\"(으)로 쌓여 있습니다. 근태 관리 이름을 \"{$now}\"(으)로 바꾸면 그 기록이 이 직원의 근태와 급여에서 빠집니다.", ['name_ok' => '1']);
+        }
+        return null;
     }
 
     /** 확인을 기다리는 새 가입자 수 */

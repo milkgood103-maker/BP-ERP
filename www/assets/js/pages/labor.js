@@ -106,7 +106,7 @@ async function weekly(box, set, due, ym) {
     pays.addEventListener('click', e => { if (e.target.closest('[data-del]')) { dirty = true; e.target.closest('tr').remove(); } });
     once($('[data-pays]'), async () => {
       const rows = [...pays.querySelectorAll('[data-pay]')].map(tr => Object.fromEntries([...tr.querySelectorAll('[data-k]')].map(i => [i.dataset.k, i.value])));
-      await load('/labor/pays', { method: 'PUT', body: { due: r.due, pays: rows } }, '지급 내역을 저장했습니다.');
+      await load('/labor/pays', { method: 'PUT', body: { due: r.due, pays: rows, mark: r.mark } }, '지급 내역을 저장했습니다.');
     });
   }
 

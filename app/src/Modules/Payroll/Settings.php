@@ -30,6 +30,14 @@ class Settings
     ];
     private const RATE = ['min_wage' => [1, 100000], 'pension' => [0, .5], 'pension_min' => [0, 1e8], 'pension_max' => [0, 1e8], 'health' => [0, .5], 'care' => [0, 1], 'employ' => [0, .5], 'employ_co' => [0, .5], 'accident_co' => [0, .5]];
 
+    /** 직원마다 다시 묻지 않게 한 요청 안에서 기억 (12-29). 저장하면 지움 */
+    private static array $memo = [];
+
+    private static function memo(string $key, callable $get): array
+    {
+        return self::$memo[$key] ??= $get();
+    }
+
     private static function read(string $name): ?array
     {
         $v = Db::value('SELECT value FROM payroll_settings WHERE name = ?', [$name]);
@@ -43,12 +51,12 @@ class Settings
 
     public static function policy(): array
     {
-        return array_replace(self::DEFAULTS, self::read('policy') ?? []);
+        return self::memo('policy', fn() => array_replace(self::DEFAULTS, self::read('policy') ?? []));
     }
 
     public static function rules(): array
     {
-        return self::read('rules') ?? self::RULES;
+        return self::memo('rules', fn() => self::read('rules') ?? self::RULES);
     }
 
     public static function rule(string $key): ?array
@@ -123,13 +131,13 @@ class Settings
     /** @return array<int, array{effective_on:string,data:array,note:?string}> 이른 날부터 */
     public static function rates(): array
     {
-        return array_map(fn($r) => ['data' => json_decode($r['data'], true)] + $r, Db::all('SELECT effective_on, data, note FROM payroll_rates ORDER BY effective_on'));
+        return self::memo('rates', fn() => array_map(fn($r) => ['data' => json_decode($r['data'], true)] + $r, Db::all('SELECT effective_on, data, note FROM payroll_rates ORDER BY effective_on')));
     }
 
     /** @return array<string,string> */
     public static function holidays(): array
     {
-        return array_column(Db::all('SELECT day, name FROM payroll_holidays ORDER BY day'), 'name', 'day');
+        return self::memo('holidays', fn() => array_column(Db::all('SELECT day, name FROM payroll_holidays ORDER BY day'), 'name', 'day'));
     }
 
     /** 바뀐 항목 이름을 돌려줌 */
@@ -208,6 +216,7 @@ class Settings
             }
             $done[] = 'holidays';
         }
+        self::$memo = [];
         return $done;
     }
 

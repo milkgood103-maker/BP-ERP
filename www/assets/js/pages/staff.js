@@ -1,6 +1,6 @@
 // 직원 등록 (12-23 사용자): 가입 전에 직원을 먼저 등록하고, 가입하면 [권한 관리]에서 확인하고 연결. 급여·주민번호는 급여 관리에서
 import { addCompany, companiesModal } from '../companies.js';
-import { api, bindPhone, can, esc, fail, formData, icon, lookups, modal, nameOptions, options, phoneNo, showErrors, state, toast, today } from '../core.js';
+import { api, bindPhone, can, esc, fail, formData, icon, lookups, modal, nameOptions, options, phoneNo, saveStaff, showErrors, state, toast, today } from '../core.js';
 import { profileFields } from '../signature.js';
 
 /** 근무연수 (12-23 사용자). 입사한 날부터 오늘까지, 퇴사일이 있으면 그날까지 일한 것으로 셈. 예) 2024-09-18 → 2026-12-23 = 2년 3개월 5일 */
@@ -128,7 +128,7 @@ export async function render(page, actions) {
       ok.disabled = true;
       const body = formData(f);
       if (joined && !changed()) delete body.role; // 그대로 둔 직급은 보내지 않음 (그사이 권한 관리에서 바꾼 것을 되돌리지 않게)
-      try { await api(u.id ? `/staff/${u.id}` : '/staff', { method: u.id ? 'PUT' : 'POST', body }); m.close(); toast('저장했습니다.'); reload(); } catch (e) { ok.disabled = false; showErrors(f, e); }
+      try { await saveStaff(u.id ? `/staff/${u.id}` : '/staff', u.id ? 'PUT' : 'POST', body); m.close(); toast('저장했습니다.'); reload(); } catch (e) { ok.disabled = false; showErrors(f, e); }
     };
   }
 }

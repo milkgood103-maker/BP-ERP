@@ -186,6 +186,19 @@ export function formData(form) {
   }
   return o;
 }
+/** 직원 저장: 근태 관리 이름을 바꾸면 기록이 떨어져 나가는 것을 한 번 더 묻고, 저장한 뒤 알릴 말이 있으면 창으로 보여 줌 (12-29) */
+export async function saveStaff(path, method, body) {
+  const send = () => api(path, { method, body });
+  const r = await send().catch(e => {
+    if (!e.fields?.name_ok) throw e;
+    if (!confirm(`${e.message}\n\n그래도 바꿀까요?`)) throw Object.assign(new Error('저장하지 않았습니다.'), { fields: {} });
+    body.name_ok = 1;
+    return send();
+  });
+  if (r?.note) modal('확인해 주세요', `<p style="margin:0;line-height:1.7">${esc(r.note)}</p>`, { footer: '<button type="button" class="btn primary" data-close>확인</button>' });
+  return r;
+}
+
 export function showErrors(root, e) {
   root.querySelectorAll('.err').forEach(x => x.remove());
   root.querySelectorAll('.has-err').forEach(x => x.classList.remove('has-err'));

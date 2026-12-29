@@ -105,6 +105,9 @@ class DispatchController
         }
         $out['locked'] = $this->isClosed($d['load_at']);
         $out['rev'] = $this->rev((int)$d['id']);
+        if (Auth::isInternal()) {
+            $out['extras_mark'] = self::extrasMark((int)$d['id']);
+        }
         return $out;
     }
 
@@ -666,14 +669,19 @@ class DispatchController
         $old = self::extras((int)$d['id']);
         $extras = self::extrasFrom($in, $old, $d);
         $sums = self::withExtraSums([], $extras);
-        Db::transaction(function () use ($d, $extras, $old, $sums, $confirmedEdit) {
+        Db::transaction(function () use ($d, $extras, $old, $sums, $confirmedEdit, $in) {
+            Db::value('SELECT id FROM dispatches WHERE id = ? FOR UPDATE', [$d['id']]);
+            // 창을 연 뒤에 다른 직원이 추가비를 먼저 고쳤으면 지우지 않고 알림 (12-29)
+            if (isset($in['extras_mark']) && $in['extras_mark'] !== self::extrasMark((int)$d['id'])) {
+                throw self::stale();
+            }
             self::saveExtras((int)$d['id'], $extras);
             Db::update('dispatches', $sums + ['updated_by' => Auth::id(), 'updated_at' => date('Y-m-d H:i:s')], (int)$d['id']);
             if (self::extraSig($old) !== self::extraSig($extras)) {
                 Audit::log('transport', 'dispatch', (int)$d['id'], 'update', ['extras' => [self::extraSig($old), self::extraSig($extras)]] + ($confirmedEdit ? ['confirmed_edit' => implode(', ', $confirmedEdit)] : []));
             }
         });
-        return ['ok' => true, 'extras' => self::presentExtras(self::extras((int)$d['id'])), 'rev' => $this->rev((int)$d['id'])];
+        return ['ok' => true, 'extras' => self::presentExtras(self::extras((int)$d['id'])), 'rev' => $this->rev((int)$d['id']), 'extras_mark' => self::extrasMark((int)$d['id'])];
     }
 
     public static function extras(int $dispatchId): array
@@ -833,6 +841,12 @@ class DispatchController
                 'purchase_amount' => (int)$x['purchase_amount'], 'haul_amount' => $x['haul_amount'], 'note' => $x['note'], 'sort' => $i,
             ]);
         }
+    }
+
+    /** 추가비 창을 연 때와 저장할 때가 같은지 보는 표시 */
+    private static function extrasMark(int $id): string
+    {
+        return md5(json_encode(self::extras($id)));
     }
 
     private static function extraSig(array $rows): string

@@ -79,6 +79,7 @@ class StaffController
     {
         $before = $this->staff($req);
         $data = $this->clean($req->input(), $before);
+        $note = SignupController::keepName($before, $data, (bool)Input::bool($req->input(), 'name_ok'));
         Db::update('users', $data + ['updated_at' => date('Y-m-d H:i:s')], (int)$before['id']);
         if (!$data['active']) {
             Db::query('DELETE FROM api_tokens WHERE user_id = ?', [$before['id']]);
@@ -92,7 +93,7 @@ class StaffController
         if ($role) {
             Audit::log('core', 'user', (int)$before['id'], 'update', $role); // 권한이 바뀌는 일이라 [권한 관리]와 같은 이력으로
         }
-        return ['ok' => true];
+        return ['ok' => true, 'note' => $note];
     }
 
     /** 고른 직원들의 소속을 한 번에 바꿈 */
@@ -212,9 +213,8 @@ class StaffController
         if ($errors) {
             throw HttpException::validation($errors);
         }
-        $name = $data['attendance_name'] ?? $data['name'];
-        if (!$before || SignupController::nameKey($name) !== SignupController::nameKey($before['attendance_name'] ?: $before['name'])) {
-            SignupController::assertName($name, $id);
+        if (!$before) {
+            SignupController::assertName($data['attendance_name'] ?? $data['name'], 0); // 고칠 때는 SignupController::keepName
         }
         return $data;
     }

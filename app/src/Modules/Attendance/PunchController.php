@@ -330,12 +330,7 @@ class PunchController
     public static function workerName(array $u): string
     {
         $name = $u['attendance_name'] ?: $u['name'];
-        try {
-            SignupController::assertName($name, (int)$u['id']);
-        } catch (HttpException $e) {
-            $name .= '(' . substr($u['login_id'], -4) . ')';
-        }
-        return $name;
+        return SignupController::taken($name, (int)$u['id']) ? $name . '(' . substr($u['login_id'], -4) . ')' : $name;
     }
 
     /** 직원(users 한 줄) → attendance_scans.worker_key. 설문·앱 기록을 함께 찾을 때 씀 */

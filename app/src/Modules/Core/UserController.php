@@ -55,9 +55,10 @@ class UserController
     public function store(Request $req): array
     {
         $data = $this->validate($req->input(), true);
+        $note = $this->ownName($data, 0);
         $id = Db::insert('users', $data);
         Audit::log('core', 'user', $id, 'create', ['login_id' => $data['login_id'], 'role' => $data['role']]);
-        return ['id' => $id];
+        return ['id' => $id, 'note' => $note];
     }
 
     public function update(Request $req): array
@@ -82,6 +83,10 @@ class UserController
         if ($id === Auth::id() && isset($data['active']) && !$data['active']) {
             throw HttpException::validation(['active' => '본인 계정은 비활성화할 수 없습니다.']);
         }
+        $note = null;
+        if (LoginGuard::ready() && !in_array($data['role'], ['carrier', 'customer'], true)) {
+            $note = in_array($before['role'], ['carrier', 'customer'], true) ? $this->ownName($data, $id) : SignupController::keepName($before, $data, (bool)Input::bool($req->input(), 'name_ok'));
+        }
         Db::update('users', $data, $id);
         if (isset($data['password_hash']) || (isset($data['active']) && !$data['active'])) {
             Db::query('DELETE FROM api_tokens WHERE user_id = ?', [$id]); // 비밀번호 변경·비활성화 시 강제 로그아웃
@@ -93,7 +98,21 @@ class UserController
         $logged = $data;
         unset($logged['password_hash'], $logged['updated_at'], $logged['weak_password']);
         Audit::log('core', 'user', $id, 'update', Audit::diff($before, $logged) + (isset($data['password_hash']) ? ['password' => '변경'] : []));
-        return ['ok' => true];
+        return ['ok' => true, 'note' => $note];
+    }
+
+    /** 이름이 같은 직원이 있으면 새 계정의 근태 관리 이름을 "홍길동B"로 나눔. 나누지 않으면 두 사람 모두 출퇴근 기록을 못 찾음 (12-29) */
+    private function ownName(array &$data, int $id): ?string
+    {
+        if (!LoginGuard::ready() || in_array($data['role'], ['carrier', 'customer'], true) || !empty($data['attendance_name'])) {
+            return null;
+        }
+        $free = SignupController::freeName($data['name'], $id);
+        if ($free === $data['name']) {
+            return null;
+        }
+        $data['attendance_name'] = $free;
+        return "이름이 같은 직원이 있어 이 계정의 근태 관리 이름을 \"{$free}\"(으)로 했습니다. 출퇴근 설문에도 \"{$free}\"(으)로 적어야 합니다. 같은 사람이면 이 계정을 끄고 원래 직원과 연결해 주세요.";
     }
 
     /** 비밀번호를 여러 번 틀려 잠긴 계정 풀기 */

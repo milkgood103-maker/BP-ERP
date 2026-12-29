@@ -153,7 +153,13 @@ function confirmPay(list, payOn, done) {
     <label class="field">실제 지급일 (명세서에 찍힙니다)<input class="inp" type="date" name="paid_on" value="${payOn}"></label>`,
   { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>확정</button>' });
   once(m.el.querySelector('[data-ok]'), async () => {
-    await api('/payroll/confirm', { method: 'POST', body: { pay_on: payOn, paid_on: m.el.querySelector('[name=paid_on]').value, items: list.map(x => ({ user_id: x.user_id, from: x.from, to: x.to, gross: x.gross, net: x.net })) } });
+    const body = { pay_on: payOn, paid_on: m.el.querySelector('[name=paid_on]').value, items: list.map(x => ({ user_id: x.user_id, from: x.from, to: x.to, gross: x.gross, net: x.net })) };
+    const send = () => api('/payroll/confirm', { method: 'POST', body });
+    await send().catch(e => {
+      if (!e.fields?.zero || !confirm(`${e.message}\n\n그래도 0원으로 확정할까요?`)) throw e;
+      body.zero_ok = 1;
+      return send();
+    });
     m.close(); toast(`${list.length}명을 확정했습니다.`); await done();
   });
 }

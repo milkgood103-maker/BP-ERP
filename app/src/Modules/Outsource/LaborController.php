@@ -188,7 +188,16 @@ class LaborController
             $pays[] = ['paid_on' => $on, 'center' => Input::str($p, 'center', 100), 'supplier_id' => Input::int($p, 'supplier_id'), 'amount' => $amount, 'proof' => $p['proof'], 'memo' => Input::str($p, 'memo', 200)];
         }
         usort($pays, fn($a, $b) => strcmp($a['paid_on'], $b['paid_on']));
-        Db::query('INSERT INTO labor_weeks (due, pays, updated_by) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE pays = VALUES(pays), updated_by = VALUES(updated_by)', [$due, json_encode($pays, JSON_UNESCAPED_UNICODE), Auth::id()]);
+        $mark = $req->get('mark');
+        Db::transaction(function () use ($due, $pays, $mark) {
+            Db::query('INSERT IGNORE INTO labor_weeks (due) VALUES (?)', [$due]);
+            $old = Db::one('SELECT w.pays, u.name FROM labor_weeks w LEFT JOIN users u ON u.id = w.updated_by WHERE w.due = ? FOR UPDATE', [$due]);
+            // 연 뒤에 다른 직원이 먼저 저장했으면 그 지급 기록을 지우지 않음 (12-29). mark 를 안 보내는 예전 화면은 그대로
+            if ($mark !== null && $mark !== self::mark($old['pays'])) {
+                throw new HttpException(409, ($old['name'] ?? '다른 직원') . ' 님이 이 주의 지급 내역을 먼저 고쳤습니다. 화면을 새로 열어 바뀐 내용을 확인한 뒤 다시 적어 주세요.');
+            }
+            Db::query('UPDATE labor_weeks SET pays = ?, updated_by = ? WHERE due = ?', [json_encode($pays, JSON_UNESCAPED_UNICODE), Auth::id(), $due]);
+        });
         Audit::log('labor', 'pay', 0, 'save', ['due' => $due, 'rows' => count($pays), 'no_proof' => count(array_filter($pays, fn($p) => $p['proof'] === 'none'))]);
         return $this->weekView($due);
     }
@@ -273,12 +282,18 @@ class LaborController
         return ['from_ym' => $v['from_ym'] ?? null, 'rows' => $rows, 'centers' => $centers, 'total' => LaborCalc::sum($rows), 'lost' => $d['lost'], 'two' => $two, 'need' => array_map(fn($n, $c) => ['name' => (string)$n, 'days' => $c], array_keys($need), $need), 'list' => $d['list']];
     }
 
+    /** 지급 내역을 연 때와 저장할 때가 같은지 보는 표시 */
+    private static function mark(?string $pays): string
+    {
+        return md5(json_encode(json_decode($pays ?? '', true) ?: []));
+    }
+
     private function weekView(string $due): array
     {
         $all = $this->versions();
         $today = date('Y-m-d');
         $now = LaborCalc::due($today);
-        $out = ['due' => $due, 'today' => $today, 'ready' => (bool)$all, 'weeks' => [], 'people' => [], 'others' => [], 'lost' => [], 'pays' => [], 'dates' => []];
+        $out = ['due' => $due, 'today' => $today, 'ready' => (bool)$all, 'weeks' => [], 'people' => [], 'others' => [], 'lost' => [], 'pays' => [], 'dates' => [], 'mark' => self::mark(Db::value('SELECT pays FROM labor_weeks WHERE due = ?', [$due]))];
         if (!$all) {
             return $out;
         }

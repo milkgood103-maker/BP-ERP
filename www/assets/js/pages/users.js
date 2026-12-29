@@ -2,7 +2,7 @@
 import { RULE } from '../account.js';
 import { companiesModal } from '../companies.js';
 import { isMobile } from '../mobile.js';
-import { api, bindPhone, esc, fail, formData, icon, lookups, mdhm, modal, nameOptions, options, phoneNo, showErrors, state, toast } from '../core.js';
+import { api, bindPhone, esc, fail, formData, icon, lookups, mdhm, modal, nameOptions, options, phoneNo, saveStaff, showErrors, state, toast } from '../core.js';
 
 const PERM_ROWS = [
   ['transport.dispatch.view', '배차 조회'], ['transport.dispatch.edit', '배차 등록·수정'], ['transport.dispatch.delete', '배차 삭제'],
@@ -144,7 +144,7 @@ export async function render(page, actions) {
     m.el.querySelector('[data-ok]').onclick = async () => {
       try {
         if (u.id) {
-          await api(`/users/${u.id}`, { method: 'PUT', body: formData(f) });
+          await saveStaff(`/users/${u.id}`, 'PUT', formData(f));
           const up = m.el.querySelector('[data-up]');
           if (up && f.role.value === u.role) {
             const mode = up.querySelector('[name=pmode]:checked').value;
@@ -153,7 +153,7 @@ export async function render(page, actions) {
             else if (u.custom) await api('/permissions', { method: 'PUT', body: { scope: 'user', target: u.id, permissions: null } });
           }
         }
-        else await api('/users', { method: 'POST', body: formData(f) });
+        else await saveStaff('/users', 'POST', formData(f));
         m.close(); toast('저장했습니다.'); render(page, actions);
       } catch (err) { showErrors(f, err); }
     };

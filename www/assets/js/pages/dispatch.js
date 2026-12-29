@@ -198,8 +198,8 @@ async function openExtras(d, onSaved) {
   if (!d) return;
   const showSale = can('transport.amount.sale'), showBuy = can('transport.amount.purchase');
   const showHaul = showBuy && state.user.internal && d.haul_carrier_id;
-  let rows = d.extras;
-  if (!rows) { try { rows = (await api(`/transport/dispatches/${d.id}`)).extras || []; } catch (e) { fail(e); return; } }
+  let rows, mark;
+  { try { const now = await api(`/transport/dispatches/${d.id}`); rows = now.extras || []; mark = now.extras_mark; } catch (e) { fail(e); return; } }
   const fault = d.billing_type === 'company_fault';
   const kinds = (L?.extra_kinds || ['회차비', '대기비', '기타']).filter(k => k !== '경유비');
   const kindSel = k => `<select class="inp" name="kind" style="height:34px;min-width:120px">${options([...kinds, ...(k && !kinds.includes(k) ? [k] : [])].map(n => ({ id: n, name: n })), k, { empty: '선택' })}</select>`;
@@ -242,7 +242,7 @@ async function openExtras(d, onSaved) {
       const g = n => tr.querySelector(`[name=${n}]`)?.value ?? '';
       return { id: tr.dataset.x || null, kind: g('kind'), sale_amount: toInt(g('sale_amount')), purchase_amount: toInt(g('purchase_amount')), haul_amount: toInt(g('haul_amount')), note: g('note') };
     });
-    try { const body = { extras }, r = await saveConfirmed(body, () => api(`/transport/dispatches/${d.id}/extras`, { method: 'PUT', body })); toast('추가비를 저장했습니다.'); m.close(); onSaved?.(r); }
+    try { const body = { extras, extras_mark: mark }, r = await saveConfirmed(body, () => api(`/transport/dispatches/${d.id}/extras`, { method: 'PUT', body })); toast('추가비를 저장했습니다.'); m.close(); onSaved?.(r); }
     catch (e) { fail(e); }
   };
 }

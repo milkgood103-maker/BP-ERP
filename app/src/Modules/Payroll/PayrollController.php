@@ -15,6 +15,7 @@ use App\Modules\Attendance\Judge;
 use App\Modules\Attendance\Overtime;
 use App\Modules\Attendance\PunchController;
 use App\Modules\Core\Affiliation;
+use App\Modules\Core\SignupController;
 use App\Modules\Outsource\Calc as OutsourceCalc;
 
 /**
@@ -26,6 +27,8 @@ class PayrollController
 {
     private ?array $scans = null;
     private ?Overtime $overtime = null;
+    /** work_from 은 끌 수 있어 전체를 기억 */
+    private ?array $grace = null;
 
     public function index(Request $req): array
     {
@@ -123,7 +126,8 @@ class PayrollController
             $targets[$t['user_id'] . '|' . $t['from']] = $t + ['seen' => [(int)($x['gross'] ?? -1), (int)($x['net'] ?? -1)]];
         }
         $this->load($targets);
-        Db::transaction(function () use ($targets, $payOn, $paidOn) {
+        $zeroOk = Input::bool($req->input(), 'zero_ok');
+        Db::transaction(function () use ($targets, $payOn, $paidOn, $zeroOk) {
             foreach ($targets as $t) {
                 $slip = $this->lock($t);
                 $name = $t['user']['name'];
@@ -144,6 +148,11 @@ class PayrollController
                 $r = $this->calc($t);
                 if ([$r['gross'], $r['net']] !== $t['seen']) {
                     throw new HttpException(409, "$name 직원의 금액이 화면을 연 뒤 바뀌었습니다. 새로고침하고 다시 확인해 주세요.");
+                }
+                // 근태가 이어지지 않아 0원이 된 급여를 모르고 확정하지 않게 (12-29)
+                if ($r['gross'] <= 0 && !$zeroOk) {
+                    $ask = "$name 직원의 지급액이 0원입니다. 출퇴근 기록이 이어지지 않았을 수 있으니 근태 관리 이름과 날마다 기록을 먼저 확인해 주세요.";
+                    throw new HttpException(422, $ask, ['zero' => $ask]);
                 }
                 if ($r['net'] < 0) {
                     throw new HttpException(422, "$name 직원은 공제가 지급보다 많습니다.");
@@ -866,7 +875,7 @@ class PayrollController
         $out = [];
         $from = date('Y-m-d', strtotime('-7 day', strtotime($t['from'])));
         $key = PunchController::workerKey($t['user']);
-        $workFrom = AttendanceController::graceSet()['work_from'];
+        $workFrom = ($this->grace ??= AttendanceController::graceSet())['work_from'];
         foreach ($this->scans[$key] ?? [] as $day => $scans) {
             if ($day >= $from && $day <= $t['to']) {
                 // 봐주는 시간은 급여 기준에서 따로 봄
@@ -909,12 +918,9 @@ class PayrollController
         if ($wait) {
             $r['warn'][] = "승인을 기다리는 추가 근무 신청이 {$wait}건 있습니다 (승인하면 급여에 들어감)";
         }
-        $key = PunchController::workerKey($t['user']);
-        foreach ($this->users() as $id => $u) {
-            if ($id !== $t['user_id'] && PunchController::workerKey($u) === $key && isset($this->scans[$key])) {
-                $r['warn'][] = '이름이 같은 직원이 있어 출퇴근이 섞였을 수 있습니다';
-                break;
-            }
+        $name = $t['user']['attendance_name'] ?: $t['user']['name'];
+        if (SignupController::taken($name, $t['user_id'])) {
+            $r['warn'][] = "근태 관리 이름이 \"{$name}\"(으)로 같은 직원이 있어(퇴사자 포함) 출퇴근 기록을 찾지 못합니다. 직원 등록에서 한 명의 근태 관리 이름을 \"{$name}B\"처럼 나눠 주세요";
         }
         return $r;
     }

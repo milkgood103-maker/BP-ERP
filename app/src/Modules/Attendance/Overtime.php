@@ -51,7 +51,8 @@ class Overtime
             return $o;
         }
         $keys = [];
-        foreach (self::people() as $u) {
+        // 로그인을 끈 퇴사자도: 끄기 전에 승인한 추가 근무가 마지막 급여에서 빠지지 않게 (12-29)
+        foreach (self::people(false) as $u) {
             $keys[(int)$u['id']] = PunchController::workerKey($u);
         }
         $o->staff = array_fill_keys($keys, true);
@@ -117,10 +118,10 @@ class Overtime
     }
 
     /** 신청할 수 있는 직원: 로그인하는 우리 직원 (외부 계정과 가입 전 등록만 한 직원은 빠짐) */
-    public static function people(): array
+    public static function people(bool $active = true): array
     {
         return array_values(array_filter(
-            Db::all("SELECT * FROM users WHERE active = 1 AND role NOT IN ('carrier', 'customer') ORDER BY name"),
+            Db::all('SELECT * FROM users WHERE ' . ($active ? 'active = 1 AND ' : '') . " role NOT IN ('carrier', 'customer') ORDER BY name"),
             fn($u) => empty($u['no_login'])
         ));
     }
