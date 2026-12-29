@@ -52,7 +52,8 @@ class PunchController
         $places = self::places($u, $shifts);
         return [
             'now' => date('Y-m-d H:i:s'), 'name' => self::workerName($u), 'company' => $company,
-            'consent' => !empty($u['location_consent_at']),
+            'consent' => !empty($u['location_consent_at']), 'app_from' => Db::value("SELECT value FROM attendance_settings WHERE name = 'app_from'") ?: null,
+            'leave' => LeaveController::ready(), 'leave_wait' => LeaveController::waiting($u),
             'requests' => Db::all("SELECT kind, punched_at, reason, status FROM punch_requests WHERE user_id = ? AND (status = 'wait' OR (status = 'rejected' AND decided_at > NOW() - INTERVAL 7 DAY)) ORDER BY punched_at DESC LIMIT 20", [$u['id']]),
             'to_approve' => Auth::can('attendance.edit') ? (int)Db::value("SELECT COUNT(*) FROM punch_requests WHERE status = 'wait'") : 0,
             'overtime' => Overtime::ready() ? [

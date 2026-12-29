@@ -15,6 +15,7 @@ const PERM_ROWS = [
   ['attendance.view', '근태 관리 보기 (전 직원 출퇴근)'], ['attendance.edit', '근태 시트 연결·판정 기준·근무지 위치·출퇴근 승인'], ['payroll.manage', '급여 관리·도급 관리 (전 직원 급여 보기·설정·확정)'],
   ['payslip.view', '급여명세서 전 직원 보기 (공개한 명세서만)'],
   ['supply.request', '비품 요청·도착 확인 (금액은 안 보임)'], ['supply.manage', '비품 구매 입력·비용 보기·품목 관리'], ['supply.login', '비품 쇼핑몰 아이디·패스워드 보기'],
+  ['expense.view', '지출 관리 보기'], ['expense.edit', '지출 등록·수정·삭제'], ['profit.view', '손익 관리 보기 (센터별 급여 합계 포함)'], ['profit.edit', '손익 나누는 기준 정하기'],
   ['master.view', '기준정보 조회'], ['master.edit', '기준정보 등록·수정'], ['users.manage', '사용자 계정 관리'],
 ];
 const has = (list, p) => list.some(x => x === '*' || x === p || (x.endsWith('.*') && p.startsWith(x.slice(0, -1))));

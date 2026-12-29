@@ -43,7 +43,7 @@ class OvertimeController
     /** 메뉴 숫자 표시 */
     public function count(Request $req): array
     {
-        return ['n' => Overtime::waiting(Auth::user()), 'newcomers' => Auth::can('users.manage') ? SignupController::newcomers() : 0];
+        return ['n' => Overtime::waiting(Auth::user()), 'leaves' => LeaveController::waiting(Auth::user()), 'newcomers' => Auth::can('users.manage') ? SignupController::newcomers() : 0];
     }
 
     public function create(Request $req): array
@@ -87,7 +87,7 @@ class OvertimeController
         }
         $approve = Input::bool($in, 'approve') && Overtime::canDecide($me, $id);
         if ($approve) {
-            $this->notConfirmed($id, $date);
+            self::notConfirmed($id, $date);
         }
         $new = Db::transaction(function () use ($me, $id, $date, $t, $reason, $approve) {
             Db::one('SELECT id FROM users WHERE id = ? FOR UPDATE', [$id]); // 두 번 눌러도 하나만
@@ -124,7 +124,7 @@ class OvertimeController
                 throw new HttpException(409, '이미 처리한 신청입니다. 새로고침해 주세요.');
             }
             if (in_array($do, ['approve', 'revoke'], true)) {
-                $this->notConfirmed((int)$r['user_id'], $r['work_date']);
+                self::notConfirmed((int)$r['user_id'], $r['work_date']);
             }
             Db::update('overtime_requests', ['status' => $to, 'answer' => $answer, 'decided_by' => $me['id'], 'decided_at' => date('Y-m-d H:i:s')], (int)$r['id']);
             Audit::log('attendance', 'overtime', (int)$r['id'], $do, ['user_id' => (int)$r['user_id'], 'date' => $r['work_date']]);
@@ -187,7 +187,7 @@ class OvertimeController
     }
 
     /** 확정한 급여는 바뀌지 않으므로, 승인해도 급여에 안 들어가는 일이 없게 막음 */
-    private function notConfirmed(int $userId, string $date): void
+    public static function notConfirmed(int $userId, string $date): void
     {
         try {
             $done = Db::value('SELECT id FROM payroll_slips WHERE user_id = ? AND result IS NOT NULL AND ? BETWEEN period_from AND period_to LIMIT 1', [$userId, $date]);

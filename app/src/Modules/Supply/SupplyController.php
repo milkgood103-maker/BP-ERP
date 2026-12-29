@@ -546,7 +546,7 @@ class SupplyController
         if (in_array($old['kind'], ['item', 'center'], true)) {
             try { // 지운 품목·센터가 부족 목록에 남지 않게
                 Db::query("DELETE FROM supply_minimums WHERE {$old['kind']} = ?", [$old['name']]);
-            } catch (\PDOException) { // setup.php(136) 전
+            } catch (\PDOException) { // setup.php(137) 전
             }
         }
         unset($old['login_pw']);

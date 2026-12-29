@@ -30,6 +30,9 @@ import * as supplyStats from './pages/supply-stats.js';
 import * as supplyStock from './pages/supply-stock.js';
 import * as staff from './pages/staff.js';
 import * as overtime from './pages/overtime.js';
+import * as leave from './pages/leave.js';
+import * as expenses from './pages/expenses.js';
+import * as profit from './pages/profit.js';
 import * as myPayslips from './pages/my-payslips.js';
 import * as vendorQuotes from './pages/vendor-quotes.js';
 import * as backup from './pages/backup.js';
@@ -64,6 +67,9 @@ const ROUTES = {
   attendance: { page: attendance, title: '근태 관리', crumb: '인사관리', perm: 'attendance.view' },
   punch: { page: punch, title: '출퇴근', crumb: '내 근태', when: u => u.can_punch && !u.partner_id },
   overtime: { page: overtime, title: '추가 근무', crumb: '인사관리', when: u => u.can_punch && !u.partner_id },
+  leave: { page: leave, title: '연차·휴가', crumb: '인사관리', when: u => u.can_punch && !u.partner_id },
+  expenses: { page: expenses, title: '지출 관리', crumb: '손익관리', perm: 'expense.view' },
+  profit: { page: profit, title: '손익 관리', crumb: '손익관리', perm: 'profit.view' },
   staff: { page: staff, title: '직원 등록', crumb: '인사관리', perm: 'users.manage' },
   payroll: { page: payroll, title: '급여 관리', crumb: '인사관리', perm: 'payroll.manage' },
   outsource: { page: outsource, title: '도급 관리', crumb: '인사관리', perm: 'payroll.manage' },
@@ -100,7 +106,6 @@ function navLink(key, label, ico, current, extra = '') {
 
 function layout(current) {
   const u = state.user;
-  const soon = (label, ico) => `<div class="soon">${ico}<span>${label}</span><em>예정</em></div>`;
   app.innerHTML = `<div class="shell">
   <nav class="side" aria-label="주 메뉴">
     <div class="brand"><img src="assets/img/symbol-reverse.svg" alt="BP프렌즈 로고"><div><b>BP프렌즈</b><small>ERP</small></div></div>
@@ -118,14 +123,14 @@ function layout(current) {
       ${navLink('quote-prices', '고객사별 단가표', icon.doc, current)}</div>
     ${canSee('contracts') ? `<div class="nav nav-group"><div class="nav-title">계약관리</div>${navLink('contract-new', '계약 등록', icon.doc, current)}${navLink('contracts', '계약 조회', icon.shield, current)}</div>` : ''}
     ${canSee('partner-settlements') || canSee('settlement') ? `<div class="nav nav-group"><div class="nav-title">정산관리</div>${navLink('settlement-progress', '정산 진행', icon.dash, current)}${navLink('partner-settlements', '정산 검증', icon.wallet, current)}${navLink('settlement-maps', '매칭 관리', icon.shield, current)}${navLink('settlement-docs', '정산서 출력', icon.doc, current)}${navLink('settlement', '수송 정산', icon.chart, current)}${navLink('carrier-bills', '청구데이터', icon.truck, current)}</div>` : ''}` : ''}
-    <div class="nav nav-group"><div class="nav-title">인사관리</div>${navLink('staff', '직원 등록', icon.plus, current)}${navLink('attendance', '근태 관리', icon.clock, current)}${navLink('overtime', '추가 근무', icon.clock, current, '<span class="badge" data-ot-badge hidden></span>')}${navLink('payroll', '급여 관리', icon.wallet, current)}${navLink('outsource', '도급 관리', icon.bldg, current)}${navLink('labor', '임시직 관리', icon.wallet, current)}${isMobile() ? '' : navLink('my-payslips', '급여명세서', icon.doc, current)}</div>
+    <div class="nav nav-group"><div class="nav-title">인사관리</div>${navLink('staff', '직원 등록', icon.plus, current)}${navLink('attendance', '근태 관리', icon.clock, current)}${navLink('overtime', '추가 근무', icon.clock, current, '<span class="badge" data-ot-badge hidden></span>')}${navLink('leave', '연차·휴가', icon.doc, current, '<span class="badge" data-lv-badge hidden></span>')}${navLink('payroll', '급여 관리', icon.wallet, current)}${navLink('outsource', '도급 관리', icon.bldg, current)}${navLink('labor', '임시직 관리', icon.wallet, current)}${isMobile() ? '' : navLink('my-payslips', '급여명세서', icon.doc, current)}</div>
     ${canSee('supplies') ? `<div class="nav nav-group"><div class="nav-title">비품관리</div>${navLink('supplies', '비품 구매', icon.box, current, '<span class="badge" data-supply-badge hidden></span>')}${isMobile() ? navLink('supply-arrive', '비품 도착 등록', icon.box, current) : ''}${navLink('supply-stock', '비품 관리', icon.shield, current)}${navLink('supply-stats', '비품 현황', icon.chart, current)}</div>` : ''}
     <div class="nav nav-group"><div class="nav-title">기준정보</div>
       ${navLink('partners', '거래처 관리', icon.bldg, current)}
       ${navLink('places', '센터 등록', icon.pin, current)}
       ${navLink('options', '배차 기준정보', icon.truck, current)}
     </div>
-    ${u.internal ? `<div class="nav nav-group"><div class="nav-title">준비중</div>${soon('지출관리', icon.wallet)}${soon('손익관리', icon.chart)}</div>` : ''}
+    ${canSee('expenses') || canSee('profit') ? `<div class="nav nav-group"><div class="nav-title">손익관리</div>${navLink('profit', '손익 관리', icon.chart, current)}${navLink('expenses', '지출 관리', icon.wallet, current)}</div>` : ''}
     ${canSee('users') ? `<div class="nav nav-group"><div class="nav-title">설정</div>${navLink('users', '권한 관리', icon.shield, current, '<span class="badge" data-new-badge hidden></span>')}${navLink('backup', '백업', icon.box, current, '<span class="badge" data-backup-badge hidden>PC 보관</span>')}</div>` : ''}
     <div class="me"><div class="av">${esc(u.name.slice(0, 1))}</div><div><b>${esc(u.name)}</b><small>${esc(u.role_label)}</small></div><button type="button" data-password>비밀번호</button><button type="button" data-logout>로그아웃</button></div>
   </nav>
@@ -236,9 +241,10 @@ function showSubmissions(items, fresh) {
 
 /** 내가 승인할 추가 근무 신청 수 (수석, 대표는 수석 본인 신청만)와 확인할 새 가입자 수 */
 let lastOvertime = null, lastNew = null;
-function showOvertime({ n, newcomers = 0 }) {
+function showOvertime({ n, newcomers = 0, leaves = 0 }) {
   if (!canSee('overtime') || !['ceo', 'lead'].includes(state.user.role)) return;
   document.querySelectorAll('[data-new-badge]').forEach(b => { b.hidden = !newcomers; b.textContent = newcomers; b.title = `확인할 새 가입자 ${newcomers}명`; });
+  document.querySelectorAll('[data-lv-badge]').forEach(b => { b.hidden = !leaves; b.textContent = leaves; b.title = `승인할 휴가 ${leaves}건`; });
   if (lastNew !== null && newcomers > lastNew) toast('앱에 새로 가입한 직원이 있습니다. 권한 관리에서 확인해 주세요.');
   lastNew = newcomers;
   document.querySelectorAll('[data-ot-badge]').forEach(b => { b.hidden = !n; b.textContent = n; b.title = `승인할 추가 근무 ${n}건`; });

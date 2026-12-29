@@ -112,7 +112,7 @@ class ProgressController
     private static function guard(): void
     {
         SettlementController::guard();
-        try { // 업로드 뒤 setup.php(136) 전
+        try { // 업로드 뒤 setup.php(137) 전
             Db::value('SELECT 1 FROM settlement_marks LIMIT 1');
         } catch (\PDOException $e) {
             throw $e->getCode() === '42S02' ? new HttpException(409, '프로그램 업데이트(setup.php)를 마친 뒤 쓸 수 있습니다.') : $e;

@@ -24,7 +24,8 @@ export async function render(page, actions, rest, at) {
   const month = r.now.slice(0, 7), mine = r.days.filter(x => x.date.startsWith(month));
   const count = f => mine.filter(x => x.flags.includes(f)).length;
   const button = k => `<button type="button" class="punch-btn${(k === 'out') === working ? ' on' : ''}" data-punch="${k}">${KIND[k]}</button>`;
-  page.innerHTML = `${langBar()}${isMobile() ? installHint() : ''}
+  const survey = r.app_from && r.now.slice(0, 10) >= r.app_from && r.recent.some(x => x.source !== 'app' && x.scanned_at.slice(0, 10) >= r.app_from);
+  page.innerHTML = `${langBar()}${isMobile() ? installHint() : ''}${r.app_from ? `<div class="notice${survey ? '' : ' navy'}">${icon.clock}<div>${survey ? '설문으로 찍은 기록이 있습니다. 이제 이 화면에서만 찍어 주세요.' : `${esc(r.app_from)}부터 출퇴근은 이 화면에서만 찍습니다. 설문은 쓰지 않습니다.`}</div></div>` : ''}
     <section class="card punch"><div class="punch-now"><span data-date></span><b data-clock></b>
       <span class="sub">${working ? `${esc(md(r.last.scanned_at))} ${esc(hm(r.last.scanned_at))}에 출근했습니다` : r.last ? `마지막 기록 ${esc(md(r.last.scanned_at))} ${esc(hm(r.last.scanned_at))} ${KIND[r.last.kind]}` : '아직 찍은 기록이 없습니다'}</span></div>
       <form data-f><div class="field" data-pick></div>
@@ -33,6 +34,8 @@ export async function render(page, actions, rest, at) {
       <div class="punch-btns">${button('in')}${button('out')}</div>
       <p class="sub" data-msg role="status">누르는 순간에만 위치를 확인합니다.</p></section>
     ${ot ? `<a class="btn" href="#/overtime">${icon.plus}추가 근무 신청${ot.wait ? ` · 승인 대기 ${ot.wait}건` : ''}</a>` : ''}
+    ${r.leave ? `<a class="btn" href="#/leave">${icon.doc}연차·휴가 신청</a>` : ''}
+    ${r.leave_wait ? `<a class="notice navy" href="#/leave" style="text-decoration:none">${icon.doc}<div><b>승인할 휴가 ${r.leave_wait}건</b>이 있습니다. 눌러서 확인하세요.</div></a>` : ''}
     ${ot?.to_decide ? `<a class="notice navy" href="#/overtime" style="text-decoration:none">${icon.clock}<div><b>승인할 추가 근무 ${ot.to_decide}건</b>이 있습니다. 눌러서 확인하세요.</div></a>` : ''}
     ${r.to_approve ? `<a class="notice navy" href="#/attendance" style="text-decoration:none">${icon.clock}<div><b>승인할 출퇴근 ${r.to_approve}건</b>이 있습니다. 눌러서 근태 관리에서 확인하세요.</div></a>` : ''}
     ${r.requests.length ? `<section class="card"><div class="card-h"><h2>승인 요청</h2></div><div class="card-b punch-list">${r.requests.map(x => `<div><b>${esc(md(x.punched_at))} ${esc(hm(x.punched_at))}</b><span>${KIND[x.kind]}</span><span class="pill${x.status === 'wait' ? ' navy' : ' orange'}">${x.status === 'wait' ? '승인 대기' : '인정 안 됨'}</span><span class="sub">${esc(x.reason)}</span></div>`).join('')}</div></section>` : ''}

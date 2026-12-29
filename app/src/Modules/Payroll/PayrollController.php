@@ -12,6 +12,7 @@ use App\Core\Request;
 use App\Modules\Attendance\AttendanceController;
 use App\Modules\Attendance\Fixes;
 use App\Modules\Attendance\Judge;
+use App\Modules\Attendance\LeaveController;
 use App\Modules\Attendance\Overtime;
 use App\Modules\Attendance\PunchController;
 use App\Modules\Core\Affiliation;
@@ -88,6 +89,7 @@ class PayrollController
                 throw new HttpException(422, '유급휴가 날짜가 정산기간 밖입니다.');
             }
         }
+        $edits['leave'] = array_values(array_diff($edits['leave'], array_keys($t['off']))); // 승인된 휴가는 신청에서 읽으므로 따로 저장하지 않음
         if (!$t['final'] || ($edits['pay_on'] ?? null) === $t['final']['default_on']) {
             unset($edits['pay_on']);
         } elseif (isset($edits['pay_on']) && $edits['pay_on'] <= $t['to']) {
@@ -831,12 +833,16 @@ class PayrollController
         $changed = $at && $at['effective_on'] > $from && $this->profileAt($prof, $from);
         [$olds, $same] = $changed ? $this->olds($prof, $from, $to, $at['data']) : [[], false];
         if (($slip['result'] ?? null) !== null && !isset(json_decode($slip['result'], true)['olds'])) {
-            $olds = []; // 나눠 계산하기 전(v332 앞)에 확정한 것은 그때 방식으로 견줌
+            $olds = []; // 나눠 계산하기 전(v334 앞)에 확정한 것은 그때 방식으로 견줌
         }
         // 도급사나 외국인 임시직으로 고른 날은 급여에서 뺌 (12-28 사용자)
         $own = Groups::own(Groups::all()[(int)$u['id']] ?? [], $from, $to);
-        return ['olds' => $olds, 'same' => $same, 'user_id' => (int)$u['id'], 'user' => $u, 'from' => $from, 'to' => $to, 'pay_on' => $payOn, 'slip' => $slip, 'final' => $final, 'profile' => $own ? $at['data'] ?? null : null, 'own' => $own, 'away' => !$own,
-            'changed_on' => $changed ? $at['effective_on'] : null, 'edits' => json_decode($slip['edits'] ?? '[]', true) ?: []];
+        // 승인된 휴가: 연차·유급휴가는 유급일로, 반차는 나온 날이라 그대로 두고 알리기만 (12-29)
+        $off = array_filter(LeaveController::approved((int)$u['id']), fn($d) => $d >= $from && $d <= $to, ARRAY_FILTER_USE_KEY);
+        $edits = json_decode($slip['edits'] ?? '[]', true) ?: [];
+        $edits['leave'] = array_values(array_unique(array_merge($edits['leave'] ?? [], array_keys(array_intersect($off, ['annual', 'paid'])))));
+        return ['off' => $off, 'olds' => $olds, 'same' => $same, 'user_id' => (int)$u['id'], 'user' => $u, 'from' => $from, 'to' => $to, 'pay_on' => $payOn, 'slip' => $slip, 'final' => $final, 'profile' => $own ? $at['data'] ?? null : null, 'own' => $own, 'away' => !$own,
+            'changed_on' => $changed ? $at['effective_on'] : null, 'edits' => $edits];
     }
 
     private const MONEY = ['base' => 1, 'daily' => 1, 'hourly' => 1, 'meal' => 1, 'car' => 1, 'weekend_daily' => 1];
@@ -974,6 +980,12 @@ class PayrollController
         if ($wait) {
             $r['warn'][] = "승인을 기다리는 출퇴근이 {$wait}건 있습니다 (승인하면 급여에 들어감)";
         }
+        if (($half = count(array_intersect($t['off'], ['half']))) && $t['profile']['basis'] !== 'month') {
+            $r['warn'][] = "반차가 {$half}일 있습니다. 일급·시급 직원의 반차 유급분은 저절로 들어가지 않으니 더할 금액에 적어 주세요";
+        }
+        if (LeaveController::ready() && ($n = (int)Db::value("SELECT COUNT(*) FROM leave_requests WHERE user_id = ? AND status = 'wait' AND from_on <= ? AND to_on >= ?", [$t['user_id'], $t['to'], $t['from']]))) {
+            $r['warn'][] = "승인을 기다리는 휴가 신청이 {$n}건 있습니다 (승인하면 급여에 들어감)";
+        }
         $wait = Overtime::ready() ? (int)Db::value("SELECT COUNT(*) FROM overtime_requests WHERE user_id = ? AND status = 'wait' AND work_date BETWEEN ? AND ?", [$t['user_id'], $t['from'], $t['to']]) : 0;
         if ($wait) {
             $r['warn'][] = "승인을 기다리는 추가 근무 신청이 {$wait}건 있습니다 (승인하면 급여에 들어감)";
@@ -1014,7 +1026,7 @@ class PayrollController
             'id' => $s ? (int)$s['id'] : null, 'status' => $done ? 'confirmed' : ((int)($s['hold'] ?? 0) ? 'hold' : 'draft'),
             'confirmed_at' => $s['confirmed_at'] ?? null, 'sent_at' => $s['sent_at'] ?? null, 'seen_at' => $s['seen_at'] ?? null,
             'left_on' => $r['left_on'] ?? null, 'final' => $t['final'] ? array_intersect_key($t['final'], ['left_on' => 1, 'due' => 1, 'default_on' => 1]) : null,
-            'edits' => $done ? $r['edits'] : $t['edits'], 'profile' => $done ? $r['profile'] : $t['profile'], 'result' => ['days' => $this->asked($t, $r['days'] ?? [])] + $r, 'changed' => $done ? $this->changed($t, $r) : [], 'redo' => $done ? $this->redo($t, $r) : null, 'late_cut' => Settings::policy()['late_cut'], 'holidays' => array_values(array_filter(array_keys(Settings::holidays()), fn($d) => $d >= $t['from'] && $d <= $t['to'])),
+            'edits' => $done ? $r['edits'] : $t['edits'], 'profile' => $done ? $r['profile'] : $t['profile'], 'result' => ['days' => $this->asked($t, $r['days'] ?? [])] + $r, 'changed' => $done ? $this->changed($t, $r) : [], 'redo' => $done ? $this->redo($t, $r) : null, 'off' => (object)$t['off'], 'late_cut' => Settings::policy()['late_cut'], 'holidays' => array_values(array_filter(array_keys(Settings::holidays()), fn($d) => $d >= $t['from'] && $d <= $t['to'])),
             'slip' => self::paper($r + ['name' => $t['user']['name'], 'paid_on' => $t['pay_on'], 'profile' => $t['profile']], $t['user_id'])];
         return $out;
     }

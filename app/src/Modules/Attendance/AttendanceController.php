@@ -218,6 +218,38 @@ class AttendanceController
         return ['ok' => true];
     }
 
+    /** 앱과 설문 가운데 무엇으로 찍는지 최근 14일을 사람마다 (12-29: 앱 출퇴근 통일). 앱 전용 시작일은 알리기만 하고 설문 기록을 버리지 않음 */
+    public function usage(Request $req): array
+    {
+        $this->ready();
+        $from = date('Y-m-d', strtotime('-13 day'));
+        $start = $this->all()['app_from'] ?? null ?: null;
+        $who = [];
+        foreach (Overtime::people() as $u) {
+            $who[PunchController::workerKey($u)] = ['name' => $u['name'], 'account' => true, 'consent' => !empty($u['location_consent_at'])];
+        }
+        $rows = [];
+        foreach (Db::all("SELECT worker_key, MAX(worker) AS worker, MAX(company) AS company, MAX(center) AS center, COUNT(DISTINCT IF(source = 'app', work_date, NULL)) AS app, COUNT(DISTINCT IF(source <> 'app', work_date, NULL)) AS survey,
+            COUNT(DISTINCT IF(source <> 'app' AND work_date >= ?, work_date, NULL)) AS late, MAX(work_date) AS last FROM attendance_scans WHERE work_date >= ? AND removed_at IS NULL GROUP BY worker_key", [$start ?? '9999-12-31', $from]) as $r) {
+            $a = $who[$r['worker_key']] ?? ['name' => $r['worker'], 'account' => false, 'consent' => false];
+            $rows[] = $a + ['company' => Affiliation::shown($r['company']), 'center' => $r['center'], 'app' => (int)$r['app'], 'survey' => (int)$r['survey'], 'late' => $a['account'] ? (int)$r['late'] : 0, 'last' => $r['last']];
+        }
+        return ['from' => $from, 'today' => date('Y-m-d'), 'start' => $start, 'items' => $rows, 'can_edit' => Auth::can('attendance.edit')];
+    }
+
+    public function saveUsage(Request $req): array
+    {
+        $this->ready();
+        $v = trim((string)$req->get('start', ''));
+        if ($v !== '' && (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $v, $m) || !checkdate((int)$m[2], (int)$m[3], (int)$m[1]))) {
+            throw HttpException::validation(['start' => '날짜를 확인해 주세요.']);
+        }
+        $old = $this->all()['app_from'] ?? null;
+        $this->save(['app_from' => $v === '' ? null : $v]);
+        Audit::log('attendance', 'app_from', null, 'update', ['from' => $old, 'to' => $v]);
+        return ['ok' => true];
+    }
+
     /** 새 연결 키. 서버에는 해시만 남기고 이전 키는 바로 못 쓰게 됨 */
     public function newKey(Request $req): array
     {

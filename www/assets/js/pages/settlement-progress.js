@@ -6,7 +6,7 @@ import { liveComma } from './quotes.js';
 const STATE = { none: ['자료 전', ''], data: ['자료 있음', 'navy'], draft: ['확인 중', 'orange'], done: ['확정', 'green'] };
 const ymText = ym => `${ym.slice(0, 4)}년 ${Number(ym.slice(5))}월`;
 const md = d => d ? `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}` : '';
-const SIDE = { customer: { inv: '계산서 발행', due: '입금 예정일', paid: '입금', wait: '미입금', on: '입금일' }, partner: { inv: '계산서 받음', due: '지급 예정일', paid: '지급', wait: '미지급', on: '지급일' } };
+const SIDE = { customer: { inv: '계산서 발행', due: '입금 예정일', paid: '입금', wait: '미입금', on: '입금일' }, partner: { ask: '계산서 받기', inv: '계산서 받음', due: '지급 예정일', paid: '지급', wait: '미지급', on: '지급일' } };
 let ym = '', side = 'customer', open = false;
 
 export async function render(page, actions) {
@@ -49,7 +49,7 @@ export async function render(page, actions) {
       if (m.paid_on) continue;
       if (side === 'customer' && !d.mailed_at && !m.invoiced_on) out.push(`${who}정산서 보내기`);
       else if (d.mail_changed && !m.invoiced_on) out.push(`${who}금액이 바뀜, 정산서 다시 보내기`);
-      else if (!m.invoiced_on) out.push(`${who}${S.inv}`);
+      else if (!m.invoiced_on) out.push(`${who}${S.ask || S.inv}`);
       else out.push(`${who}${S.paid} 확인${m.due_on ? ` (${md(m.due_on)}${m.due_on < today() ? ' 지남' : ''})` : ''}`);
     }
     return out;

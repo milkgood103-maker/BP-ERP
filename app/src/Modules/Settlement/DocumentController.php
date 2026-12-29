@@ -288,7 +288,7 @@ class DocumentController
     }
 
     /** 그 달에 확정한 정산본의 줄 */
-    private static function rows(string $ym, ?string $customer = null): array
+    public static function rows(string $ym, ?string $customer = null): array
     {
         $out = [];
         foreach (Db::all("SELECT r.settlement_id, s.partner_name, s.file_name, s.vat_in, r.bill_row_id, r.section, r.customer_name, r.order_no, r.data, r.calc, r.resolve_as FROM partner_settlement_rows r JOIN partner_settlements s ON s.id = r.settlement_id

@@ -78,14 +78,29 @@ export async function render(page, actions) {
 
   // 휴대폰은 보기만: 엑셀 저장과 시트 연결은 PC 에서
   const sitesBtn = editable ? `<button type="button" class="btn" data-sites>${icon.pin}근무지 위치</button><button type="button" class="btn" data-shifts>${icon.clock}근무조 설정</button>` : '';
+  const usageBtn = `<button type="button" class="btn" data-usage>앱 사용 현황</button>`;
   const urlBtn = `<button type="button" class="btn" data-app-url>${icon.link}앱설치주소공유</button>`;
-  actions.innerHTML = isMobile() ? urlBtn + sitesBtn : `<button type="button" class="btn" data-app-pdf>${icon.down}앱설치메뉴얼</button>${urlBtn}${sitesBtn}<button type="button" class="btn" data-xlsx>${icon.down}월간 근태 엑셀</button>${editable ? `<button type="button" class="btn" data-link>${icon.link}시트 연결</button>` : ''}`;
+  actions.innerHTML = isMobile() ? urlBtn + usageBtn + sitesBtn : `<button type="button" class="btn" data-app-pdf>${icon.down}앱설치메뉴얼</button>${urlBtn}${usageBtn}${sitesBtn}<button type="button" class="btn" data-xlsx>${icon.down}월간 근태 엑셀</button>${editable ? `<button type="button" class="btn" data-link>${icon.link}시트 연결</button>` : ''}`;
+  actions.querySelector('[data-usage]').onclick = () => usage().catch(fail);
   actions.querySelector('[data-app-pdf]')?.addEventListener('click', installManual);
   actions.querySelector('[data-app-url]').onclick = async () => { await copyText(INSTALL_URL); toast('앱 설치 주소를 복사했습니다. 카톡에 붙여넣어 보내세요.'); };
   actions.querySelector('[data-xlsx]')?.addEventListener('click', excel);
   actions.querySelector('[data-link]')?.addEventListener('click', () => connect().catch(fail));
   actions.querySelector('[data-sites]')?.addEventListener('click', () => sites().catch(fail));
   actions.querySelector('[data-shifts]')?.addEventListener('click', () => shiftSetup().catch(fail));
+
+  /** 앱과 설문 가운데 무엇으로 찍는지 (12-29: 앱 출퇴근 통일) */
+  async function usage() {
+    const r = await api('/attendance/usage');
+    const kind = x => (x.late ? 0 : !x.account ? 3 : x.survey && !x.app ? 1 : x.survey ? 2 : 4);
+    const LABEL = [['시작일 뒤에도 설문', 'orange'], ['설문만 씀', 'orange'], ['앱과 설문 섞어 씀', 'navy'], ['앱 계정 없음', ''], ['앱만 씀', 'green']];
+    const list = r.items.map(x => ({ ...x, kind: kind(x) })).sort((a, b) => a.kind - b.kind || a.name.localeCompare(b.name, 'ko')), n = k => list.filter(x => x.kind === k).length;
+    const m = modal('앱 사용 현황', `<div style="display:flex;gap:6px;flex-wrap:wrap">${LABEL.map(([l, c], k) => (n(k) ? `<span class="pill ${c}">${l} ${n(k)}명</span>` : '')).join('')}</div>
+      ${r.can_edit ? `<div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap"><label class="field">앱으로만 찍는 날 (이 날부터)<input type="date" class="inp" name="start" value="${esc(r.start || '')}"></label><button type="button" class="btn" data-save>저장</button></div>` : ''}
+      <span class="sub">시작일을 정하면 직원의 출퇴근 화면에 안내가 나오고, 그 뒤에도 설문을 쓰는 사람을 여기서 알려 줍니다. 급여가 빠지지 않게 설문 기록도 계속 계산합니다. 모두 앱으로 바뀌면 구글 설문의 응답 받기를 꺼 주세요.</span>
+      <div class="scroll-x"><table class="t"><thead><tr><th>이름</th><th>소속</th><th>센터</th><th class="r">앱</th><th class="r">설문</th><th>상태</th></tr></thead><tbody>${list.map(x => `<tr><td><b>${esc(x.name)}</b></td><td>${esc(x.company || '')}</td><td>${esc(x.center || '')}</td><td class="r">${x.app}일</td><td class="r">${x.survey}일</td><td><span class="pill ${LABEL[x.kind][1]}">${LABEL[x.kind][0]}</span></td></tr>`).join('') || `<tr><td colspan="6" class="empty">최근 14일 기록이 없습니다.</td></tr>`}</tbody></table></div>`, { wide: true });
+    m.el.querySelector('[data-save]')?.addEventListener('click', async () => { try { await api('/attendance/usage', { method: 'PUT', body: { start: m.el.querySelector('[name=start]').value } }); toast('저장했습니다.'); m.close(); usage().catch(fail); } catch (e) { showErrors(m.el, e); } });
+  }
 
   // 그 달 전체 + 앞 7일(최근에 나온 사람 확인용)을 한 번에 받아 화면에서 나눔
   async function load(force) {
