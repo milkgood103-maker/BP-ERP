@@ -84,7 +84,7 @@ class VendorQuoteController
             FROM vendor_quote_items i JOIN vendor_quotes v ON v.id = i.quote_id LEFT JOIN partners p ON p.id = v.vendor_partner_id
             WHERE i.price IS NOT NULL ORDER BY v.quote_date DESC, v.id DESC, i.sort LIMIT 5000');
         return ['items' => array_map(fn($r) => ['id' => (int)$r['id'], 'quote_id' => (int)$r['quote_id'], 'vat_included' => (int)$r['vat_included'],
-            'price' => $r['vat_included'] ? (int)round($r['price'] / 1.1) : $r['price'] + 0] + $r, $rows)];
+            'price' => $r['vat_included'] ? (int)round($r['price'] / 1.1) : $r['price'] + 0] + $r, $rows), 'currents' => CurrentController::all()];
     }
 
     public function show(Request $req): array

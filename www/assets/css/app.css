@@ -318,6 +318,9 @@ body.m .dmap { flex: none; height: 200px; min-height: 0; }
 .q-grid td.neg { color: var(--orange); font-weight: 700; }
 .vq-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 0 20px 14px; }
 .t.vq-cmp td { padding: 9px 12px; } .t.vq-cmp td.r .stack { align-items: flex-end; } .t.vq-cmp td[rowspan] { vertical-align: top; } .t.vq-cmp tr.g0:not(:first-child) td { border-top: 1px solid var(--line); }
+.t.vq-cmp tr.cur td:not([rowspan]) { background: var(--navy-ll); } .vq-g { color: var(--green); } .vq-o { color: var(--orange); }
+.vq-month { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; padding: 14px 16px 10px; } .vq-month h2 { margin: 0; font-size: 15px; } [data-month]:not(:empty) { border-bottom: 8px solid var(--bg); }
+.vq-src { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; width: 100%; padding: 8px 6px; border: 0; border-bottom: 1px solid var(--line-l); background: transparent; font-size: 13px; text-align: left; } .vq-src:hover, .vq-src[aria-pressed="true"] { background: var(--navy-ll); }
 .vq-file { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 13.5px; } .vq-file span { overflow-wrap: anywhere; }
 .q-grid .inp.bad { border-color: var(--orange); color: var(--orange); }
 .q-remarks { display: flex; flex-direction: column; gap: 8px; font-size: 13px; }

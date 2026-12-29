@@ -1,35 +1,42 @@
 // 협력사 견적 (12-29 사용자): 협력사에서 받은 견적을 등록·관리하고 협력사끼리 단가를 비교. 우리 원가라 quote.cost 권한만 봄
 import { api, can, esc, fail, icon, options, toast, today } from '../core.js';
-import { compareTable, expired, matches, STATUS } from '../vendor-compare.js';
+import { compareTable, expired, groupLines, matches, monthlyTable, STATUS } from '../vendor-compare.js';
+import { editCurrent } from '../vendor-current.js';
 import { download } from '../xlsx.js';
 import { editPartner } from './partners.js';
 import { comma, liveComma } from './quotes.js';
 
 let filter = { q: '', status: '', category: '' }, tab = 'list';
 const COLS = [['category', '분류', 120], ['item', '품목', 150], ['spec', '규격', 120], ['unit', '단위', 84], ['price', '단가', 104], ['note', '조건 (최소 수량, 약정 등)', 200]];
+const dl = (id, list) => `<datalist id="${id}">${list.map(x => `<option value="${esc(x)}">`).join('')}</datalist>`;
 const canEdit = () => can('quote.edit');
 
 export async function render(page, actions, rest) {
   if (rest[0]) return editor(page, actions, rest[0], rest[1]);
   const meta = await api('/vendor-quotes/meta');
-  if (canEdit()) actions.innerHTML = `<a class="btn primary" href="#/vendor-quotes/new" style="text-decoration:none;color:#fff">${icon.plus}협력사 견적 등록</a>`;
+  if (canEdit()) actions.innerHTML = `<button type="button" class="btn" data-now>현재 단가 적기</button><a class="btn primary" href="#/vendor-quotes/new" style="text-decoration:none;color:#fff">${icon.plus}협력사 견적 등록</a>`;
   page.innerHTML = `<section class="card"><div class="vq-bar" style="padding:14px 16px;border-bottom:1px solid var(--line)">
       <div class="seg" aria-label="보기"><button type="button" data-tab="list" aria-pressed="${tab === 'list'}">받은 견적</button><button type="button" data-tab="cmp" aria-pressed="${tab === 'cmp'}">단가 비교</button></div>
       <select class="inp" data-f="category" aria-label="분류" style="width:auto"><option value="">모든 분류</option>${options(meta.categories.map(x => ({ id: x, name: x })), filter.category)}</select>
       <select class="inp" data-f="status" aria-label="상태" style="width:auto"><option value="">모든 상태</option>${options(Object.entries(meta.statuses).map(([id, name]) => ({ id, name })), filter.status)}</select>
       <input class="inp" data-f="q" placeholder="협력사, 품목, 제목, 고객사 검색" aria-label="협력사 견적 검색" value="${esc(filter.q)}" style="flex:1 1 220px;max-width:380px">
-      <span class="sub" data-count style="margin-left:auto"></span></div><div class="scroll-x" data-list></div></section>`;
-  let seq = 0, lines = null;
+      <span class="sub" data-count style="margin-left:auto"></span></div><div class="scroll-x" data-month></div><div class="scroll-x" data-list></div></section>${['category', 'item', 'spec', 'unit'].map(k => dl('vq-' + k, meta[k === 'category' ? 'categories' : k + 's'])).join('')}${dl('vq-vendor', meta.vendors)}`;
+  let seq = 0, lines = null, groups = [];
+  const month = page.querySelector('[data-month]');
   const box = page.querySelector('[data-list]'), count = page.querySelector('[data-count]');
   async function load() {
     const my = ++seq;
+    if (tab !== 'cmp') month.innerHTML = '';
     if (tab === 'cmp') {
-      const got = lines || (await api('/vendor-quotes/lines')).items;
+      const got = lines || await api('/vendor-quotes/lines');
       lines = got;
       if (my !== seq) return;
-      const list = got.filter(x => (!filter.category || x.category === filter.category) && (!filter.status || x.status === filter.status) && matches(x, filter.q));
-      count.textContent = '협력사마다 가장 최근 견적의 단가';
-      box.innerHTML = list.length ? compareTable(list) : '<div class="empty">비교할 단가가 없습니다.</div>';
+      const list = got.items.filter(x => (!filter.category || x.category === filter.category) && (!filter.status || x.status === filter.status) && matches(x, filter.q));
+      count.textContent = '현재 운영 단가와 협력사별 최근 견적 비교';
+      groups = groupLines(list, got.currents, c => !filter.status && (!filter.category || c.category === filter.category) && matches(c, filter.q));
+      const sum = monthlyTable(groups);
+      month.innerHTML = sum ? `<div class="vq-month"><h2>지금 운영과 월 비용 비교</h2><span class="sub">월 사용량을 적은 품목만 셉니다. 기한이 지난 단가와 미채택 견적은 뺍니다.</span></div>${sum}` : '';
+      box.innerHTML = groups.length ? compareTable(groups, { edit: canEdit() }) : '<div class="empty">비교할 단가가 없습니다.</div>';
       return;
     }
     const { items } = await api('/vendor-quotes', { query: filter });
@@ -53,6 +60,13 @@ export async function render(page, actions, rest) {
       tr.onkeydown = e => { if (e.key === 'Enter') tr.onclick(); };
     });
   }
+  const saved = () => { lines = null; tab = 'cmp'; page.querySelectorAll('[data-tab]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.tab === tab))); return load(); };
+  actions.querySelector('[data-now]')?.addEventListener('click', () => editCurrent({}, saved));
+  box.addEventListener('click', e => {
+    const cur = e.target.closest('[data-cur]'), add = e.target.closest('[data-new]');
+    if (cur) { const c = lines.currents.find(x => x.id === Number(cur.dataset.cur)); editCurrent({ ...c, vendor_name: c.vendor }, saved); }
+    if (add) { const { category, item, spec, unit } = groups[add.dataset.new]; editCurrent({ category, item, spec, unit }, saved); }
+  });
   page.querySelectorAll('[data-tab]').forEach(b => { b.onclick = () => { tab = b.dataset.tab; page.querySelectorAll('[data-tab]').forEach(x => x.setAttribute('aria-pressed', String(x === b))); load().catch(fail); }; });
   let t;
   page.querySelectorAll('[data-f]').forEach(el => { el[el.tagName === 'SELECT' ? 'onchange' : 'oninput'] = () => { filter[el.dataset.f] = el.value.trim(); clearTimeout(t); t = setTimeout(() => load().catch(fail), el.tagName === 'SELECT' ? 0 : 200); }; });
@@ -84,7 +98,6 @@ async function editor(page, actions, idText, fromId) {
     ${!isNew && edit ? `<a class="btn" href="#/vendor-quotes/new/${v.id}" style="text-decoration:none">다시 받은 견적 등록</a>` : ''}
     ${!isNew && can('quote.delete') ? '<button type="button" class="btn" data-del>삭제</button>' : ''}
     ${edit ? `<button type="button" class="btn primary" data-save>${isNew ? '등록' : '저장'}</button>` : ''}`;
-  const dl = (id, list) => `<datalist id="${id}">${list.map(x => `<option value="${esc(x)}">`).join('')}</datalist>`;
   page.innerHTML = `
     ${from ? '<div class="notice navy">앞 견적의 내용을 가져왔습니다. 바뀐 단가를 고치고 견적일을 확인한 뒤 등록하세요. 앞 견적은 이전 단가로 남습니다.</div>' : ''}
     <section class="card"><div class="card-h"><h2>받은 견적</h2>
