@@ -32,7 +32,7 @@ class ChargeCalculator
             }
             unset($l);
             foreach ($lines as &$l) {
-                $l['ratio'] = $sum > 0 ? round($l['amount'] / $sum, 4) : 0;
+                $l['ratio'] = $sum > 0 ? round($l['amount'] / $sum, 6) : 0;
             }
             unset($l);
             return ['total' => $sum, 'lines' => $lines];
@@ -56,7 +56,7 @@ class ChargeCalculator
         $maxIdx = 0;
         foreach ($lines as $i => &$l) {
             $ratio = (float)($l[$field] ?? 0) / $qtySum;
-            $l['ratio'] = round($ratio, 4);
+            $l['ratio'] = round($ratio, 6);
             $l['amount'] = (int)floor($total * $ratio + 0.5);
             $allocated += $l['amount'];
             if ($l['amount'] > $lines[$maxIdx]['amount']) {
@@ -81,5 +81,16 @@ class ChargeCalculator
         $top = array_search(max($ratios), $ratios, false);
         $out[$top] += $total - array_sum($out);
         return $out;
+    }
+
+    /**
+     * share 와 같은 규칙의 SQL. 청구 줄은 x, 배차는 d 로 부르는 조회에서만
+     * @param string $value 나눌 금액 (예: d.extra_sale). 비어 있으면 0
+     */
+    public static function shareSql(string $value): string
+    {
+        $v = "COALESCE($value, 0)";
+        return "(ROUND($v * x.ratio) + IF(x.id = (SELECT y.id FROM dispatch_charges y WHERE y.dispatch_id = x.dispatch_id ORDER BY y.ratio DESC, y.id LIMIT 1),
+            $v - (SELECT SUM(ROUND($v * z.ratio)) FROM dispatch_charges z WHERE z.dispatch_id = x.dispatch_id), 0))";
     }
 }

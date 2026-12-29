@@ -147,7 +147,7 @@ class DispatchController
             $this->allowConfirmed($names, $data['load_at'], $in);
             Audit::log('transport', 'dispatch', $id, 'create', ['dispatch_no' => $data['dispatch_no'], 'sale' => $data['sale_amount'], 'purchase' => $data['purchase_amount']] + ($names ? ['confirmed_edit' => implode(', ', $names)] : []));
             return $id;
-        });
+        }, 3);
         return ['id' => $id, 'dispatch_no' => Db::value('SELECT dispatch_no FROM dispatches WHERE id = ?', [$id]), 'suggest_centers' => $this->suggestCenters($data), 'center_contacts_saved' => $saved];
     }
 
@@ -359,11 +359,12 @@ class DispatchController
         if ($d['status'] !== 'cancelled') {
             $this->assertNotConfirmed($d);
         }
+        $files = AttachmentController::filesOf((int)$d['id']);
         Db::transaction(function () use ($d) {
-            AttachmentController::deleteFilesFor((int)$d['id']);
             Db::query('DELETE FROM dispatches WHERE id = ?', [$d['id']]);
             Audit::log('transport', 'dispatch', (int)$d['id'], 'delete', ['dispatch_no' => $d['dispatch_no'], 'customer_id' => $d['customer_id'], 'sale' => $d['sale_amount'], 'purchase' => $d['purchase_amount']]);
         });
+        AttachmentController::deleteFiles($files); // DB에서 지워진 것이 확실한 뒤에
         return ['ok' => true];
     }
 
@@ -919,8 +920,11 @@ class DispatchController
     private function nextNumber(string $loadAt): string
     {
         $prefix = 'TR-' . date('ymd', strtotime($loadAt)) . '-';
-        $last = Db::value('SELECT dispatch_no FROM dispatches WHERE dispatch_no LIKE ? ORDER BY dispatch_no DESC LIMIT 1 FOR UPDATE', [$prefix . '%']);
-        $seq = $last ? (int)substr($last, -3) + 1 : 1;
+        $day = date('Y-m-d', strtotime($loadAt));
+        $max = (int)Db::value('SELECT MAX(CAST(SUBSTRING(dispatch_no, ?) AS UNSIGNED)) FROM dispatches WHERE dispatch_no LIKE ?', [strlen($prefix) + 1, $prefix . '%']);
+        // 그 날의 줄 하나만 잠가 차례로 받음. 지운 배차의 번호도 다시 쓰지 않음 (12-29)
+        Db::query('INSERT INTO dispatch_numbers (day, last) VALUES (?, ?) ON DUPLICATE KEY UPDATE last = GREATEST(last, ?) + 1', [$day, $max + 1, $max]);
+        $seq = (int)Db::value('SELECT last FROM dispatch_numbers WHERE day = ?', [$day]);
         return $prefix . str_pad((string)$seq, 3, '0', STR_PAD_LEFT);
     }
 

@@ -169,13 +169,15 @@ class SettlementController
     /** 청구처별 묶음. 청구처가 비어 있는 옛 줄은 고객사 본인을 청구처로 봄 */
     private function billingGroups(string $base, array $p): array
     {
+        $exSale = ChargeCalculator::shareSql('d.extra_sale');
+        $buy = ChargeCalculator::shareSql('d.purchase_amount + d.extra_purchase');
         $rows = Db::all(
             "SELECT COALESCE(b.bill_partner_id, pc.id) AS partner_id, IF(bp.id IS NULL, COALESCE(b.name, c.name), COALESCE(bp.short_name, bp.name)) AS name,
                     IF(bp.id IS NULL, COALESCE(b.biz_no, c.biz_no), bp.biz_no) AS biz_no,
                     bp.is_customer, bp.is_operator, bp.is_carrier,
                     x.customer_id, c.name AS customer_name,
-                    COUNT(DISTINCT d.id) AS trips, SUM(x.amount) + ROUND(SUM(d.extra_sale * x.ratio)) AS sale,
-                    ROUND(SUM(d.extra_sale * x.ratio)) AS extra_sale, ROUND(SUM((d.purchase_amount + d.extra_purchase) * x.ratio)) AS purchase,
+                    COUNT(DISTINCT d.id) AS trips, SUM(x.amount) + SUM($exSale) AS sale,
+                    SUM($exSale) AS extra_sale, SUM($buy) AS purchase,
                     SUM(d.distance_km * x.ratio) AS distance_km, SUM(d.split_basis IS NOT NULL) AS split_trips
              FROM dispatch_charges x JOIN dispatches d ON d.id = x.dispatch_id
              JOIN customers c ON c.id = x.customer_id
@@ -251,8 +253,8 @@ class SettlementController
                 return ['rows' => []];
             }
             $rows = Db::all(
-                "SELECT $cols, x.amount AS sale, ROUND(d.extra_sale * x.ratio) AS extra_sale,
-                        ROUND(d.purchase_amount * x.ratio) AS purchase, ROUND(d.extra_purchase * x.ratio) AS extra_purchase,
+                "SELECT $cols, x.amount AS sale, " . ChargeCalculator::shareSql('d.extra_sale') . " AS extra_sale,
+                        " . ChargeCalculator::shareSql('d.purchase_amount + d.extra_purchase') . " - " . ChargeCalculator::shareSql('d.extra_purchase') . " AS purchase, " . ChargeCalculator::shareSql('d.extra_purchase') . " AS extra_purchase,
                         d.haul_amount AS haul, $exHaul AS extra_haul, x.ratio, COALESCE(b.bill_partner_id, pc.id) AS grp, x.customer_id AS grp_customer
                  FROM dispatch_charges x JOIN dispatches d ON d.id = x.dispatch_id $joins
                  LEFT JOIN billing_accounts b ON b.id = x.billing_account_id LEFT JOIN partners pc ON pc.customer_id = x.customer_id
@@ -412,7 +414,7 @@ class SettlementController
         }
         $rows = Db::all(
             "SELECT d.dispatch_no, d.load_at, d.eta_at, d.arrived_at, ce.name AS center, d.origin, d.origin_address, d.waypoints, d.destination, d.destination_address, d.vehicle_type, d.distance_km,
-                    c.name AS customer, xc.name AS bill_customer, COALESCE(COALESCE(bp.short_name, bp.name), b.name) AS billing, x.amount AS charge, x.ratio, d.sale_amount, d.extra_sale, d.extra_purchase,
+                    c.name AS customer, xc.name AS bill_customer, COALESCE(COALESCE(bp.short_name, bp.name), b.name) AS billing, x.amount AS charge, " . ChargeCalculator::shareSql('d.extra_sale') . " AS charge_extra, d.sale_amount, d.extra_sale, d.extra_purchase,
                     (SELECT GROUP_CONCAT(CONCAT(e.kind, IF(e.waypoint IS NULL, '', CONCAT('(', e.waypoint, ')')), ' ', e.sale_amount, '/', e.purchase_amount) ORDER BY e.sort SEPARATOR ', ') FROM dispatch_extras e WHERE e.dispatch_id = d.id) AS extras,
                     ca.name AS carrier, hc.name AS haul_carrier, d.haul_amount, d.plate_no, d.purchase_amount, d.billing_type, d.fault_reason, d.split_basis, d.status,
                     (SELECT COUNT(*) FROM dispatch_attachments a WHERE a.dispatch_id = d.id AND a.kind = 'pod') AS pod
@@ -431,7 +433,7 @@ class SettlementController
         $out = array_map(fn($r) => [
             $r['dispatch_no'], $r['load_at'], $r['eta_at'], $r['arrived_at'], $r['center'], DispatchController::placeText($r['origin'], $r['origin_address']), implode(' → ', DispatchController::waypointList($r['waypoints'] ?? '')), DispatchController::placeText($r['destination'], $r['destination_address']), $r['vehicle_type'], $r['distance_km'],
             $r['customer'], $r['billing_type'] === 'company_fault' ? '당사 귀책' : ($r['split_basis'] ? '합적 분할(' . (ChargeCalculator::LABELS[$r['split_basis']] ?? '') . ')' : '고객사 청구'),
-            $r['bill_customer'], $r['billing'], $canSale ? $r['charge'] ?? 0 : null, $canSale ? (int)round($r['extra_sale'] * ($r['ratio'] ?? 1)) : null, $r['sale_amount'], $r['carrier'], $r['plate_no'], $r['purchase_amount'], $r['extra_purchase'], $r['extras'], $r['haul_carrier'], $r['haul_amount'],
+            $r['bill_customer'], $r['billing'], $canSale ? $r['charge'] ?? 0 : null, $canSale ? (int)($r['charge_extra'] ?? $r['extra_sale']) : null, $r['sale_amount'], $r['carrier'], $r['plate_no'], $r['purchase_amount'], $r['extra_purchase'], $r['extras'], $r['haul_carrier'], $r['haul_amount'],
             $r['fault_reason'], DispatchController::STATUSES[$r['status']] ?? $r['status'],
         ], $rows);
         Response::csv("배차상세_$ym.csv", ['배차번호', '상차일시', '도착예정', '도착', '센터', '상차지', '경유지', '하차지', '톤수', '거리(km)', '고객사', '청구구분', '청구 고객사', '청구처', '청구액', '추가비 청구', '배차 총매출(운임)', '운영사(1차)', '차량번호', '매입(운임)', '추가비 지급', '추가비 내역(청구/지급)', '수송사', '수송 운임', '귀책사유', '상태'], $out);

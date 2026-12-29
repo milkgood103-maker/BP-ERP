@@ -7,6 +7,7 @@ use App\Core\Audit;
 use App\Core\Db;
 use App\Core\HttpException;
 use App\Core\Request;
+use App\Modules\Transport\ChargeCalculator;
 use App\Modules\Transport\DispatchController;
 
 /**
@@ -277,17 +278,12 @@ class TripMatch
             }
             foreach ($by as $id => $list) {
                 $t = &$out[$id];
-                $done = [0.0, 0.0, 0.0, 0.0];
-                $sum = array_sum(array_column($list, 'ratio'));
+                // 수송 정산과 같은 규칙: 원 단위 차액은 비율이 가장 큰 줄에 (12-29)
+                $of = array_map(fn($v) => ChargeCalculator::share((int)round($v), array_map('floatval', array_column($list, 'ratio'))), [$t['purchase'], $t['haul'], $t['extra'][1], $t['extra'][2], $t['extra'][0]]);
                 foreach ($list as $i => $x) {
                     $ratio = (float)$x['ratio'];
-                    $last = $i === count($list) - 1 && abs($sum - 1) < 0.01;
-                    $part = [];
-                    foreach ([$t['purchase'], $t['haul'], $t['extra'][1], $t['extra'][2]] as $k => $v) {
-                        $part[$k] = $last ? $v - $done[$k] : round($v * $ratio);
-                        $done[$k] += $part[$k];
-                    }
-                    $extra = round($t['extra'][0] * $ratio);
+                    $part = array_map(fn($a) => (float)$a[$i], $of);
+                    $extra = $part[4];
                     $t['shares'][] = ['name' => $contracts[Calc::plain($x['bill_name'])] ?? $contracts[Calc::plain($x['customer'])] ?? $x['bill_name'], 'customer' => $x['customer'], 'bill' => $x['bill_name'], 'ratio' => $ratio,
                         'sale' => (float)$x['amount'] + $extra, 'purchase' => $part[0], 'haul' => $part[1], 'extra' => [$extra, $part[2], $part[3]]];
                 }

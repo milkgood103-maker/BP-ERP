@@ -112,7 +112,8 @@ class Db
         self::query("UPDATE $table SET $set WHERE id = :__id", $data);
     }
 
-    public static function transaction(callable $fn)
+    /** @param int $tries 다른 저장과 겹쳐 DB가 물린 것(1213·1205)이면 이만큼까지 다시 함. $fn 이 여러 번 불려도 되는 것만 */
+    public static function transaction(callable $fn, int $tries = 1)
     {
         $pdo = self::pdo();
         $pdo->beginTransaction();
@@ -122,6 +123,10 @@ class Db
             return $result;
         } catch (\Throwable $e) {
             $pdo->rollBack();
+            if ($tries > 1 && $e instanceof \PDOException && in_array($e->errorInfo[1] ?? 0, [1213, 1205], true)) {
+                usleep(random_int(20000, 120000));
+                return self::transaction($fn, $tries - 1);
+            }
             throw $e;
         }
     }

@@ -160,5 +160,22 @@ check('퇴사 뒤 평일을 빠진 날로 세지 않음', $rest['missing'], []);
 $t = $go('2026-11-21', '2026-12-22', Leaving::plan($m21, '2026-12-22', '2026-12-01', []), ['kind' => 'business', 'basis' => 'day', 'daily' => 100000, 'base' => 0, 'meal' => 0, 'car' => 0]);
 check('임시직 일급', [$t['gross'], $won($t['deduct'])], [1600000, ['tax' => 48000, 'local' => 4800]]);
 
+// 정산기간 가운데 인상 (12-29): 12/9(수)부터 기본급 313.5만 → 330만. 평일 20일 가운데 앞 12일, 뒤 8일
+$old = [['to' => '2026-12-08', 'p' => $base]];
+$raise = fn(array $p, array $days, array $olds, array $edits = []) => Calc::run($p + $base, '2026-11-21', '2026-12-20', array_values($days), $edits, ['ordinary_all' => 0] + Settings::DEFAULTS, $rate, [], null, $olds);
+$r = $raise(['base' => 3300000], $week, $old);
+check('인상: 기본급은 날수만큼 나누고 같은 식대는 한 줄', array_map(fn($x) => [$x['name'], $x['amount']], $r['pay']), [['기본급 (11/21~12/8)', 1881000], ['기본급 (12/9~12/20)', 1320000], ['식대', 200000]]);
+$d = $week;
+$d['2026-12-03'] = $day('2026-12-03', '08:00', '19:00', ['ot' => 120]);
+$d['2026-12-10'] = $day('2026-12-10', '08:00', '18:00', ['ot' => 60]);
+$r = $raise(['base' => 3300000], $d, $old);
+check('인상: 연장은 그날의 시급으로', array_values(array_map(fn($x) => $x['amount'], array_filter($r['pay'], fn($x) => $x['key'] === 'ot'))), [45000, (int)floor(Calc::hourly(['base' => 3300000] + $base, ['ordinary_all' => 0] + Settings::DEFAULTS) * 1.5)]);
+$r = $raise(['base' => 3300000], $d, $old, ['qty' => ['ot' => 4]]);
+check('인상: 고친 연장 시간은 합계가 맞게', array_sum(array_column(array_filter($r['pay'], fn($x) => $x['key'] === 'ot'), 'hours')), 4.0);
+check('바뀐 금액이 없으면 나누지 않은 것과 같음', $raise([], $d, $old)['pay'], $raise([], $d, [])['pay']);
+$day1 = ['kind' => 'business', 'basis' => 'day', 'base' => 0, 'meal' => 0, 'daily' => 100000];
+$r = $raise(['daily' => 110000] + $day1, $week + ['2026-12-12' => $day('2026-12-12')], [['to' => '2026-12-08', 'p' => $day1 + $base]]);
+check('인상: 임시직 일급과 토요일', array_column($r['pay'], 'amount'), [1200000, 880000, 110000]);
+
 echo $fail ? "$fail 개 실패\n" : "모두 통과\n";
 exit($fail ? 1 : 0);

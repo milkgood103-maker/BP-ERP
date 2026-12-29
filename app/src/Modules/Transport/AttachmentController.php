@@ -108,10 +108,16 @@ class AttachmentController
         return ['ok' => true];
     }
 
-    public static function deleteFilesFor(int $dispatchId): void
+    /** @return string[] */
+    public static function filesOf(int $dispatchId): array
     {
-        foreach (Db::all('SELECT stored_name FROM dispatch_attachments WHERE dispatch_id = ?', [$dispatchId]) as $r) {
-            @unlink(self::baseDir() . '/' . $r['stored_name']);
+        return array_column(Db::all('SELECT stored_name FROM dispatch_attachments WHERE dispatch_id = ?', [$dispatchId]), 'stored_name');
+    }
+
+    public static function deleteFiles(array $names): void
+    {
+        foreach ($names as $n) {
+            @unlink(self::baseDir() . '/' . $n);
         }
     }
 

@@ -32,8 +32,10 @@ class AnalyticsController
         $exHaul = "COALESCE((SELECT SUM(e.haul_amount) FROM dispatch_extras e WHERE e.dispatch_id = d.id), 0)";
 
         // 월 합계: 매출은 청구 라인(합적 분할 포함), 매입·귀책은 배차
+        $exSale = ChargeCalculator::shareSql('d.extra_sale');
+        $buy = ChargeCalculator::shareSql('d.purchase_amount + d.extra_purchase');
         $total = [];
-        foreach (Db::all("SELECT $ym AS ym, SUM(x.amount) + ROUND(SUM(d.extra_sale * x.ratio)) AS sale, ROUND(SUM(d.extra_sale * x.ratio)) AS extra_sale
+        foreach (Db::all("SELECT $ym AS ym, SUM(x.amount) + SUM($exSale) AS sale, SUM($exSale) AS extra_sale
                           FROM dispatch_charges x JOIN dispatches d ON d.id = x.dispatch_id WHERE $base AND d.billing_type = 'customer' GROUP BY $ym", $p) as $r) {
             $total[$r['ym']]['sale'] = (int)$r['sale'];
             $total[$r['ym']]['extra_sale'] = (int)$r['extra_sale'];
@@ -52,11 +54,11 @@ class AnalyticsController
         // 고객사별: 청구 라인 기준(청구 비율로 매입 배분)
         $customers = $this->group(Db::all(
             "SELECT x.customer_id AS id, c.name, $ym AS ym, COUNT(DISTINCT d.id) AS trips,
-                    SUM(IF(d.billing_type = 'customer', x.amount + ROUND(d.extra_sale * x.ratio), 0)) AS sale,
-                    ROUND(SUM((d.purchase_amount + d.extra_purchase) * x.ratio)) AS purchase,
-                    SUM(IF(d.billing_type = 'customer', ROUND(d.extra_sale * x.ratio), 0)) AS extra,
+                    SUM(IF(d.billing_type = 'customer', x.amount + $exSale, 0)) AS sale,
+                    SUM($buy) AS purchase,
+                    SUM(IF(d.billing_type = 'customer', $exSale, 0)) AS extra,
                     SUM(d.billing_type = 'company_fault') AS fault_trips,
-                    ROUND(SUM(IF(d.billing_type = 'company_fault', (d.purchase_amount + d.extra_purchase) * x.ratio, 0))) AS fault_cost
+                    SUM(IF(d.billing_type = 'company_fault', $buy, 0)) AS fault_cost
              FROM dispatch_charges x JOIN dispatches d ON d.id = x.dispatch_id JOIN customers c ON c.id = x.customer_id
              WHERE $base GROUP BY x.customer_id, c.name, $ym",
             $p

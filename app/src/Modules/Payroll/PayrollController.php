@@ -802,10 +802,39 @@ class PayrollController
             $at['data']['left_on'] = $prof[0]['data']['left_on'] ?? $final['left_on'];
         }
         $changed = $at && $at['effective_on'] > $from && $this->profileAt($prof, $from);
+        [$olds, $same] = $changed ? $this->olds($prof, $from, $to, $at['data']) : [[], false];
+        if (($slip['result'] ?? null) !== null && !isset(json_decode($slip['result'], true)['olds'])) {
+            $olds = []; // 나눠 계산하기 전(v332 앞)에 확정한 것은 그때 방식으로 견줌
+        }
         // 도급사나 외국인 임시직으로 고른 날은 급여에서 뺌 (12-28 사용자)
         $own = Groups::own(Groups::all()[(int)$u['id']] ?? [], $from, $to);
-        return ['user_id' => (int)$u['id'], 'user' => $u, 'from' => $from, 'to' => $to, 'pay_on' => $payOn, 'slip' => $slip, 'final' => $final, 'profile' => $own ? $at['data'] ?? null : null, 'own' => $own, 'away' => !$own,
+        return ['olds' => $olds, 'same' => $same, 'user_id' => (int)$u['id'], 'user' => $u, 'from' => $from, 'to' => $to, 'pay_on' => $payOn, 'slip' => $slip, 'final' => $final, 'profile' => $own ? $at['data'] ?? null : null, 'own' => $own, 'away' => !$own,
             'changed_on' => $changed ? $at['effective_on'] : null, 'edits' => json_decode($slip['edits'] ?? '[]', true) ?: []];
+    }
+
+    private const MONEY = ['base' => 1, 'daily' => 1, 'hourly' => 1, 'meal' => 1, 'car' => 1, 'weekend_daily' => 1];
+
+    /**
+     * 정산기간 가운데 급여 금액이 바뀌었으면 바뀌기 앞의 설정들 (12-29: 인상한 날부터만 새 금액으로).
+     * 급여 형태나 구분이 바뀐 것은 나눠 계산할 수 없어 빈 값 @return array{0:array,1:bool} [앞의 설정들, 금액이 모두 같은지]
+     */
+    private function olds(array $prof, string $from, string $to, array $last): array
+    {
+        $list = array_values(array_filter(array_reverse($prof), fn($x) => $x['effective_on'] > $from && $x['effective_on'] <= $to));
+        $out = [];
+        $now = $this->profileAt($prof, $from)['data'];
+        $same = true;
+        foreach ($list as $x) {
+            if ([$now['basis'], $now['kind'], $now['weekly_pay']] !== [$last['basis'], $last['kind'], $last['weekly_pay']]) {
+                return [[], false];
+            }
+            if (array_intersect_key($now, self::MONEY) != array_intersect_key($x['data'], self::MONEY)) {
+                $out[] = ['to' => date('Y-m-d', strtotime('-1 day', strtotime($x['effective_on']))), 'p' => $now];
+                $same = false;
+            }
+            $now = $x['data'];
+        }
+        return [$out, $same];
     }
 
     private function target(int $userId, string $from, string $to, string $payOn): array
@@ -889,7 +918,10 @@ class PayrollController
 
     private function calc(array $t): array
     {
-        $r = Calc::run($this->within($t['profile'], $t), $t['from'], $t['to'], $this->days($t), $t['edits'], Settings::policy(), Settings::rate($t['pay_on'], $t['to']), Settings::holidays(), $t['final']);
+        $r = Calc::run($this->within($t['profile'], $t), $t['from'], $t['to'], $this->days($t), $t['edits'], Settings::policy(), Settings::rate($t['pay_on'], $t['to']), Settings::holidays(), $t['final'], $t['olds']);
+        if ($t['olds']) {
+            $r['olds'] = array_column($t['olds'], 'to');
+        }
         if ($t['final'] && $t['pay_on'] > $t['final']['due']) {
             $r['warn'][] = "지급일이 퇴사 뒤 14일({$t['final']['due']})을 넘습니다. 직원과 합의한 것이 아니면 지급일을 당겨 주세요";
         }
@@ -900,7 +932,8 @@ class PayrollController
             $r['warn'][] = "직원 구분이 바뀌어 우리 직원인 {$t['own'][0]}~{$t['own'][1]}만 계산했습니다";
         }
         if ($t['changed_on']) {
-            $r['warn'][] = "정산기간 가운데({$t['changed_on']}) 급여 설정이 바뀌었습니다. 새 설정으로 전체를 계산했습니다";
+            $r['warn'][] = "정산기간 가운데({$t['changed_on']}) 급여 설정이 바뀌었습니다. " . ($t['olds'] ? '바뀐 날 앞뒤로 나눠 계산했으니 금액을 확인해 주세요'
+                : ($t['same'] ? '급여 금액은 같고 나머지는 새 설정으로 계산했습니다' : '새 설정으로 전체를 계산했습니다'));
         }
         $last = Db::value('SELECT MAX(period_to) FROM payroll_slips WHERE user_id = ? AND result IS NOT NULL AND period_to < ?', [$t['user_id'], $t['from']]);
         if ($last && date('Y-m-d', strtotime('+1 day', strtotime($last))) < $t['from'] && !($t['profile']['hired_on'] > $last) && $this->gap($last, $t['from'])) {
