@@ -511,6 +511,7 @@ class SupplyController
                 if ($old['name'] !== $name) {
                     Db::query("UPDATE supply_requests SET `$kind` = ? WHERE `$kind` = ?", [$name, $old['name']]);
                     if ($kind !== 'shop') {
+                        Db::query("UPDATE IGNORE supply_minimums SET `$kind` = ? WHERE `$kind` = ?", [$name, $old['name']]);
                         Db::query("UPDATE supply_moves SET `$kind` = ? WHERE `$kind` = ?", [$name, $old['name']]);
                     }
                 }
@@ -542,6 +543,12 @@ class SupplyController
             throw new HttpException(409, "재고가 남아 있어 삭제할 수 없습니다 (" . implode(', ', $left) . '). 비품 관리에서 재고를 0으로 맞추거나, 여기서 [사용]을 꺼 주세요.');
         }
         Db::query('DELETE FROM supply_options WHERE id = ?', [$id]);
+        if (in_array($old['kind'], ['item', 'center'], true)) {
+            try { // 지운 품목·센터가 부족 목록에 남지 않게
+                Db::query("DELETE FROM supply_minimums WHERE {$old['kind']} = ?", [$old['name']]);
+            } catch (\PDOException) { // setup.php(136) 전
+            }
+        }
         unset($old['login_pw']);
         Audit::log('supply', 'option', $id, 'delete', $old);
         return ['ok' => true];

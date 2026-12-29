@@ -86,6 +86,7 @@ async function run(box, actions, [payOn]) {
         <label class="field">구분<select class="inp sm" name="kind" style="width:150px">${options(Object.entries(KINDS).map(([id, name]) => ({ id, name })), f.kind, { empty: '전체' })}</select></label>
       </div></div></section>
       ${leaverBox(r.leavers)}
+      ${checkBox(list, r)}
       ${moved.length ? `<div class="notice">${icon.clock}<div>확정한 뒤 출퇴근이나 급여 기준이 바뀐 직원: ${moved.map(x => `<a href="${slipUrl(x)}">${esc(x.name)}</a>`).join(', ')}. 확정한 금액은 그대로입니다.</div></div>` : ''}
       ${r.unknown.length && r.items.length ? `<details class="card"><summary style="padding:14px 20px;cursor:pointer"><b>이 기간에 출근했지만 급여 설정이 없는 이름 ${r.unknown.length}명</b> <span class="sub">협력사 인원이면 그대로 두고, 우리 직원이면 설정을 넣어 주세요</span></summary><div class="scroll-x"><table class="t"><thead><tr><th>이름</th><th>소속</th><th>근무지</th><th class="r">출근일</th></tr></thead><tbody>${r.unknown.map(x => `<tr><td>${esc(x.name)}</td><td>${esc(x.company === '없음' ? '소속 없음' : x.company || '—')}</td><td>${esc(x.center || '—')}</td><td class="r">${x.days}일</td></tr>`).join('')}</tbody></table></div></details>` : ''}
       ${list.length ? `<div class="kpis" style="grid-template-columns:repeat(auto-fit,minmax(160px,1fr))">
@@ -120,6 +121,26 @@ async function run(box, actions, [payOn]) {
     $('[data-transfer]').onclick = () => transferFile([...pick].map(of), r.pay_on);
     $('[data-send]').onclick = () => sendSlips([...pick].map(of).filter(x => x.status === 'confirmed' && !x.sent_at), load);
   }
+}
+/** 확정 전 점검 (12-29): 확정하지 않은 직원의 흔한 실수를 종류별로 모아 보여 줌. 막지는 않음 (0원만 확정할 때 다시 물음) */
+function checkBox(list, r) {
+  const draft = list.filter(x => x.status === 'draft');
+  if (!draft.length) return '';
+  const has = w => x => x.warn.some(t => t.includes(w)), man = v => `${won(Math.round(v / 10000))}만`;
+  const jump = x => x.last && x.last.gross > 0 && x.gross > 0 && Math.abs(x.gross / x.last.gross - 1) >= .2;
+  const groups = [
+    ['지급액이 0원', draft.filter(x => x.gross <= 0), '근태 관리 이름이나 급여 설정을 먼저 보세요', () => '', true],
+    ['지난 급여와 20% 넘게 다름', draft.filter(jump), '연장·결근·인상이 맞는지 보세요', x => ` ${man(x.last.gross)} → ${man(x.gross)} (${x.gross > x.last.gross ? '+' : ''}${Math.round((x.gross / x.last.gross - 1) * 100)}%)`, true],
+    ['승인을 기다리는 출퇴근·추가 근무', draft.filter(has('승인을 기다리는')), '승인해야 급여에 들어갑니다', () => '', true],
+    ['출퇴근 기록을 확인할 날', draft.filter(has('출퇴근 기록을 확인할 날')), '한쪽만 찍힌 날입니다', () => ''],
+    ['출근 기록이 없는 평일', draft.filter(has('출근 기록이 없는 평일')), '결근인지 휴가인지 고르세요', () => ''],
+    ['정산기간 가운데 급여 설정이 바뀜', draft.filter(has('급여 설정이 바뀌었습니다')), '나눠 계산한 금액을 보세요', () => ''],
+    ['계좌번호 없음', draft.filter(x => x.no_account), '이체 파일에서 빠집니다', () => ''],
+  ].filter(g => g[1].length);
+  const ok = !groups.length && !r.rate_note;
+  return `<section class="card"><div class="card-h"><h2>확정 전 점검</h2>${ok ? '<span class="pill green">걸리는 것 없음</span>' : `<span class="pill orange">${groups.length + (r.rate_note ? 1 : 0)}가지 확인</span>`}<span class="sub">확정 전 ${draft.length}명 기준</span></div>
+    ${ok ? '' : `<div class="card-b" style="display:grid;gap:10px">${r.rate_note ? `<div><b class="o" style="color:var(--orange)">보험 요율</b> <span>${esc(r.rate_note)}</span></div>` : ''}
+    ${groups.map(([name, who, hint, more, hot]) => `<div><b${hot ? ' style="color:var(--orange)"' : ''}>${name} ${who.length}명</b> <span class="sub">${hint}</span><div style="line-height:1.8">${who.map(x => `<a href="${slipUrl(x)}">${esc(x.name)}</a>${more(x)}`).join(', ')}</div></div>`).join('')}</div>`}</section>`;
 }
 /** 퇴사 정산할 직원과, 퇴사일이 비었는데 출근이 끊긴 직원 (12-28 사용자). 어느 지급일을 보고 있어도 나옴 */
 function leaverBox({ final, gone }) {

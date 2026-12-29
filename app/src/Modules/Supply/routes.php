@@ -11,6 +11,7 @@ $router->add('GET', '/supplies/stock', [StockController::class, 'index'], 'suppl
 $router->add('GET', '/supplies/stock/log', [StockController::class, 'log'], 'supply.request');
 $router->add('POST', '/supplies/stock/move', [StockController::class, 'move'], 'supply.request');
 $router->add('POST', '/supplies/stock/count', [StockController::class, 'count'], 'supply.manage');
+$router->add('POST', '/supplies/stock/minimum', [StockController::class, 'minimum'], 'supply.manage');
 $router->add('DELETE', '/supplies/stock/moves/{id}', [StockController::class, 'cancel'], 'supply.request');
 $router->add('POST', '/supplies/categories', [StockController::class, 'categories'], 'supply.manage');
 $router->add('POST', '/supplies', [SupplyController::class, 'store'], 'supply.request');

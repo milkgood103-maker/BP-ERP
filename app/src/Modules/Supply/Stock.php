@@ -23,6 +23,12 @@ class Stock
         return $sum + array_sum(array_column($last ? array_slice($moves, $at + 1) : $moves, 'delta'));
     }
 
+    /** 최소 재고까지 더 사야 할 수량. 이미 요청했거나 오는 중인 것은 뺌 */
+    public static function short(int $stock, int $coming, int $min): int
+    {
+        return max(0, $min - max(0, $stock) - $coming);
+    }
+
     /** 마지막 실사의 자리 */
     public static function lastCount(array $moves): ?int
     {

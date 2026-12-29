@@ -40,7 +40,34 @@ class PayrollController
         foreach ($targets as $t) {
             $items[] = $this->row($t);
         }
-        return ['pay_on' => $payOn, 'items' => $items, 'unknown' => $this->unknown($targets, $payOn), 'next' => $this->nextDays(), 'leavers' => $this->leavers(), 'today' => date('Y-m-d')];
+        // 확정 전 점검 (12-29): 지난 확정 급여와 견줄 금액, 계좌가 없는 직원
+        $last = $this->lastPaid(array_column($items, 'user_id'), $payOn);
+        try {
+            $bank = array_flip(array_column(Db::all('SELECT user_id FROM staff_private WHERE account IS NOT NULL'), 'user_id'));
+        } catch (\PDOException $e) {
+            $bank = null;
+        }
+        foreach ($items as &$x) {
+            $x['last'] = $last[$x['user_id']] ?? null;
+            $x['no_account'] = $bank !== null && !isset($bank[$x['user_id']]);
+        }
+        unset($x);
+        $rate = array_filter(Settings::rates(), fn($r) => $r['effective_on'] <= $payOn);
+        return ['rate_note' => ($r = end($rate)) && $r['effective_on'] === '2027-01-01' && (float)$r['data']['employ'] === .009 && str_contains((string)$r['note'], '인상안') ? '2027년 고용보험 근로자 요율이 0.9%로 들어 있습니다. 1.0%로 올리는 안이 공포됐는지 확인하고 [급여 기준]의 요율에서 맞춰 주세요. 0.9% 그대로면 그 줄의 비고를 지우면 이 안내가 사라집니다.' : null,
+            'pay_on' => $payOn, 'items' => $items, 'unknown' => $this->unknown($targets, $payOn), 'next' => $this->nextDays(), 'leavers' => $this->leavers(), 'today' => date('Y-m-d')];
+    }
+
+    /** 직원마다 이 지급일 전에 확정한 마지막 급여 (퇴사 정산 제외) @return array<int,array{gross:int,pay_on:string}> */
+    private function lastPaid(array $ids, string $payOn): array
+    {
+        if (!$ids) {
+            return [];
+        }
+        $out = [];
+        foreach (Db::all('SELECT user_id, pay_on, JSON_EXTRACT(result, \'$.gross\') AS gross FROM payroll_slips WHERE result IS NOT NULL AND pay_on < ? AND user_id IN (' . implode(',', array_map('intval', $ids)) . ") AND JSON_EXTRACT(result, '$.final') IS NULL ORDER BY pay_on", [$payOn]) as $r) {
+            $out[(int)$r['user_id']] = ['gross' => (int)$r['gross'], 'pay_on' => $r['pay_on']];
+        }
+        return $out;
     }
 
     public function show(Request $req): array

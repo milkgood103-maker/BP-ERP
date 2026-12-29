@@ -42,7 +42,7 @@ class SettlementController
     }
 
     /** 그 달에 쓸 수 있는 계약의 고객사와 계약 항목 = 이 달에 정산할 것 (엑셀 "대시보드"의 정산 진행 표) @return array<array{customer:string,sections:string[]}> */
-    private static function plan(string $ym): array
+    public static function plan(string $ym): array
     {
         $out = [];
         foreach (Db::all("SELECT DISTINCT c.customer_name, s.section FROM contracts c JOIN contract_sections s ON s.contract_id = c.id

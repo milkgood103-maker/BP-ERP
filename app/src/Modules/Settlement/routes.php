@@ -5,6 +5,7 @@ use App\Modules\Settlement\DocumentController;
 use App\Modules\Settlement\ExtraController;
 use App\Modules\Settlement\FaultController;
 use App\Modules\Settlement\MapController;
+use App\Modules\Settlement\ProgressController;
 use App\Modules\Settlement\SettlementController;
 use App\Modules\Settlement\TripMatch;
 
@@ -63,6 +64,10 @@ $router->add('PUT', "$d/memos", [DocumentController::class, 'saveMemos'], 'settl
 $router->add('POST', "$d/lines", [DocumentController::class, 'addLine'], 'settle.edit');
 $router->add('DELETE', "$d/lines/{id}", [DocumentController::class, 'deleteLine'], 'settle.edit');
 $router->add('POST', "$d/logs", [DocumentController::class, 'log'], 'settle.view');
+
+// 월 정산 진행판
+$router->add('GET', '/settlement-progress', [ProgressController::class, 'index'], 'settle.view');
+$router->add('PUT', '/settlement-progress', [ProgressController::class, 'save'], 'settle.edit');
 
 // 정산운영: 귀책 관리, 추가 정산 관리
 $f = '/faults';

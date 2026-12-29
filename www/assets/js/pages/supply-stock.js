@@ -4,7 +4,7 @@ import { isMobile } from '../mobile.js';
 import { CATEGORIES } from '../supply-parts.js';
 import { download, makeStyledBook } from '../xlsx.js';
 
-const f = { center: '', q: '' };
+const f = { center: '', q: '', short: false };
 const KIND = { arrive: ['도착', 'green'], use: ['사용', ''], drop: ['폐기', 'orange'], out: ['보냄', 'navy'], in: ['받음', 'navy'], count: ['실사', 'violet'] };
 const day = s => s ? md(`${s} 00:00:00`) : '';
 const sign = n => `${n > 0 ? '+' : ''}${num(n)}`;
@@ -20,13 +20,15 @@ export async function render(page, actions) {
   on('[data-count]', () => count());
   on('[data-excel]', excel);
   page.innerHTML = `<div class="filters${isMobile() ? ' m-filters' : ''}"><div class="${isMobile() ? 'grid g2' : 'filters'}"><label class="field inline">센터<select class="inp sm" name="center"></select></label>
-      <label class="field inline">찾기<input type="search" class="inp sm" name="q" placeholder="품목" value="${esc(f.q)}"></label></div></div><div data-list style="display:flex;flex-direction:column;gap:12px"></div>`;
+      <label class="field inline">찾기<input type="search" class="inp sm" name="q" placeholder="품목" value="${esc(f.q)}"></label></div><label class="ck"><input type="checkbox" data-short${f.short ? ' checked' : ''}> 부족한 것만</label></div><div data-list style="display:flex;flex-direction:column;gap:12px"></div>`;
   const box = page.querySelector('[data-list]');
   page.querySelectorAll('.filters [name]').forEach(el => el.addEventListener('input', () => { f[el.name] = el.value; draw(); }));
 
+  page.querySelector('[data-short]').onchange = e => { f.short = e.target.checked; draw(); };
+
   async function reload(msg) { if (msg) toast(msg); try { r = await api('/supplies/stock'); draw(); } catch (e) { fail(e); } }
   const centers = () => [...new Set([...r.centers, ...r.items.map(x => x.center)])];
-  const shown = () => { const w = f.q.replace(/\s/g, '').toLowerCase(); return r.items.filter(x => (!f.center || x.center === f.center) && x.item.replace(/\s/g, '').toLowerCase().includes(w)); };
+  const shown = () => { const w = f.q.replace(/\s/g, '').toLowerCase(); return r.items.filter(x => (!f.center || x.center === f.center) && (!f.short || x.short) && x.item.replace(/\s/g, '').toLowerCase().includes(w)); };
 
   function draw() {
     const sel = page.querySelector('[name=center]');
@@ -36,13 +38,49 @@ export async function render(page, actions) {
     const stock = x => `<b${x.stock < 0 ? ' class="o" style="color:var(--orange)"' : ''}>${num(x.stock)}</b>`;
     const counted = x => x.counted_on ? `${day(x.counted_on)}${x.diff ? ` <span class="sub o">오차 ${sign(x.diff)}</span>` : ' <span class="sub">맞음</span>'}` : '<span class="sub">아직 안 함</span>';
     const warn = x => x.stock < 0 ? '<div class="sub o">받은 것보다 많이 나갔습니다. 실사해 주세요.</div>' : '';
-    box.innerHTML = `${none && manage ? `<div class="notice" style="flex-wrap:wrap"><span>카테고리를 고르지 않은 품목이 ${none}개 있습니다. 비품구매로 고른 품목만 재고에 나옵니다.</span><button type="button" class="btn sm" data-cats2>카테고리 고르기</button></div>` : ''}
+    const lack = r.items.filter(x => x.short && (!f.center || x.center === f.center));
+    const min = x => x.min == null ? (manage ? '<button type="button" class="btn link sm" data-min>정하기</button>' : '<span class="sub">-</span>')
+      : `${manage ? `<button type="button" class="btn link sm" data-min>${num(x.min)}</button>` : num(x.min)}${x.short ? `<div class="sub o">${num(x.short)}개 부족</div>` : ''}${x.coming ? `<div class="sub">오는 중 ${num(x.coming)}</div>` : ''}`;
+    box.innerHTML = `${lack.length ? `<div class="notice" style="flex-wrap:wrap;align-items:center"><span><b>최소 재고보다 모자란 비품 ${lack.length}개</b> ${esc(lack.slice(0, 4).map(x => `${x.center} ${x.item}`).join(', '))}${lack.length > 4 ? ' 외' : ''}</span><button type="button" class="btn sm" data-ask>부족한 만큼 구매 요청</button></div>` : ''}${none && manage ? `<div class="notice" style="flex-wrap:wrap"><span>카테고리를 고르지 않은 품목이 ${none}개 있습니다. 비품구매로 고른 품목만 재고에 나옵니다.</span><button type="button" class="btn sm" data-cats2>카테고리 고르기</button></div>` : ''}
       ${!list.length ? `<section class="card"><div class="empty">${r.items.length ? '이 조건의 비품이 없습니다.' : goods ? '아직 재고가 없습니다. 비품이 도착하면 저절로 들어옵니다. 이미 갖고 있는 비품은 [재고 실사]에서 수량을 적어 주세요.' : '재고를 관리하는 품목이 없습니다. 품목의 카테고리를 비품구매로 고르면 여기에 나옵니다.'}</div></section>`
-      : isMobile() ? `<div class="m-list">${list.map(x => `<div class="m-card" data-i="${r.items.indexOf(x)}"><span class="m-row"><b class="m-cust">${esc(x.item)}</b><span>${stock(x)}개</span></span><span class="sub">${esc(x.center)}${x.last_in ? ` · ${day(x.last_in)} 입고` : ''}</span><span>실사 ${counted(x)}</span>${warn(x)}<span class="m-row"><button type="button" class="btn sm" data-log>내역</button><button type="button" class="btn sm" data-move>사용·이동</button></span></div>`).join('')}</div>`
-      : `<section class="card"><div class="card-h"><span class="sub">줄을 누르면 입출고 내역이 나옵니다. 구매한 비품이 도착하면 재고에 저절로 들어옵니다.</span></div><div class="scroll-x"><table class="t"><thead><tr><th>품목</th><th>센터</th><th class="r">재고</th><th class="r">최근 30일 사용</th><th>마지막 입고</th><th>마지막 실사</th><th></th></tr></thead><tbody>
-        ${list.map(x => `<tr class="click" data-i="${r.items.indexOf(x)}"><td><b>${esc(x.item)}</b>${warn(x)}</td><td>${esc(x.center)}</td><td class="r">${stock(x)}</td><td class="r">${x.used ? num(x.used) : '<span class="sub">-</span>'}</td><td>${day(x.last_in) || '<span class="sub">-</span>'}</td><td>${counted(x)}</td><td class="r"><button type="button" class="btn sm" data-move>사용·이동</button></td></tr>`).join('')}</tbody></table></div></section>`}`;
+      : isMobile() ? `<div class="m-list">${list.map(x => `<div class="m-card" data-i="${r.items.indexOf(x)}"><span class="m-row"><b class="m-cust">${esc(x.item)}</b><span>${stock(x)}개</span></span><span class="sub">${esc(x.center)}${x.last_in ? ` · ${day(x.last_in)} 입고` : ''}</span><span>실사 ${counted(x)}</span><span>최소 ${min(x)}</span>${warn(x)}<span class="m-row"><button type="button" class="btn sm" data-log>내역</button><button type="button" class="btn sm" data-move>사용·이동</button></span></div>`).join('')}</div>`
+      : `<section class="card"><div class="card-h"><span class="sub">줄을 누르면 입출고 내역이 나옵니다. 구매한 비품이 도착하면 재고에 저절로 들어옵니다.</span></div><div class="scroll-x"><table class="t"><thead><tr><th>품목</th><th>센터</th><th class="r">재고</th><th class="r">최소 재고</th><th class="r">최근 30일 사용</th><th>마지막 입고</th><th>마지막 실사</th><th></th></tr></thead><tbody>
+        ${list.map(x => `<tr class="click" data-i="${r.items.indexOf(x)}"><td><b>${esc(x.item)}</b>${warn(x)}</td><td>${esc(x.center)}</td><td class="r">${stock(x)}</td><td class="r">${min(x)}</td><td class="r">${x.used ? num(x.used) : '<span class="sub">-</span>'}</td><td>${day(x.last_in) || '<span class="sub">-</span>'}</td><td>${counted(x)}</td><td class="r"><button type="button" class="btn sm" data-move>사용·이동</button></td></tr>`).join('')}</tbody></table></div></section>`}`;
     box.querySelector('[data-cats2]')?.addEventListener('click', () => categoryModal(r.options, reload));
-    box.querySelectorAll('[data-i]').forEach(el => { const x = r.items[el.dataset.i]; el.onclick = e => { if (e.target.closest('[data-move]')) move(x); else log(x); }; });
+    box.querySelectorAll('[data-i]').forEach(el => { const x = r.items[el.dataset.i]; el.onclick = e => { if (e.target.closest('[data-move]')) move(x); else if (e.target.closest('[data-min]')) minimum(x); else log(x); }; });
+    box.querySelector('[data-ask]')?.addEventListener('click', () => ask(lack));
+  }
+
+  // ───────── 최소 재고와 부족한 만큼 구매 요청 (12-29) ─────────
+  function minimum(x) {
+    const m = modal(`${x.item} 최소 재고`, `<form style="display:contents"><span class="sub">${esc(x.center)} · 지금 재고 ${num(x.stock)}개${x.used ? ` · 최근 30일에 ${num(x.used)}개 사용` : ''}</span>
+      <label class="field">최소 재고<input class="inp num" name="qty" inputmode="numeric" autocomplete="off" value="${x.min ?? ''}"></label><span class="sub">재고가 이보다 적어지면 부족으로 표시합니다. 비우면 표시하지 않습니다.</span></form>`, { footer: FOOT('저장') });
+    const form = m.el.querySelector('form'), ok = m.el.querySelector('[data-ok]');
+    form.elements.qty.focus();
+    const go = async () => {
+      if (ok.disabled) return;
+      ok.disabled = true;
+      try { await api('/supplies/stock/minimum', { method: 'POST', body: { item: x.item, center: x.center, qty: form.elements.qty.value } }); m.close(); await reload('저장했습니다.'); } catch (e) { showErrors(form, e); }
+      ok.disabled = false;
+    };
+    ok.onclick = go; form.onsubmit = e => { e.preventDefault(); go(); };
+  }
+  function ask(list) {
+    const m = modal('부족한 비품 구매 요청', `<span class="sub">최소 재고까지 모자란 수량입니다. 묶음으로 사면 수량을 고치세요. 0으로 두면 요청하지 않습니다. 청구처는 당사 부담으로 들어가고, 비품 구매 화면에서 고칠 수 있습니다.</span>
+      <div class="scroll-x"><table class="t"><thead><tr><th>센터</th><th>품목</th><th class="r">재고</th><th class="r">최소</th><th class="r">요청 수량</th></tr></thead><tbody>${list.map((x, i) => `<tr><td>${esc(x.center)}</td><td>${esc(x.item)}</td><td class="r">${num(x.stock)}</td><td class="r">${num(x.min)}</td><td class="r"><input class="inp sm num" data-q="${i}" inputmode="numeric" value="${x.short}" aria-label="${esc(x.item)} 요청 수량" style="width:84px;text-align:right"></td></tr>`).join('')}</tbody></table></div>`, { footer: FOOT('구매 요청') });
+    const ok = m.el.querySelector('[data-ok]');
+    ok.onclick = async () => {
+      const by = new Map();
+      m.el.querySelectorAll('[data-q]').forEach(el => { const x = list[el.dataset.q], qty = Number(el.value.replace(/\D/g, '')); if (qty) by.set(x.center, [...(by.get(x.center) || []), { item: x.item, qty, note: `최소 재고 ${x.min}개 맞춤` }]); });
+      if (!by.size) return toast('요청할 수량이 없습니다.', true);
+      ok.disabled = true;
+      try {
+        for (const [center, lines] of by) {
+          for (let i = 0; i < lines.length; i += 30) await api('/supplies', { method: 'POST', body: { asked_on: today(), center, lines: lines.slice(i, i + 30) } });
+        }
+        m.close(); window.dispatchEvent(new Event('bp:supplies')); await reload('구매를 요청했습니다. 비품 구매 화면에서 확인할 수 있습니다.');
+      } catch (e) { fail(e); ok.disabled = false; reload(); }
+    };
   }
 
   // ───────── 사용·이동·폐기 ─────────
@@ -126,7 +164,7 @@ export async function render(page, actions) {
     const h = v => ({ v, s: 'head' }), c = v => ({ v, s: 'cell' }), n = v => ({ v, s: 'num' }), list = shown(), items = new Set(list.map(x => x.item));
     if (!list.length) return toast('내려받을 줄이 없습니다.', true);
     download(makeStyledBook([
-      { sheet: '재고', widths: [20, 14, 10, 14, 13, 13, 10], rows: [['품목', '센터', '재고', '최근 30일 사용', '마지막 입고', '마지막 실사', '실사 오차'].map(h), ...list.map(x => [c(x.item), c(x.center), n(x.stock), n(x.used), c(x.last_in), c(x.counted_on), n(x.diff)])] },
+      { sheet: '재고', widths: [20, 14, 10, 10, 8, 14, 13, 13, 10], rows: [['품목', '센터', '재고', '최소 재고', '부족', '최근 30일 사용', '마지막 입고', '마지막 실사', '실사 오차'].map(h), ...list.map(x => [c(x.item), c(x.center), n(x.stock), n(x.min), n(x.short || null), n(x.used), c(x.last_in), c(x.counted_on), n(x.diff)])] },
       { sheet: '입출고 내역', widths: [12, 20, 14, 9, 10, 26, 12, 30], landscape: true, rows: [['날짜', '품목', '센터', '구분', '수량', '내용', '적은 사람', '비고'].map(h), ...got.items.filter(l => items.has(l.item)).map(l => [c(l.on), c(l.item), c(l.center), c(KIND[l.kind][0]), n(l.delta), c(what(l)), c(l.by), c(l.note)])] },
     ]), `비품재고_${f.center || '전체'}_${today()}.xlsx`);
   }

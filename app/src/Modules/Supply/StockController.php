@@ -44,13 +44,54 @@ class StockController
                 'counted_on' => $at === null ? null : $list[$at]['on_date'], 'diff' => $at === null ? null : $list[$at]['delta'],
             ];
         }
-        usort($items, fn($a, $b) => [$a['item'], $a['center']] <=> [$b['item'], $b['center']]);
+        // 최소 재고 (12-29): 재고와 오는 중인 수량을 더해도 모자라면 short. 한 번도 안 들어온 품목도 최소를 정했으면 나옴
+        $min = $coming = [];
+        foreach (Db::all('SELECT item, center, qty FROM supply_minimums') as $r) {
+            $min["{$r['item']}\n{$r['center']}"] = (int)$r['qty'];
+        }
+        foreach (Db::all("SELECT item, center, SUM(COALESCE(buy_qty, qty, 0)) AS qty FROM supply_requests WHERE status IN ('wait', 'bought') GROUP BY item, center") as $r) {
+            $coming["{$r['item']}\n{$r['center']}"] = (int)$r['qty'];
+        }
+        $have = array_flip(array_map(fn($x) => "{$x['item']}\n{$x['center']}", $items));
+        foreach (array_diff_key($min, $have) as $key => $qty) {
+            [$item, $center] = explode("\n", (string)$key);
+            $items[] = ['item' => $item, 'center' => $center, 'stock' => 0, 'last_in' => null, 'used' => 0, 'counted_on' => null, 'diff' => null];
+        }
+        foreach ($items as &$x) {
+            $k = "{$x['item']}\n{$x['center']}";
+            $x['min'] = $min[$k] ?? null;
+            $x['coming'] = $coming[$k] ?? 0;
+            $x['short'] = $x['min'] === null ? 0 : Stock::short($x['stock'], $x['coming'], $x['min']);
+        }
+        unset($x);
+        usort($items, fn($a, $b) => [$b['short'] > 0, $a['item'], $a['center']] <=> [$a['short'] > 0, $b['item'], $b['center']]);
         $pick = fn($kind) => array_values(array_filter($options, fn($o) => $o['kind'] === $kind));
         return [
             'items' => $items,
             'options' => array_map(fn($o) => ['id' => (int)$o['id'], 'name' => $o['name'], 'active' => (int)$o['active'], 'category' => $o['category']], $pick('item')),
             'centers' => array_column(array_filter($pick('center'), fn($o) => (int)$o['active'] === 1), 'name'),
         ];
+    }
+
+    /** 최소 재고 정하기 {item, center, qty}. 0이나 빈칸이면 지움 */
+    public function minimum(Request $req): array
+    {
+        $in = $req->input();
+        $item = Input::str($in, 'item', 50) ?? '';
+        $center = Input::str($in, 'center', 50) ?? '';
+        $qty = $this->qty($in['qty'] ?? '') ?? 0;
+        foreach (['item' => $item, 'center' => $center] as $kind => $name) {
+            if (!Db::value('SELECT id FROM supply_options WHERE kind = ? AND name = ?', [$kind, $name])) {
+                throw HttpException::validation([$kind => $kind === 'item' ? '품목을 골라 주세요.' : '센터를 골라 주세요.']);
+            }
+        }
+        if ($qty) {
+            Db::query('INSERT INTO supply_minimums (item, center, qty, updated_by) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE qty = VALUES(qty), updated_by = VALUES(updated_by)', [$item, $center, $qty, Auth::id()]);
+        } else {
+            Db::query('DELETE FROM supply_minimums WHERE item = ? AND center = ?', [$item, $center]);
+        }
+        Audit::log('supply', 'minimum', null, 'update', compact('item', 'center', 'qty'));
+        return ['ok' => true];
     }
 
     /** 입출고 내역. 품목·센터를 주지 않으면 전체 (엑셀) */
