@@ -17,7 +17,8 @@ export async function render(page, actions) {
   const canKind = k => can('quote.edit') && (FREE.includes(k) || can('quote.cost'));
   const label = Object.fromEntries(meta.sections.map(s => [s.key, s.label]));
   const again = () => render(page, actions);
-  actions.innerHTML = can('quote.edit') && can('quote.cost') ? '<button type="button" class="btn" data-import>엑셀 정리 파일 넣기</button><input type="file" accept=".json,application/json" data-file hidden>' : '';
+  actions.innerHTML = (can('quote.edit') ? '<button type="button" class="btn" data-kinds>묶음 순서</button>' : '') + (can('quote.edit') && can('quote.cost') ? '<button type="button" class="btn" data-import>엑셀 정리 파일 넣기</button><input type="file" accept=".json,application/json" data-file hidden>' : '');
+  actions.querySelector('[data-kinds]')?.addEventListener('click', () => reorder('묶음 순서', '이 화면에 나오는 묶음의 위아래 순서입니다.', meta.preset_kinds.map(k => [k.key, k.label]), kinds => ({ kinds }), again));
   const file = actions.querySelector('[data-file]');
   actions.querySelector('[data-import]')?.addEventListener('click', () => file.click());
   file?.addEventListener('change', async () => {
@@ -34,10 +35,15 @@ export async function render(page, actions) {
   const left = c => c.type === 'text' || c.type === 'section';
   page.innerHTML = meta.preset_kinds.map(k => {
     const list = meta.presets[k.key] || [], ed = canKind(k.key);
-    return `<section class="card"><div class="card-h"><div style="flex:1"><h2>${esc(k.label)}</h2><span class="sub">${NOTE[k.key] || ''}</span></div>${ed && k.key === 'parcel' && list.length ? '<button type="button" class="btn sm" data-rate>수수료율 한 번에 넣기</button>' : ''}${ed ? `<button type="button" class="btn sm" data-new="${k.key}">${icon.plus}추가</button>` : ''}</div>
+    return `<section class="card"><div class="card-h"><div style="flex:1"><h2>${esc(k.label)}</h2><span class="sub">${NOTE[k.key] || ''}</span></div>${ed && k.key === 'parcel' && list.length ? '<button type="button" class="btn sm" data-rate>수수료율 한 번에 넣기</button>' : ''}${ed && list.length > 1 ? `<button type="button" class="btn sm" data-order="${k.key}">순서 바꾸기</button>` : ''}${ed ? `<button type="button" class="btn sm" data-new="${k.key}">${icon.plus}추가</button>` : ''}</div>
       ${list.length ? `<div class="scroll-x"><table class="t"><thead><tr>${k.cols.map(c => `<th class="${left(c) ? '' : 'r'}">${esc(c.label)}</th>`).join('')}</tr></thead><tbody>${list.map(r => `<tr class="${ed ? 'click' : ''}" ${ed ? `data-e="${k.key}|${r.id}" tabindex="0"` : ''}>${k.cols.map(c => `<td class="${left(c) ? 'wrap' : 'r'}">${cell(c, r[c.key])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : '<div class="empty">등록된 기준이 없습니다.</div>'}</section>`;
   }).join('');
   page.querySelectorAll('[data-new]').forEach(b => b.onclick = () => edit(b.dataset.new, {}));
+  page.querySelectorAll('[data-order]').forEach(b => b.onclick = () => {
+    const k = meta.preset_kinds.find(x => x.key === b.dataset.order);
+    reorder(`${k.label} 순서`, k.key === 'pallet' ? '보관비의 팔레트 환산표에도 이 순서로 나옵니다.' : k.key === 'parcel' ? '맨 위 줄의 택배사가 견적 택배비에 먼저 들어갑니다.' : '견적 등록에서 고를 때도 이 순서로 나옵니다.',
+      meta.presets[k.key].map(r => [r.id, k.cols.map(c => cell(c, r[c.key])).filter(Boolean).join(' · ')]), ids => ({ kind: k.key, ids }), again);
+  });
   page.querySelector('[data-rate]')?.addEventListener('click', () => {
     const list = meta.presets.parcel, couriers = [...new Set(list.map(r => r.courier))];
     const m = modal('집화수수료율 한 번에 넣기', `<form class="grid g2" data-f><label class="field">택배사<select class="inp" name="courier">${couriers.map(c => `<option>${esc(c)}</option>`).join('')}</select></label>
@@ -105,6 +111,50 @@ export async function render(page, actions) {
   }
 }
 
+
+/** 나열 순서 창 (12-29 사용자): 손잡이를 끌거나, 번호를 적거나, ▲▼. items 는 [값, 화면에 보일 HTML] */
+function reorder(title, note, items, body, done) {
+  const m = modal(title, `<p class="sub" style="margin:0 0 8px">${note} 왼쪽 손잡이를 끌거나 번호를 적어 옮깁니다.</p><ol class="sorter">${items.map(([v, html], i) => `<li data-i="${i}"><span class="grip" title="끌어서 옮기기">⠿</span><input class="inp num" inputmode="numeric" aria-label="순서"><span class="tx">${html}</span><button type="button" class="btn sm" data-up aria-label="위로">▲</button><button type="button" class="btn sm" data-down aria-label="아래로">▼</button></li>`).join('')}</ol>`,
+    { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>저장</button>' });
+  const ol = m.el.querySelector('.sorter'), ok = m.el.querySelector('[data-ok]');
+  const number = () => [...ol.children].forEach((li, i) => { li.querySelector('input').value = i + 1; li.querySelector('[data-up]').disabled = !i; li.querySelector('[data-down]').disabled = i === ol.children.length - 1; });
+  const move = (li, to) => { const rest = [...ol.children].filter(x => x !== li); ol.insertBefore(li, rest[Math.max(0, to)] || null); number(); li.scrollIntoView({ block: 'nearest' }); };
+  number();
+  for (const li of ol.children) {
+    const at = () => [...ol.children].indexOf(li), inp = li.querySelector('input');
+    for (const [sel, d] of [['[data-up]', -1], ['[data-down]', 1]]) {
+      const b = li.querySelector(sel);
+      b.onclick = () => { move(li, at() + d); (b.disabled ? inp : b).focus(); };
+    }
+    inp.onfocus = () => inp.select();
+    inp.onchange = () => { const to = parseInt(inp.value, 10); if (to > 0) move(li, to - 1); else number(); };
+    inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); inp.onchange(); inp.select(); } };
+    li.querySelector('.grip').onpointerdown = e => {
+      if (e.button) return;
+      e.preventDefault();
+      let y = e.clientY, on = true;
+      li.classList.add('drag');
+      // 줄을 옮기면 pointer capture 가 풀리므로 window 에서 받음
+      const go = ev => { y = ev.clientY; }, end = () => { on = false; li.classList.remove('drag'); number(); window.removeEventListener('pointermove', go); window.removeEventListener('pointerup', end); window.removeEventListener('pointercancel', end); };
+      window.addEventListener('pointermove', go); window.addEventListener('pointerup', end); window.addEventListener('pointercancel', end);
+      // 목록 끝 가까이에 대고 있으면 저절로 넘어감
+      const step = () => {
+        if (!on || !li.isConnected) return;
+        const r = ol.getBoundingClientRect();
+        if (y < r.top + 36) ol.scrollTop -= 10; else if (y > r.bottom - 36) ol.scrollTop += 10;
+        const next = [...ol.children].find(x => { if (x === li) return false; const b = x.getBoundingClientRect(); return y < b.top + b.height / 2; }) || null;
+        if (next !== li.nextElementSibling) { ol.insertBefore(li, next); number(); }
+        requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    };
+  }
+  ok.onclick = async () => {
+    if (ok.disabled) return;
+    ok.disabled = true;
+    try { await api('/quotes/preset-order', { method: 'PUT', body: body([...ol.children].map(li => items[li.dataset.i][0])) }); m.close(); toast('순서를 저장했습니다.'); done(); } catch (e) { toast(Object.values(e.fields || {}).join(' ') || e.message, true); ok.disabled = false; }
+  };
+}
 
 // 금액 칸: 적는 동안 회계 표시(1,250,000). 글자도 되는 칸(any)은 숫자일 때만. 청구율 칸은 숫자만, 옆에 % 표시
 function bindAmount(inp) {

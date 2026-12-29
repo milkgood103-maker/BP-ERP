@@ -11,6 +11,7 @@ $router->add('POST', "$q/presets", [PresetController::class, 'store'], 'quote.ed
 $router->add('PUT', "$q/presets/{id}", [PresetController::class, 'update'], 'quote.edit');
 $router->add('DELETE', "$q/presets/{id}", [PresetController::class, 'destroy'], 'quote.edit');
 $router->add('PUT', "$q/parcel-rate", [PresetController::class, 'parcelRate'], 'quote.cost');
+$router->add('PUT', "$q/preset-order", [PresetController::class, 'order'], 'quote.edit');
 $router->add('PUT', "$q/headers", [PresetController::class, 'header'], 'quote.edit');
 $router->add('POST', "$q/import", [PresetController::class, 'import'], 'quote.edit');
 

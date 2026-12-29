@@ -91,6 +91,52 @@ class PresetController
         return ['headers' => (object)Sections::labels($all, Auth::can('quote.cost'))];
     }
 
+    /** 기준 묶음을 정한 순서대로 (12-29 사용자). 순서를 정한 적 없거나 나중에 생긴 묶음은 뒤에 원래 순서로 */
+    public static function kinds(): array
+    {
+        $row = Db::one("SELECT data FROM quote_presets WHERE kind = 'order' ORDER BY id LIMIT 1");
+        $keys = $row ? (json_decode((string)$row['data'], true) ?: []) : [];
+        return array_replace(array_intersect_key(array_flip($keys), Sections::PRESETS), Sections::PRESETS);
+    }
+
+    /** 나열 순서 바꾸기 (12-29 사용자). {kind, ids}: 한 묶음의 줄 순서, {kinds}: 화면의 묶음 순서 */
+    public function order(Request $req): array
+    {
+        QuoteController::internal();
+        $in = $req->input();
+        if (is_array($in['kinds'] ?? null)) {
+            $keys = self::reorder(array_keys(self::kinds()), $in['kinds']);
+            $json = json_encode($keys);
+            $id = Db::value("SELECT id FROM quote_presets WHERE kind = 'order' ORDER BY id LIMIT 1");
+            $id ? Db::update('quote_presets', ['data' => $json, 'updated_at' => date('Y-m-d H:i:s')], (int)$id) : Db::insert('quote_presets', ['kind' => 'order', 'data' => $json]);
+            Audit::log('quote', 'quote_preset', null, 'order', ['kinds' => $keys]);
+            return ['ok' => true];
+        }
+        $kind = (string)$req->get('kind');
+        $this->allow($kind);
+        $want = is_array($in['ids'] ?? null) ? $in['ids'] : [];
+        $ids = Db::transaction(function () use ($kind, $want) {
+            $ids = self::reorder(array_map('intval', array_column(Db::all('SELECT id FROM quote_presets WHERE kind = ? ORDER BY sort, id FOR UPDATE', [$kind]), 'id')), $want);
+            foreach ($ids as $i => $id) {
+                Db::query('UPDATE quote_presets SET sort = ? WHERE id = ?', [$i + 1, $id]);
+            }
+            return $ids;
+        });
+        Audit::log('quote', 'quote_preset', null, 'order', ['kind' => $kind, 'ids' => $ids]);
+        return ['ok' => true];
+    }
+
+    /** 보낸 것끼리만 자리를 바꿈: 보내지 않은 것(원가 권한이 없어 안 보이는 묶음, 그사이 다른 직원이 추가한 줄)은 제자리 */
+    private static function reorder(array $now, array $want): array
+    {
+        $want = array_values(array_unique(array_intersect(array_filter($want, 'is_scalar'), $now)));
+        $as = array_combine(array_map('strval', $now), $now);
+        $i = 0;
+        return array_map(function ($x) use ($want, $as, &$i) {
+            return in_array((string)$x, array_map('strval', $want), true) ? $as[(string)$want[$i++]] : $x;
+        }, $now);
+    }
+
     public function store(Request $req): array
     {
         QuoteController::internal();

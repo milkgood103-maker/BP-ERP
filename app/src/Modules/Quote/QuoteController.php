@@ -27,7 +27,7 @@ class QuoteController
         $cost = Auth::can('quote.cost');
         return [
             'sections' => Sections::describe(Sections::SECTIONS, $cost),
-            'preset_kinds' => Sections::describe(Sections::PRESETS, $cost),
+            'preset_kinds' => Sections::describe(PresetController::kinds(), $cost),
             'presets' => PresetController::all($cost),
             // 택배 원가 창에서 세변합을 적으면 운임타입을 채움. 택배 원가는 원가 권한만 보므로 그 밖엔 보내지 않음
             'parcel_deduct' => $cost ? PresetController::PARCEL_DEDUCT : null,
