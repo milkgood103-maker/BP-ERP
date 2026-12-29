@@ -240,6 +240,12 @@ export async function render(page, actions) {
       <span class="sub">실수로 지웠다면 구글 시트에서 되살려 주세요. 10분 안에 다시 계산에 들어갑니다. 누가 지웠는지는 시트의 파일 › 버전 기록에서 볼 수 있습니다.</span>`, { wide: true });
   }
 
+  /** 명세서 공개까지 끝난 급여 (12-29 사용자: 주황색으로 맨 위에) */
+  function settled(key) {
+    const ym = f.date.slice(0, 7), list = (data.paid?.[key] || []).filter(x => x.to >= `${ym}-01`); // 지난달 끝 주도 함께 읽어 와서
+    return list.length ? `<div class="notice" style="margin-bottom:12px;align-items:center;flex-wrap:wrap"><span class="pill" style="background:#EA580C;color:#fff;font-size:14px;padding:5px 14px">정산완료</span><div>${list.map(x => `<div><b>${md(x.from)} ~ ${md(x.to)}</b> 근무분 · ${md(x.pay_on)} 지급 · 급여명세서 ${md(x.sent)} 발송</div>`).join('')}</div></div>` : '';
+  }
+
   function person(w) {
     if (!w) return;
     let typed = false;
@@ -248,7 +254,7 @@ export async function render(page, actions) {
       const x = byWorker(days)[0] || { count: 0, late: 0, lateMin: 0, work: 0 }, off = sum(days.filter(y => y.off), 'work');
       return [['출근', `${x.count}일`], ['지각', `${x.late}회 ${x.lateMin ? `(${x.lateMin}분)` : ''}`], ['연장', dur(sum(days.filter(y => !y.off), 'ot'))], ['토·휴일', dur(off)], ['근무시간', dur(x.work)]].map(([l, v]) => `<div class="kpi" style="padding:12px"><span class="l">${l}</span><b>${v}</b></div>`).join('');
     };
-    const box = modal(`${w.worker} · ${Number(ym.slice(5))}월 일자별 현황`, `<div class="kpis" style="grid-template-columns:repeat(${isMobile() ? 2 : 5},1fr);gap:8px">${kpis(w.days)}</div>
+    const box = modal(`${w.worker} · ${Number(ym.slice(5))}월 일자별 현황`, `${settled(w.key)}<div class="kpis" style="grid-template-columns:repeat(${isMobile() ? 2 : 5},1fr);gap:8px">${kpis(w.days)}</div>
       ${isMobile() ? `<div class="m-list">${[...w.days].reverse().map(x => card(x, `<b class="m-cust">${md(x.date)} (${weekday(x.date)})</b>`, [x.center, shiftText(x)], 'div')).join('')}</div>` : '<div data-table></div>'}
       <span class="sub" data-note>${WORK_NOTE} 잘못된 기록은 구글 시트에서 고치면 10분 안에 여기에도 바뀝니다(최근 100일 기록). "고침"은 ERP에서 출퇴근·연장을 고친 날이고, 시트가 다시 들어와도 고친 값이 그대로입니다.${!editable || isMobile() || id ? '' : w.key === data.me ? ' 본인 시간은 다른 수석이나 대표가 고칩니다.' : ' 직원 등록이 없는 사람은 ERP에서 시간을 고칠 수 없습니다.'}</span>`,
       { wide: true, footer: id ? `<button type="button" class="btn" data-hours style="margin-right:auto">근무시간 정하기${fixedHours(w.key) ? ` (${fixedHours(w.key)})` : ''}</button><button type="button" class="btn" data-close>닫기</button><button type="button" class="btn primary" data-edit>출퇴근·연장 고치기</button>` : '', canClose: () => !typed || confirm('적던 내용을 버리고 닫을까요?') });

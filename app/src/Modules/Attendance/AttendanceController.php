@@ -42,8 +42,27 @@ class AttendanceController
             'grace' => $this->grace($set),
             'users' => Auth::can('attendance.edit') ? $this->fixable() : (object)[],
             'hours' => Auth::can('attendance.edit') ? (object)Hours::all() : (object)[],
+            'paid' => Auth::can('payslip.view') ? (object)$this->paid($from, $to) : (object)[],
             'me' => PunchController::workerKey(Auth::user()),
         ];
+    }
+
+    /** 이 기간과 겹치는, 명세서 공개까지 끝난 급여 {근태 이름 키: [{from, to, pay_on, sent}]} (12-29 사용자). 금액과 지급처는 보내지 않음 */
+    private function paid(string $from, string $to): array
+    {
+        try {
+            $slips = Db::all('SELECT user_id, period_from, period_to, pay_on, sent_at FROM payroll_slips
+                WHERE result IS NOT NULL AND sent_at IS NOT NULL AND period_from <= ? AND period_to >= ? ORDER BY period_from', [$to, $from]);
+        } catch (\PDOException $e) {
+            return []; // 급여 표(090)가 없는 곳
+        }
+        $out = $keys = [];
+        foreach ($slips as $s) {
+            $id = (int)$s['user_id'];
+            $keys[$id] ??= ($u = Db::one('SELECT * FROM users WHERE id = ?', [$id])) ? PunchController::workerKey($u) : '';
+            $out[$keys[$id]][] = ['from' => $s['period_from'], 'to' => $s['period_to'], 'pay_on' => $s['pay_on'], 'sent' => substr($s['sent_at'], 0, 10)];
+        }
+        return $out;
     }
 
     /** 사람별·날짜별 판정. $only 는 한 사람만 볼 때 그 근태 이름 키 */
