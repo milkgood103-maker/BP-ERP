@@ -20,6 +20,7 @@
  *  payslip.view  급여명세서 메뉴에서 전 직원의 공개한 명세서 보기 (12-28 사용자: 대표·수석). 급여 설정·확정·계좌는 안 보임
  *  supply.request  비품 요청·도착 확인 (금액은 안 보임)    supply.manage  구매 입력·비용·품목    supply.login  쇼핑몰 아이디·패스워드 보기
  *  expense.view / edit  지출 관리    profit.view / edit  손익 관리 보기 / 나누는 비율 정하기 (급여가 센터별로 보이므로 기본은 대표만)
+ *  inout.view / edit  입출고 관리 보기 / 등록·수정    inout.amount  입출고 단가·금액 보기와 입력. 구글 캘린더 연결은 대표·수석만
  *  master.view / master.edit  (고객사·청구처·수송사·차량·센터)
  *  users.manage
  *
@@ -39,22 +40,22 @@ return [
     'internal' => ['ceo', 'lead', 'senior', 'manager', 'temp'],
     'roles' => [
         'ceo' => ['*'],
-        'lead' => ['transport.*', 'quote.*', 'contract.*', 'settle.*', 'fault.*', 'attendance.*', 'payslip.view', 'supply.*', 'master.*', 'users.manage'],
+        'lead' => ['transport.*', 'quote.*', 'contract.*', 'settle.*', 'fault.*', 'attendance.*', 'payslip.view', 'supply.*', 'inout.*', 'master.*', 'users.manage'],
         'senior' => [
             'transport.dispatch.*', 'transport.amount.*', 'transport.attachment.upload', 'transport.rate.edit',
             'transport.settlement.view', 'transport.settlement.confirm',
             'quote.view', 'quote.edit', 'quote.cost', 'quote.delete',
             'contract.view', 'contract.edit', 'contract.cost',
             'settle.view', 'settle.edit', 'settle.confirm', 'fault.*',
-            'attendance.view', 'supply.*',
+            'attendance.view', 'supply.*', 'inout.*',
             'master.view', 'master.edit',
         ],
         'manager' => [
             'transport.dispatch.view', 'transport.dispatch.edit', 'transport.amount.*',
-            'transport.attachment.upload', 'quote.view', 'quote.edit', 'quote.cost', 'contract.view', 'fault.*', 'supply.request', 'master.view',
+            'transport.attachment.upload', 'quote.view', 'quote.edit', 'quote.cost', 'contract.view', 'fault.*', 'supply.request', 'inout.*', 'master.view',
         ],
         'temp' => [
-            'transport.dispatch.view', 'transport.attachment.upload', 'supply.request', 'master.view',
+            'transport.dispatch.view', 'transport.attachment.upload', 'supply.request', 'inout.view', 'master.view',
         ],
         'worker' => [],
         // 외부: 범위는 개발하면서 사용자와 확정 예정. 현재는 최소 권한.

@@ -32,6 +32,7 @@ import * as staff from './pages/staff.js';
 import * as overtime from './pages/overtime.js';
 import * as leave from './pages/leave.js';
 import * as expenses from './pages/expenses.js';
+import * as inouts from './pages/inouts.js';
 import * as profit from './pages/profit.js';
 import * as myPayslips from './pages/my-payslips.js';
 import * as vendorQuotes from './pages/vendor-quotes.js';
@@ -52,6 +53,7 @@ const ROUTES = {
   dispatch: { page: dispatch, title: '배차 관리', crumb: '수송관리', perm: 'transport.dispatch.view' },
   settlement: { page: settlement, title: '수송 정산', crumb: '정산관리', perm: 'transport.settlement.view' },
   analytics: { page: analytics, title: '손익 분석', crumb: '수송관리', perm: 'transport.settlement.view' },
+  inouts: { page: inouts, title: '입출고 관리', crumb: '입출고관리', perm: 'inout.view' },
   rates: { page: rates, title: '수송 단가', crumb: '수송관리', perm: 'transport.amount.sale' },
   quotes: { page: quotes, title: '견적 등록', crumb: '견적관리', perm: 'quote.view' },
   'vendor-quotes': { page: vendorQuotes, title: '협력사 견적', crumb: '견적관리', perm: 'quote.cost' },
@@ -116,6 +118,7 @@ function layout(current) {
       ${navLink('analytics', '손익 분석', icon.chart, current)}
       ${navLink('rates', '수송 단가', icon.doc, current)}
     </div>
+    ${u.internal && canSee('inouts') ? `<div class="nav nav-group"><div class="nav-title">입출고관리</div>${navLink('inouts', '입출고 관리', icon.box, current)}</div>` : ''}
     ${u.internal ? `<div class="nav nav-group"><div class="nav-title">견적관리</div>
       ${navLink('quotes', '견적 등록', icon.doc, current)}
       ${navLink('vendor-quotes', '협력사 견적', icon.box, current)}
