@@ -292,12 +292,13 @@ async function mailLedger(payOn) {
   }
   drawTo();
 
+  /** 제목 앞에 첨부한 지급 회사 (12-29 사용자) */
+  const title = () => `[${chosen().map(g => g.payer).join('·')}] ${day} 지급 급여대장 송부의 건`;
   const write = () => { // 고친 글은 지우지 않음
-    const t = $('[data-text]'), next = `안녕하세요. ${state.user.name}입니다.\n\n${day} 지급 급여대장을 첨부와 같이 보내 드립니다.\n지급 회사별로 파일을 나누었습니다.\n\n${chosen().map(g => `- ${g.payer} : ${g.list.length}명`).join('\n')}\n\n확인하시고 문의 사항이 있으시면 회신 부탁드립니다.\n감사합니다.`;
-    if (!t.value || t.value === t.dataset.auto) t.value = next;
-    t.dataset.auto = next;
+    const put = (t, next) => { if (!t.value || t.value === t.dataset.auto) t.value = next; t.dataset.auto = next; };
+    put($('[data-subject]'), chosen().length ? title() : '');
+    put($('[data-text]'), `안녕하세요. ${state.user.name}입니다.\n\n${day} 지급 급여대장을 첨부와 같이 보내 드립니다.\n지급 회사별로 파일을 나누었습니다.\n\n${chosen().map(g => `- ${g.payer} : ${g.list.length}명`).join('\n')}\n\n확인하시고 문의 사항이 있으시면 회신 부탁드립니다.\n감사합니다.`);
   };
-  $('[data-subject]').value = `${day} 지급 급여대장 송부의 건`;
   write();
   m.el.querySelectorAll('[data-g]').forEach(x => { x.onchange = write; });
   m.el.querySelectorAll('[data-see]').forEach(b => { b.onclick = () => { const g = groups[b.dataset.see]; download(ledgerBook(g.list), g.file); }; });
@@ -305,7 +306,7 @@ async function mailLedger(payOn) {
     const list = chosen(), to = [...m.el.querySelectorAll('[data-to]:checked')].map(x => x.value);
     if (!to.length) return toast('받는 사람을 골라 주세요.', true);
     if (!list.length) return toast('첨부할 지급처를 골라 주세요.', true);
-    const file = await eml({ to, subject: $('[data-subject]').value.trim() || `${day} 지급 급여대장 송부의 건`, ...await signed($('[data-text]').value),
+    const file = await eml({ to, subject: $('[data-subject]').value.trim() || title(), ...await signed($('[data-text]').value),
       files: list.map(g => ({ name: g.file, type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', blob: ledgerBook(g.list) })) });
     await api('/payroll/ledger-mail', { method: 'POST', body: { pay_on: payOn, firm: Number($('[data-firm-id]')?.value) || r.firms[0].id, to, ids: list.flatMap(g => g.list.map(x => x.id)) } });
     download(file, `급여대장_${payOn}_메일.eml`);
