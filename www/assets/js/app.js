@@ -30,6 +30,7 @@ import * as supplyStock from './pages/supply-stock.js';
 import * as staff from './pages/staff.js';
 import * as overtime from './pages/overtime.js';
 import * as myPayslips from './pages/my-payslips.js';
+import * as vendorQuotes from './pages/vendor-quotes.js';
 import * as quotePresets from './pages/quote-presets.js';
 import { initDateInput } from './date-input.js';
 import { initDropFile } from './drop-file.js';
@@ -48,6 +49,7 @@ const ROUTES = {
   analytics: { page: analytics, title: '손익 분석', crumb: '수송관리', perm: 'transport.settlement.view' },
   rates: { page: rates, title: '수송 단가', crumb: '수송관리', perm: 'transport.amount.sale' },
   quotes: { page: quotes, title: '견적 등록', crumb: '견적관리', perm: 'quote.view' },
+  'vendor-quotes': { page: vendorQuotes, title: '협력사 견적', crumb: '견적관리', perm: 'quote.cost' },
   'quote-presets': { page: quotePresets, title: '견적 기준', crumb: '견적관리', perm: 'quote.view' },
   'quote-prices': { page: quotePrices, title: '고객사별 단가표', crumb: '견적관리', perm: 'quote.view' },
   'contract-new': { page: contracts.create, title: '계약 등록', crumb: '계약관리', perm: 'contract.edit' },
@@ -107,6 +109,7 @@ function layout(current) {
     </div>
     ${u.internal ? `<div class="nav nav-group"><div class="nav-title">견적관리</div>
       ${navLink('quotes', '견적 등록', icon.doc, current)}
+      ${navLink('vendor-quotes', '협력사 견적', icon.box, current)}
       ${navLink('quote-presets', '견적 기준', icon.wallet, current)}
       ${navLink('quote-prices', '고객사별 단가표', icon.doc, current)}</div>
     ${canSee('contracts') ? `<div class="nav nav-group"><div class="nav-title">계약관리</div>${navLink('contract-new', '계약 등록', icon.doc, current)}${navLink('contracts', '계약 조회', icon.shield, current)}</div>` : ''}

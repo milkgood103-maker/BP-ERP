@@ -4,6 +4,7 @@ import { api, can, esc, fail, icon, modal, nameOptions, state, toast, today, won
 import { askContract } from './contracts.js';
 import { editPartner } from './partners.js';
 import { bindSignature, signatureField } from '../signature.js';
+import { vendorRef } from '../vendor-compare.js';
 import { download, makeStyledXlsx } from '../xlsx.js';
 
 export const STATUS_PILL = { draft: 'orange', sent: 'navy', won: 'green', lost: '' };
@@ -125,7 +126,7 @@ const FROM_PRESET = {
 /* ---------- 작성 화면 ---------- */
 async function editor(page, actions, idText) {
   const isNew = idText === 'new';
-  let [meta, q] = await Promise.all([api('/quotes/meta'), isNew ? null : api(`/quotes/${Number(idText)}`)]);
+  let [meta, q, vendors] = await Promise.all([api('/quotes/meta'), isNew ? null : api(`/quotes/${Number(idText)}`), vendorRef()]);
   q ||= { quote_date: today(), customer_name: '', contract_name: '', title: '', sender_name: '', sender_address: '', status: 'draft', sections: [], items: {}, remarks: {}, labels: structuredClone(meta.headers), revisions: [] };
   const editable = can('quote.edit') && q.status !== 'won';
   const cost = can('quote.cost'), dis = editable ? '' : 'disabled';
@@ -270,6 +271,7 @@ async function editor(page, actions, idText) {
         <button type="button" class="btn sm" data-out>항목 빼기</button>` : ''}</div>
       <div class="scroll-x"><table class="t q-grid"><thead><tr><th></th>${cols.map(c => `<th class="${c.cost ? 'cost' : ''}" style="min-width:${width(c)}px">${editable ? `<button type="button" data-h="${c.key}" title="눌러서 이름 바꾸기">${esc(head(q, cur, c))}</button>` : esc(head(q, cur, c))}</th>`).join('')}${margins.map(([l]) => `<th class="cost">${l}</th>`).join('')}<th></th></tr></thead><tbody></tbody></table></div>
       <div class="card-b" style="flex-direction:row;align-items:center;flex-wrap:wrap;gap:12px">${editable ? '<button type="button" class="btn sm" data-row>+ 행 추가</button><span class="sub">엑셀에서 복사한 표를 칸에 붙여 넣으면 여러 행이 한 번에 들어갑니다. 머리글을 누르면 이름을 바꿀 수 있습니다.</span>' : ''}${hasCost && showCost ? '<span class="sub">회색 칸(원가·손익)은 직원만 보며 견적서에 나가지 않습니다.</span>' : ''}</div></section>
+      ${vendors && showCost ? '<div data-vendor></div>' : ''}
       ${cur === 'storage' ? palletTable() : ''}
       <section class="card"><div class="card-h"><h2>운영 비고</h2><span class="sub">견적서의 ${esc(s.label)} 표 아래에 나갑니다. 한 줄에 하나씩</span></div>
         <div class="card-b"><textarea class="inp" data-remark rows="${Math.max(3, (q.remarks[cur] || []).length + 1)}" ${dis} aria-label="운영 비고">${esc((q.remarks[cur] || []).join('\n'))}</textarea>
@@ -277,6 +279,7 @@ async function editor(page, actions, idText) {
         <div><button type="button" class="btn sm" data-remark-save>새 비고를 기준으로 저장</button></div>` : ''}</div></section>
       ${dl('q-ton', meta.tons)}${dl('q-center', meta.centers.map(c => c.name))}${dl('q-haul', meta.partners.filter(p => p.is_carrier == 1).map(p => p.name))}`;
 
+    if (vendors && showCost) vendors.draw(box.querySelector('[data-vendor]'), cur, editable ? row => { addRows([row]); toast('새 행의 원가 칸에 넣었습니다. 고객사 단가를 적어 주세요.'); } : null);
     const tbody = box.querySelector('.q-grid tbody');
     const lists = { ton: 'q-ton', dest: 'q-center', haul1: 'q-haul', haul2: 'q-haul' };
     const shown = (c, v) => empty(v) ? '' : c.type !== 'text' && n(v) != null ? Number(v).toLocaleString('ko-KR', { maximumFractionDigits: 2 }) + (c.type === 'pct' ? '%' : '') : v;

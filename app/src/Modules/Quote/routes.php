@@ -1,6 +1,7 @@
 <?php
 use App\Modules\Quote\PresetController;
 use App\Modules\Quote\QuoteController;
+use App\Modules\Quote\VendorQuoteController;
 
 /** @var App\Core\Router $router */
 $q = '/quotes';
@@ -23,3 +24,17 @@ $router->add('PUT', "$q/{id}", [QuoteController::class, 'update'], 'quote.edit')
 $router->add('POST', "$q/{id}/status", [QuoteController::class, 'status'], 'quote.edit');
 $router->add('POST', "$q/{id}/revise", [QuoteController::class, 'revise'], 'quote.edit');
 $router->add('DELETE', "$q/{id}", [QuoteController::class, 'destroy'], 'quote.delete');
+
+// 협력사 견적 (12-29). 원가라 조회부터 quote.cost
+$v = '/vendor-quotes';
+$router->add('GET', "$v/meta", [VendorQuoteController::class, 'meta'], 'quote.cost');
+$router->add('GET', "$v/lines", [VendorQuoteController::class, 'lines'], 'quote.cost');
+$router->add('GET', $v, [VendorQuoteController::class, 'index'], 'quote.cost');
+$router->add('POST', $v, [VendorQuoteController::class, 'store'], 'quote.edit');
+$router->add('GET', "$v/{id}", [VendorQuoteController::class, 'show'], 'quote.cost');
+$router->add('PUT', "$v/{id}", [VendorQuoteController::class, 'update'], 'quote.edit');
+$router->add('POST', "$v/{id}/status", [VendorQuoteController::class, 'status'], 'quote.edit');
+$router->add('POST', "$v/{id}/files", [VendorQuoteController::class, 'addFiles'], 'quote.edit');
+$router->add('DELETE', "$v/{id}", [VendorQuoteController::class, 'destroy'], 'quote.delete');
+$router->add('GET', '/vendor-quote-files/{id}', [VendorQuoteController::class, 'file'], 'quote.cost');
+$router->add('DELETE', '/vendor-quote-files/{id}', [VendorQuoteController::class, 'removeFile'], 'quote.edit');
