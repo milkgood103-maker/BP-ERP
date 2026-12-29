@@ -8,7 +8,7 @@ if (!is_file($configFile)) {
     http_response_code(500);
     header('Content-Type: application/json; charset=utf-8');
     echo json_encode(['error' => 'app/config/config.php 가 없습니다. config.sample.php 를 복사해 설정하세요.'], JSON_UNESCAPED_UNICODE);
-    exit;
+    exit(PHP_SAPI === 'cli' ? 1 : 0); // 시험이 돌지도 않고 통과로 보이지 않게
 }
 $GLOBALS['APP_CONFIG'] = require $configFile;
 date_default_timezone_set($GLOBALS['APP_CONFIG']['timezone'] ?? 'Asia/Seoul');

@@ -67,4 +67,19 @@ class ChargeCalculator
         $lines[$maxIdx]['amount'] += $total - $allocated; // 반올림 차액 보정
         return ['total' => $total, 'lines' => $lines];
     }
+
+    /**
+     * 배차 한 건의 금액(추가비·매입 등)을 청구 비율로 나눔. 원 단위 차액은 비율이 가장 큰 줄(같으면 먼저 적은 줄)에 붙여 합계를 맞춤 (12-29)
+     * @param array<int|string,float> $ratios 청구 줄 번호 => 비율 (번호 순서) @return array<int|string,int>
+     */
+    public static function share(int $total, array $ratios): array
+    {
+        if (!$ratios) {
+            return [];
+        }
+        $out = array_map(fn($r) => (int)round($total * (float)$r), $ratios);
+        $top = array_search(max($ratios), $ratios, false);
+        $out[$top] += $total - array_sum($out);
+        return $out;
+    }
 }

@@ -66,8 +66,18 @@ $router->add('GET', '/alerts', function (App\Core\Request $req): array {
         'submissions' => App\Core\Auth::isInternal() && $can('transport.dispatch.edit') ? (new App\Modules\Transport\MessageController())->pendingSubmissions($req)['items'] : null,
         'overtime' => in_array(App\Core\Auth::user()['role'], ['ceo', 'lead'], true) ? (new App\Modules\Attendance\OvertimeController())->count($req) : null,
         'supplies' => $can('supply.request') ? (new App\Modules\Supply\SupplyController())->count($req) : null,
+        // 켜 둔 PC 화면이 새 버전이 나온 것을 알게 (12-29). index.html 은 늘 맨 마지막에 올리므로 이 번호가 바뀌면 다 올라간 것
+        'version' => preg_match('/app\.js\?v=(\d+)/', (string)@file_get_contents(dirname((string)$_SERVER['SCRIPT_FILENAME'], 2) . '/index.html'), $m) ? $m[1] : null,
+        'backup' => App\Core\Auth::isInternal() && App\Core\Backup::due(),
+        'backup_pc' => App\Core\Auth::user()['role'] === 'ceo' && App\Modules\Core\BackupController::pcDue(),
     ];
 });
+
+// DB 백업: 하루 한 번 화면이 뒤에서 부름(tick), 목록·내려받기는 대표만 (컨트롤러에서 확인)
+$router->add('GET', '/backups', [\App\Modules\Core\BackupController::class, 'index']);
+$router->add('POST', '/backups', [\App\Modules\Core\BackupController::class, 'store']);
+$router->add('POST', '/backups/tick', [\App\Modules\Core\BackupController::class, 'tick']);
+$router->add('GET', '/backups/file', [\App\Modules\Core\BackupController::class, 'download']);
 
 // 권한 관리: 대표만 수정 (컨트롤러에서 확인)
 $router->add('PUT', '/permissions', [\App\Modules\Core\PermissionController::class, 'save'], 'users.manage');

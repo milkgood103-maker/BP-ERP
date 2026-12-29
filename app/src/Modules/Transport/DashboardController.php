@@ -50,7 +50,10 @@ class DashboardController
             $m = array_map('intval', $m);
             $m['margin'] = $m['sale'] - $m['purchase'];
             $m['margin_rate'] = $m['sale'] > 0 ? round($m['margin'] / $m['sale'] * 100, 1) : null;
-            $out['month'] = ['ym' => $ym] + $m;
+            // 금액 권한이 없으면 그 금액은 보내지 않음 (12-29)
+            $hide = array_merge(Auth::can('transport.amount.sale') ? [] : ['sale'], Auth::can('transport.amount.purchase') ? [] : ['purchase', 'fault_cost']);
+            $hide = $hide ? array_merge($hide, ['margin', 'margin_rate']) : [];
+            $out['month'] = ['ym' => $ym] + array_fill_keys($hide, null) + $m;
         }
         return $out;
     }

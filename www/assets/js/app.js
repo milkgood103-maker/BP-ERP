@@ -31,6 +31,7 @@ import * as staff from './pages/staff.js';
 import * as overtime from './pages/overtime.js';
 import * as myPayslips from './pages/my-payslips.js';
 import * as vendorQuotes from './pages/vendor-quotes.js';
+import * as backup from './pages/backup.js';
 import * as quotePresets from './pages/quote-presets.js';
 import { initDateInput } from './date-input.js';
 import { initDropFile } from './drop-file.js';
@@ -76,6 +77,7 @@ const ROUTES = {
   customers: { redirect: 'partners' },
   carriers: { redirect: 'partners' },
   users: { page: users, title: '권한 관리', crumb: '설정', perm: 'users.manage' },
+  backup: { page: backup, title: '백업', crumb: '설정', when: u => u.role === 'ceo' },
 };
 const app = document.getElementById('app');
 let pollTimer = null;
@@ -122,7 +124,7 @@ function layout(current) {
       ${navLink('options', '배차 기준정보', icon.truck, current)}
     </div>
     ${u.internal ? `<div class="nav nav-group"><div class="nav-title">준비중</div>${soon('지출관리', icon.wallet)}${soon('손익관리', icon.chart)}</div>` : ''}
-    ${canSee('users') ? `<div class="nav nav-group"><div class="nav-title">설정</div>${navLink('users', '권한 관리', icon.shield, current, '<span class="badge" data-new-badge hidden></span>')}</div>` : ''}
+    ${canSee('users') ? `<div class="nav nav-group"><div class="nav-title">설정</div>${navLink('users', '권한 관리', icon.shield, current, '<span class="badge" data-new-badge hidden></span>')}${navLink('backup', '백업', icon.box, current, '<span class="badge" data-backup-badge hidden>PC 보관</span>')}</div>` : ''}
     <div class="me"><div class="av">${esc(u.name.slice(0, 1))}</div><div><b>${esc(u.name)}</b><small>${esc(u.role_label)}</small></div><button type="button" data-password>비밀번호</button><button type="button" data-logout>로그아웃</button></div>
   </nav>
   <div class="main">
@@ -193,6 +195,23 @@ async function pollAlerts(force = false) {
   if (alerts.submissions) showSubmissions(alerts.submissions, alerts !== had);
   if (alerts.overtime) showOvertime(alerts.overtime);
   if (alerts.supplies) showSupplies(alerts.supplies);
+  if (alerts.backup) { alerts.backup = false; api('/backups/tick', { method: 'POST' }).catch(() => {}); } // 하루 한 번, 뒤에서
+  const b = document.querySelector('[data-backup-badge]');
+  if (b) b.hidden = !alerts.backup_pc;
+  showVersion(alerts.version);
+}
+
+/** PC: 켜 둔 화면이 옛 버전이면 위에 알림. 적던 것이 있을 수 있어 저절로 새로 열지 않음 (휴대폰은 staleReload) */
+function showVersion(now) {
+  const old = document.querySelector('[data-new-version]');
+  if (!now || !VERSION || now === VERSION || isMobile()) { old?.remove(); return; }
+  if (old) return;
+  const el = document.createElement('div');
+  el.className = 'new-version'; el.dataset.newVersion = '';
+  el.setAttribute('role', 'status');
+  el.innerHTML = '<span>ERP가 새 버전으로 바뀌었습니다. 적던 것을 저장한 뒤 새로 열어 주세요.</span><button type="button" class="btn sm">새로 열기</button>';
+  el.querySelector('button').onclick = () => location.reload();
+  document.body.append(el);
 }
 
 /** 협력사 입력 도착 알림 */

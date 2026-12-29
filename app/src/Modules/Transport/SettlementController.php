@@ -109,7 +109,7 @@ class SettlementController
         $faultCost = array_sum(array_column($fault, 'cost'));
         $closed = Db::one('SELECT c.closed_at, u.name AS closed_by_name FROM settlement_closings c LEFT JOIN users u ON u.id = c.closed_by WHERE c.ym = ?', [$ym]);
 
-        return [
+        return self::mask([
             'ym' => $ym,
             'closed' => $closed,
             'summary' => [
@@ -133,7 +133,37 @@ class SettlementController
             'hauls' => $hauls,
             'fault' => $fault,
             'fault_rows' => $faultRows,
-        ];
+        ]);
+    }
+
+    /** 금액 권한이 없는 직원에게는 그 금액을 빼고 보냄 (정산 보기 권한만 받은 경우, 12-29) */
+    private static function mask(array $d): array
+    {
+        $keys = [];
+        if (!Auth::can('transport.amount.sale')) {
+            array_push($keys, 'sale', 'extra_sale');
+        }
+        if (!Auth::can('transport.amount.purchase')) {
+            array_push($keys, 'purchase', 'extra_purchase', 'purchase_amount', 'haul', 'extra_haul', 'cost', 'fault_cost');
+        }
+        if (!$keys) {
+            return $d;
+        }
+        $keys = array_flip(array_merge($keys, ['margin', 'margin_rate']));
+        $walk = function (array $a) use (&$walk, $keys): array {
+            foreach ($a as $k => $v) {
+                if (is_array($v)) {
+                    $a[$k] = $walk($v);
+                } elseif (is_string($k) && isset($keys[$k])) {
+                    $a[$k] = null;
+                }
+            }
+            return $a;
+        };
+        foreach (['summary', 'sales', 'purchases', 'hauls', 'fault', 'fault_rows'] as $k) {
+            $d[$k] = $walk($d[$k]);
+        }
+        return $d;
     }
 
     /** 청구처별 묶음. 청구처가 비어 있는 옛 줄은 고객사 본인을 청구처로 봄 */
@@ -375,7 +405,7 @@ class SettlementController
                 $rows = array_map(fn($r) => [$r['name'], $r['kind'] === 'own' ? '자사 차량' : '협력사', $r['trips'], $r['distance_km'], $r['purchase'], $r['extra_purchase'], $r['fault_trips'], $r['confirmed_at'] ? '확정' : '미확정'], $data['purchases']);
                 Response::csv("운영사정산_$ym.csv", ['운영사(1차 협력사)', '구분', '건수', '운송거리(km)', '지급액(추가비 포함)', '그중 추가비', '당사귀책 건', '상태'], $rows);
             } else {
-                $rows = array_map(fn($r) => [$r['name'], $r['via_names'], $r['trips'], $r['distance_km'], $r['sale'], $r['haul'] - $r['extra_haul'], $r['extra_haul'], $r['haul'], $r['no_amount'], $r['purchase'], $r['confirmed_at'] ? '확정' : '미확정'], $data['hauls']);
+                $rows = array_map(fn($r) => [$r['name'], $r['via_names'], $r['trips'], $r['distance_km'], $r['sale'], $r['haul'] === null ? null : $r['haul'] - $r['extra_haul'], $r['extra_haul'], $r['haul'], $r['no_amount'], $r['purchase'], $r['confirmed_at'] ? '확정' : '미확정'], $data['hauls']);
                 Response::csv("수송사정산_$ym.csv", ['수송사(수송협력사)', '운영사(1차)', '건수', '운송거리(km)', '고객사 청구(추가비 포함)', '수송 운임', '실비(추가비)', '수송 합계', '운임 미입력 건', '운영사 지급액', '상태'], $rows);
             }
             return;
@@ -393,10 +423,15 @@ class SettlementController
              WHERE d.load_at >= ? AND d.load_at < ? ORDER BY d.load_at, d.dispatch_no, x.id",
             [$from, $to]
         );
+        // 금액 권한이 없으면 그 금액 칸은 비움. 추가비 내역은 청구/지급이 함께 적혀 있어 둘 다 있을 때만
+        $canSale = Auth::can('transport.amount.sale');
+        $canBuy = Auth::can('transport.amount.purchase');
+        $hide = array_flip(array_merge($canSale ? [] : ['charge', 'extra_sale', 'sale_amount'], $canBuy ? [] : ['purchase_amount', 'extra_purchase', 'haul_amount'], $canSale && $canBuy ? [] : ['extras']));
+        $rows = $hide ? array_map(fn($r) => array_merge($r, array_fill_keys(array_keys($hide), null)), $rows) : $rows;
         $out = array_map(fn($r) => [
             $r['dispatch_no'], $r['load_at'], $r['eta_at'], $r['arrived_at'], $r['center'], DispatchController::placeText($r['origin'], $r['origin_address']), implode(' → ', DispatchController::waypointList($r['waypoints'] ?? '')), DispatchController::placeText($r['destination'], $r['destination_address']), $r['vehicle_type'], $r['distance_km'],
             $r['customer'], $r['billing_type'] === 'company_fault' ? '당사 귀책' : ($r['split_basis'] ? '합적 분할(' . (ChargeCalculator::LABELS[$r['split_basis']] ?? '') . ')' : '고객사 청구'),
-            $r['bill_customer'], $r['billing'], $r['charge'] ?? 0, (int)round($r['extra_sale'] * ($r['ratio'] ?? 1)), $r['sale_amount'], $r['carrier'], $r['plate_no'], $r['purchase_amount'], $r['extra_purchase'], $r['extras'], $r['haul_carrier'], $r['haul_amount'],
+            $r['bill_customer'], $r['billing'], $canSale ? $r['charge'] ?? 0 : null, $canSale ? (int)round($r['extra_sale'] * ($r['ratio'] ?? 1)) : null, $r['sale_amount'], $r['carrier'], $r['plate_no'], $r['purchase_amount'], $r['extra_purchase'], $r['extras'], $r['haul_carrier'], $r['haul_amount'],
             $r['fault_reason'], DispatchController::STATUSES[$r['status']] ?? $r['status'],
         ], $rows);
         Response::csv("배차상세_$ym.csv", ['배차번호', '상차일시', '도착예정', '도착', '센터', '상차지', '경유지', '하차지', '톤수', '거리(km)', '고객사', '청구구분', '청구 고객사', '청구처', '청구액', '추가비 청구', '배차 총매출(운임)', '운영사(1차)', '차량번호', '매입(운임)', '추가비 지급', '추가비 내역(청구/지급)', '수송사', '수송 운임', '귀책사유', '상태'], $out);

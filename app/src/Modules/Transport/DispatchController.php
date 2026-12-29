@@ -95,6 +95,9 @@ class DispatchController
         $out = $this->present($d);
         $out['charges'] = $this->charges((int)$d['id']);
         $out['extras'] = self::presentExtras(self::extras((int)$d['id']));
+        if (Auth::user()['role'] === 'customer') {
+            $out['extras'] = $this->customerExtras((int)$d['id'], $out['extras']);
+        }
         $out['attachments'] = AttachmentController::listFor((int)$d['id']);
         if (Auth::isInternal()) {
             $out['history'] = Db::all(
@@ -316,8 +319,8 @@ class DispatchController
         if (!isset(self::STATUSES[$status])) {
             throw HttpException::validation(['status' => '상태가 올바르지 않습니다.']);
         }
-        // 협력사는 자기 배차의 완료만 바꿀 수 있음
-        if (!Auth::isInternal() && $status !== 'delivered') {
+        // 협력사는 자기 배차의 완료만 바꿀 수 있음. 고객사 계정은 보기만 (12-29)
+        if (!Auth::isInternal() && ($status !== 'delivered' || Auth::user()['role'] !== 'carrier')) {
             throw new HttpException(403, '권한이 없습니다.');
         }
         if (Auth::isInternal() && !Auth::can('transport.dispatch.edit')) {
@@ -608,11 +611,53 @@ class DispatchController
             if (Auth::user()['role'] === 'customer') {
                 unset($d['fault_reason'], $d['carrier_name'], $d['carrier_id']);
                 // 고객사는 자기 몫의 청구액만
-                $pid = (int)Auth::user()['partner_id'];
-                $d['sale_amount'] = (int)Db::value('SELECT COALESCE(SUM(x.amount),0) FROM dispatch_charges x WHERE x.dispatch_id = ? AND (x.customer_id = ? OR ' . self::BILLED_TO . ')', [$d['id'], $pid, $pid]);
+                [$mine, $ratios] = $this->customerPart($d['id']);
+                $d['sale_amount'] = $canSale ? array_sum(array_column($mine, 'amount')) : null;
+                // 추가비도 자기 몫만 (12-29: 합적 배차에서 다른 고객사 몫까지 보였음)
+                $d['extra_sale'] = $canSale ? self::partOf((int)$d['extra_sale'], $mine, $ratios) : null;
+                // 합적의 대표 고객사가 남이면 그 이름 대신 자기 몫의 고객사
+                if ($mine && !in_array($d['customer_id'], array_column($mine, 'customer_id'), true)) {
+                    $d['customer_id'] = $mine[0]['customer_id'];
+                    $d['customer_name'] = PartnerController::official('customer', $d['customer_id'], $mine[0]['name']);
+                }
             }
         }
         return $d;
+    }
+
+    /** 고객사 계정에 보이는 청구 줄(자기 고객사이거나 자기가 청구처)과 배차 전체의 비율 @return array{0:array,1:array<int,float>} */
+    private function customerPart(int $dispatchId): array
+    {
+        $pid = (int)Auth::user()['partner_id'];
+        $mine = $ratios = [];
+        foreach (Db::all('SELECT x.id, x.customer_id, x.amount, x.ratio, c.name, (x.customer_id = ? OR ' . self::BILLED_TO . ') AS mine
+                          FROM dispatch_charges x JOIN customers c ON c.id = x.customer_id WHERE x.dispatch_id = ? ORDER BY x.id', [$pid, $pid, $dispatchId]) as $x) {
+            $ratios[(int)$x['id']] = (float)$x['ratio'];
+            if ($x['mine']) {
+                $mine[] = ['id' => (int)$x['id'], 'customer_id' => (int)$x['customer_id'], 'amount' => (int)$x['amount'], 'name' => $x['name']];
+            }
+        }
+        return [$mine, $ratios];
+    }
+
+    private static function partOf(int $total, array $mine, array $ratios): int
+    {
+        return array_sum(array_intersect_key(ChargeCalculator::share($total, $ratios), array_flip(array_column($mine, 'id'))));
+    }
+
+    /** 추가비 줄의 청구 금액을 고객사 계정 몫으로. 원 단위 차액은 마지막 줄에 붙여 합계(extra_sale)와 맞춤 */
+    private function customerExtras(int $dispatchId, array $rows): array
+    {
+        [$mine, $ratios] = $this->customerPart($dispatchId);
+        $left = self::partOf(array_sum(array_column($rows, 'sale_amount')), $mine, $ratios);
+        foreach ($rows as $i => &$x) {
+            if ($x['sale_amount'] !== null) {
+                $x['sale_amount'] = $i === count($rows) - 1 ? $left : self::partOf($x['sale_amount'], $mine, $ratios);
+                $left -= $x['sale_amount'];
+            }
+        }
+        unset($x);
+        return $rows;
     }
 
     private function charges(int $dispatchId): array
