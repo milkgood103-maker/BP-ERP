@@ -515,10 +515,11 @@ async function detail(page, actions, id, from) {
     return Object.keys(n).length ? `<div class="sub" style="margin-top:4px">${Object.entries(n).map(([k, l]) => k === '확인 필요' ? `<b style="color:var(--orange)">${k} ${won(countOrders(l))}건</b>` : `${esc(k)} ${won(countOrders(l))}건`).join(', ')}${edit ? ` <button type="button" class="ct-link" data-words="${esc(JSON.stringify([g.r.customer, g.r.section]))}">구분 규칙</button>` : ''}</div>` : '';
   }
   /** 배송메세지·기사메모. 구분을 정한 말은 굵게 */
-  const memoText = r => [['msg', '배송메세지'], ['memo', '기사메모']].filter(([k]) => r.data[k]).map(([k, l]) => {
+  const markWords = (r, text) => {
     const words = (r.calc.split || []).flatMap(x => [...String(x.from || '').matchAll(/의 "([^"]+)"/g)].map(m => m[1])), re = words.length && new RegExp(`(${words.map(w => [...w.replace(/\s/g, '')].map(c => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s*')).join('|')})`, 'gi');
-    return `<span><span class="sub">${l}</span> ${re ? r.data[k].split(re).map((t, i) => i % 2 ? `<b class="ps-word">${esc(t)}</b>` : esc(t)).join('') : esc(r.data[k])}</span>`;
-  }).join('');
+    return re ? text.split(re).map((t, i) => i % 2 ? `<b class="ps-word">${esc(t)}</b>` : esc(t)).join('') : esc(text);
+  };
+  const memoText = r => [['msg', '배송메세지'], ['memo', '기사메모']].filter(([k]) => r.data[k]).map(([k, l]) => `<span><span class="sub">${l}</span> ${markWords(r, r.data[k])}</span>`).join('');
   /** 재고 수량으로 보관료를 계산하는 주문. 계약의 보관비 항목을 찾은 것만 */
   const palletRows = () => s.rows.filter(r => r.section === 'storage' && (r.calc.pallet || (r.calc.claim == null && r.calc.issues.includes('center'))));
   const needPallet = r => ['center', 'qty'].some(i => r.calc.issues.includes(i));
@@ -956,6 +957,23 @@ async function detail(page, actions, id, from) {
     modal(`순번 ${r.no}${d.recipient ? ` · ${d.recipient}` : ''}`, `<table class="t ps-order"><tbody>${list.map(([k, v]) => `<tr><th style="width:150px;text-align:left">${k}</th><td class="wrap">${v}</td></tr>`).join('')}</tbody></table>`, { footer: '<button type="button" class="btn" data-close>닫기</button>' });
   }
 
+  /** 품목 단가 매칭 창에서 배송구분을 판단할 근거: 메모와 청구율 (12-29 사용자). 본체·하체처럼 한 주문의 다른 순번에만 적힌 메모도 보여 줌 */
+  function matchFacts(r) {
+    const c = r.calc, d = r.data, others = r.order ? s.rows.filter(x => x !== r && x.order === r.order) : [];
+    const memo = [['msg', '배송메세지'], ['memo', '기사메모']].map(([k, l]) => {
+      const seen = new Set([d[k]]), more = others.filter(x => x.data[k] && !seen.has(x.data[k]) && seen.add(x.data[k]));
+      return [l, [d[k] ? markWords(r, d[k]) : more.length ? '' : `<span class="sub">${wrote() ? '적힌 내용 없음' : '저장되지 않음'}</span>`, ...more.map(x => `<span class="sub">같은 주문 순번 ${x.no}</span> ${esc(x.data[k])}`)].filter(Boolean).map(x => `<div>${x}</div>`).join('')];
+    });
+    const why = (c.split || []).filter(x => x.from).map(x => `${SPLITS[x.key]} ${x.value == null ? '미정' : esc(x.value || '일반')} <span class="sub">${esc(x.from)}</span>`).join('<br>');
+    const rates = [...new Set(c.levels.map(l => l.rate))], rate = rates.length > 1 ? c.levels.map(l => `${STAGES[l.level]} ${l.rate == null ? '모름' : pct(l.rate)}`).join(' / ') : c.rate == null ? '' : pct(c.rate);
+    const bill = r.section === 'install' ? [
+      ['주문유형 · 상태', [d.order_type, d.status].map(x => esc(x || '(빈칸)')).join(' · ')],
+      ['적용 청구율', `${rate ? `<b>${rate}</b>` : '<span class="tag o">미정</span>'} <span class="sub">${c.rate_name ? `계약 항목: ${esc(c.rate_name)}` : c.rate === 1 ? '계약에 청구율이 없어 100%' : '청구율 매칭에서 정해 주세요'}</span>`],
+      ['원자료 청구율', c.claim_rate == null ? '' : `${pct(c.claim_rate)}${c.notes.includes('ratio') ? ' <span class="tag o">계약과 다름</span>' : ''}`],
+    ] : isParcel(r) ? [['지불조건 · 청구율', payText(r)]] : [];
+    return `<table class="t ps-order"><tbody>${[...memo, ['구분을 정한 근거', why], ...bill].filter(x => x[1]).map(([k, v]) => `<tr><th style="width:130px;text-align:left">${k}</th><td class="wrap">${v}</td></tr>`).join('')}</tbody></table>${wrote() ? '' : `<div class="notice">이 정산에는 배송메세지와 기사메모가 저장되어 있지 않습니다. 원자료에 있으면 이 정산을 삭제하고 파일을 다시 올려 주세요.</div>`}`;
+  }
+
   /** 자동으로 찾은 단가나 청구율이 틀렸을 때 바꾸기. 둘은 따로 이음. 같은 표기의 다른 줄에도 함께 적용 */
   function relink(r, kind) {
     const c = r.calc, d = r.data, none = '<span class="tag o">미정</span>', auto = '<span class="sub">저장하면 자동으로 찾습니다</span>';
@@ -980,7 +998,7 @@ async function detail(page, actions, id, from) {
       return [esc([d.order_type || '(빈칸)', d.status || '(빈칸)'].join(' | ')), v === '' && now ? auto : v || std ? `<b>${esc(v || std)}</b>${pctOf == null || Number.isNaN(Number(pctOf)) ? '' : ` <span class="sub">청구율 ${dec(pctOf)}%</span>`}` : none];
     };
     const m = modal(rate ? '청구율 매칭' : '품목 단가 매칭', `<div class="grid" style="grid-template-columns:1fr"><div class="scroll-x"><table class="t ps-now"><thead><tr>${heads.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody><tr>${cells('').map(x => `<td class="wrap">${x}</td>`).join('')}</tr></tbody></table></div>
-      ${rate ? '' : `<span class="sub">${esc([d.recipient, src].filter(Boolean).join(' · '))}</span>`}<label class="field">${rate ? '계약의 청구율 항목' : grade}<select class="inp" data-k>${gradeOptions(s.choices[`${r.customer}|${section}`] || [], now, '자동으로 찾기')}</select></label>
+      ${rate ? '' : `<span class="sub">${esc([d.recipient, src].filter(Boolean).join(' · '))}</span>${split ? matchFacts(r) : ''}`}<label class="field">${rate ? '계약의 청구율 항목' : grade}<select class="inp" data-k>${gradeOptions(s.choices[`${r.customer}|${section}`] || [], now, '자동으로 찾기')}</select></label>
       <span class="sub">${d.base && !rate ? '이 주문은 정산등급을 직접 고른 주문이라 여기서 바꿔도 <b>이 주문에만</b> 적용됩니다. "자동으로 찾기"를 고르면 다른 주문과 같아집니다.' : split ? `${esc(grade)}은 같은 품목의 모든 주문과 다음 달 정산에도 적용됩니다. 첫 줄의 ${keys.map(k => SPLITS[k]).join('·')}은 <b>이 주문에만</b> 적용되고, "자동"으로 두면 구분 규칙대로 정합니다.` : '같은 표기의 모든 주문과 다음 달 정산에도 적용됩니다.'}</span></div>`, { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>저장</button>', wide: split });
     const sel = m.el.querySelector('[data-k]'), show = () => { const list = cells(sel.value); m.el.querySelectorAll('.ps-now td').forEach((td, i) => { td.innerHTML = list[i]; });
       m.el.querySelectorAll('[data-kind-of]').forEach(el => { el.onchange = () => { picks[el.dataset.kindOf] = el.value; }; }); };
