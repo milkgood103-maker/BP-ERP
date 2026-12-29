@@ -1,6 +1,7 @@
 // 구글 Apps Script 에 붙여넣는 코드. 캘린더를 공개하지 않고 구글 쪽에서 ERP 로 보냄 (받는 쪽: Modules/Inout/SyncController.php)
-export const calendarScript = (url, key) => `// BP프렌즈 ERP 입출고 관리 연결 (이 코드는 다른 사람에게 보내지 마세요)
-const BP_ERP_URL = ${JSON.stringify(url)};
+// 첫 줄을 비워 둠: 손으로 끌어 복사하다 맨 앞 // 가 빠지면 구문 오류가 남 (12-29 사용자)
+export const calendarScript = (url, key) => `
+const BP_ERP_URL = ${JSON.stringify(url)}; // 입출고 관리 연결. 이 코드는 다른 사람에게 보내지 마세요
 const BP_ERP_KEY = ${JSON.stringify(key)};
 
 // 처음 한 번만 실행: 지난 90일부터 보내고, 그 뒤로는 일정이 바뀔 때와 10분마다 자동으로 보냄

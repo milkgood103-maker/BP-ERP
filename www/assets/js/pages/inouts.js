@@ -222,7 +222,7 @@ export async function render(page, actions) {
         <ol style="margin:8px 0 0;padding-left:20px;line-height:1.9">
           <li><button type="button" class="btn sm primary" data-key>${c.connected ? '새 코드 복사' : '코드 복사'}</button> ${c.connected ? '<span class="sub">새로 만들면 이전 코드는 멈춥니다</span>' : ''}</li>
           <li><a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener">구글 Apps Script 새 프로젝트</a>를 엽니다.</li>
-          <li>적혀 있던 글을 모두 지우고 붙여넣은 뒤 저장합니다.</li>
+          <li>적혀 있던 글을 모두 지우고 붙여넣은 뒤 저장합니다. 코드는 <b>const BP_ERP_URL</b>로 시작해야 합니다.</li>
           <li>위쪽 함수 목록에서 <b>bpInoutConnect</b>를 고르고 <b>실행</b>을 누릅니다.</li>
           <li>구글이 권한을 물으면 허용합니다. "확인하지 않은 앱"이 나오면 고급 › 이동을 누릅니다.</li>
         </ol>
@@ -232,14 +232,18 @@ export async function render(page, actions) {
     const q = k => m.el.querySelector(k);
     m.el.querySelectorAll('[data-c] [name^=customer]').forEach(k => combo(k, { free: true, placeholder: '정하지 않음' }));
     q('[data-key]').onclick = async () => {
-      if (c.connected && !confirm('새 코드를 만들면 지금 쓰는 코드는 더 이상 보내지 못합니다. 계속할까요?')) return;
-      try {
-        const { key } = await api('/inouts/key', { method: 'POST' }), code = q('[data-code]');
-        code.value = calendarScript(new URL('api/inouts/push', location.href.split('#')[0]).href, key);
-        code.hidden = false; code.focus(); code.select();
-        c.connected = true;
-        try { await navigator.clipboard.writeText(code.value); toast('복사했습니다. 새 Apps Script 프로젝트에 붙여넣으세요.'); } catch { toast('코드가 선택되어 있습니다. Ctrl+C로 복사하세요.'); }
-      } catch (e) { fail(e); }
+      const code = q('[data-code]');
+      // 이 창에서 이미 만들었으면 같은 코드를 다시 복사 (새로 만들면 방금 붙여넣은 코드가 멈춤)
+      if (!code.value) {
+        if (c.connected && !confirm('새 코드를 만들면 지금 쓰는 코드는 더 이상 보내지 못합니다. 계속할까요?')) return;
+        try {
+          const { key } = await api('/inouts/key', { method: 'POST' });
+          code.value = calendarScript(new URL('api/inouts/push', location.href.split('#')[0]).href, key);
+        } catch (e) { return fail(e); }
+        q('[data-key]').textContent = '코드 다시 복사';
+      }
+      code.hidden = false; code.focus(); code.select();
+      try { await navigator.clipboard.writeText(code.value); toast('복사했습니다. 새 Apps Script 프로젝트에 붙여넣으세요.'); } catch { toast('코드가 선택되어 있습니다. Ctrl+C로 복사하세요.'); }
     };
     q('[data-drop]')?.addEventListener('click', async () => {
       if (!confirm('구글 캘린더에서 더 이상 일정을 받지 않습니다. 이미 받은 것은 남습니다. 연결을 끊을까요?')) return;
