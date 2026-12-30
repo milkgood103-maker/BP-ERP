@@ -422,7 +422,7 @@ async function openPanel(page, id, editing = false, prefill = null) {
       <div class="files" data-files></div>
     </div>` : ''}
 
-    ${d?.history?.length ? `<details data-step="3" data-keep><summary class="sec-t" style="cursor:pointer">변경 이력 ${d.history.length}</summary><div class="hist" style="margin-top:8px">${d.history.map(h => `<div><b>${esc(h.user_name || '협력사 링크')}</b> · ${esc(mdhm(h.created_at))} · ${esc(actionLabel(h.action))}<br><span>${esc(historyText(h.detail))}</span></div>`).join('')}</div></details>` : ''}
+    ${d?.history?.length ? `<section data-step="3" data-keep><div class="sec-t">변경 이력 ${d.history.length}</div><div class="hist" style="margin-top:8px">${d.history.map(historyRow).join('')}</div></section>` : ''}
     </div><div class="dcol" data-step="1">
     <div class="route">
       <div class="dots"><i></i><s></s><i class="f"></i></div>
@@ -1218,7 +1218,12 @@ function bindDateTime(form, name, flag) {
   timeEl.addEventListener('change', sync);
   return { setNow(on) { box.classList.toggle('is-now', on); if (!on && !timeEl.value) timeEl.value = '09:00'; desc.set.call(hid, compose()); } };
 }
-const FIELD = { extras: '추가비', confirmed_edit: '정산 확정 후 수정 (확정 거래처)', haul_carrier_id: '수송협력사', haul_amount: '수송 운임', carrier_note: '협력사 비고', entry_at: '입차 예정 시간', load_now: '즉시 상차', unload_now: '즉시 하차',  dispatch_note: '배차 비고', body_type: '구분', origin_address: '상차지 주소', destination_address: '하차지 주소', waypoint_addresses: '경유지 주소', purpose: '배차 목적', center_id: '센터', pallet_type: '파렛트 유형', handling: '수작업', waypoints: '경유지', fault_note: '귀책 내용', vehicle_note: '비고', status: '상태', carrier_id: '수송사', plate_no: '차량번호', driver_name: '기사', driver_phone: '기사 연락처', eta_at: '도착 예정', purchase_amount: '운임 단가', target_amount: '목표단가', sale_amount: '고객사 운임', vehicle_note: '비고', fault_note: '귀책 내용', charges: '청구', load_at: '상차', origin: '상차지', destination: '하차지', waypoints: '경유지', requested_arrival_at: '하차 일시', billing_type: '청구 구분', fault_reason: '귀책 사유', distance_km: '거리', vehicle_type: '톤수', pallet_type: '파렛트 유형', handling: '수작업', pallets: '파렛트', vehicle_id: '차량', arrived_at: '도착', customer_id: '고객사', by: '입력', kind: '종류', count: '개수', file: '파일', carrier: '수송사', dispatch_no: '배차번호', sale: '매출', purchase: '매입' };
+const FIELD = { split_basis: '합적 기준', extra_sale: '추가비 청구', extra_purchase: '추가비 지급', memo: '메모', origin_contact_name: '상차지 담당자', origin_contact_phone: '상차지 연락처', destination_contact_name: '하차지 담당자', destination_contact_phone: '하차지 연락처', extras: '추가비', confirmed_edit: '정산 확정 후 수정 (확정 거래처)', haul_carrier_id: '수송협력사', haul_amount: '수송 운임', carrier_note: '협력사 비고', entry_at: '입차 예정 시간', load_now: '즉시 상차', unload_now: '즉시 하차',  dispatch_note: '배차 비고', body_type: '구분', origin_address: '상차지 주소', destination_address: '하차지 주소', waypoint_addresses: '경유지 주소', purpose: '배차 목적', center_id: '센터', pallet_type: '파렛트 유형', handling: '수작업', waypoints: '경유지', fault_note: '귀책 내용', vehicle_note: '비고', status: '상태', carrier_id: '수송사', plate_no: '차량번호', driver_name: '기사', driver_phone: '기사 연락처', eta_at: '도착 예정', purchase_amount: '운임 단가', target_amount: '목표단가', sale_amount: '고객사 운임', vehicle_note: '비고', fault_note: '귀책 내용', charges: '청구', load_at: '상차', origin: '상차지', destination: '하차지', waypoints: '경유지', requested_arrival_at: '하차 일시', billing_type: '청구 구분', fault_reason: '귀책 사유', distance_km: '거리', vehicle_type: '톤수', pallet_type: '파렛트 유형', handling: '수작업', pallets: '파렛트', vehicle_id: '차량', arrived_at: '도착', customer_id: '고객사', by: '입력', kind: '종류', count: '개수', file: '파일', carrier: '수송사', dispatch_no: '배차번호', sale: '매출', purchase: '매입' };
+// 처음 등록부터 차례로 (12-30 사용자)
+function historyRow(h) {
+  const text = historyText(h.detail);
+  return `<div${h.action === 'create' ? ' class="first"' : ''}><b>${esc(h.user_name || (h.action === 'carrier_input' ? '협력사 링크' : '알 수 없음'))}</b> · ${esc(String(h.created_at).slice(0, 16))} · ${esc(actionLabel(h.action))}${text ? `<br><span>${esc(text)}</span>` : ''}</div>`;
+}
 function historyText(detail) {
   if (!detail) return '';
   let o; try { o = JSON.parse(detail); } catch { return detail; }

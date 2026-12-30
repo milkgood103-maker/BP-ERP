@@ -100,11 +100,7 @@ class DispatchController
         }
         $out['attachments'] = AttachmentController::listFor((int)$d['id']);
         if (Auth::isInternal()) {
-            $out['history'] = Db::all(
-                "SELECT l.action, l.detail, l.created_at, u.name AS user_name FROM audit_logs l LEFT JOIN users u ON u.id = l.user_id
-                 WHERE l.entity = 'dispatch' AND l.entity_id = ? ORDER BY l.id DESC LIMIT 50",
-                [$d['id']]
-            );
+            $out['history'] = DispatchHistory::of($d);
         }
         $out['locked'] = $this->isClosed($d['load_at']);
         $out['rev'] = $this->rev((int)$d['id']);
