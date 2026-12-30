@@ -315,6 +315,16 @@ async function mailLedger(payOn) {
 }
 
 /* ---------- 한 사람 ---------- */
+const EXTRA_MODES = [['no', '1.5배 없음 (평일과 같은 단가)'], ['sat', '토요일만 1.5배'], ['yes', '토·일·휴무일 모두 1.5배']];
+/** 임시직 토·휴일 근무에 1.5배를 줄 날 (12-30 사용자). 기본은 평일과 같은 단가 */
+function extraCard(s, e) {
+  const base = s.profile.temp_extra === 'sat' ? 'sat' : s.profile.temp_extra ? 'yes' : 'no', on = e.extra_on || [];
+  const list = [...new Set([...s.result.days.filter(x => x.type !== 'day').map(x => x.date), ...on])].sort();
+  return `<section class="card"><div class="card-h"><h2>임시직 토·휴일 1.5배</h2><span class="sub">이번 지급만</span></div><div class="card-b"><select class="inp sm" name="temp_extra" aria-label="임시직 토·휴일 1.5배">${options([{ id: '', name: `직원 설정대로: ${EXTRA_MODES.find(x => x[0] === base)[1]}` }, ...EXTRA_MODES.map(([id, name]) => ({ id, name })), ...(list.length ? [{ id: 'pick', name: '날짜를 골라서 1.5배' }] : [])], e.temp_extra || '')}</select>
+    <div data-extra-days style="display:flex;gap:6px 14px;flex-wrap:wrap"${e.temp_extra === 'pick' ? '' : ' hidden'}>${list.map(x => `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-extra value="${x}"${on.includes(x) ? ' checked' : ''}> ${md(x)}(${wd(x)})</label>`).join('')}</div>
+    <span class="sub">${s.profile.weekend_daily ? '이 직원은 주말 하루 금액이 정해져 있어 토·휴일은 그 금액으로 계산합니다. 1.5배를 주려면 [직원 급여 설정]에서 주말 하루 금액을 비워 주세요.' : list.length ? `이번 정산기간에 일한 토·휴일: ${list.map(x => `${md(x)}(${wd(x)})`).join(', ')}. 고른 뒤 [저장하고 다시 계산]을 눌러 주세요.` : '이번 정산기간에는 토·휴일 근무가 없습니다.'}</span></div></section>`;
+}
+
 async function slip(page, actions, [user, from, to, payOn]) {
   let s = await api('/payroll/slip', { query: { user_id: user, from, to, pay_on: payOn } });
   draw();
@@ -336,7 +346,8 @@ async function slip(page, actions, [user, from, to, payOn]) {
         <form data-f style="display:flex;flex-direction:column;gap:16px">
         ${s.final ? `<section class="card"><div class="card-h"><h2>퇴사 정산 지급일</h2></div><div class="card-b"><label class="field" style="max-width:220px">지급일<input class="inp sm" type="date" name="pay_on" value="${esc(s.pay_on)}"></label><span class="sub">비워 두면 ${md(s.final.default_on)}(${wd(s.final.default_on)})입니다. 퇴사 뒤 첫 지급일과 14일 기한 가운데 이른 날입니다. 바꾼 뒤 [저장하고 다시 계산]을 눌러 주세요.</span></div></section>` : ''}
         ${r.missing.length || e.leave.length ? `<section class="card"><div class="card-h"><h2>출근 기록이 없는 평일</h2></div><div class="card-b"><span class="sub">연차 등 급여를 주는 날이면 골라 주세요. 고르지 않은 날은 급여에서 빠집니다.</span><div style="display:flex;gap:6px 14px;flex-wrap:wrap">${[...r.missing, ...e.leave].sort().map(x => `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-leave value="${x}"${e.leave.includes(x) ? ' checked' : ''}${['annual', 'paid'].includes(s.off[x]) ? ' disabled' : ''}> ${md(x)}(${wd(x)})${s.off[x] ? ` <span class="pill green">${{ annual: '연차', half: '반차', paid: '유급휴가', unpaid: '무급휴가' }[s.off[x]]} 승인</span>` : ''}</label>`).join('')}</div></div></section>` : ''}
-        <section class="card"><div class="card-h"><h2>시간 고치기</h2><span class="sub">비워 두면 출퇴근으로 계산한 값(흐린 숫자)</span></div><div class="card-b"><div class="grid g3">${qty('ot', '평일 연장')}${qty('sat', '토요일')}${qty('hol', '휴일')}${qty('hol_over', '휴일 8시간 초과')}${qty('night', '야간')}${s.late_cut && s.profile.basis !== 'hour' ? qty('late', '지각·조퇴', '분') : ''}${s.profile.weekly_pay === 'pay' ? qty('weeks', '주휴', '주') : ''}</div>${s.profile.kind === 'business' ? `<label class="field">임시직 토·휴일 (이번 지급만)<select class="inp sm" name="temp_extra">${options([{ id: '', name: `직원 설정대로 (${s.profile.temp_extra ? '1.5배' : '계약 단가만'})` }, { id: 'no', name: '계약 단가만' }, { id: 'yes', name: '1.5배로 지급' }], e.temp_extra || '')}</select></label>` : ''}</div></section>
+        ${s.profile.kind === 'business' ? extraCard(s, e) : ''}
+        <section class="card"><div class="card-h"><h2>시간 고치기</h2><span class="sub">비워 두면 출퇴근으로 계산한 값(흐린 숫자)</span></div><div class="card-b"><div class="grid g3">${qty('ot', '평일 연장')}${qty('sat', '토요일')}${qty('hol', '휴일')}${qty('hol_over', '휴일 8시간 초과')}${qty('night', '야간')}${s.late_cut && s.profile.basis !== 'hour' ? qty('late', '지각·조퇴', '분') : ''}${s.profile.weekly_pay === 'pay' ? qty('weeks', '주휴', '주') : ''}</div></div></section>
         <section class="card"><div class="card-h"><h2>더하고 빼기</h2></div><div class="card-b"><b>더 줄 금액</b><div data-adds style="display:grid;gap:6px">${e.adds.map(x => line('adds', x)).join('')}</div><button type="button" class="btn sm" data-more="adds" style="align-self:flex-start">${icon.plus}항목 추가</button>
           <b>뺄 금액</b><span class="sub">법이나 노사 합의로 정한 것, 직원이 동의한 가불금 등만 뺄 수 있습니다.</span><div data-cuts style="display:grid;gap:6px">${e.cuts.map(x => line('cuts', x)).join('')}</div><button type="button" class="btn sm" data-more="cuts" style="align-self:flex-start">${icon.plus}항목 추가</button></div></section>
         <section class="card"><div class="card-h"><h2>세금·보험 직접 넣기</h2><span class="sub">비워 두면 자동 계산</span></div><div class="card-b"><div class="grid g3">${DED.map(([k, l]) => `<label class="field">${l}${money(`d_${k}`, e.ded[k], won(r.deduct.find(x => x.key === k)?.amount || 0))}</label>`).join('')}</div></div></section>
@@ -362,10 +373,11 @@ async function slip(page, actions, [user, from, to, payOn]) {
     moneyFields(form, '[data-won]');
     const read = () => {
       const v = formData(form), lines = k => [...form.querySelectorAll(`[data-line=${k}]`)].map(x => ({ name: x.querySelector('[data-n]').value, amount: x.querySelector('[data-a]').value, free: x.querySelector('[data-free]')?.checked }));
-      return { qty: Object.fromEntries(Object.entries(v).filter(([k]) => k.startsWith('q_')).map(([k, x]) => [k.slice(2), x])), ded: Object.fromEntries(DED.map(([k]) => [k, v[`d_${k}`]])), leave: [...form.querySelectorAll('[data-leave]:checked')].map(x => x.value), adds: lines('adds'), cuts: lines('cuts'), temp_extra: v.temp_extra, pay_on: v.pay_on, memo: v.memo };
+      return { qty: Object.fromEntries(Object.entries(v).filter(([k]) => k.startsWith('q_')).map(([k, x]) => [k.slice(2), x])), ded: Object.fromEntries(DED.map(([k]) => [k, v[`d_${k}`]])), leave: [...form.querySelectorAll('[data-leave]:checked')].map(x => x.value), adds: lines('adds'), cuts: lines('cuts'), temp_extra: v.temp_extra, extra_on: [...form.querySelectorAll('[data-extra]:checked')].map(x => x.value), pay_on: v.pay_on, memo: v.memo };
     };
     const save = async hold => { s = await api('/payroll/slip', { method: 'PUT', body: { user_id: user, from, to, pay_on: payOn, edits: read(), hold } }); draw(); };
     form.addEventListener('input', () => { dirty = true; });
+    form.temp_extra?.addEventListener('change', () => { form.querySelector('[data-extra-days]').hidden = form.temp_extra.value !== 'pick'; });
     form.onsubmit = async ev => { ev.preventDefault(); if (days.querySelector('form')) return toast('일자별 현황에서 고치던 것을 먼저 저장하거나 취소해 주세요.', true); try { await save(s.status === 'hold'); toast('저장하고 다시 계산했습니다.'); } catch (err) { toast(err.message, true); } };
     form.querySelectorAll('[data-more]').forEach(b => { b.onclick = () => { form.querySelector(`[data-${b.dataset.more}]`).insertAdjacentHTML('beforeend', line(b.dataset.more)); }; });
     form.addEventListener('click', ev => { if (ev.target.closest('[data-del]')) { ev.target.closest('[data-line]').remove(); dirty = true; } });
@@ -529,7 +541,7 @@ async function staff(box, actions) {
         ${(() => { const box = (k, l) => `<label class="field" data-m="${k}"${['base', 'annual'].includes(k) ? ' data-month' : ''}><span>${l} <span class="pill navy" style="padding:0 7px;line-height:1.3" data-main hidden>계산 기준</span></span><input class="inp num" name="${k}" inputmode="numeric"></label>`; return `<div class="grid pr-pay">${box('base', '기본급 (월)')}${inp('meal', '식대 (월)')}${inp('car', '차량유지비 (월)')}<label class="field" data-month>급여 합계<output class="inp num" data-total style="display:flex;align-items:center;justify-content:flex-end;background:var(--th);font-weight:700"></output></label></div>
         <div class="grid g3">${box('hourly', '시급')}${box('daily', '일급 (8시간)')}${box('annual', '연봉')}</div>`; })()}
         <span class="sub" data-how></span><span class="sub">엑셀에서 복사한 금액을 그대로 붙여넣을 수 있습니다. <span data-month>기본급·식대·차량유지비 세 칸을 함께 복사했으면 기본급 칸에 붙여넣으세요.</span></span></div>
-      <div class="grid g3">${inp('weekend_daily', '주말 하루 금액 (정한 직원만)')}<label class="field" data-temp>토·일·휴무일 근무<select class="inp" name="temp_extra">${options([{ id: 0, name: '계약 단가만' }, { id: 1, name: '1.5배로 지급' }], p.temp_extra ? 1 : 0)}</select><span class="sub">주말 하루 금액을 적었으면 그 금액이 먼저입니다.</span></label></div>
+      <div class="grid g3">${inp('weekend_daily', '주말 하루 금액 (정한 직원만)')}<label class="field" data-temp>토·일·휴무일 근무<select class="inp" name="temp_extra">${options([{ id: 0, name: '1.5배 없음 (평일과 같은 단가)' }, { id: 'sat', name: '토요일만 1.5배' }, { id: 1, name: '모두 1.5배' }], p.temp_extra === 'sat' ? 'sat' : p.temp_extra ? 1 : 0)}</select><span class="sub">주말 하루 금액을 적었으면 그 금액이 먼저입니다.</span></label></div>
       <div class="grid g3"><label class="field">입사일<input class="inp" type="date" name="hired_on" value="${esc(p.hired_on || '')}"></label><label class="field">퇴사일<input class="inp" type="date" name="left_on" value="${esc(p.left_on || '')}"></label></div>
       <div class="grid g3" data-hourly>${sel('weekly_pay', '주휴수당', [['included', '일급·시급에 포함'], ['pay', '따로 지급']])}<label class="field">1주 정한 근로시간<input class="inp num" name="week_hours" value="${p.week_hours}"></label></div>
       <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="full"${p.full ? ' checked' : ''}> 출퇴근을 찍지 않는 직원 (평일을 모두 출근한 것으로 계산)</label>

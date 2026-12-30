@@ -8,7 +8,7 @@ namespace App\Modules\Payroll;
  * 기준은 사용자가 만들던 엑셀 "BP_근태 및 급여 관리 내역"(11월)이고, 엑셀에 없는 것은 "정규직 및 임시직 급여 운영 서식"(10월)을 따름.
  *  - 기본급·식대·차량유지비 = 월액 × 출근한 평일 ÷ 기간의 평일(휴무일 제외). 일급·시급은 나온 만큼
  *  - 추가수당 = 시급 × 배율 × 시간. 토요일·휴일은 첫 출근부터 마지막 퇴근까지에서 휴게시간을 빼고 단위 시간 아래는 버림
- *  - 임시직은 토요일·일요일·휴무일에도 계약한 일급·시급만 (12-28 사용자: 1.5배 없음). 직원별 설정이나 그 지급에서 배율을 주도록 고를 수 있음. 일급은 8시간을 하루로 봄
+ *  - 임시직은 토요일·일요일·휴무일에도 계약한 일급·시급만 (12-28 사용자: 1.5배 없음). 직원별 설정이나 그 지급에서 배율을 주도록 고를 수 있고, 토요일만이나 고른 날짜만도 됨(12-30 사용자). 일급은 8시간을 하루로 봄
  *  - 공제: 정규직은 간이세액표와 4대보험, 임시직은 3%와 0.3% (12-22 사용자: 임시직은 3.3%로만). 10원 아래는 버림
  * 엑셀과 다른 것 (12-22 사용자): 지각·조퇴는 규정이 없어 빼지 않고 분만 보여 줌. 빼도록 바꾸면 실제 분만큼만. 신청하지 않은 연장은 넣지 않고 확인할 것에 남김
  */
@@ -47,13 +47,13 @@ class Calc
         $end = min($to, $p['left_on'] ?? $to);
         $hour = self::hourly($p, $set);
         $temp = $p['kind'] === 'business';
-        $plain = $temp && (isset($edits['temp_extra']) ? $edits['temp_extra'] !== 'yes' : empty($p['temp_extra'])); // 토·휴일도 계약 단가만
-        if ($plain) {
-            $set['sat_rate'] = $set['hol_rate'] = $set['hol_over_rate'] = 1;
-        }
+        // 임시직 토·휴일에 배율을 주는 날: no 없음(계약 단가만), sat 토요일만, pick 고른 날짜만, yes 모두. 정규직은 늘 모두
+        $extra = !$temp ? 'yes' : ($edits['temp_extra'] ?? (($p['temp_extra'] ?? '') === 'sat' ? 'sat' : (empty($p['temp_extra']) ? 'no' : 'yes')));
+        $picked = array_flip($extra === 'pick' ? $edits['extra_on'] ?? [] : []);
+        $up = fn(string $date): bool => $extra === 'yes' || ($extra === 'sat' && date('N', strtotime($date)) === '6') || isset($picked[$date]);
         $leave = array_flip($edits['leave'] ?? []);
 
-        $n = ['weekdays' => 0, 'worked' => 0.0, 'leave' => 0, 'late' => 0, 'regular' => 0, 'ot' => 0, 'sat' => 0, 'hol' => 0, 'hol_over' => 0, 'night' => 0, 'over' => 0, 'days' => 0, 'total' => 0];
+        $n = ['weekdays' => 0, 'worked' => 0.0, 'leave' => 0, 'late' => 0, 'regular' => 0, 'ot' => 0, 'sat' => 0, 'hol' => 0, 'hol_over' => 0, 'night' => 0, 'over' => 0, 'days' => 0, 'total' => 0, 'sat_up' => 0, 'hol_up' => 0, 'hol_over_up' => 0];
         $nv = array_fill(0, count($vers), $n); // 설정이 바뀌기 앞뒤로 나눈 몫
         $weeks = array_fill(0, count($vers), 0);
         $missing = $check = $rows = [];
@@ -140,6 +140,9 @@ class Calc
             }
             $one = ['late' => $row['late'], 'regular' => $row['type'] === 'day' ? $row['work'] : 0, 'ot' => $row['ot'], 'sat' => $row['sat'],
                 'hol' => min(480, $row['hol']), 'hol_over' => max(0, $row['hol'] - 480), 'night' => $row['night']];
+            foreach (['sat', 'hol', 'hol_over'] as $k) {
+                $one["{$k}_up"] = $up($date) ? $one[$k] : 0; // 그 가운데 배율을 주는 시간
+            }
             foreach ($one as $k => $m) {
                 $n[$k] += $m;
                 $nv[$v][$k] += $m;
@@ -255,16 +258,27 @@ class Calc
         };
         $times('ot', '평일 연장근무', $set['ot_rate']);
         // 토·휴일: 직원별로 정한 주말 하루 금액(8시간을 하루로), 임시직 일급(시급으로 나누며 생기는 우수리 없이 8시간이면 일급 그대로), 아니면 시급
-        $weekend = function (string $key, string $name, float $rate) use ($add, $parts, $of, $hr, $temp): void {
+        $raised = function (array $g, string $key, float $total) use ($extra, $nv): float {
+            if ($extra === 'yes' || ($extra === 'sat' && $key === 'sat')) {
+                return $total;
+            }
+            $sum = fn(string $k): float => self::h((int)array_sum(array_map(fn($i) => $nv[$i][$k], $g['v'])));
+            $some = $sum("{$key}_up");
+            return $some > 0 && $some >= $sum($key) ? $total : min($total, $some); // 시간을 직접 고쳤으면 고른 날의 시간까지만
+        };
+        $weekend = function (string $key, string $name, float $full) use ($add, $parts, $of, $hr, $temp, $raised): void {
             $fixed = fn(array $p) => $key !== 'hol_over' && $p['weekend_daily'] > 0 ? $p['weekend_daily'] : 0;
             $daily = fn(array $p) => $temp && $p['basis'] === 'day';
             foreach ($parts(fn($p) => $fixed($p) ? ['w', $fixed($p)] : ($daily($p) ? ['d', $p['daily']] : ['h', $hr($p)])) as $g) {
-                $h = $of($g, $key);
-                $r = $rate == 1 || $fixed($g['p']) ? '' : " × $rate";
-                if ($one = $fixed($g['p']) ?: ($daily($g['p']) ? $g['p']['daily'] : 0)) {
-                    $add($key, $name . $g['tag'], $one * ($fixed($g['p']) ? 1 : $rate) * $h / 8, self::won($one) . $r . ' × ' . self::num($h) . '시간 ÷ 8시간', ['hours' => $h]);
-                } else {
-                    $add($key, $name . $g['tag'], $hr($g['p']) * $rate * $h, self::won($hr($g['p'])) . $r . ' × ' . self::num($h) . '시간', ['hours' => $h]);
+                $total = $of($g, $key);
+                $high = $fixed($g['p']) ? $total : $raised($g, $key, $total);
+                foreach ([[round($total - $high, 2), 1], [$high, $full]] as [$h, $rate]) {
+                    $r = $rate == 1 || $fixed($g['p']) ? '' : " × $rate";
+                    if ($one = $fixed($g['p']) ?: ($daily($g['p']) ? $g['p']['daily'] : 0)) {
+                        $add($key, $name . $g['tag'], $one * ($fixed($g['p']) ? 1 : $rate) * $h / 8, self::won($one) . $r . ' × ' . self::num($h) . '시간 ÷ 8시간', ['hours' => $h]);
+                    } else {
+                        $add($key, $name . $g['tag'], $hr($g['p']) * $rate * $h, self::won($hr($g['p'])) . $r . ' × ' . self::num($h) . '시간', ['hours' => $h]);
+                    }
                 }
             }
         };
@@ -379,11 +393,11 @@ class Calc
         if ($n['over'] >= 30) {
             $warn[] = '신청하거나 승인되지 않은 근무 ' . self::num(self::h($n['over'])) . '시간은 넣지 않았습니다';
         }
-        if (!$plain && $q['hol_over'] > 0 && $set['hol_over_rate'] < 2) {
-            $warn[] = '휴일에 8시간을 넘긴 ' . self::num($q['hol_over']) . "시간을 {$set['hol_over_rate']}배로 계산했습니다 (5명 이상 사업장은 법정 2배)";
+        if (($extra === 'yes' ? $q['hol_over'] : $n['hol_over_up']) > 0 && $set['hol_over_rate'] < 2) {
+            $warn[] = '휴일에 8시간을 넘긴 ' . self::num($extra === 'yes' ? $q['hol_over'] : self::h($n['hol_over_up'])) . "시간을 {$set['hol_over_rate']}배로 계산했습니다 (5명 이상 사업장은 법정 2배)";
         }
-        if ($plain && !isset($edits['temp_extra']) && ($long = self::long($days, $rows, $start, $end))) {
-            $warn[] = '임시직이 ' . implode(', ', $long) . ' 일했습니다. 토·휴일을 1.5배 없이 계산했으니, 더 주려면 [임시직 토·휴일]에서 고르세요';
+        if ($extra !== 'yes' && !isset($edits['temp_extra']) && ($long = self::long($days, $rows, $start, $end))) {
+            $warn[] = '임시직이 ' . implode(', ', $long) . ' 일했습니다. ' . ($extra === 'sat' ? '토요일만 1.5배로' : '토·휴일을 1.5배 없이') . ' 계산했으니, 더 주려면 [임시직 토·휴일]에서 고르세요';
         }
         if ($gross - $off < 0) {
             $warn[] = '공제가 지급보다 많습니다';

@@ -51,7 +51,7 @@ class Profile
             'base' => $won('base'), 'daily' => $won('daily'), 'hourly' => $won('hourly'), 'annual' => $won('annual'), // 연봉은 적어 두는 값이고 계산에는 쓰지 않음
             'meal' => $won('meal'), 'car' => $won('car'),
             'weekend_daily' => $won('weekend_daily'),
-            'temp_extra' => ($in['kind'] ?? '') === 'business' && !empty($in['temp_extra']), // 임시직 토·휴일도 1.5배 (기본은 계약 단가만, 12-28 사용자)
+            'temp_extra' => ($in['kind'] ?? '') === 'business' ? (($in['temp_extra'] ?? '') === 'sat' ? 'sat' : !empty($in['temp_extra'])) : false, // 임시직 1.5배: 없음(기본, 12-28 사용자), 토요일만(12-30 사용자), 토·휴일 모두
             'week_hours' => $int('week_hours', 1, 52, 40),
             'weekly_pay' => ($in['weekly_pay'] ?? '') === 'pay' ? 'pay' : 'included', // 일당에 포함 (12-22 사용자)
             'full' => !empty($in['full']),
@@ -106,8 +106,14 @@ class Profile
             }
             $out['qty'][$k] = in_array($k, ['late', 'weeks'], true) ? (int)$v : round((float)$v, 2);
         }
-        if (in_array($in['temp_extra'] ?? '', ['yes', 'no'], true)) {
+        if (in_array($in['temp_extra'] ?? '', ['yes', 'no', 'sat', 'pick'], true)) {
             $out['temp_extra'] = $in['temp_extra']; // 이번 지급만 임시직 토·휴일 1.5배를 주거나 주지 않음
+            if ($in['temp_extra'] === 'pick') {
+                $out['extra_on'] = array_values(array_unique(array_map(fn($d) => Settings::day($d, '1.5배로 줄 날'), array_values((array)($in['extra_on'] ?? [])))));
+                if (!$out['extra_on']) {
+                    throw $bad('1.5배로 줄 날짜를 골라 주세요.');
+                }
+            }
         }
         if (($in['pay_on'] ?? '') !== '' && $in['pay_on'] !== null) {
             $out['pay_on'] = Settings::day($in['pay_on'], '지급일'); // 퇴사 정산의 지급일을 사람이 정함

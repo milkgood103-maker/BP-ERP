@@ -94,6 +94,22 @@ check('임시직 평일 연장은 그대로 1.5배', $won($run($biz, $d)['pay'])
 check('8시간·40시간을 넘긴 임시직 알림', $run($biz, $d)['warn'], ['임시직이 11/29 10시간, 12/3 9시간, 11/23 주 58시간, 11/30 주 41시간 일했습니다. 토·휴일을 1.5배 없이 계산했으니, 더 주려면 [임시직 토·휴일]에서 고르세요']);
 $sat = fn(array $p, array $e = []) => $won($run($p + $biz, $d, $e)['pay'])['sat'];
 check('1.5배 고르기: 직원 설정, 이번 지급만', [$sat(['temp_extra' => true]), $sat([], ['temp_extra' => 'yes']), $sat(['temp_extra' => true], ['temp_extra' => 'no'])], [150000, 150000, 100000]);
+$w2 = $d + ['2026-12-05' => $day('2026-12-05', '08:00', '17:00')]; // 토요일 두 번(11/28, 12/5)과 일요일 11/29
+$ex = function (array $p, array $e = [], array $h = []) use ($run, $biz, $w2): array { // 배율이 다른 날은 줄이 나뉘므로 합쳐서 봄
+    $out = [];
+    foreach ($run($p + $biz, $w2, $e, [], $h)['pay'] as $x) {
+        if (in_array($x['key'], ['sat', 'hol', 'hol_over'], true)) {
+            $out[$x['key']] = ($out[$x['key']] ?? 0) + $x['amount'];
+        }
+    }
+    return $out;
+};
+check('토요일만 1.5배: 직원 설정과 이번 지급이 같음', [$ex(['temp_extra' => 'sat']), $ex([], ['temp_extra' => 'sat'])], array_fill(0, 2, ['sat' => 300000, 'hol' => 100000, 'hol_over' => 25000]));
+check('고른 토요일 하루만', $ex([], ['temp_extra' => 'pick', 'extra_on' => ['2026-12-05']]), ['sat' => 250000, 'hol' => 100000, 'hol_over' => 25000]);
+check('고른 일요일만', $ex([], ['temp_extra' => 'pick', 'extra_on' => ['2026-11-29']]), ['sat' => 200000, 'hol' => 150000, 'hol_over' => 37500]);
+check('모두와 없음은 그대로', [$ex(['temp_extra' => true]), $ex([])], [['sat' => 300000, 'hol' => 150000, 'hol_over' => 37500], ['sat' => 200000, 'hol' => 100000, 'hol_over' => 25000]]);
+check('휴무일인 토요일도 토요일만에 듦', $ex([], ['temp_extra' => 'sat'], ['2026-12-05' => '휴무']), ['sat' => 150000, 'hol' => 250000, 'hol_over' => 25000]);
+check('시간을 고치면 고른 날의 시간까지만', [$ex([], ['temp_extra' => 'pick', 'extra_on' => ['2026-12-05'], 'qty' => ['sat' => 12]])['sat'], $ex([], ['temp_extra' => 'sat', 'qty' => ['sat' => 12]])['sat']], [200000, 225000]);
 check('계약 단가만으로 고르면 알림 없음', $run($biz, $d, ['temp_extra' => 'no'])['warn'], []);
 check('정규직에는 고른 값이 영향 없음', $won($run([], $d, ['temp_extra' => 'no'])['pay'])['sat'], 180000);
 check('임시직에게 따로 정한 주말 하루 금액은 그 금액', $won($run(['weekend_daily' => 140000] + $biz, $d)['pay'])['sat'], 140000);
