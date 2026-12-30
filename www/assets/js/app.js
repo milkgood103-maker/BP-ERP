@@ -47,7 +47,7 @@ import { langBar } from './i18n.js';
 import { forgetLogin, forgetPassword, savedId, savedPassword, saveLogin } from './remember.js';
 import { bottomBar, clearDraft, inAndroidApp, isMobile, onModeChange, syncMobile } from './mobile.js';
 
-const ROUTES = {
+export const ROUTES = {
   dashboard: { page: dashboard, title: '대시보드', crumb: '홈' },
   faults: { page: faults, title: '귀책 관리', crumb: '정산운영', perm: 'fault.view' },
   'settlement-extras': { page: settlementExtras, title: '추가 정산 관리', crumb: '정산운영', perm: 'settle.view' },
@@ -67,7 +67,7 @@ const ROUTES = {
   'settlement-maps': { page: settlementMaps, title: '매칭 관리', crumb: '정산관리', perm: 'settle.view' },
   'carrier-bills': { page: carrierBills, title: '청구데이터', crumb: '정산관리', perm: 'settle.view' },
   'settlement-docs': { page: settlementDocs, title: '정산서 출력', crumb: '정산관리', perm: 'settle.view' },
-  crew: { page: crew, title: '설치팀 정산', crumb: '설치팀관리', perm: 'crew.manage' },
+  crew: { page: crew, title: '설치팀 정산', crumb: '설치팀관리', when: u => u.internal && (can('crew.settle.view') || can('crew.view')) },
   attendance: { page: attendance, title: '근태 관리', crumb: '인사관리', perm: 'attendance.view' },
   punch: { page: punch, title: '출퇴근', crumb: '내 근태', when: u => u.can_punch && !u.partner_id },
   overtime: { page: overtime, title: '추가 근무', crumb: '인사관리', when: u => u.can_punch && !u.partner_id },
@@ -163,7 +163,7 @@ function layout(current) {
  *  다른 메뉴로 옮기면 그 메뉴가 든 묶음은 폄. 같은 메뉴 안에서 움직일 때는 접어 둔 그대로 */
 const FOLD_KEY = 'bp_menu_closed';
 /** 묶음마다 다른 색 (12-30 사용자: 카테고리를 색으로 구분). 색은 app.css 의 .nav-group 에서 씀. 새 묶음은 여기에 한 줄 더하면 되고, 없으면 회색 */
-const MENU_COLORS = {
+export const MENU_COLORS = {
   정산운영: '#FCD34D', 수송관리: '#7DD3FC', 입출고관리: '#86EFAC', '견적·계약관리': '#F9A8D4', 정산관리: '#FDBA74', 설치팀관리: '#D6B48C',
   인사관리: '#5EEAD4', 비품관리: '#D9F99D', 기준정보: '#93C5FD', 손익관리: '#FDA4AF', 설정: '#CBD5E1',
 };

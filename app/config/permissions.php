@@ -18,7 +18,8 @@
  *  attendance.view 근태현황 보기 (직원 개인정보)    attendance.edit  시트 연결·파일 올리기·판정 기준
  *  payroll.manage  급여 전부 (전 직원 급여 보기·설정·확정·명세서 보내기)와 도급 관리. 기본은 대표만
  *  payslip.view  급여명세서 메뉴에서 전 직원의 공개한 명세서 보기 (12-28 사용자: 대표·수석). 급여 설정·확정·계좌는 안 보임
- *  crew.manage  설치팀 정산 전부 (팀별 지급액 보기·입력·확정·연도별 누계). 기본은 대표만 (12-30)
+ *  crew.view / edit  설치팀 현황(설치팀 정보) 보기 / 등록·수정·사진·전자계약 (새 등록은 master.edit 도)    crew.account  지급 계좌 전체 번호 보기·넣기·고치기와 엑셀의 계좌. 모두 기본은 대표만 (12-30 사용자: 현황과 등록을 나눔)
+ *  crew.settle.view / edit / confirm  월 정산·연도별 누계(팀별 지급액) 보기 / 입력 / 확정·풀기·지급 완료
  *  supply.request  비품 요청·도착 확인 (금액은 안 보임)    supply.manage  구매 입력·비용·품목    supply.login  쇼핑몰 아이디·패스워드 보기
  *  expense.view / edit  지출 관리    profit.view / edit  손익 관리 보기 / 나누는 비율 정하기 (급여가 센터별로 보이므로 기본은 대표만)
  *  inout.view / edit  입출고 관리 보기 / 등록·수정    inout.amount  입출고 단가·금액 보기와 입력. 구글 캘린더 연결은 대표·수석만

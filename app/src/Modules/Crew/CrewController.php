@@ -41,9 +41,10 @@ class CrewController
         return [
             'ym' => $ym, 'banks' => StaffPrivate::BANKS, 'companies' => Team::companies(), 'others' => Team::others(), 'car_tons' => OptionController::names('ton'), 'car_types' => Team::CAR_TYPES, 'can_rrn' => Team::seesRrn(),
             'confirmed_at' => $month['confirmed_at'] ?? null, 'confirmed_by' => $month['name'] ?? null,
-            'can_add' => Auth::can('master.edit'), 'by_payroll' => $ym >= CrewPay::since(), // 임시직은 급여 관리에서 확정한 뒤 지급 완료
+            'can_add' => self::adds(), 'by_payroll' => $ym >= CrewPay::since(), // 임시직은 급여 관리에서 확정한 뒤 지급 완료
             'items' => array_map(function ($t) use ($ym, $rows, $last, $info, $month, $paid, $got) {
                 $team = Team::of($info, (int)$t['id']);
+                $hide = Auth::can('crew.view') ? [] : Team::HIDDEN; // 정산만 보는 사람에게는 팀의 개인정보·계좌를 보내지 않음
                 $row = $rows[$t['id']] ?? null;
                 $due = Calc::due($ym, $team['pay_month'], $team['pay_day']);
                 return [
@@ -52,7 +53,7 @@ class CrewController
                 'off' => !$t['is_team'] ? '직영설치팀 아님' : ($t['status'] !== 'active' ? PartnerController::STATUSES[$t['status']] : null),
                 'saved' => $row !== null, 'payroll' => $paid[$t['id']]['pay_on'] ?? null, 'payroll_day' => isset($paid[$t['id']]) ? self::payrollDay($paid[$t['id']]) : null, // 급여 관리에서 확정한 임시직과 거기 적은 실제 지급일
                 'paid_on' => $row['paid_on'] ?? null, 'paid_at' => $row['paid_at'] ?? null, 'paid_by' => $row['paid_name'] ?? null, 'got' => $got[(int)$t['id']] ?? null,
-                ] + ['company' => $row['company'] ?? $team['company'], 'team_name' => $row['team_name'] ?? $team['team_name']] + $team + self::row($row ?? ['tax' => $team['pay_type'] ?? $last[$t['id']] ?? 'vat']);
+                ] + ['company' => $row['company'] ?? $team['company'], 'team_name' => $row['team_name'] ?? $team['team_name']] + $hide + $team + self::row($row ?? ['tax' => $team['pay_type'] ?? $last[$t['id']] ?? 'vat']);
             }, $teams),
         ];
     }
@@ -64,7 +65,7 @@ class CrewController
         $info = Team::all();
         $photos = Photos::counts();
         $contracts = Contracts::states();
-        return ['banks' => StaffPrivate::BANKS, 'companies' => Team::companies(), 'others' => Team::others(), 'car_tons' => OptionController::names('ton'), 'car_types' => Team::CAR_TYPES, 'can_rrn' => Team::seesRrn(), 'can_add' => Auth::can('master.edit'), 'items' => array_map(fn($t) => [
+        return ['banks' => StaffPrivate::BANKS, 'companies' => Team::companies(), 'others' => Team::others(), 'car_tons' => OptionController::names('ton'), 'car_types' => Team::CAR_TYPES, 'can_rrn' => Team::seesRrn(), 'can_add' => self::adds(), 'items' => array_map(fn($t) => [
             'id' => (int)$t['id'], 'name' => $t['name'], 'full_name' => $t['full_name'], 'ceo_name' => $t['ceo_name'], 'biz_no' => $t['biz_no'], 'phone' => $t['phone'], 'photos' => $photos[(int)$t['id']] ?? 0,
             'status' => $t['status'] === 'active' ? null : PartnerController::STATUSES[$t['status']],
         ] + ($contracts[(int)$t['id']] ?? ['contract' => 'none', 'contract_at' => null, 'contract_late' => false]) + Team::of($info, (int)$t['id']), Db::all('SELECT p.id, ' . self::NAME . ' AS name, p.name AS full_name, p.ceo_name, p.biz_no, p.status,
@@ -77,6 +78,12 @@ class CrewController
         self::guard();
         Team::save(self::teamId($req), $req->input());
         return ['ok' => true];
+    }
+
+    /** 새 설치팀은 거래처로 등록하므로 기준정보 등록 권한도 있어야 함 */
+    private static function adds(): bool
+    {
+        return Auth::can('crew.edit') && Auth::can('master.edit');
     }
 
     public static function teamId(Request $req): int
@@ -301,6 +308,9 @@ class CrewController
     public function transfer(Request $req): array
     {
         self::guard();
+        if (!Auth::can('crew.account')) {
+            throw new HttpException(403, '이체 엑셀에는 계좌번호가 들어가므로 지급 계좌 권한도 있어야 합니다.');
+        }
         return Transfer::run(ProfitController::ym((string)$req->get('ym')), $req);
     }
 
@@ -331,7 +341,7 @@ class CrewController
     public function addTeams(Request $req): array
     {
         self::guard();
-        if (!Auth::can('master.edit')) {
+        if (!self::adds()) {
             throw new HttpException(403, '거래처를 등록할 권한이 없습니다.');
         }
         $names = $req->input()['names'] ?? null;
