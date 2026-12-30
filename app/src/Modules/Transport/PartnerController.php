@@ -71,7 +71,9 @@ class PartnerController
             $params
         );
         $hints = self::hints();
+        $photos = PartnerPhotos::counts();
         foreach ($rows as &$r) {
+            $r += $photos[(int)$r['id']] ?? ['photos' => 0, 'files' => 0];
             $r['roles'] = self::roles($r['carrier_roles']);
             $r['hint'] = $r['is_carrier'] ? array_values(array_diff($hints[$r['id']] ?? [], $r['roles'])) : [];
             unset($r['carrier_roles']);
@@ -228,6 +230,39 @@ class PartnerController
         // 나중에 고객사로 바꾼 거래처: 청구처가 하나도 없으면 본인을 기본 청구처로 (화면에서 청구처를 고칠 곳이 없음)
         self::ensureSelfBilling($id);
         return ['ok' => true] + self::links($id);
+    }
+
+    /** 거래처 사진·파일 (12-31 사용자) */
+    public function photos(Request $req): array
+    {
+        return PartnerPhotos::list(PartnerPhotos::guard($req->id()));
+    }
+
+    public function addPhoto(Request $req): array
+    {
+        $id = PartnerPhotos::guard($req->id(), true);
+        PartnerPhotos::upload($id, $req->files('files') ?: throw \App\Core\HttpException::validation(['files' => '올릴 사진이나 파일을 골라 주세요.']), $req->get('thumb'), (bool)$req->get('doc'));
+        return PartnerPhotos::list($id);
+    }
+
+    public function photoZip(Request $req): void
+    {
+        $id = PartnerPhotos::guard($req->id());
+        $ids = (string)$req->query('ids', '');
+        PartnerPhotos::sendZip($id, (string)Db::value("SELECT COALESCE(NULLIF(short_name, ''), name) FROM partners WHERE id = ?", [$id]), $ids === '' ? null : array_map('intval', explode(',', $ids)));
+    }
+
+    public function photo(Request $req): void
+    {
+        $p = PartnerPhotos::one($req->id());
+        PartnerPhotos::guard((int)$p['partner_id']);
+        PartnerPhotos::send($p);
+    }
+
+    public function deletePhoto(Request $req): array
+    {
+        PartnerPhotos::guard((int)PartnerPhotos::one($req->id())['partner_id'], true);
+        return PartnerPhotos::list(PartnerPhotos::delete($req->id()));
     }
 
     /** 운영사 구분만 더함 (센터 일괄 등록에서 고객사로만 등록된 거래처를 운영사로도 지정, 12-21 사용자 요청) */

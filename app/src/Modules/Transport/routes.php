@@ -63,6 +63,11 @@ $router->add('POST', "$t/partners", [App\Modules\Transport\PartnerController::cl
 $router->add('GET', "$t/partners/{id}", [App\Modules\Transport\PartnerController::class, 'show'], 'master.view');
 $router->add('PUT', "$t/partners-roles", [App\Modules\Transport\PartnerController::class, 'saveRoles'], 'master.edit');
 $router->add('PUT', "$t/partners/{id}", [App\Modules\Transport\PartnerController::class, 'update'], 'master.edit');
+$router->add('GET', "$t/partners/{id}/photos", [App\Modules\Transport\PartnerController::class, 'photos'], 'master.view');
+$router->add('POST', "$t/partners/{id}/photos", [App\Modules\Transport\PartnerController::class, 'addPhoto'], 'master.view'); // 고치는 권한은 PartnerPhotos::guard
+$router->add('GET', "$t/partners/{id}/photos/zip", [App\Modules\Transport\PartnerController::class, 'photoZip'], 'master.view');
+$router->add('GET', "$t/partner-photos/{id}", [App\Modules\Transport\PartnerController::class, 'photo'], 'master.view');
+$router->add('DELETE', "$t/partner-photos/{id}", [App\Modules\Transport\PartnerController::class, 'deletePhoto'], 'master.view'); // 위와 같음
 $router->add('POST', "$t/partners/{id}/operator", [App\Modules\Transport\PartnerController::class, 'makeOperator'], 'master.edit');
 
 // 기준정보: 고객사(조회·빠른 등록)·청구처, 수송사(조회)·차량

@@ -37,6 +37,7 @@ class StaffController
         $labels = Auth::perm()['labels'];
         $profiles = $this->profiles();
         $custom = Auth::overrides()['user'] ?? [];
+        $photos = StaffPhotos::counts();
         $items = $names = [];
         foreach (Db::all("SELECT u.*, c.name AS center_name FROM users u LEFT JOIN centers c ON c.id = u.center_id WHERE u.role NOT IN ('carrier', 'customer') ORDER BY u.active DESC, u.name, u.id") as $u) {
             $p = $profiles[(int)$u['id']] ?? null;
@@ -50,7 +51,7 @@ class StaffController
                 'active' => (int)$u['active'], 'no_login' => (int)$u['no_login'], 'login_id' => $u['no_login'] ? null : $u['login_id'], 'custom' => $u['role'] !== 'ceo' && isset($custom[(string)$u['id']]),
                 'emp_no' => $p ? $p['emp_no'] : $u['emp_no'], 'hired_on' => $p ? $p['hired_on'] : $u['hired_on'], 'left_on' => $p['left_on'] ?? null, 'payroll' => (bool)$p,
                 'regular' => $p ? $p['regular'] : null, // 급여 설정의 정규직·임시직. 설정이 없으면 화면이 직급으로 봄
-            ] + MailProfile::of($u);
+            ] + ($photos[(int)$u['id']] ?? ['photos' => 0, 'files' => 0]) + MailProfile::of($u);
         }
         // 출퇴근 기록에는 있는데 등록하지 않은 이름
         $missing = [];
@@ -132,8 +133,42 @@ class StaffController
             }
         }
         Db::query('DELETE FROM users WHERE id = ? AND no_login = 1', [$id]);
+        StaffPhotos::clear($id);
         Audit::log('core', 'staff', $id, 'delete', ['name' => $u['name']]);
         return ['ok' => true];
+    }
+
+    /** 직원 사진·파일 (12-31 사용자). 대표 것은 대표만: staff() */
+    public function photos(Request $req): array
+    {
+        return StaffPhotos::list((int)$this->staff($req)['id']);
+    }
+
+    public function addPhoto(Request $req): array
+    {
+        $id = (int)$this->staff($req)['id'];
+        StaffPhotos::upload($id, $req->files('files') ?: throw HttpException::validation(['files' => '올릴 사진이나 파일을 골라 주세요.']), $req->get('thumb'), (bool)$req->get('doc'));
+        return StaffPhotos::list($id);
+    }
+
+    public function photoZip(Request $req): void
+    {
+        $u = $this->staff($req);
+        $ids = (string)$req->query('ids', '');
+        StaffPhotos::sendZip((int)$u['id'], $u['name'], $ids === '' ? null : array_map('intval', explode(',', $ids)));
+    }
+
+    public function photo(Request $req): void
+    {
+        $p = StaffPhotos::one($req->id());
+        $this->allowed((int)$p['user_id']);
+        StaffPhotos::send($p);
+    }
+
+    public function deletePhoto(Request $req): array
+    {
+        $this->allowed((int)StaffPhotos::one($req->id())['user_id']);
+        return StaffPhotos::list(StaffPhotos::delete($req->id()));
     }
 
     /** 새 가입자와 이을 수 있는 직원 (등록만 하고 아직 가입 전) */
@@ -221,8 +256,13 @@ class StaffController
 
     private function staff(Request $req): array
     {
+        return $this->allowed($req->id());
+    }
+
+    private function allowed(int $id): array
+    {
         $this->assertReady();
-        $u = Db::one("SELECT * FROM users WHERE id = ? AND role NOT IN ('carrier', 'customer')", [$req->id()]) ?? throw new HttpException(404, '직원이 없습니다.');
+        $u = Db::one("SELECT * FROM users WHERE id = ? AND role NOT IN ('carrier', 'customer')", [$id]) ?? throw new HttpException(404, '직원이 없습니다.');
         if (!empty($u['link_pending'])) {
             throw new HttpException(409, '새로 가입한 사람입니다. 권한 관리에서 먼저 확인해 주세요.');
         }

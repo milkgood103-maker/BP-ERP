@@ -33,6 +33,11 @@ $router->add('POST', '/staff', [StaffController::class, 'store'], 'users.manage'
 $router->add('PUT', '/staff/company', [StaffController::class, 'company'], 'users.manage');
 $router->add('PUT', '/staff/{id}', [StaffController::class, 'update'], 'users.manage');
 $router->add('DELETE', '/staff/{id}', [StaffController::class, 'destroy'], 'users.manage');
+$router->add('GET', '/staff/{id}/photos', [StaffController::class, 'photos'], 'users.manage');
+$router->add('POST', '/staff/{id}/photos', [StaffController::class, 'addPhoto'], 'users.manage');
+$router->add('GET', '/staff/{id}/photos/zip', [StaffController::class, 'photoZip'], 'users.manage');
+$router->add('GET', '/staff-photos/{id}', [StaffController::class, 'photo'], 'users.manage');
+$router->add('DELETE', '/staff-photos/{id}', [StaffController::class, 'deletePhoto'], 'users.manage');
 
 // 앱 회원가입: 신청은 누구나, 승인은 사용자 관리 권한(대표·수석)
 $router->add('POST', '/signup', [SignupController::class, 'store'], 'public');

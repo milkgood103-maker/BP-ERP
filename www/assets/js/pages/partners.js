@@ -1,5 +1,6 @@
 // 거래처 관리: 고객사 · 운영사 · 협력사 · 인력업체 통합 목록 + 등록/수정 팝업 (입력 칸 동일, 담당자 여러 명). 청구처·차량은 배차에서 다룸
 import { api, bindBizNo, bindPhone, bizNo, can, esc, fail, formData, icon, lookups, modal, phoneNo, showErrors, toast } from '../core.js';
+import { photoBox, photoCount } from '../photo-box.js';
 import { openOnClick, regionLabel, searchAddress } from '../address.js';
 
 const TYPES = [['customer', '고객사'], ['operator', '운영사'], ['carrier', '협력사'], ['labor', '인력업체']];
@@ -37,12 +38,12 @@ export async function render(page, actions) {
     const { items } = await api('/transport/partners', { query: { ...filter, role: filter.type === 'carrier' ? filter.role : '' } });
     const box = page.querySelector('[data-list]');
     if (!box) return;
-    page.querySelector('[data-count]').textContent = `${items.length}곳`;
+    page.querySelector('[data-count]').textContent = `${items.length}곳 · 사진 등록 ${items.filter(p => p.photos || p.files).length}곳`;
     if (!items.length) {
       box.innerHTML = `<div class="empty">${filter.q || filter.type || filter.status ? '조건에 맞는 거래처가 없습니다.' : '등록된 거래처가 없습니다.'}</div>`;
       return;
     }
-    box.innerHTML = `<table class="t"><thead><tr><th class="r">순번</th><th>상태</th><th>약칭</th><th>구분</th><th>상호명</th><th>사업자번호</th><th>대표 담당자</th><th>연락처</th><th>이메일</th><th>주소</th></tr></thead><tbody>
+    box.innerHTML = `<table class="t"><thead><tr><th class="r">순번</th><th>상태</th><th>약칭</th><th>구분</th><th>상호명</th><th>사업자번호</th><th>대표 담당자</th><th>연락처</th><th>이메일</th><th>주소</th><th>사진 수량</th></tr></thead><tbody>
       ${items.map((p, i) => `<tr class="click" data-id="${p.id}" tabindex="0">
         <td class="r sub">${i + 1}</td>
         <td>${statusPill(p.status)}</td>
@@ -53,7 +54,8 @@ export async function render(page, actions) {
         <td>${esc(p.contact_name || '—')}${p.contact_count > 1 ? ` <span class="sub">외 ${p.contact_count - 1}명</span>` : ''}</td>
         <td>${esc(p.contact_phone || '—')}</td>
         <td>${esc(p.contact_email || '—')}</td>
-        <td class="wrap" style="min-width:180px">${esc(p.address || '—')}</td></tr>`).join('')}</tbody></table>`;
+        <td class="wrap" style="min-width:180px">${esc(p.address || '—')}</td>
+        <td style="text-align:center">${photoCount(p)}</td></tr>`).join('')}</tbody></table>`;
     box.querySelectorAll('[data-id]').forEach(tr => {
       tr.onclick = () => open(Number(tr.dataset.id));
       tr.onkeydown = e => { if (e.key === 'Enter' && e.target === tr) open(Number(tr.dataset.id)); };
@@ -72,7 +74,7 @@ export async function render(page, actions) {
     } catch (e) { fail(e); } finally { opening = false; }
   }
 
-  const edit = p => editPartner(p, { editable, onSaved: loadList });
+  const edit = p => editPartner(p, { editable, onSaved: loadList, onPhotos: id => open(id) });
 
   page.querySelectorAll('[data-t]').forEach(b => b.onclick = () => {
     filter.type = b.dataset.t;
@@ -117,12 +119,12 @@ async function pickRoles(onSaved) {
 const copyPartner = p => ({ ...newPartner(), ...Object.fromEntries(['name', 'short_name', 'biz_no', 'ceo_name', 'biz_type', 'biz_item', 'is_customer', 'is_operator', 'is_carrier', 'is_labor', 'roles', 'address', 'sido', 'sigungu', 'dong', 'memo', 'bank_info', 'contacts'].map(k => [k, p[k]])),
   short_name: p.short_name || p.name, carrier_kind: p.carrier?.kind, copy_of: p.id });
 
-/** 거래처 등록·수정 팝업. 배차 등록 팝업에서도 바로 띄움 (onSaved: 저장 뒤 할 일) */
-export function editPartner(p = newPartner(), { editable = can('master.edit'), onSaved } = {}) {
+/** 거래처 등록·수정 팝업. 배차 등록 팝업에서도 바로 띄움 (onSaved: 저장 뒤 할 일, onPhotos: 있으면 새 거래처에 [등록하고 사진 넣기]가 나오고 저장한 뒤 그 번호로 부름) */
+export function editPartner(p = newPartner(), { editable = can('master.edit'), onSaved, onPhotos } = {}) {
   const dis = editable ? '' : 'disabled';
   const chk = (n, v) => `<input type="checkbox" name="${n}" ${v == 1 ? 'checked' : ''} ${dis} style="width:18px;height:18px;accent-color:var(--navy)">`;
-  let saved = '';
-  const m = modal(p.id ? (editable ? '거래처 수정' : '거래처 정보') : p.copy_of ? '거래처 복사' : '거래처 등록', `${p.copy_of ? '<div class="notice" style="margin-bottom:14px">약칭만 바꿔서 등록하세요. 배차·견적·계약·정산은 약칭별로 나뉘고, 밖으로 나가는 문서에는 상호명이 적힙니다.</div>' : ''}<form data-form id="partner-form" novalidate >
+  let saved = '', shots = null, done = false;
+  const m = modal(p.id ? (editable ? '거래처 수정' : '거래처 정보') : p.copy_of ? '거래처 복사' : '거래처 등록', `${p.copy_of ? '<div class="notice" style="margin-bottom:14px">약칭만 바꿔서 등록하세요. 배차·견적·계약·정산은 약칭별로 나뉘고, 밖으로 나가는 문서에는 상호명이 적힙니다.</div>' : ''}<div${p.id ? ' class="crew-cols"' : ''}><div style="min-width:0"><form data-form id="partner-form" novalidate >
       <div class="grid g4">
         <div class="field" data-types-field><span>구분 (필수)</span>
           <div style="display:flex;gap:18px;flex-wrap:wrap;padding:8px 0">${TYPES.map(([k, l]) => `<label style="display:flex;gap:6px;align-items:center">${chk('is_' + k, p['is_' + k])}${l}</label>`).join('')}</div>
@@ -144,17 +146,19 @@ export function editPartner(p = newPartner(), { editable = can('master.edit'), o
       <div class="box"><div class="bh"><span style="flex:1">담당자 <span class="sub">연락처·이메일은 이후 이메일·카톡 발송 대상이 됩니다</span></span>${editable ? '<button type="button" class="btn sm" data-add-ct>+ 담당자 추가</button>' : ''}</div>
         <div class="scroll-x"><table class="t ct"><thead><tr><th>대표</th><th>이름</th><th>연락처</th><th>이메일</th><th>담당 업무</th><th>이메일 수신</th><th>카톡·문자 수신</th><th></th></tr></thead><tbody data-cts></tbody></table></div></div>
     </form>
-    ${p.id && (p.billed_for?.length || p.centers?.length || p.portal_users) ? `<div class="notice"><span>${[
+    ${p.id && (p.billed_for?.length || p.centers?.length || p.portal_users) ? `<div class="notice" style="margin-top:12px"><span>${[
       p.billed_for?.length ? `청구처로 쓰는 고객사: <b>${p.billed_for.map(x => esc(x.customer_name)).join(', ')}</b>` : '',
       p.centers?.length ? `운영 센터: <b>${p.centers.map(x => esc(x.name)).join(', ')}</b>` : '',
       p.portal_users ? `외부 계정 ${p.portal_users}명 (권한 관리에서 발급)` : '',
-    ].filter(Boolean).join(' · ')}</span></div>` : ''}`, {
-    footer: `<button type="button" class="btn" data-close>${editable ? '취소' : '닫기'}</button>${editable ? `<button class="btn primary" form="partner-form" data-ok>${p.id ? '저장' : '등록'}</button>` : ''}`,
-    canClose: () => !editable || snapshot() === saved || confirm('저장하지 않은 내용이 있습니다. 닫을까요?'),
+    ].filter(Boolean).join(' · ')}</span></div>` : ''}</div>${p.id ? '<aside class="crew-photos" data-photos aria-label="사진·파일"></aside>' : ''}</div>`, {
+    footer: `<button type="button" class="btn" data-close>${editable ? '취소' : '닫기'}</button>${editable && !p.id && onPhotos ? '<button type="button" class="btn" data-ok="photo">등록하고 사진 넣기</button>' : ''}${editable ? `<button class="btn primary" form="partner-form" data-ok>${p.id ? '저장' : '등록'}</button>` : ''}`,
+    canClose: () => shots?.busy ? confirm('사진이나 파일을 올리는 중입니다. 그만두고 닫을까요?') : !editable || snapshot() === saved || confirm('저장하지 않은 내용이 있습니다. 닫을까요?'),
+    onClose: () => { shots?.stop(); if (shots?.changed && !done) Promise.resolve(onSaved?.()).catch(fail); },
   });
   m.el.classList.add('big-pop'); // 스크롤 없이 한눈에 (12-30 사용자)
 
-  const form = m.el.querySelector('[data-form]');
+  const form = m.el.querySelector('[data-form]'), oks = [...m.el.querySelectorAll('[data-ok]')], hold = on => oks.forEach(b => { b.disabled = on; });
+  if (p.id) shots = photoBox(m.el.querySelector('[data-photos]'), { name: p.short_name || p.name, at: `/transport/partners/${p.id}/photos`, one: '/transport/partner-photos' }, hold);
   const snapshot = () => JSON.stringify(formData(form)) + [...form.querySelectorAll('[data-crole]')].map(x => x.checked) + [...form.querySelectorAll('[data-k][type=checkbox]')].map(x => x.checked) + [...form.querySelectorAll('[data-k=primary]')].findIndex(x => x.checked);
   // 담당자 행
   const tbody = form.querySelector('[data-cts]');
@@ -199,10 +203,13 @@ export function editPartner(p = newPartner(), { editable = can('master.edit'), o
   saved = snapshot();
   if (p.copy_of) { form.short_name.focus(); form.short_name.select(); } else if (!p.id) form.name.focus();
 
-  const ok = m.el.querySelector('[data-ok]');
+  let goPhotos = false; // Enter 는 늘 [등록]
+  m.el.querySelector('[data-ok=photo]')?.addEventListener('click', () => { goPhotos = true; form.requestSubmit(); });
   form.onsubmit = async e => {
     e.preventDefault();
-    if (ok.disabled) return;
+    if (oks.some(b => b.disabled)) return;
+    const photos = goPhotos;
+    goPhotos = false;
     readRows();
     const body = formData(form);
     for (const k of Object.keys(body)) if (k.startsWith('contacts.') || k === 'primary' || k === 'types') delete body[k];
@@ -213,13 +220,16 @@ export function editPartner(p = newPartner(), { editable = can('master.edit'), o
       if (p.bank_info) body.bank_info = p.bank_info;
       if (p.carrier_kind) body.carrier_kind = p.carrier_kind;
     }
-    ok.disabled = true;
+    hold(true);
+    let made;
     try {
       if (p.id) await api(`/transport/partners/${p.id}`, { method: 'PUT', body });
-      else await api('/transport/partners', { method: 'POST', body });
-    } catch (err) { showErrors(form, err); ok.disabled = false; return; }
+      else made = await api('/transport/partners', { method: 'POST', body });
+    } catch (err) { showErrors(form, err); hold(false); return; }
+    done = true;
     m.close();
     toast(p.id ? '저장했습니다.' : '거래처를 등록했습니다.');
     try { await lookups(true); await onSaved?.(); } catch (err) { fail(err); }
+    if (photos && made) onPhotos(made.id);
   };
 }
