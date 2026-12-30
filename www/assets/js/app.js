@@ -56,12 +56,12 @@ const ROUTES = {
   analytics: { page: analytics, title: '손익 분석', crumb: '수송관리', perm: 'transport.settlement.view' },
   inouts: { page: inouts, title: '입출고 관리', crumb: '입출고관리', perm: 'inout.view' },
   rates: { page: rates, title: '수송 단가', crumb: '수송관리', perm: 'transport.amount.sale' },
-  quotes: { page: quotes, title: '견적 등록', crumb: '견적관리', perm: 'quote.view' },
-  'vendor-quotes': { page: vendorQuotes, title: '협력사 견적', crumb: '견적관리', perm: 'quote.cost' },
-  'quote-presets': { page: quotePresets, title: '견적 기준', crumb: '견적관리', perm: 'quote.view' },
-  'quote-prices': { page: quotePrices, title: '고객사별 단가표', crumb: '견적관리', perm: 'quote.view' },
-  'contract-new': { page: contracts.create, title: '계약 등록', crumb: '계약관리', perm: 'contract.edit' },
-  contracts: { page: contracts, title: '계약 조회', crumb: '계약관리', perm: 'contract.view' },
+  quotes: { page: quotes, title: '견적 등록', crumb: '견적·계약관리', perm: 'quote.view' },
+  'vendor-quotes': { page: vendorQuotes, title: '협력사 견적', crumb: '견적·계약관리', perm: 'quote.cost' },
+  'quote-presets': { page: quotePresets, title: '견적 기준', crumb: '견적·계약관리', perm: 'quote.view' },
+  'quote-prices': { page: quotePrices, title: '계약 단가', crumb: '견적·계약관리', perm: 'quote.view' },
+  'contract-new': { page: contracts.create, title: '계약 등록', crumb: '견적·계약관리', perm: 'contract.edit' },
+  contracts: { page: contracts, title: '계약 조회', crumb: '견적·계약관리', perm: 'contract.view' },
   'partner-settlements': { page: partnerSettlements, title: '정산 검증', crumb: '정산관리', perm: 'settle.view' },
   'settlement-progress': { page: settlementProgress, title: '정산 진행', crumb: '정산관리', perm: 'settle.view' },
   'settlement-maps': { page: settlementMaps, title: '매칭 관리', crumb: '정산관리', perm: 'settle.view' },
@@ -121,12 +121,12 @@ function layout(current) {
       ${navLink('rates', '수송 단가', icon.doc, current)}
     </div>
     ${u.internal && canSee('inouts') ? `<div class="nav nav-group"><div class="nav-title">입출고관리</div>${navLink('inouts', '입출고 관리', icon.box, current)}</div>` : ''}
-    ${u.internal ? `<div class="nav nav-group"><div class="nav-title">견적관리</div>
+    ${u.internal ? `<div class="nav nav-group"><div class="nav-title">견적·계약관리</div>
       ${navLink('quotes', '견적 등록', icon.doc, current)}
+      ${canSee('contracts') ? navLink('contract-new', '계약 등록', icon.doc, current) + navLink('contracts', '계약 조회', icon.shield, current) : ''}
+      ${navLink('quote-prices', '계약 단가', icon.chart, current)}
       ${navLink('vendor-quotes', '협력사 견적', icon.box, current)}
-      ${navLink('quote-presets', '견적 기준', icon.wallet, current)}
-      ${navLink('quote-prices', '고객사별 단가표', icon.doc, current)}</div>
-    ${canSee('contracts') ? `<div class="nav nav-group"><div class="nav-title">계약관리</div>${navLink('contract-new', '계약 등록', icon.doc, current)}${navLink('contracts', '계약 조회', icon.shield, current)}</div>` : ''}
+      ${navLink('quote-presets', '견적 기준', icon.wallet, current)}</div>
     ${canSee('partner-settlements') || canSee('settlement') ? `<div class="nav nav-group"><div class="nav-title">정산관리</div>${navLink('settlement-progress', '정산 진행', icon.dash, current)}${navLink('partner-settlements', '정산 검증', icon.wallet, current)}${navLink('settlement-maps', '매칭 관리', icon.shield, current)}${navLink('settlement-docs', '정산서 출력', icon.doc, current)}${navLink('settlement', '수송 정산', icon.chart, current)}${navLink('carrier-bills', '청구데이터', icon.truck, current)}</div>` : ''}` : ''}
     ${u.internal && canSee('crew') ? `<div class="nav nav-group"><div class="nav-title">설치팀관리</div>${navLink('crew', '설치팀 정산', icon.wallet, current)}</div>` : ''}
     <div class="nav nav-group"><div class="nav-title">인사관리</div>${navLink('staff', '직원 등록', icon.plus, current)}${navLink('attendance', '근태 관리', icon.clock, current)}${navLink('overtime', '추가 근무', icon.clock, current, '<span class="badge" data-ot-badge hidden></span>')}${navLink('leave', '연차·휴가', icon.doc, current, '<span class="badge" data-lv-badge hidden></span>')}${navLink('payroll', '급여 관리', icon.wallet, current)}${navLink('outsource', '도급 관리', icon.bldg, current)}${navLink('labor', '임시직 관리', icon.wallet, current)}${isMobile() ? '' : navLink('my-payslips', '급여명세서', icon.doc, current)}</div>
@@ -164,7 +164,7 @@ function layout(current) {
 const FOLD_KEY = 'bp_menu_closed';
 /** 묶음마다 다른 색 (12-30 사용자: 카테고리를 색으로 구분). 색은 app.css 의 .nav-group 에서 씀. 새 묶음은 여기에 한 줄 더하면 되고, 없으면 회색 */
 const MENU_COLORS = {
-  정산운영: '#FCD34D', 수송관리: '#7DD3FC', 입출고관리: '#86EFAC', 견적관리: '#F9A8D4', 계약관리: '#C4B5FD', 정산관리: '#FDBA74', 설치팀관리: '#D6B48C',
+  정산운영: '#FCD34D', 수송관리: '#7DD3FC', 입출고관리: '#86EFAC', '견적·계약관리': '#F9A8D4', 정산관리: '#FDBA74', 설치팀관리: '#D6B48C',
   인사관리: '#5EEAD4', 비품관리: '#D9F99D', 기준정보: '#93C5FD', 손익관리: '#FDA4AF', 설정: '#CBD5E1',
 };
 let lastMenu = null;

@@ -138,8 +138,8 @@ const TEXT = [
   // 매니저 이상도 보는 메뉴와 승인 안내 (직원 화면에 두 언어가 섞이지 않게)
   ['대시보드', 'Boshqaruv paneli', 'Dashboard'], ['수송관리', 'Tashish', 'Transport'], ['배차 관리', 'Reyslar', 'Dispatch'], ['배차', 'Reyslar', 'Dispatch'], ['배차 등록', 'Yangi reys', 'Add'], ['모두', 'Hammasi', 'All'],
   ['수송 정산', 'Tashish hisob-kitobi', 'Transport settlement'], ['손익 분석', 'Foyda va zarar', 'Profit analysis'], ['수송 단가', 'Tashish narxlari', 'Transport rates'],
-  ['견적관리', 'Narx takliflari', 'Quotes'], ['견적 등록', 'Yangi taklif', 'New quote'], ['견적 기준', 'Taklif me’yorlari', 'Quote standards'], ['고객사별 단가표', 'Mijozlar narxlari', 'Prices by customer'],
-  ['계약관리', 'Shartnomalar', 'Contracts'], ['계약 등록', 'Yangi shartnoma', 'New contract'], ['계약 조회', 'Shartnomalar ro‘yxati', 'Contract list'],
+  ['견적·계약관리', 'Takliflar va shartnomalar', 'Quotes and contracts'], ['견적 등록', 'Yangi taklif', 'New quote'], ['견적 기준', 'Taklif me’yorlari', 'Quote standards'], ['계약 단가', 'Shartnoma narxlari', 'Contract prices'],
+  ['계약 등록', 'Yangi shartnoma', 'New contract'], ['계약 조회', 'Shartnomalar ro‘yxati', 'Contract list'],
   ['정산관리', 'Hisob-kitob', 'Settlement'], ['정산 검증', 'Hisobni tekshirish', 'Settlement check'], ['정산서 출력', 'Hisobni chop etish', 'Print settlement'], ['청구데이터', 'Hisob ma’lumotlari', 'Billing data'],
   ['직원 등록', 'Xodimlar ro‘yxati', 'Staff'], ['근태 관리', 'Davomat', 'Attendance'], ['급여 관리', 'Ish haqi', 'Payroll'], ['도급 관리', 'Pudrat', 'Outsourcing'], ['임시직 관리', 'Vaqtinchalik xodimlar', 'Temporary staff'],
   ['기준정보', 'Asosiy ma’lumotlar', 'Basic data'], ['거래처 관리', 'Hamkorlar', 'Partners'], ['센터 등록', 'Markazlar', 'Centers'], ['배차 기준정보', 'Reys sozlamalari', 'Dispatch settings'],
