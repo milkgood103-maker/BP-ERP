@@ -7,18 +7,27 @@ import { isMobile } from '../mobile.js';
 import { liveComma } from './quotes.js';
 
 const KIND = { in: '입고', out: '출고' }, STATUS = { plan: '예정', done: '완료', cancel: '취소' }, WEEK = '일월화수목금토';
-const view = { ym: '', mode: 'cal', kind: '', center: '', customer: '', need: '', day: '' };
+const view = { ym: '', span: 'month', mode: 'cal', kind: '', center: '', customer: '', need: '', day: '' };
 const dayText = s => { const x = new Date(`${s}T00:00`); return `${x.getMonth() + 1}월 ${x.getDate()}일 (${WEEK[x.getDay()]})`; };
 const moveYm = (ym, n) => { const x = new Date(Number(ym.slice(0, 4)), Number(ym.slice(5)) - 1 + n, 1); return `${x.getFullYear()}-${pad(x.getMonth() + 1)}`; };
+const ymd = x => `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}`;
+const addDays = (s, n) => { const x = new Date(`${s}T00:00`); x.setDate(x.getDate() + n); return ymd(x); };
+/** 그 날이 든 주의 일요일 (달력과 같게 일요일부터) */
+const weekOf = s => addDays(s, -new Date(`${s}T00:00`).getDay());
 /** "40ft 컨테이너 2대 · 16파레트" */
 const loadText = x => [x.unit && `${x.spec || ''} ${x.unit === 'container' ? '컨테이너' : x.spec ? '' : '차량'}`.trim() + (x.unit_qty > 1 ? ` ${x.unit_qty}대` : ''), x.pallets && `${num(x.pallets)}파레트`, x.boxes && `${num(x.boxes)}박스`, x.handling === 'hand' && '수작업'].filter(Boolean).join(' · ');
 const nameOf = x => x.customer_name || x.item || x.g_title || '이름 없음';
 
-export async function render(page, actions) {
+export async function render(page, actions, loaded) {
   const now = today();
   view.ym ||= now.slice(0, 7);
   view.day ||= now;
-  const r = await api('/inouts', { query: { ym: view.ym } });
+  const week = view.span === 'week';
+  if (week) view.ym = view.day.slice(0, 7);
+  // 서버는 달의 앞뒤 주까지 온전히 보내므로 어느 주든 그 날이 든 달 하나로 다 보임
+  const [from, to] = week ? [weekOf(view.day), addDays(weekOf(view.day), 6)] : [`${view.ym}-01`, `${view.ym}-31`];
+  const r = loaded && loaded.from <= from && loaded.to >= to ? loaded : await api('/inouts', { query: { ym: view.ym } });
+  const inSpan = x => x.work_date >= from && x.work_date <= to, spanName = week ? '이 주' : '이 달';
   const again = msg => render(page, actions).then(() => msg && toast(msg));
   const late = x => x.status === 'plan' && x.work_date < now && !x.removed;
   // 청구 방식이나 단가·수량이 비어 금액을 못 내는 것 (금액을 못 보는 직원은 방식만)
@@ -28,39 +37,48 @@ export async function render(page, actions) {
 
   actions.innerHTML = `${r.can_link && !isMobile() ? `<button type="button" class="btn" data-link>${icon.link}구글 캘린더 연결</button>` : ''}${r.can_edit ? `<button type="button" class="btn io-new in" data-new="in">${icon.plus}입고 등록</button><button type="button" class="btn io-new out" data-new="out">${icon.plus}출고 등록</button>` : ''}`;
   actions.querySelector('[data-link]')?.addEventListener('click', () => connect().catch(fail));
-  const newDay = () => (view.ym === view.day.slice(0, 7) ? view.day : view.ym === now.slice(0, 7) ? now : `${view.ym}-01`);
-  actions.querySelectorAll('[data-new]').forEach(b => { b.onclick = () => edit(null, { kind: b.dataset.new, work_date: isMobile() ? newDay() : view.ym === now.slice(0, 7) ? now : `${view.ym}-01` }); });
+  const newDay = () => week ? (isMobile() || now < from || now > to ? view.day : now) : (view.ym === view.day.slice(0, 7) ? view.day : view.ym === now.slice(0, 7) ? now : `${view.ym}-01`);
+  actions.querySelectorAll('[data-new]').forEach(b => { b.onclick = () => edit(null, { kind: b.dataset.new, work_date: week || isMobile() ? newDay() : view.ym === now.slice(0, 7) ? now : `${view.ym}-01` }); });
 
   const seg = (name, list) => `<div class="seg" role="group">${list.map(([v, l]) => `<button type="button" data-${name}="${v}" aria-pressed="${view[name] === v}">${l}</button>`).join('')}</div>`;
   const syncText = r.sync.connected ? (r.sync.at ? `구글 캘린더에서 ${mdhm(r.sync.at, now)}에 받음` : '구글에서 첫 전송을 기다리는 중') : '구글 캘린더와 아직 연결되지 않음';
   page.innerHTML = `
-  <div class="io-bar"><div class="io-month"><button type="button" class="btn sm" data-move="-1" aria-label="이전 달">‹</button><label><input type="month" class="inp" data-ym value="${view.ym}" aria-label="달"></label><button type="button" class="btn sm" data-move="1" aria-label="다음 달">›</button><button type="button" class="btn sm" data-now>이번 달</button></div>
+  <div class="io-bar">${seg('span', [['month', '월별'], ['week', '주간']])}<div class="io-month"><button type="button" class="btn sm" data-move="-1" aria-label="이전 ${week ? '주' : '달'}">‹</button><label>${week ? `<input type="date" class="inp" data-wd value="${view.day}" aria-label="이 날짜가 든 주">` : `<input type="month" class="inp" data-ym value="${view.ym}" aria-label="달">`}</label><button type="button" class="btn sm" data-move="1" aria-label="다음 ${week ? '주' : '달'}">›</button><button type="button" class="btn sm" data-now>${week ? '이번 주' : '이번 달'}</button></div>${week ? `<b class="io-range">${dayText(from)} ~ ${dayText(to)}</b>` : ''}
     ${seg('mode', [['cal', '달력'], ['list', '목록']])}${seg('kind', [['', '전체'], ['in', '<i class="io-dot in"></i>입고'], ['out', '<i class="io-dot out"></i>출고']])}
     <select class="inp" data-center aria-label="센터">${nameOptions(r.centers, view.center, '모든 센터')}</select><span class="io-cust"><select class="inp" data-customer aria-label="고객사">${nameOptions(r.customers, view.customer, '모든 고객사')}</select></span>
     <span class="sub${r.sync.stale ? ' o' : ''}">${syncText}${r.sync.stale ? ' · 한 시간 넘게 소식이 없습니다' : ''}</span></div>
   <section class="kpis io-kpis" data-kpis></section><div data-body></div>`;
   const $ = q => page.querySelector(q);
-  $('[data-ym]').onchange = e => { if (e.target.value) { view.ym = e.target.value; again().catch(fail); } };
-  page.querySelectorAll('[data-move]').forEach(b => { b.onclick = () => { view.ym = moveYm(view.ym, Number(b.dataset.move)); again().catch(fail); }; });
+  const jump = () => render(page, actions, r).catch(fail); // 이미 받은 기간 안의 주는 다시 묻지 않음
+  $('[data-ym]')?.addEventListener('change', e => { if (e.target.value) { view.ym = e.target.value; again().catch(fail); } });
+  $('[data-wd]')?.addEventListener('change', e => { if (e.target.value) { view.day = e.target.value; jump(); } });
+  page.querySelectorAll('[data-move]').forEach(b => { b.onclick = () => { const n = Number(b.dataset.move); if (week) { view.day = addDays(from, n * 7); jump(); } else { view.ym = moveYm(view.ym, n); again().catch(fail); } }; });
   $('[data-now]').onclick = () => { view.ym = now.slice(0, 7); view.day = now; again().catch(fail); };
-  page.querySelectorAll('.seg button').forEach(b => { b.onclick = () => { const k = Object.keys(b.dataset)[0]; view[k] = b.dataset[k]; b.parentElement.querySelectorAll('button').forEach(o => o.setAttribute('aria-pressed', String(o === b))); draw(); }; });
+  page.querySelectorAll('[data-span]').forEach(b => { b.onclick = () => {
+    if (b.dataset.span === view.span) return;
+    // 보던 달의 주로: 보던 날이 그 달에 없으면 이번 달은 오늘, 다른 달은 1일
+    if (!week && !view.day.startsWith(view.ym)) view.day = now.startsWith(view.ym) ? now : `${view.ym}-01`;
+    view.span = b.dataset.span;
+    if (week) again().catch(fail); else jump();
+  }; });
+  page.querySelectorAll('.seg button:not([data-span])').forEach(b => { b.onclick = () => { const k = Object.keys(b.dataset)[0]; view[k] = b.dataset[k]; b.parentElement.querySelectorAll('button').forEach(o => o.setAttribute('aria-pressed', String(o === b))); draw(); }; });
   $('[data-center]').onchange = e => { view.center = e.target.value; draw(); };
   $('[data-customer]').onchange = e => { view.customer = e.target.value; draw(); };
   combo($('[data-customer]'), { placeholder: '모든 고객사' });
   draw();
 
   function draw() {
-    const items = r.items.filter(match), month = items.filter(x => x.work_date.startsWith(view.ym)), live = month.filter(x => x.status !== 'cancel' && !x.removed);
+    const items = r.items.filter(match), month = items.filter(inSpan), live = month.filter(x => x.status !== 'cancel' && !x.removed);
     const sum = (list, f) => list.reduce((a, x) => a + (f(x) || 0), 0), of = k => live.filter(x => x.kind === k);
     const box = live.filter(x => x.unit === 'container'), feet = [...new Set(box.map(x => x.spec || '피트 미정'))].sort();
-    const base = r.items.filter(x => x.work_date.startsWith(view.ym)), nLate = base.filter(late).length, nBill = base.filter(unbilled).length;
+    const base = r.items.filter(inSpan), nLate = base.filter(late).length, nBill = base.filter(unbilled).length;
     const kpi = (k, cls) => { const l = of(k), p = sum(l, x => x.pallets); return `<div class="kpi io-k ${cls}"><span class="l"><i class="io-dot ${k}"></i>${KIND[k]}</span><span class="v">${l.length}<small> 건</small></span><span class="sub">${l.filter(x => x.status === 'done').length}건 완료${p ? ` · ${num(p)}파레트` : ''}</span></div>`; };
     const need = (k, label, n, sub) => `<button type="button" class="kpi${n ? ' warn' : ''}" data-need="${k}" aria-pressed="${view.need === k}"><span class="l">${label}</span><span class="v">${n}<small> 건</small></span><span class="sub">${view.need === k ? '이것만 보는 중 · 누르면 전체' : sub}</span></button>`;
-    $('[data-kpis]').innerHTML = `${kpi('in', '')}${kpi('out', '')}<div class="kpi"><span class="l">컨테이너</span><span class="v">${sum(box, x => x.unit_qty)}<small> 대</small></span><span class="sub">${feet.map(f => `${esc(f)} ${sum(box.filter(x => (x.spec || '피트 미정') === f), x => x.unit_qty)}대`).join(' · ') || '이 달에 없음'}</span></div>
+    $('[data-kpis]').innerHTML = `${kpi('in', '')}${kpi('out', '')}<div class="kpi"><span class="l">컨테이너</span><span class="v">${sum(box, x => x.unit_qty)}<small> 대</small></span><span class="sub">${feet.map(f => `${esc(f)} ${sum(box.filter(x => (x.spec || '피트 미정') === f), x => x.unit_qty)}대`).join(' · ') || `${spanName}에 없음`}</span></div>
       ${r.can_amount ? `<div class="kpi dark"><span class="l">청구 금액</span><span class="v">${won(sum(live, x => x.amount))}<small> 원</small></span><span class="sub">부가세 뺀 금액 · 단가를 정한 것만</span></div>` : ''}
       ${need('late', '완료 확인 필요', nLate, '날짜가 지났는데 아직 예정')}${need('bill', '청구 방식 미정', nBill, r.can_amount ? '방식이나 단가가 비어 있음' : '방식이 비어 있음')}`;
     page.querySelectorAll('[data-need]').forEach(b => { b.onclick = () => { view.need = view.need === b.dataset.need ? '' : b.dataset.need; draw(); }; });
-    if (view.mode === 'cal') calendar(items); else list(month);
+    if (view.mode === 'list') list(month); else if (week && isMobile()) agenda(month); else calendar(items);
   }
 
   function chip(x, i) {
@@ -70,16 +88,12 @@ export async function render(page, actions) {
 
   function calendar(items) {
     const days = [], small = isMobile();
-    for (let x = new Date(`${r.from}T00:00`); days.length < 42; x.setDate(x.getDate() + 1)) {
-      const s = `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}`;
-      if (s > r.to) break;
-      days.push(s);
-    }
-    const SHOW = 4, on = d => items.filter(x => x.work_date === d);
-    $('[data-body]').innerHTML = `<section class="card io-cal${small ? ' small' : ''}"><div class="io-week">${[...WEEK].map((w, i) => `<span${i === 0 ? ' class="sun"' : i === 6 ? ' class="sat"' : ''}>${w}</span>`).join('')}</div><div class="io-days">${days.map(d => {
+    for (let d = week ? from : r.from; d <= (week ? to : r.to) && days.length < 42; d = addDays(d, 1)) days.push(d);
+    const SHOW = week ? Infinity : 4, on = d => items.filter(x => x.work_date === d);
+    $('[data-body]').innerHTML = `<section class="card io-cal${small ? ' small' : week ? ' week' : ''}"><div class="io-week">${[...WEEK].map((w, i) => `<span${i === 0 ? ' class="sun"' : i === 6 ? ' class="sat"' : ''}>${w}</span>`).join('')}</div><div class="io-days">${days.map(d => {
       const l = on(d), live = l.filter(x => x.status !== 'cancel' && !x.removed), n = k => live.filter(x => x.kind === k).length, wd = new Date(`${d}T00:00`).getDay();
       const count = ['in', 'out'].filter(k => n(k)).map(k => `<span class="io-n ${k}">${small ? '' : KIND[k] + ' '}${n(k)}</span>`).join('');
-      return `<div class="io-day${d.startsWith(view.ym) ? '' : ' other'}${d === now ? ' today' : ''}${small && d === view.day ? ' sel' : ''}" data-d="${d}"><button type="button" class="io-dh${wd === 0 ? ' sun' : wd === 6 ? ' sat' : ''}" aria-label="${dayText(d)} 입고 ${n('in')}건 출고 ${n('out')}건"><b>${Number(d.slice(8))}</b><span>${count}</span></button>${small ? '' : l.slice(0, l.length > SHOW + 1 ? SHOW : l.length).map(x => chip(x, r.items.indexOf(x))).join('') + (l.length > SHOW + 1 ? `<button type="button" class="io-more">${l.length - SHOW}건 더 보기</button>` : '')}</div>`;
+      return `<div class="io-day${week || d.startsWith(view.ym) ? '' : ' other'}${d === now ? ' today' : ''}${small && d === view.day ? ' sel' : ''}" data-d="${d}"><button type="button" class="io-dh${wd === 0 ? ' sun' : wd === 6 ? ' sat' : ''}" aria-label="${dayText(d)} 입고 ${n('in')}건 출고 ${n('out')}건"><b>${week ? `${Number(d.slice(5, 7))}/` : ''}${Number(d.slice(8))}</b><span>${count}</span></button>${small ? '' : l.slice(0, l.length > SHOW + 1 ? SHOW : l.length).map(x => chip(x, r.items.indexOf(x))).join('') + (l.length > SHOW + 1 ? `<button type="button" class="io-more">${l.length - SHOW}건 더 보기</button>` : '')}</div>`;
     }).join('')}</div></section>${small ? '<section class="card" data-day></section>' : ''}`;
     const body = $('[data-body]');
     body.querySelector('.io-days').onclick = e => {
@@ -93,6 +107,14 @@ export async function render(page, actions) {
     };
     const showDay = () => { if (!small) return; if (!days.includes(view.day)) view.day = days.find(d => d.startsWith(view.ym)); const b = body.querySelector('[data-day]'); b.innerHTML = `<div class="card-h"><h2>${dayText(view.day)}</h2></div><div class="card-b">${dayList(on(view.day))}</div>`; bindDay(b); };
     showDay();
+  }
+
+  /** 휴대폰의 주간: 날마다 이어서 */
+  function agenda(l) {
+    const days = [...Array(7).keys()].map(i => addDays(from, i)), body = $('[data-body]');
+    body.innerHTML = `<section class="card io-agenda">${days.map(d => { const on = l.filter(x => x.work_date === d); return `<div class="${d === now ? 'today' : ''}"><button type="button" class="io-dh" data-day="${d}"><b>${dayText(d)}</b>${on.length ? '' : '<span class="sub">없음</span>'}</button>${on.length ? dayList(on) : ''}</div>`; }).join('')}</section>`;
+    body.querySelectorAll('[data-day]').forEach(b => { b.onclick = () => dayModal(b.dataset.day); });
+    bindDay(body);
   }
 
   function dayList(l) { return l.length ? `<div class="io-list">${l.map(x => { const i = r.items.indexOf(x); return `<div class="io-row">${chip(x, i)}${x.center ? `<span class="sub">${esc(x.center)}</span>` : ''}${r.can_edit && x.status === 'plan' ? `<button type="button" class="btn sm" data-done="${i}">완료</button>` : `<span class="pill${x.status === 'done' ? ' green' : ''}">${STATUS[x.status]}</span>`}</div>`; }).join('')}</div>` : '<div class="empty">입출고가 없습니다.</div>'; }
@@ -117,7 +139,7 @@ export async function render(page, actions) {
     const bill = x => x.bill_method ? `${esc(r.methods[x.bill_method].name)}${money && r.methods[x.bill_method].paid ? `<div class="sub">${x.unit_price === null ? '단가 미정' : `${num(x.unit_price)}원`}</div>` : ''}` : '<span class="pill orange">미정</span>';
     $('[data-body]').innerHTML = `${names.length ? `<section class="card" style="margin-bottom:16px"><div class="card-h"><h2>고객사별 합계</h2><span class="sub">취소한 것은 뺐습니다</span></div><div class="scroll-x"><table class="t"><thead><tr><th>고객사</th><th class="r">입고</th><th class="r">출고</th><th class="r">차량</th><th class="r">컨테이너</th><th class="r">파레트</th><th class="r">박스</th><th class="r">청구 미정</th>${money ? '<th class="r">청구 금액</th>' : ''}</tr></thead><tbody>${names.map(n => { const g = by[n], c = v => v ? num(v) : '<span class="sub">0</span>'; return `<tr><td>${n ? `<b>${esc(n)}</b>` : '<span class="pill orange">고객사 미정</span>'}</td>${['in', 'out', 'truck', 'container', 'pallets', 'boxes'].map(k => `<td class="r">${c(g[k])}</td>`).join('')}<td class="r">${g.open ? `<span class="pill orange">${g.open}</span>` : '<span class="sub">0</span>'}</td>${money ? `<td class="r"><b>${won(g.amount)}</b></td>` : ''}</tr>`; }).join('')}</tbody></table></div></section>` : ''}
     <section class="card"><div class="card-h"><h2>입출고 목록</h2><span class="sub">${month.length}건</span></div>${r.can_edit && month.length && !isMobile() ? `<form class="io-bulk" data-bulk><b data-n>고른 줄 0건</b><label class="field">상태<select class="inp" name="status"><option value="">그대로</option>${Object.entries(STATUS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label><label class="field">고객사<select class="inp" name="customer_name">${nameOptions(r.customers, '', '그대로')}</select></label><label class="field">센터<select class="inp" name="center">${nameOptions(r.centers, '', '그대로')}</select></label><label class="field">청구 방식<select class="inp" name="bill_method"><option value="">그대로</option>${Object.entries(r.methods).map(([k, v]) => `<option value="${k}">${esc(v.name)}</option>`).join('')}</select></label>${money ? '<label class="field">단가 (원)<input class="inp num" name="unit_price" inputmode="decimal" placeholder="그대로"></label>' : ''}<button class="btn primary" disabled>한꺼번에 바꾸기</button></form>` : ''}
-    ${month.length ? `<div class="scroll-x"><table class="t"><thead><tr>${r.can_edit && !isMobile() ? '<th><input type="checkbox" data-all aria-label="모두 고르기"></th>' : ''}<th>날짜</th><th>구분</th><th>상태</th><th>고객사</th><th>품목·내용</th><th>차량·컨테이너</th><th class="r">파레트</th><th>센터</th><th>청구 방식</th>${money ? '<th class="r">청구 금액</th>' : ''}</tr></thead><tbody>${month.map(x => { const i = r.items.indexOf(x); return `<tr class="click" data-i="${i}">${r.can_edit && !isMobile() ? `<td><input type="checkbox" data-ck="${x.id}" aria-label="${esc(nameOf(x))} 고르기"></td>` : ''}<td>${esc(dayText(x.work_date).replace('월 ', '/').replace('일', ''))}${x.work_time ? ` <b>${esc(x.work_time)}</b>` : ''}</td><td><span class="io-n ${x.kind}">${KIND[x.kind]}</span></td><td><span class="pill${x.status === 'done' ? ' green' : late(x) ? ' orange' : ''}">${late(x) ? '완료 확인' : STATUS[x.status]}</span>${x.removed ? '<div class="sub o">구글에서 지워짐</div>' : ''}</td><td>${x.customer_name ? `<b>${esc(x.customer_name)}</b>` : '<span class="sub o">미정</span>'}</td><td class="wrap">${esc(x.item || '')}${x.memo ? `<div class="sub">${esc(x.memo)}</div>` : ''}</td><td>${esc(loadText({ ...x, pallets: null })) || '<span class="sub">—</span>'}</td><td class="r">${num(x.pallets) || '<span class="sub">—</span>'}</td><td>${esc(x.center || '')}</td><td>${bill(x)}</td>${money ? `<td class="r">${x.amount === null ? '<span class="sub">—</span>' : `<b>${won(x.amount)}</b>`}</td>` : ''}</tr>`; }).join('')}</tbody></table></div>` : '<div class="empty">이 달에 맞는 입출고가 없습니다.</div>'}</section>`;
+    ${month.length ? `<div class="scroll-x"><table class="t"><thead><tr>${r.can_edit && !isMobile() ? '<th><input type="checkbox" data-all aria-label="모두 고르기"></th>' : ''}<th>날짜</th><th>구분</th><th>상태</th><th>고객사</th><th>품목·내용</th><th>차량·컨테이너</th><th class="r">파레트</th><th>센터</th><th>청구 방식</th>${money ? '<th class="r">청구 금액</th>' : ''}</tr></thead><tbody>${month.map(x => { const i = r.items.indexOf(x); return `<tr class="click" data-i="${i}">${r.can_edit && !isMobile() ? `<td><input type="checkbox" data-ck="${x.id}" aria-label="${esc(nameOf(x))} 고르기"></td>` : ''}<td>${esc(dayText(x.work_date).replace('월 ', '/').replace('일', ''))}${x.work_time ? ` <b>${esc(x.work_time)}</b>` : ''}</td><td><span class="io-n ${x.kind}">${KIND[x.kind]}</span></td><td><span class="pill${x.status === 'done' ? ' green' : late(x) ? ' orange' : ''}">${late(x) ? '완료 확인' : STATUS[x.status]}</span>${x.removed ? '<div class="sub o">구글에서 지워짐</div>' : ''}</td><td>${x.customer_name ? `<b>${esc(x.customer_name)}</b>` : '<span class="sub o">미정</span>'}</td><td class="wrap">${esc(x.item || '')}${x.memo ? `<div class="sub">${esc(x.memo)}</div>` : ''}</td><td>${esc(loadText({ ...x, pallets: null })) || '<span class="sub">—</span>'}</td><td class="r">${num(x.pallets) || '<span class="sub">—</span>'}</td><td>${esc(x.center || '')}</td><td>${bill(x)}</td>${money ? `<td class="r">${x.amount === null ? '<span class="sub">—</span>' : `<b>${won(x.amount)}</b>`}</td>` : ''}</tr>`; }).join('')}</tbody></table></div>` : '<div class="empty">${spanName}에 맞는 입출고가 없습니다.</div>'}</section>`;
     const body = $('[data-body]'), form = body.querySelector('[data-bulk]'), cks = [...body.querySelectorAll('[data-ck]')];
     body.querySelectorAll('tr[data-i]').forEach(t => { t.onclick = e => { if (!e.target.closest('[data-ck]')) edit(r.items[t.dataset.i]); }; });
     if (!form) return;
