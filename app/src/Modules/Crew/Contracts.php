@@ -9,6 +9,7 @@ use App\Core\Db;
 use App\Core\HttpException;
 use App\Core\Input;
 use App\Core\LoginGuard;
+use App\Modules\Transport\PlaceController;
 
 /**
  * 설치팀 전자계약 (155, 12-30 사용자). 보낼 때의 계약서 전체를 굳혀 두고, 상대는 링크에서 본인 확인 → 조항 체크 → 서명.
@@ -89,7 +90,7 @@ class Contracts
     public static function defaults(int $team): array
     {
         $p = Db::one('SELECT p.name, p.ceo_name, p.biz_no, p.address, t.rep_name, t.birth_on, t.contract_on, (SELECT c.phone FROM partner_contacts c WHERE c.partner_id = p.id ORDER BY c.is_primary DESC, c.sort, c.id LIMIT 1) AS phone FROM partners p LEFT JOIN crew_teams t ON t.partner_id = p.id WHERE p.id = ?', [$team]);
-        return ['name' => $p['name'], 'ceo' => $p['rep_name'] ?: $p['ceo_name'], 'biz_no' => $p['biz_no'], 'address' => $p['address'], 'birth_on' => $p['birth_on'], 'on' => $p['contract_on'] ?: date('Y-m-d'), 'phone' => $p['phone']];
+        return ['name' => $p['name'], 'ceo' => $p['rep_name'] ?: $p['ceo_name'], 'biz_no' => $p['biz_no'], 'address' => $p['address'], 'birth_on' => $p['birth_on'], 'on' => $p['contract_on'] ?: date('Y-m-d'), 'phone' => $p['phone'], 'keep' => Auth::can('master.edit')];
     }
 
     /** 계약서 내용 만들기. 번호는 저장할 때 붙음 */
@@ -123,7 +124,7 @@ class Contracts
             throw HttpException::validation(['phone' => '서명할 사람을 확인하는 데 쓰니 휴대폰번호를 넣어 주세요.']);
         }
         $tail = substr($phone, -4);
-        return Db::transaction(function () use ($team, $doc, $birth, $tail) {
+        $id = Db::transaction(function () use ($team, $doc, $birth, $tail) {
             Db::value('SELECT id FROM partners WHERE id = ? FOR UPDATE', [$team]);
             Db::query("UPDATE crew_contracts SET status = 'void', void_reason = '새 계약서로 바꿈', voided_at = NOW() WHERE partner_id = ? AND status = 'open'", [$team]);
             $id = Db::insert('crew_contracts', ['partner_id' => $team, 'contract_on' => $doc['on'], 'birth_on' => $birth, 'phone_tail' => $tail, 'token' => self::token(), 'expires_at' => self::until(), 'created_by' => Auth::id()]);
@@ -133,6 +134,20 @@ class Contracts
             Audit::log('crew', 'contract', $id, 'create', ['team' => $team]);
             return $id;
         });
+        self::keepAddress($team, $doc['b']['address']);
+        return $id;
+    }
+
+    /** 거래처에 주소가 비어 있을 때만 계약서에 적은 주소를 거래처에도 저장 (12-30 사용자: 등록된 사업자 주소가 나오게). 적힌 주소는 바꾸지 않음 */
+    private static function keepAddress(int $team, string $address): void
+    {
+        if (!Auth::can('master.edit') || Db::value("SELECT COALESCE(address, '') FROM partners WHERE id = ?", [$team]) !== '') {
+            return;
+        }
+        $r = PlaceController::regionFrom(['address' => $address], '', 'address', true);
+        if (Db::query("UPDATE partners SET address = ?, sido = ?, sigungu = ?, dong = ? WHERE id = ? AND COALESCE(address, '') = ''", [$address, $r['sido'], $r['sigungu'], $r['dong'], $team])->rowCount()) {
+            Audit::log('transport', 'partner', $team, 'update', ['address' => [null, $address], 'via' => '설치팀 계약서']);
+        }
     }
 
     /** 글로싸인이나 종이로 이미 받은 계약: 완료 표시만 */
