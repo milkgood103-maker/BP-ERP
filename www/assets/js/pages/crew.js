@@ -4,6 +4,7 @@ import { COLS, INPUT, RESULT, TAX, calc, cells, match, money, parse, sum, whyNot
 import { combo } from '../combo.js';
 import { comma, liveComma } from './quotes.js';
 import { editPartner, newPartner } from './partners.js';
+import { tenure } from './staff.js';
 import { download, makeStyledXlsx, makeStyledBook, readSheet } from '../xlsx.js';
 
 const TABS = [['month', '월 정산'], ['year', '연도별 누계'], ['teams', '설치팀 정보']];
@@ -22,6 +23,10 @@ const coSelect = (list, v) => list.some(c => c !== NONE) ? `<select class="inp s
 const coTable = list => `<table class="t crew"><thead><tr><th>소속사</th><th class="r">팀</th>${COLS.map(c => `<th class="r">${head(c)}</th>`).join('')}</tr></thead><tbody>${companies(list).map(c => { const l = list.filter(x => coOf(x) === c); return `<tr><td><b>${esc(c)}</b></td><td class="r">${teamsIn(l)}</td>${COLS.map(k => `<td class="r">${amount(sum(l, k.k))}</td>`).join('')}</tr>`; }).join('')}</tbody></table>`;
 const teamsIn = l => new Set(l.filter(x => INPUT.some(k => x[k])).map(x => x.id)).size;
 const coSheet = list => companies(list).map(c => { const l = list.filter(x => coOf(x) === c); return [{ v: c, s: 'cell' }, { v: teamsIn(l), s: 'num' }, ...COLS.map(k => ({ v: sum(l, k.k) || 0, s: 'num' }))]; });
+// 상단 요약 여섯 칸과 순서 (12-30 사용자). 전체 매입 = 표의 합계(수수료 빼기 전). 다른 뜻이면 k 만 바꾸면 됨
+const SUMMARY = [{ k: 'gross', l: '전체 매입', sub: () => '수수료를 빼기 전 합계' }, { k: 'cod', l: '착불비' }, { k: 'pay', l: '실지급액', main: 1 }, { k: 'supply', l: '공급가액' }, { k: 'fee', l: '수수료' }, { k: 'vat', l: '부가세', sub: v => v('income') ? `소득세(3.3%) ${won(v('income'))} 별도` : '' }];
+/** v = 칸 → 금액, note = 실지급액 아래 글 */
+const summary = (v, note) => `<div class="kpis crew-kpis" data-kpis>${SUMMARY.map(c => { const sub = c.main ? note : c.sub?.(v); return `<div class="kpi${c.main ? ' dark' : ''}"><span class="l">${c.l}</span><span class="v">${won(v(c.k))}<small> 원</small></span>${sub ? `<span class="sub">${sub}</span>` : ''}</div>`; }).join('')}</div>`;
 // 저장하지 않은 달은 다른 메뉴에 다녀와도 남김 (로그인한 사람마다)
 let drafts = {}, draftsOf = null, item = 'pay', co = '';
 
@@ -133,9 +138,7 @@ async function monthly(box, actions, ym, go) {
   function totals() {
     const list = rows(), n = Object.keys(draft).length, t = Object.fromEntries(COLS.map(c => [c.k, sum(list, c.k)]));
     box.querySelectorAll('[data-s]').forEach(td => { td.innerHTML = amount(t[td.dataset.s]); });
-    box.querySelector('[data-kpis]').outerHTML = `<div class="kpis" data-kpis><div class="kpi dark"><span class="l">실지급</span><span class="v">${won(t.pay)}<small> 원</small></span><span class="sub">${list.filter(x => INPUT.some(k => x[k])).length}팀${list.some(x => x.tax === 'income' && x.pay) ? ` · 급여 관리에서 지급 ${won(sum(list.filter(x => x.tax === 'income'), 'pay'))}원 포함` : ''}</span></div>
-      <div class="kpi"><span class="l">공급가액</span><span class="v">${won(t.supply)}<small> 원</small></span><span class="sub">부가세 ${won(t.vat)}${t.income ? ` · 기타소득세 ${won(t.income)}` : ''}</span></div>
-      <div class="kpi"><span class="l">수수료</span><span class="v">${won(t.fee)}<small> 원</small></span></div><div class="kpi"><span class="l">착불비</span><span class="v">${won(t.cod)}<small> 원</small></span></div></div>`;
+    box.querySelector('[data-kpis]').outerHTML = summary(k => t[k], `${list.filter(x => INPUT.some(k => x[k])).length}팀${list.some(x => x.tax === 'income' && x.pay) ? ` · 급여 관리에서 지급 ${won(sum(list.filter(x => x.tax === 'income'), 'pay'))}원 포함` : ''}`);
     const cos = box.querySelector('[data-cos]');
     if (cos) cos.innerHTML = coTable(list);
     const d = box.querySelector('[data-dirty]');
@@ -228,6 +231,9 @@ async function monthly(box, actions, ym, go) {
   }
 }
 
+/** 근무 연수 (12-30 사용자): 계약일부터 오늘까지, 직원 등록의 근무연수와 같은 셈. 계약이 끝난 날은 적는 칸이 없어 거래종료한 팀은 세지 않음 */
+const served = (on, status) => !on ? '<span class="sub" style="color:var(--orange)">계약일을 넣어 주세요</span>' : status === '거래종료' ? '<span class="sub">거래종료</span>' : on > today() ? '<span class="sub">계약 전</span>' : esc(tenure(on));
+
 /* ---------- 설치팀 정보: 계약일·지급 방식·지급일·계좌 ---------- */
 const MONTHS = ['그달', '다음 달', '2달 뒤', '3달 뒤'];
 const dayText = d => d === 31 ? '말일' : `${d}일`;
@@ -251,7 +257,7 @@ async function teamList(box, actions, ym, go) {
     if (!r.items.length) { box.innerHTML = '<section class="card"><div class="empty">직영설치팀으로 등록한 거래처가 없습니다.</div></section>'; return; }
     const none = r.items.filter(t => !t.status && !t.account).length, again = r.items.filter(t => t.company_old).length, no = '<span class="sub">—</span>';
     box.innerHTML = `<section class="card"><div class="card-h"><h2>설치팀 ${r.items.length}팀</h2>${none ? `<span class="pill orange">계좌 없음 ${none}팀</span>` : ''}${again ? `<span class="pill orange">소속사 다시 고르기 ${again}팀</span>` : ''}<span class="sub">팀을 누르면 소속사, 팀명, 계약일, 지급 방식, 지급일, 계좌를 넣거나 고칩니다</span></div>
-      <div class="scroll-x"><table class="t crew-h"><thead><tr><th>설치팀</th><th>소속사</th><th>팀명</th><th>상호명</th><th>사업자번호</th><th>연락처</th><th>계약일</th><th>지급 방식</th><th>지급일</th><th>은행</th><th>계좌번호</th><th>예금주</th></tr></thead><tbody>${r.items.map(t => `<tr class="click" data-id="${t.id}" tabindex="0"><td><b>${esc(t.name)}</b>${t.status ? ` <span class="pill">${esc(t.status)}</span>` : ''}</td><td>${t.company ? esc(t.company) : no}${t.company_old ? '<div class="sub" style="color:var(--orange)">협력사에서 다시 고르기</div>' : ''}</td><td>${t.team_name ? esc(t.team_name) : no}</td><td>${esc(t.full_name)}</td><td>${t.biz_no ? esc(bizNo(t.biz_no)) : no}</td><td>${t.phone ? esc(phoneNo(t.phone)) : no}</td><td>${t.contract_on ? esc(t.contract_on) : no}</td><td>${t.pay_type ? TAX[t.pay_type] : '<span class="sub" style="color:var(--orange)">정하지 않음</span>'}</td><td>${t.pay_day ? `${MONTHS[t.pay_month]} ${dayText(t.pay_day)}` : no}</td><td>${t.bank ? esc(t.bank) : no}</td><td>${t.account ? esc(full[t.id]?.account || t.account) : no}</td><td>${t.holder ? esc(t.holder) : no}</td></tr>`).join('')}</tbody></table></div></section>`;
+      <div class="scroll-x"><table class="t crew-h"><thead><tr><th>설치팀</th><th>소속사</th><th>팀명</th><th>상호명</th><th>사업자번호</th><th>연락처</th><th>계약일</th><th>근무 연수</th><th>지급 방식</th><th>지급일</th><th>은행</th><th>계좌번호</th><th>예금주</th></tr></thead><tbody>${r.items.map(t => `<tr class="click" data-id="${t.id}" tabindex="0"><td><b>${esc(t.name)}</b>${t.status ? ` <span class="pill">${esc(t.status)}</span>` : ''}</td><td>${t.company ? esc(t.company) : no}${t.company_old ? '<div class="sub" style="color:var(--orange)">협력사에서 다시 고르기</div>' : ''}</td><td>${t.team_name ? esc(t.team_name) : no}</td><td>${esc(t.full_name)}</td><td>${t.biz_no ? esc(bizNo(t.biz_no)) : no}</td><td>${t.phone ? esc(phoneNo(t.phone)) : no}</td><td>${t.contract_on ? esc(t.contract_on) : no}</td><td>${served(t.contract_on, t.status)}</td><td>${t.pay_type ? TAX[t.pay_type] : '<span class="sub" style="color:var(--orange)">정하지 않음</span>'}</td><td>${t.pay_day ? `${MONTHS[t.pay_month]} ${dayText(t.pay_day)}` : no}</td><td>${t.bank ? esc(t.bank) : no}</td><td>${t.account ? esc(full[t.id]?.account || t.account) : no}</td><td>${t.holder ? esc(t.holder) : no}</td></tr>`).join('')}</tbody></table></div></section>`;
     box.querySelectorAll('[data-id]').forEach(tr => {
       const open = () => editTeam(r.items.find(t => t.id === Number(tr.dataset.id)), r, () => reload('저장했습니다.'));
       tr.onclick = open; tr.onkeydown = e => { if (e.key === 'Enter') open(); };
@@ -265,7 +271,7 @@ function editTeam(t, { banks, companies: list, others = [], can_add: canAdd }, s
   const m = modal(`${t.name} 설치팀 정보`, `<form class="grid g2" novalidate><label class="field"><span style="display:flex;justify-content:space-between;align-items:center">소속사${canAdd ? '<button type="button" class="btn link sm" data-company-new style="height:20px;padding:0">+ 협력사 등록</button>' : ''}</span><select class="inp" name="company_id" aria-label="소속사">${options(list, t.company_id, { empty: '선택' })}</select><span class="sub"${t.company_old ? ' style="color:var(--orange)"' : ''}>${t.company_old ? `전에 적은 "${esc(t.company_old)}"을(를) 협력사에서 다시 골라 주세요` : '거래처 관리에 등록한 협력사와 직영설치팀에서 고릅니다'}</span></label>
       <label class="field">팀명<input class="inp" name="team_name" maxlength="100" autocomplete="off" value="${esc(t.team_name || '')}"></label>
       <label class="field">지급 방식<select class="inp" name="pay_type"><option value="">고르기</option>${Object.entries(TAX).map(([k, l]) => `<option value="${k}"${t.pay_type === k ? ' selected' : ''}>${l}</option>`).join('')}</select><span class="sub">사업자등록증이 없으면 임시직</span></label>
-      <label class="field">계약일<input class="inp" type="date" name="contract_on" value="${esc(t.contract_on || '')}"></label>
+      <label class="field">계약일<input class="inp" type="date" name="contract_on" value="${esc(t.contract_on || '')}"><span class="sub">근무 연수 <span data-served></span></span></label>
       <label class="field">지급하는 달<select class="inp" name="pay_month">${MONTHS.map((l, i) => `<option value="${i}"${t.pay_month === i ? ' selected' : ''}>정산월의 ${l}</option>`).join('')}</select></label>
       <label class="field">지급일<select class="inp" name="pay_day"><option value="">정하지 않음</option>${[...Array(31)].map((_, i) => `<option value="${i + 1}"${t.pay_day === i + 1 ? ' selected' : ''}>${dayText(i + 1)}</option>`).join('')}</select></label>
       <label class="field">은행<select class="inp" name="bank"${dis}>${nameOptions(banks, t.bank, '고르기')}</select></label>
@@ -292,6 +298,8 @@ function editTeam(t, { banks, companies: list, others = [], can_add: canAdd }, s
   fresh().catch(() => {});
   // 없는 회사는 이 창을 연 채로 등록하고 바로 고름
   m.el.querySelector('[data-company-new]')?.addEventListener('click', () => editPartner({ ...newPartner(), is_carrier: 1, name: typed }, { onSaved: () => fresh(true) }));
+  const years = () => { m.el.querySelector('[data-served]').innerHTML = served(f.contract_on.value, t.status || t.off); };
+  f.contract_on.addEventListener('input', years); f.contract_on.addEventListener('change', years); years();
   f.account.oninput = () => { const x = f.account.value.replace(/[^\d-]/g, ''); if (x !== f.account.value) f.account.value = x; };
   const go = async () => {
     if (ok.disabled) return;
@@ -317,9 +325,7 @@ async function yearly(box, actions, at, go, data) {
     actions.querySelector('[data-xlsx]').onclick = excel;
   }
   const yearsCard = all.length ? `<section class="card"><div class="card-h"><h2>연도별 합계</h2>${co ? '<span class="sub">소속사 전체</span>' : ''}</div><div class="scroll-x"><table class="t crew"><thead><tr><th>연도</th><th class="r">팀</th><th class="r">정산한 달</th>${COLS.map(c => `<th class="r">${head(c)}</th>`).join('')}</tr></thead><tbody>${all.map(x => `<tr class="click" data-year="${x.year}" tabindex="0"><td><b>${x.year}년</b></td><td class="r">${x.teams}</td><td class="r">${x.months}</td>${COLS.map(c => `<td class="r">${amount(x[c.k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div></section>` : '';
-  box.innerHTML = r.items.length ? `<div class="kpis"><div class="kpi dark"><span class="l">${y}년 실지급 누계</span><span class="v">${won(T('pay'))}<small> 원</small></span><span class="sub">${teams.length}팀 · ${new Set(r.items.map(x => x.month)).size}개월${open.length ? ` · 확정 전 ${open.join('·')}월 포함` : ''}</span></div>
-      <div class="kpi"><span class="l">공급가액 누계</span><span class="v">${won(T('supply'))}<small> 원</small></span><span class="sub">부가세 ${won(T('vat'))}${T('income') ? ` · 기타소득세 ${won(T('income'))}` : ''}</span></div>
-      <div class="kpi"><span class="l">수수료 누계</span><span class="v">${won(T('fee'))}<small> 원</small></span></div><div class="kpi"><span class="l">착불비 누계</span><span class="v">${won(T('cod'))}<small> 원</small></span></div></div>
+  box.innerHTML = r.items.length ? `${summary(T, `${teams.length}팀 · ${new Set(r.items.map(x => x.month)).size}개월${open.length ? ` · 확정 전 ${open.join('·')}월 포함` : ''}`)}
     <section class="card"><div class="card-h"><h2>${y}년 월별</h2>${coSelect(cos, co)}<select class="inp sm" data-item aria-label="볼 항목" style="width:170px">${COLS.map(c => `<option value="${c.k}"${c.k === item ? ' selected' : ''}>${head(c)}</option>`).join('')}</select><span class="sub">팀을 누르면 그 팀의 달마다 모든 항목이 나옵니다</span></div><div class="scroll-x" data-months></div></section>
     <section class="card"><div class="card-h"><h2>${y}년 항목별 누계</h2></div><div class="scroll-x"><table class="t crew"><thead><tr><th>설치팀</th>${COLS.map(c => `<th class="r">${head(c)}</th>`).join('')}</tr></thead><tbody>${teams.map(t => `<tr class="click" data-team="${t.id}" tabindex="0"><td><b>${esc(t.name)}</b>${belong(t)}</td>${COLS.map(c => `<td class="r">${amount(t[c.k])}</td>`).join('')}</tr>`).join('')}</tbody>
       <tfoot><tr><td>합계 ${teams.length}팀</td>${COLS.map(c => `<td class="r">${amount(T(c.k))}</td>`).join('')}</tr></tfoot></table></div></section>${r.items.some(x => x.company) ? `<section class="card"><div class="card-h"><h2>${y}년 소속사별 누계</h2></div><div class="scroll-x">${coTable(r.items)}</div></section>` : ''}${yearsCard}`
