@@ -310,7 +310,7 @@ check('착불은 계약에 없는 타입이나 기타비용이어도 확인할 �
 check('정하지 않은 값은 100%로 두고 알림', $sum($pays('CX')) === [5027.27, array_column($pays(null)['levels'], 'amount'), [null, null, null], [], ['payterm']] && $pays('CX')['pay']['label'] === null);
 check('한진 코드 CD·CT는 모두 신용 100%', array_map(fn($x) => [$pays($x)['pay']['label'], $pays($x)['pay']['rate'], $pays($x)['notes']], ['CD', 'CT', 'ct']) === array_fill(0, 3, ['신용', 1.0, []]));
 check('다른 택배사는 지불조건이 있어도 그대로', array_diff_key($pays('착불', '경동택배'), ['claim_unit' => 1]) === array_diff_key($pays(null, '경동택배'), ['claim_unit' => 1]) && !isset($pays('착불', '경동택배')['pay']));
-check('롯데택배도 신용 100%, 착불 0%, 정하지 않은 값은 100%로 두고 알림', $pays('신용', '롯데택배')['pay']['rate'] === 1.0 && array_column($pays('착불', '롯데택배')['levels'], 'amount') === [0.0, 0.0, 0.0] && $pays('1', '롯데택배')['pay']['rate'] === null && $pays('1', '롯데택배')['notes'] === ['payterm'] && array_column($pays('1', '롯데택배')['levels'], 'amount') === array_column($pays(null, '롯데택배')['levels'], 'amount'));
+check('롯데택배도 신용과 1은 100%, 착불 0%, 정하지 않은 값은 100%로 두고 알림', $pays('신용', '롯데택배')['pay']['rate'] === 1.0 && array_column($pays('착불', '롯데택배')['levels'], 'amount') === [0.0, 0.0, 0.0] && $pays('1', '롯데택배')['pay']['rate'] === 1.0 && $pays('1', '롯데택배')['notes'] === [] && $pays('2', '롯데택배')['notes'] === ['payterm'] && array_column($pays('1', '롯데택배')['levels'], 'amount') === array_column($pays(null, '롯데택배')['levels'], 'amount'));
 check('파일을 준 곳을 모르면 주문의 청구 협력사로', $pays('착불', '', ['worker' => '한진택배'])['pay']['rate'] === 0.0);
 check('착불이어도 직접 적은 금액은 그대로', Calc::settle($pays('착불'), 'manual', ['manual' => [0 => 1000, 1 => 900, 2 => 800]])['settled'] === 1000.0);
 
