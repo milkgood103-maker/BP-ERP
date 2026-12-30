@@ -196,6 +196,9 @@ class CrewPay
         $keys = self::keys([$req->get('id')]);
         Db::transaction(function () use ($keys) {
             self::lock($keys);
+            if ($keys && (Db::one('SELECT * FROM crew_settlements WHERE ym = ? AND partner_id = ?', explode('|', $keys[0]))['paid_on'] ?? null) !== null) {
+                throw new HttpException(409, '설치팀 정산에서 지급 완료한 팀입니다. 설치팀 정산에서 지급 완료를 먼저 취소해 주세요.');
+            }
             if (!$keys || !Db::query('DELETE FROM crew_payrolls WHERE ym = ? AND partner_id = ?', explode('|', $keys[0]))->rowCount()) {
                 throw new HttpException(404, '확정한 설치팀이 없습니다.');
             }

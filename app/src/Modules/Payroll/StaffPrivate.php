@@ -49,12 +49,18 @@ class StaffPrivate
     private static function masked(array $r, int $userId): array
     {
         $rrn = self::open($r['rrn'] ?? null, "rrn:$userId");
-        $out = ['rrn' => $rrn === null ? null : substr($rrn, 0, 6) . '-*******'];
+        $out = ['rrn' => $rrn === null ? null : self::hide($rrn)];
         foreach (['address', 'bank', 'account', 'holder'] as $k) {
             $out[$k] = self::open($r[$k] ?? null, "$k:$userId"); // 계좌 칸은 130 전에는 없음
         }
         $out['account'] = $out['account'] === null ? null : self::tail($out['account']);
         return $out;
+    }
+
+    /** 주민등록번호는 앞 6자리만 */
+    public static function hide(#[\SensitiveParameter] string $rrn): string
+    {
+        return substr($rrn, 0, 6) . '-*******';
     }
 
     /** 계좌번호는 뒤 4자리만 */
@@ -221,10 +227,10 @@ class StaffPrivate
         return $p;
     }
 
-    /** 이 키로 암호화해 둔 값이 있는지 (직원 정보, 비품 쇼핑몰 패스워드 110, 배송 조회 인증키 112, 설치팀 계좌 147) */
+    /** 이 키로 암호화해 둔 값이 있는지 (직원 정보, 비품 쇼핑몰 패스워드 110, 배송 조회 인증키 112, 설치팀 계좌 147·주민번호 152) */
     private static function used(): bool
     {
-        foreach (['SELECT 1 FROM staff_private WHERE rrn IS NOT NULL OR address IS NOT NULL LIMIT 1', 'SELECT 1 FROM staff_private WHERE account IS NOT NULL LIMIT 1', 'SELECT 1 FROM supply_options WHERE login_pw IS NOT NULL LIMIT 1', 'SELECT 1 FROM supply_tracker WHERE api_key IS NOT NULL LIMIT 1', 'SELECT 1 FROM crew_teams WHERE account IS NOT NULL LIMIT 1'] as $sql) {
+        foreach (['SELECT 1 FROM staff_private WHERE rrn IS NOT NULL OR address IS NOT NULL LIMIT 1', 'SELECT 1 FROM staff_private WHERE account IS NOT NULL LIMIT 1', 'SELECT 1 FROM supply_options WHERE login_pw IS NOT NULL LIMIT 1', 'SELECT 1 FROM supply_tracker WHERE api_key IS NOT NULL LIMIT 1', 'SELECT 1 FROM crew_teams WHERE account IS NOT NULL LIMIT 1', 'SELECT 1 FROM crew_teams WHERE rrn IS NOT NULL LIMIT 1'] as $sql) {
             try {
                 if (Db::value($sql)) {
                     return true;

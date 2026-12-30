@@ -14,7 +14,7 @@ use App\Modules\Payroll\StaffPrivate;
 /** 설치팀의 계약일·지급 방식·지급일·지급 계좌 (147). 계좌는 급여 계좌와 같은 키로 암호문만 저장하고 화면에는 뒤 4자리만. 전체를 볼 때는 이력을 남김 */
 class Team
 {
-    private const EMPTY = ['company' => null, 'company_id' => null, 'company_old' => null, 'team_name' => null, 'contract_on' => null, 'pay_type' => null, 'pay_month' => 1, 'pay_day' => null, 'bank' => null, 'account' => null, 'holder' => null];
+    private const EMPTY = ['company' => null, 'company_id' => null, 'company_old' => null, 'team_name' => null, 'cars' => [], 'rep_name' => null, 'birth_on' => null, 'contract_on' => null, 'pay_type' => null, 'pay_month' => 1, 'pay_day' => null, 'bank' => null, 'account' => null, 'holder' => null, 'rrn' => null];
 
     /** @return array<int, array> 팀 id => 계약일·은행·계좌(뒤 4자리)·예금주. 풀지 못한 값은 목록을 막지 않고 표시만 */
     public static function all(): array
@@ -23,9 +23,9 @@ class Team
         foreach (self::rows() as $id => $r) {
             try {
                 $a = self::plain($r, $id);
-                $out[$id] = self::terms($r) + ['account' => $a['account'] === null ? null : StaffPrivate::tail($a['account'])] + $a;
+                $out[$id] = self::terms($r) + ['rrn' => self::rrn($r, $id), 'account' => $a['account'] === null ? null : StaffPrivate::tail($a['account'])] + $a;
             } catch (HttpException $e) {
-                $out[$id] = self::terms($r) + ['account' => '풀지 못함'] + self::EMPTY;
+                $out[$id] = self::terms($r) + ['rrn' => $r['rrn'] === null || !self::seesRrn() ? null : '풀지 못함', 'account' => '풀지 못함'] + self::EMPTY;
             }
         }
         return $out;
@@ -33,7 +33,7 @@ class Team
 
     private static function terms(array $r): array
     {
-        return ['company' => $r['company_name'], 'company_id' => $r['company_id'] === null ? null : (int)$r['company_id'], 'company_old' => $r['company_id'] === null ? $r['company'] : null, 'team_name' => $r['team_name'], 'contract_on' => $r['contract_on'], 'pay_type' => $r['tax'], 'pay_month' => (int)$r['pay_month'], 'pay_day' => $r['pay_day'] === null ? null : (int)$r['pay_day']];
+        return ['company' => $r['company_name'], 'company_id' => $r['company_id'] === null ? null : (int)$r['company_id'], 'company_old' => $r['company_id'] === null ? $r['company'] : null, 'team_name' => $r['team_name'], 'cars' => json_decode((string)$r['cars'], true) ?: [], 'rep_name' => $r['rep_name'], 'birth_on' => $r['birth_on'], 'contract_on' => $r['contract_on'], 'pay_type' => $r['tax'], 'pay_month' => (int)$r['pay_month'], 'pay_day' => $r['pay_day'] === null ? null : (int)$r['pay_day']];
     }
 
     public static function of(array $all, int $id): array
@@ -64,10 +64,10 @@ class Team
     }
 
     /** 'YYYY-MM-DD' 또는 null */
-    public static function date(array $in, string $key, string $label): ?string
+    public static function date(array $in, string $key, string $label, string $min = '1990'): ?string
     {
         $on = Input::str($in, $key, 10);
-        if ($on !== null && (!preg_match('/^(\d{4})-(\d\d)-(\d\d)$/', $on, $m) || !checkdate((int)$m[2], (int)$m[3], (int)$m[1]) || $m[1] < '1990' || $m[1] > '2100')) {
+        if ($on !== null && (!preg_match('/^(\d{4})-(\d\d)-(\d\d)$/', $on, $m) || !checkdate((int)$m[2], (int)$m[3], (int)$m[1]) || $m[1] < $min || $m[1] > '2100')) {
             throw HttpException::validation([$key => "{$label}을 확인해 주세요."]);
         }
         return $on;
@@ -101,8 +101,17 @@ class Team
         if ($day !== null && ($day < 1 || $day > 31)) {
             throw HttpException::validation(['pay_day' => '지급일을 확인해 주세요.']);
         }
-        $v = StaffPrivate::clean(array_intersect_key($in, array_flip(['bank', 'account', 'holder', 'account_delete'])));
-        $r = Db::one('SELECT * FROM crew_teams WHERE partner_id = ?', [$id]) ?? ['company' => null, 'company_id' => null, 'team_name' => null, 'contract_on' => null, 'tax' => null, 'pay_month' => 1, 'pay_day' => null, 'bank' => null, 'account' => null, 'holder' => null];
+        $v = StaffPrivate::clean(array_intersect_key($in, array_flip(['bank', 'account', 'holder', 'account_delete', 'rrn', 'rrn_delete'])));
+        $r = Db::one('SELECT * FROM crew_teams WHERE partner_id = ?', [$id]) ?? ['company' => null, 'company_id' => null, 'team_name' => null, 'cars' => null, 'rep_name' => null, 'birth_on' => null, 'contract_on' => null, 'tax' => null, 'pay_month' => 1, 'pay_day' => null, 'bank' => null, 'account' => null, 'holder' => null, 'rrn' => null];
+        if (array_key_exists('rrn', $v)) {
+            if (!self::seesRrn()) {
+                throw new HttpException(403, '주민등록번호를 다룰 권한이 없습니다.');
+            }
+            // 원천세 신고에만 쓰는 번호라 임시직만 새로 받음. 사업자로 바꾼 팀은 지우기만 됨
+            if ($v['rrn'] !== null && $plain['tax'] !== 'income') {
+                throw HttpException::validation(['rrn' => '주민등록번호는 지급 방식이 임시직(3.3%)인 팀만 넣습니다.']);
+            }
+        }
         if (array_key_exists('company_id', $in)) {
             $company = Input::int($in, 'company_id');
             if ($company !== null && !in_array($company, array_column(self::companies(), 'id'), true)) {
@@ -110,6 +119,16 @@ class Team
             }
             // 전에 직접 적은 이름은 협력사를 고르거나 지우기를 고를 때까지 남김
             $plain += ['company_id' => $company, 'company' => $company !== null || Input::bool($in, 'company_clear') ? null : $r['company']];
+        }
+        if (array_key_exists('rep_name', $in)) {
+            $birth = self::date($in, 'birth_on', '생년월일', '1900');
+            if ($birth !== null && $birth > date('Y-m-d')) {
+                throw HttpException::validation(['birth_on' => '생년월일을 확인해 주세요.']);
+            }
+            $plain += ['rep_name' => Input::str($in, 'rep_name', 50), 'birth_on' => $birth];
+        }
+        if (array_key_exists('cars', $in)) {
+            $plain['cars'] = self::cars($in['cars']);
         }
         if (array_key_exists('bank', $v) && !array_key_exists('account', $v)) {
             if ($r['account'] !== null && $v['bank'] === null) {
@@ -138,6 +157,46 @@ class Team
             Db::query('UPDATE crew_teams SET ' . implode(', ', array_map(fn($k) => "$k = ?", array_keys($set))) . ', updated_by = ? WHERE partner_id = ?', [...array_values($set), Auth::id(), $id]);
             Audit::log('crew', 'team', $id, 'update', ['changed' => array_keys($set)]);
         });
+    }
+
+    /** 차종·차량번호 [{type, no}] → 저장할 글자. 번호는 배차의 차량번호처럼 띄어쓰기 없이(경기81바6610). 둘 다 빈 줄은 뺌 */
+    public static function cars(mixed $in): ?string
+    {
+        $out = [];
+        foreach (is_array($in) ? $in : [] as $x) {
+            $type = is_array($x) ? Input::str($x, 'type', 30) : null;
+            $no = is_array($x) ? preg_replace('/\s+/u', '', (string)Input::str($x, 'no', 30)) : '';
+            if ($type !== null || $no !== '') {
+                $out[] = ['type' => (string)$type, 'no' => $no];
+            }
+        }
+        if (count($out) > 5) {
+            throw HttpException::validation(['cars' => '차량은 5대까지 넣을 수 있습니다.']);
+        }
+        return $out ? json_encode($out, JSON_UNESCAPED_UNICODE) : null;
+    }
+
+    /** 주민등록번호는 직원 번호와 같은 권한(급여 관리)이 있어야 보고 넣음 */
+    public static function seesRrn(): bool
+    {
+        return Auth::can('payroll.manage');
+    }
+
+    private static function rrn(array $r, int $id): ?string
+    {
+        $v = $r['rrn'] === null || !self::seesRrn() ? null : StaffPrivate::open($r['rrn'], "crew-rrn:$id");
+        return $v === null ? null : StaffPrivate::hide($v);
+    }
+
+    /** 전체 주민등록번호. 이력을 먼저 남기고 보여 줌 */
+    public static function revealRrn(int $id): string
+    {
+        if (!self::seesRrn()) {
+            throw new HttpException(403, '주민등록번호를 다룰 권한이 없습니다.');
+        }
+        $v = StaffPrivate::open(Db::value('SELECT rrn FROM crew_teams WHERE partner_id = ?', [$id]) ?: null, "crew-rrn:$id") ?? throw new HttpException(404, '저장한 주민등록번호가 없습니다.');
+        Audit::log('crew', 'team', $id, 'view', ['item' => 'rrn']);
+        return substr($v, 0, 6) . '-' . substr($v, 6);
     }
 
     private static function plain(array $r, int $id): array
