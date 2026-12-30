@@ -135,7 +135,7 @@ async function monthly(box, actions, ym, go) {
     box.querySelectorAll('[data-s]').forEach(td => { td.innerHTML = amount(t[td.dataset.s]); });
     box.querySelector('[data-kpis]').outerHTML = `<div class="kpis" data-kpis><div class="kpi dark"><span class="l">실지급</span><span class="v">${won(t.pay)}<small> 원</small></span><span class="sub">${list.filter(x => INPUT.some(k => x[k])).length}팀${list.some(x => x.tax === 'income' && x.pay) ? ` · 급여 관리에서 지급 ${won(sum(list.filter(x => x.tax === 'income'), 'pay'))}원 포함` : ''}</span></div>
       <div class="kpi"><span class="l">공급가액</span><span class="v">${won(t.supply)}<small> 원</small></span><span class="sub">부가세 ${won(t.vat)}${t.income ? ` · 기타소득세 ${won(t.income)}` : ''}</span></div>
-      <div class="kpi"><span class="l">수수료</span><span class="v">${won(t.fee)}<small> 원</small></span></div><div class="kpi"><span class="l">착불비(기지급금)</span><span class="v">${won(t.cod)}<small> 원</small></span></div></div>`;
+      <div class="kpi"><span class="l">수수료</span><span class="v">${won(t.fee)}<small> 원</small></span></div><div class="kpi"><span class="l">착불비</span><span class="v">${won(t.cod)}<small> 원</small></span></div></div>`;
     const cos = box.querySelector('[data-cos]');
     if (cos) cos.innerHTML = coTable(list);
     const d = box.querySelector('[data-dirty]');

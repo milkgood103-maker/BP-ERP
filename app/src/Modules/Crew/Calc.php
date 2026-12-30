@@ -7,12 +7,12 @@ namespace App\Modules\Crew;
  * 설치팀 정산 식 (DB 없음). 12-30 사용자가 준 표와 같음. 화면의 www/assets/js/crew-calc.js 와 늘 같게 둘 것
  *  합계 = 설치비 + 지급누락 + 비용지원 + 취급하자 + 추가비  (적은 부호대로 더함: 빼려면 - 를 붙여 적음)
  *  공급가액 = 합계 − 수수료 − 기타
- *  실지급 = 공급가액 + 부가세(10%) 또는 기타소득세(−3.3%) − 착불비(기지급금)
+ *  실지급 = 공급가액 + 부가세(10%) 또는 기타소득세(−3.3%) − 착불비
  */
 class Calc
 {
     public const ADD = ['prepaid' => '설치비', 'missed' => '지급누락', 'support' => '비용지원', 'defect' => '취급하자', 'extra' => '추가비'];
-    public const INPUT = self::ADD + ['cod' => '착불비(기지급금)', 'fee' => '수수료', 'etc' => '기타'];
+    public const INPUT = self::ADD + ['cod' => '착불비', 'fee' => '수수료', 'etc' => '기타'];
     public const RESULT = ['gross', 'supply', 'vat', 'income', 'total', 'pay'];
     public const TAX = ['vat' => '사업자 (부가세 10%)', 'income' => '임시직 (3.3%)', 'none' => '세금 없음'];
 

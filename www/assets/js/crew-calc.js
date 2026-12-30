@@ -3,7 +3,7 @@ export const ADD = ['prepaid', 'missed', 'support', 'defect', 'extra'];
 /** 사용자 양식의 칸 순서 (12-30). in = 직접 적는 칸, 나머지는 계산 */
 export const COLS = [
   { k: 'prepaid', l: '설치비', in: 1 }, { k: 'missed', l: '지급누락', in: 1 }, { k: 'support', l: '비용지원', in: 1 }, { k: 'defect', l: '취급하자', in: 1 }, { k: 'extra', l: '추가비', in: 1 },
-  { k: 'gross', l: '합계' }, { k: 'cod', l: '착불비(기지급금)', in: 1 }, { k: 'fee', l: '수수료', in: 1 }, { k: 'etc', l: '기타', in: 1 },
+  { k: 'gross', l: '합계' }, { k: 'cod', l: '착불비', in: 1 }, { k: 'fee', l: '수수료', in: 1 }, { k: 'etc', l: '기타', in: 1 },
   { k: 'supply', l: '공급가액' }, { k: 'vat', l: '부가세' }, { k: 'income', l: '기타소득세' }, { k: 'total', l: '합계' }, { k: 'pay', l: '실지급' },
 ];
 export const INPUT = COLS.filter(c => c.in).map(c => c.k);
