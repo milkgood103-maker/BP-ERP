@@ -15,7 +15,8 @@ class ContractController
     public function form(Request $req): array
     {
         self::guard();
-        return Contracts::form() + ['original' => ContractDoc::original()];
+        $form = Contracts::form();
+        return ['party' => Contracts::party($form['party'])] + $form + ['original' => ContractDoc::original()];
     }
 
     public function saveForm(Request $req): array

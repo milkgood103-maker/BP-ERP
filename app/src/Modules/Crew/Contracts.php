@@ -28,6 +28,16 @@ class Contracts
         return ['party' => ($r ? json_decode($r['party'], true) : []) + ['name' => '', 'ceo' => '', 'biz_no' => '', 'address' => ''], 'seal' => $r['seal'] ?? null, 'body' => $r['body'] ?? ContractDoc::original(), 'own' => ($r['body'] ?? null) !== null];
     }
 
+    /** 양식 창에 미리 채울 당사(갑): 저장한 것이 없으면 DCT로지스(12-30 사용자)를 거래처 정보에서. 사람이 보고 저장해야 계약서에 쓰임 */
+    public static function party(array $saved): array
+    {
+        if ($saved['name'] !== '') {
+            return $saved;
+        }
+        $p = Db::one("SELECT name, ceo_name AS ceo, biz_no, address FROM partners WHERE REPLACE(name, ' ', '') LIKE '%DCT로지스%' ORDER BY status = 'active' DESC, CHAR_LENGTH(name), id LIMIT 1");
+        return array_map('strval', $p ?: ['name' => 'DCT로지스'] + $saved);
+    }
+
     /** {name, ceo, biz_no, address, body, seal(새 그림), seal_delete} */
     public static function saveForm(array $in): void
     {
