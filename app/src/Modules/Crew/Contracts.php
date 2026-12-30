@@ -34,7 +34,10 @@ class Contracts
         if ($saved['name'] !== '') {
             return $saved;
         }
-        $p = Db::one("SELECT name, ceo_name AS ceo, biz_no, address FROM partners WHERE REPLACE(name, ' ', '') LIKE '%DCT로지스%' ORDER BY status = 'active' DESC, CHAR_LENGTH(name), id LIMIT 1");
+        // 상호나 약칭이 DCT로지스·디씨티로지스인 거래처 가운데 사업자 정보가 많이 적힌 것 먼저
+        $like = fn(string $c) => "REPLACE($c, ' ', '') LIKE '%DCT로지스%' OR REPLACE($c, ' ', '') LIKE '%디씨티로지스%'";
+        $has = fn(string $c) => "(COALESCE($c, '') <> '')";
+        $p = Db::one("SELECT name, ceo_name AS ceo, biz_no, address FROM partners WHERE {$like('name')} OR {$like('short_name')} ORDER BY {$has('biz_no')} + {$has('ceo_name')} + {$has('address')} DESC, status = 'active' DESC, CHAR_LENGTH(name), id LIMIT 1");
         return array_map('strval', $p ?: ['name' => 'DCT로지스'] + $saved);
     }
 
