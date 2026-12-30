@@ -38,7 +38,7 @@ class CrewController
         $info = Team::all();
         $paid = array_column(Db::all('SELECT partner_id, pay_on, result FROM crew_payrolls WHERE ym = ?', [$ym]), null, 'partner_id');
         return [
-            'ym' => $ym, 'banks' => StaffPrivate::BANKS, 'companies' => Team::companies(), 'others' => Team::others(), 'car_types' => OptionController::names('ton'), 'can_rrn' => Team::seesRrn(),
+            'ym' => $ym, 'banks' => StaffPrivate::BANKS, 'companies' => Team::companies(), 'others' => Team::others(), 'car_tons' => OptionController::names('ton'), 'car_types' => Team::CAR_TYPES, 'can_rrn' => Team::seesRrn(),
             'confirmed_at' => $month['confirmed_at'] ?? null, 'confirmed_by' => $month['name'] ?? null,
             'can_add' => Auth::can('master.edit'), 'by_payroll' => $ym >= CrewPay::since(), // 임시직은 급여 관리에서 확정한 뒤 지급 완료
             'items' => array_map(function ($t) use ($ym, $rows, $last, $info, $month, $paid) {
@@ -61,7 +61,7 @@ class CrewController
     {
         self::guard();
         $info = Team::all();
-        return ['banks' => StaffPrivate::BANKS, 'companies' => Team::companies(), 'others' => Team::others(), 'car_types' => OptionController::names('ton'), 'can_rrn' => Team::seesRrn(), 'can_add' => Auth::can('master.edit'), 'items' => array_map(fn($t) => [
+        return ['banks' => StaffPrivate::BANKS, 'companies' => Team::companies(), 'others' => Team::others(), 'car_tons' => OptionController::names('ton'), 'car_types' => Team::CAR_TYPES, 'can_rrn' => Team::seesRrn(), 'can_add' => Auth::can('master.edit'), 'items' => array_map(fn($t) => [
             'id' => (int)$t['id'], 'name' => $t['name'], 'full_name' => $t['full_name'], 'ceo_name' => $t['ceo_name'], 'biz_no' => $t['biz_no'], 'phone' => $t['phone'],
             'status' => $t['status'] === 'active' ? null : PartnerController::STATUSES[$t['status']],
         ] + Team::of($info, (int)$t['id']), Db::all('SELECT p.id, ' . self::NAME . ' AS name, p.name AS full_name, p.ceo_name, p.biz_no, p.status,

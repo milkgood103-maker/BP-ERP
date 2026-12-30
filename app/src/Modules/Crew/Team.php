@@ -14,6 +14,8 @@ use App\Modules\Payroll\StaffPrivate;
 /** 설치팀의 계약일·지급 방식·지급일·지급 계좌 (147). 계좌는 급여 계좌와 같은 키로 암호문만 저장하고 화면에는 뒤 4자리만. 전체를 볼 때는 이력을 남김 */
 class Team
 {
+    /** 차종에서 고르는 이름. 여기 없는 것은 직접 적음 */
+    public const CAR_TYPES = ['카고', '탑차', '윙바디'];
     private const EMPTY = ['company' => null, 'company_id' => null, 'company_old' => null, 'team_name' => null, 'cars' => [], 'rep_name' => null, 'birth_on' => null, 'contract_on' => null, 'pay_type' => null, 'pay_month' => 1, 'pay_day' => null, 'bank' => null, 'account' => null, 'holder' => null, 'rrn' => null];
 
     /** @return array<int, array> 팀 id => 계약일·은행·계좌(뒤 4자리)·예금주. 풀지 못한 값은 목록을 막지 않고 표시만 */
@@ -33,7 +35,7 @@ class Team
 
     private static function terms(array $r): array
     {
-        return ['company' => $r['company_name'], 'company_id' => $r['company_id'] === null ? null : (int)$r['company_id'], 'company_old' => $r['company_id'] === null ? $r['company'] : null, 'team_name' => $r['team_name'], 'cars' => json_decode((string)$r['cars'], true) ?: [], 'rep_name' => $r['rep_name'], 'birth_on' => $r['birth_on'], 'contract_on' => $r['contract_on'], 'pay_type' => $r['tax'], 'pay_month' => (int)$r['pay_month'], 'pay_day' => $r['pay_day'] === null ? null : (int)$r['pay_day']];
+        return ['company' => $r['company_name'], 'company_id' => $r['company_id'] === null ? null : (int)$r['company_id'], 'company_old' => $r['company_id'] === null ? $r['company'] : null, 'team_name' => $r['team_name'], 'cars' => array_map([self::class, 'splitCar'], json_decode((string)$r['cars'], true) ?: []), 'rep_name' => $r['rep_name'], 'birth_on' => $r['birth_on'], 'contract_on' => $r['contract_on'], 'pay_type' => $r['tax'], 'pay_month' => (int)$r['pay_month'], 'pay_day' => $r['pay_day'] === null ? null : (int)$r['pay_day']];
     }
 
     public static function of(array $all, int $id): array
@@ -159,15 +161,29 @@ class Team
         });
     }
 
-    /** 차종·차량번호 [{type, no}] → 저장할 글자. 번호는 배차의 차량번호처럼 띄어쓰기 없이(경기81바6610). 둘 다 빈 줄은 뺌 */
+    /** 톤수 칸이 생기기 전(v367)에는 차종에 톤수를 함께 적음. "1톤 탑차" → 톤수 1톤, 차종 탑차 */
+    public static function splitCar(array $c): array
+    {
+        $ton = (string)($c['ton'] ?? '');
+        $type = trim((string)($c['type'] ?? ''));
+        if (!isset($c['ton']) && preg_match('/^(\d+(?:\.\d+)?)\s*(?:톤|t(?![a-z]))\s*(.*)$/iu', $type, $m)) {
+            [$ton, $type] = [$m[1] . '톤', $m[2]];
+        }
+        return ['ton' => $ton, 'type' => $type, 'no' => (string)($c['no'] ?? '')];
+    }
+
+    /** 톤수·차종·차량번호 [{ton, type, no}] → 저장할 글자. 번호는 배차의 차량번호처럼 띄어쓰기 없이(경기81바6610). 모두 빈 줄은 뺌 */
     public static function cars(mixed $in): ?string
     {
         $out = [];
         foreach (is_array($in) ? $in : [] as $x) {
-            $type = is_array($x) ? Input::str($x, 'type', 30) : null;
-            $no = is_array($x) ? preg_replace('/\s+/u', '', (string)Input::str($x, 'no', 30)) : '';
-            if ($type !== null || $no !== '') {
-                $out[] = ['type' => (string)$type, 'no' => $no];
+            if (!is_array($x)) {
+                continue;
+            }
+            $car = ['type' => (string)Input::str($x, 'type', 30), 'no' => preg_replace('/\s+/u', '', (string)Input::str($x, 'no', 30))];
+            $car = self::splitCar($car + (array_key_exists('ton', $x) ? ['ton' => (string)Input::str($x, 'ton', 30)] : []));
+            if (implode('', $car) !== '') {
+                $out[] = $car;
             }
         }
         if (count($out) > 5) {
