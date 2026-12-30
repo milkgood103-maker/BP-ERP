@@ -11,7 +11,7 @@ use App\Modules\Supply\Photos as Files;
 
 /**
  * 설치팀 사진 (12-30 사용자): 팀마다 10장. 파일 확인·저장·보내기는 비품 사진과 같이 쓰고 폴더만 다름(storage/crew).
- * 카페24가 1분 80회 넘는 접속을 막으므로 목록은 작은 그림을 한 번에 보내고, 원본은 눌렀을 때만 하나씩 보냄
+ * 카페24가 1분 80회 넘는 접속을 막으므로 목록은 작은 그림을 한 번에 보내고, 원본은 눌렀을 때만 하나씩 보냄. 여러 장 내려받기는 압축 파일 하나로 묶어 접속 한 번에 보냄
  */
 class Photos extends Files
 {
@@ -55,6 +55,51 @@ class Photos extends Files
     public static function one(int $id): array
     {
         return Db::one('SELECT * FROM crew_photos WHERE id = ?', [$id]) ?? throw new HttpException(404, '없는 사진입니다.');
+    }
+
+    /**
+     * 고른 사진(없으면 전부)을 압축 파일 하나로 보냄. 사진은 이미 압축되어 있어 그대로 담음(서버에 zip 기능이 없어도 됨)
+     * @param int[]|null $ids
+     */
+    public static function sendZip(int $team, string $name, ?array $ids): void
+    {
+        $files = [];
+        foreach (Db::all('SELECT id, stored_name, created_at FROM crew_photos WHERE partner_id = ? ORDER BY id', [$team]) as $i => $p) {
+            if ($ids !== null && !in_array((int)$p['id'], $ids, true)) {
+                continue;
+            }
+            $path = self::dir() . '/' . $p['stored_name'];
+            if (!is_file($path)) {
+                throw new HttpException(404, ($i + 1) . '번째 사진 파일이 서버에 없습니다. 그 사진을 빼고 골라 받아 주세요.');
+            }
+            $files[(int)$p['id']] = ['path' => $path, 'name' => preg_replace('~[\\\\/:*?"<>|\x00-\x1f]+~u', ' ', $name) . sprintf('_사진%02d.', $i + 1) . pathinfo($path, PATHINFO_EXTENSION), 'at' => strtotime($p['created_at'])];
+        }
+        if (!$files || ($ids !== null && count($files) !== count(array_unique($ids)))) {
+            throw new HttpException(404, '사진이 바뀌었습니다. 창을 닫고 다시 열어 주세요.');
+        }
+        Audit::log('crew', 'team', $team, 'photo_download', ['photos' => array_keys($files)]);
+        $list = '';
+        $at = 0;
+        foreach ($files as &$f) {
+            $len = filesize($f['path']);
+            $day = getdate($f['at']);
+            // 0x800 = 파일 이름이 UTF-8, 압축 방식 0 = 그대로 담음
+            $info = pack('vvvvvVVVvv', 20, 0x800, 0, $day['hours'] << 11 | $day['minutes'] << 5 | $day['seconds'] >> 1, ($day['year'] - 1980) << 9 | $day['mon'] << 5 | $day['mday'], hexdec(hash_file('crc32b', $f['path'])), $len, $len, strlen($f['name']), 0);
+            $f['head'] = "PK\x03\x04" . $info . $f['name'];
+            $list .= "PK\x01\x02" . pack('v', 20) . $info . pack('vvvVV', 0, 0, 0, 0, $at) . $f['name'];
+            $at += strlen($f['head']) + $len;
+        }
+        unset($f);
+        $end = "PK\x05\x06" . pack('vvvvVVv', 0, 0, count($files), count($files), strlen($list), $at, 0);
+        header('Content-Type: application/zip');
+        header('Content-Length: ' . ($at + strlen($list) + strlen($end)));
+        header('Cache-Control: no-store');
+        header('X-Content-Type-Options: nosniff');
+        foreach ($files as $f) {
+            echo $f['head'];
+            readfile($f['path']);
+        }
+        echo $list, $end;
     }
 
     /** 지운 사진의 팀을 돌려줌 */

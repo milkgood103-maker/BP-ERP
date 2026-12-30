@@ -17,6 +17,7 @@ $router->add('PUT', '/crew/teams/{id}', [CrewController::class, 'saveTeam'], 'cr
 $router->add('POST', '/crew/teams/{id}/rrn', [CrewController::class, 'rrn'], 'crew.view'); // 급여 관리 권한도 봄
 $router->add('GET', '/crew/teams/{id}/photos', [CrewController::class, 'photos'], 'crew.view');
 $router->add('POST', '/crew/teams/{id}/photos', [CrewController::class, 'addPhoto'], 'crew.edit');
+$router->add('GET', '/crew/teams/{id}/photos/zip', [CrewController::class, 'photoZip'], 'crew.view');
 $router->add('GET', '/crew/photos/{id}', [CrewController::class, 'photo'], 'crew.view');
 $router->add('DELETE', '/crew/photos/{id}', [CrewController::class, 'deletePhoto'], 'crew.edit');
 $router->add('POST', '/crew/accounts', [CrewController::class, 'accounts'], 'crew.account');

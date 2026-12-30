@@ -116,6 +116,15 @@ class CrewController
         Photos::send(Photos::one($req->id()));
     }
 
+    /** 여러 장을 압축 파일 하나로. ids 가 없으면 그 팀 전부 */
+    public function photoZip(Request $req): void
+    {
+        self::guard();
+        $id = self::teamId($req);
+        $ids = (string)$req->query('ids', '');
+        Photos::sendZip($id, (string)Db::value('SELECT ' . self::NAME . ' FROM partners p WHERE p.id = ?', [$id]), $ids === '' ? null : array_map('intval', explode(',', $ids)));
+    }
+
     public function deletePhoto(Request $req): array
     {
         self::guard();

@@ -400,33 +400,79 @@ async function toJpg(file, max, quality) {
 }
 /**
  * 팀 사진 (12-30 사용자: 10장까지). 고르면 바로 저장. 카페24가 한 사무실에서 1분 80회 넘게 접속하면 막으므로
- * 줄여서 한 장씩 보내고, 여러 장이면 1분 50회를 넘지 않게 쉬어 가며 보냄. 원본은 눌렀을 때만 받음
+ * 줄여서 한 장씩 보내고, 여러 장이면 1분 50회를 넘지 않게 쉬어 가며 보냄. 원본은 눌렀을 때만 받음.
+ * 창 오른쪽에서 등록·크게 보기·전체/선택 내려받기 (12-30 사용자)
  */
 function teamPhotos(box, t, lock) {
   const me = { changed: false, busy: false, stop: () => { live = false; Object.values(big).forEach(x => URL.revokeObjectURL(x)); } };
   let live = true, items = null, note = '';
   const big = {};
+  const picked = new Set();
+  const src = async id => big[id] ||= URL.createObjectURL(await (await api(`/crew/photos/${id}`, { raw: true })).blob());
+  /** 크게 보기. 옆 사진은 넘길 때 하나씩 받음 */
   const show = async id => {
+    const b = document.createElement('div'), many = items.length > 1;
+    let at = items.findIndex(p => p.id === id), turn = 0;
+    b.className = 'lightbox';
+    b.innerHTML = `<img alt="">${many ? '<button type="button" class="lb-go" data-go="-1" aria-label="앞 사진">‹</button><button type="button" class="lb-go" data-go="1" aria-label="다음 사진">›</button>' : ''}<span class="lb-no"></span>`;
+    const see = async () => {
+      const mine = ++turn;
+      b.querySelector('.lb-no').textContent = `${at + 1} / ${items.length} 불러오는 중`;
+      try {
+        const url = await src(items[at].id);
+        if (mine !== turn) return;
+        const img = b.querySelector('img');
+        img.src = url; img.alt = `${t.name} 사진 ${at + 1}`;
+        b.querySelector('.lb-no').textContent = `${at + 1} / ${items.length}`;
+      } catch (e) { if (mine === turn) { shut(); fail(e); } }
+    };
+    const go = n => { if (many) { at = (at + n + items.length) % items.length; see(); } };
+    const key = e => {
+      if (e.key === 'Escape') { e.stopImmediatePropagation(); shut(); }
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); go(e.key === 'ArrowLeft' ? -1 : 1); }
+    };
+    const shut = () => { b.remove(); removeEventListener('keydown', key, true); };
+    b.onclick = e => { const x = e.target.closest('[data-go]'); if (x) go(Number(x.dataset.go)); else shut(); };
+    addEventListener('keydown', key, true);
+    document.body.append(b);
+    see();
+  };
+  /** 한 장은 사진 그대로, 여러 장은 압축 파일 하나로 (접속 한 번) */
+  const get = async (ids, btn) => {
+    btn.disabled = true;
+    const name = t.name.replace(/[\\/:*?"<>|]/g, ' ');
     try {
-      big[id] ||= URL.createObjectURL(await (await api(`/crew/photos/${id}`, { raw: true })).blob());
-      if (!live) return;
-      const b = document.createElement('div');
-      b.className = 'lightbox'; b.innerHTML = `<img src="${big[id]}" alt="사진 크게 보기">`; b.onclick = () => b.remove();
-      document.body.append(b);
+      if (ids.length === 1) {
+        const file = await (await fetch(await src(ids[0]))).blob();
+        download(file, `${name}_사진${String(items.findIndex(p => p.id === ids[0]) + 1).padStart(2, '0')}.${{ 'image/png': 'png', 'image/webp': 'webp' }[file.type] || 'jpg'}`);
+      } else download(await (await api(`/crew/teams/${t.id}/photos/zip`, { raw: true, query: { ids: ids.join(',') } })).blob(), `${name}_사진${ids.length}장.zip`);
+      toast(`사진 ${ids.length}장을 내려받았습니다.`);
     } catch (e) { fail(e); }
+    if (live) draw();
   };
   const draw = () => {
-    const n = items?.length || 0;
-    box.innerHTML = `<span style="display:flex;justify-content:space-between;align-items:center">사진 (${items ? n : '…'}/${MAX_PHOTOS}장)${editsTeams() && items && n < MAX_PHOTOS && !me.busy ? `<label class="btn sm">${icon.plus}사진 등록<input type="file" accept="image/jpeg,image/png,image/webp" multiple hidden></label>` : ''}</span>
-      ${n ? `<div class="files">${items.map((p, i) => `<div class="file">${p.thumb ? `<img src="data:image/jpeg;base64,${esc(p.thumb)}" data-see="${p.id}" alt="사진 ${i + 1}">` : `<button type="button" class="btn sm" data-see="${p.id}">보기</button>`}${me.busy || !editsTeams() ? '' : `<button type="button" class="x" data-del="${p.id}" aria-label="사진 ${i + 1} 지우기">×</button>`}</div>`).join('')}</div>` : ''}
-      <span class="sub" role="status">${esc(note || (items ? editsTeams() ? '고르면 바로 저장됩니다. 사진을 누르면 크게 보입니다' : n ? '사진을 누르면 크게 보입니다' : '사진이 없습니다' : '불러오는 중'))}</span>`;
-    box.querySelectorAll('[data-see]').forEach(x => { x.onclick = () => show(x.dataset.see); });
+    const n = items?.length || 0, edits = editsTeams();
+    for (const id of picked) if (!items?.some(p => p.id === id)) picked.delete(id);
+    box.innerHTML = `<div class="cp-h"><b>사진 <span class="sub">${items ? n : '…'}/${MAX_PHOTOS}장</span></b>${edits && items && n < MAX_PHOTOS && !me.busy ? `<label class="btn sm primary">${icon.plus}사진 등록<input type="file" accept="image/jpeg,image/png,image/webp" multiple hidden></label>` : ''}</div>
+      ${n ? `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><button type="button" class="btn sm" data-get-all${me.busy ? ' disabled' : ''}>${icon.down}전체 다운로드</button><button type="button" class="btn sm" data-get></button></div>
+      <label class="ck"><input type="checkbox" data-all> 모두 고르기</label>
+      <div class="cp-list">${items.map((p, i) => `<div class="cp"><button type="button" class="cp-see" data-see="${p.id}" aria-label="사진 ${i + 1} 크게 보기">${p.thumb ? `<img src="data:image/jpeg;base64,${esc(p.thumb)}" alt="">` : '보기'}</button><label class="cp-ck"><input type="checkbox" data-pick="${p.id}" aria-label="사진 ${i + 1} 고르기"${picked.has(p.id) ? ' checked' : ''}></label>${me.busy || !edits ? '' : `<button type="button" class="cp-x" data-del="${p.id}" aria-label="사진 ${i + 1} 지우기">×</button>`}</div>`).join('')}</div>` : items ? '<div class="cp-none">등록한 사진이 없습니다</div>' : ''}
+      <span class="sub" role="status">${esc(note || (items ? [edits ? '사진 등록은 바로 저장됩니다.' : '', n ? '사진을 누르면 크게 보입니다.' : ''].join(' ').trim() : '불러오는 중'))}</span>`;
+    box.querySelectorAll('[data-see]').forEach(x => { x.onclick = () => show(Number(x.dataset.see)); });
     box.querySelectorAll('[data-del]').forEach(x => { x.onclick = async () => {
       if (!confirm('이 사진을 지울까요? 되돌릴 수 없습니다.')) return;
       try { items = (await api(`/crew/photos/${x.dataset.del}`, { method: 'DELETE' })).items; me.changed = true; draw(); } catch (e) { fail(e); }
     }; });
     const input = box.querySelector('input[type=file]');
     if (input) input.onchange = () => send([...input.files]);
+    if (!n) return;
+    const some = box.querySelector('[data-get]'), all = box.querySelector('[data-all]'), whole = box.querySelector('[data-get-all]');
+    const sync = () => { some.disabled = !picked.size || me.busy; some.innerHTML = `${icon.down}선택 다운로드${picked.size ? ` (${picked.size})` : ''}`; all.checked = picked.size === n; all.indeterminate = picked.size > 0 && picked.size < n; };
+    box.querySelectorAll('[data-pick]').forEach(x => { x.onchange = () => { picked[x.checked ? 'add' : 'delete'](Number(x.dataset.pick)); sync(); }; });
+    all.onchange = () => { items.forEach(p => picked[all.checked ? 'add' : 'delete'](p.id)); box.querySelectorAll('[data-pick]').forEach(x => { x.checked = all.checked; }); sync(); };
+    some.onclick = () => get(items.map(p => p.id).filter(id => picked.has(id)), some);
+    whole.onclick = () => get(items.map(p => p.id), whole);
+    sync();
   };
   const send = async files => {
     const room = MAX_PHOTOS - items.length, list = files.slice(0, room);
@@ -462,7 +508,7 @@ function editTeam(t, { banks, companies: list, others = [], can_add: canAdd, car
   const plain = location.protocol === 'http:' && !['localhost', '127.0.0.1'].includes(location.hostname), dis = plain ? ' disabled' : '', edits = editsTeams(), noAcc = plain || !usesAccounts() ? ' disabled' : '';
   let done = false, first = '';
   // 소속사 칸은 label 로 감싸지 말 것: label 안에서는 이름을 눌러 골라도 첫 버튼([+ 협력사 등록])이 함께 눌림 (v361~v369 의 오류)
-  const m = modal(`${t.name} 설치팀 정보`, `${edits ? '<div data-contract style="margin-bottom:16px"></div>' : ''}<form class="grid g2" novalidate><div class="field"><span style="display:flex;justify-content:space-between;align-items:center">소속사${canAdd ? '<button type="button" class="btn link sm" data-company-new style="height:20px;padding:0">+ 협력사 등록</button>' : ''}</span><select class="inp" name="company_id" aria-label="소속사">${options(list, t.company_id, { empty: '선택' })}</select><span class="sub"${t.company_old ? ' style="color:var(--orange)"' : ''}>${t.company_old ? `전에 적은 "${esc(t.company_old)}"을(를) 협력사에서 다시 골라 주세요` : '거래처 관리에 등록한 협력사와 직영설치팀에서 고릅니다'}</span></div>
+  const m = modal(`${t.name} 설치팀 정보`, `<div class="crew-cols"><div style="min-width:0">${edits ? '<div data-contract style="margin-bottom:16px"></div>' : ''}<form class="grid g2" novalidate><div class="field"><span style="display:flex;justify-content:space-between;align-items:center">소속사${canAdd ? '<button type="button" class="btn link sm" data-company-new style="height:20px;padding:0">+ 협력사 등록</button>' : ''}</span><select class="inp" name="company_id" aria-label="소속사">${options(list, t.company_id, { empty: '선택' })}</select><span class="sub"${t.company_old ? ' style="color:var(--orange)"' : ''}>${t.company_old ? `전에 적은 "${esc(t.company_old)}"을(를) 협력사에서 다시 골라 주세요` : '거래처 관리에 등록한 협력사와 직영설치팀에서 고릅니다'}</span></div>
       <label class="field">팀명<input class="inp" name="team_name" maxlength="100" autocomplete="off" value="${esc(t.team_name || '')}"></label>
       <label class="field">대표자 성명<input class="inp" name="rep_name" maxlength="50" autocomplete="off" value="${esc(t.rep_name || '')}" placeholder="${esc(t.ceo_name || '')}"><span class="sub">계약서와 동의서를 받는 대표자 개인${t.ceo_name ? '. 비우면 거래처의 대표자명을 씁니다' : ''}</span></label>
       <label class="field">대표자 생년월일<input class="inp" type="date" name="birth_on" min="1900-01-01" max="${today()}" value="${esc(t.birth_on || '')}"></label>
@@ -477,8 +523,9 @@ function editTeam(t, { banks, companies: list, others = [], can_add: canAdd, car
       <label class="field">예금주<input class="inp" name="holder" maxlength="50" autocomplete="off" value="${esc(t.holder || '')}"${noAcc}></label>
       ${canRrn ? `<div class="field" data-rrn-box hidden><label for="crew-rrn">주민등록번호</label><span style="display:flex;gap:6px"><input class="inp" id="crew-rrn" name="rrn" inputmode="numeric" autocomplete="off" maxlength="14" placeholder="${esc(t.rrn || '000000-0000000')}"${dis}>${t.rrn ? `<button type="button" class="btn sm" data-rrn-see style="align-self:center"${dis}>전체 보기</button>` : ''}</span><span class="sub" data-rrn-note></span>${t.rrn ? '<label class="ck"><input type="checkbox" name="rrn_delete"> 저장된 주민등록번호 지우기</label>' : ''}</div>` : ''}
       ${t.company_old ? '<label class="ck"><input type="checkbox" name="company_clear"> 전에 적은 소속사 이름 지우기</label>' : ''}
-      ${t.account && usesAccounts() ? '<label class="ck"><input type="checkbox" name="account_delete"> 저장된 계좌 지우기</label>' : ''}${plain ? '<span class="sub">계좌번호와 주민등록번호는 https 주소로 접속해야 넣을 수 있습니다.</span>' : ''}<div class="field" style="grid-column:1/-1" data-photos></div></form>`,
+      ${t.account && usesAccounts() ? '<label class="ck"><input type="checkbox" name="account_delete"> 저장된 계좌 지우기</label>' : ''}${plain ? '<span class="sub">계좌번호와 주민등록번호는 https 주소로 접속해야 넣을 수 있습니다.</span>' : ''}</form></div><aside class="crew-photos" data-photos aria-label="사진"></aside></div>`,
   { onClose: () => { shots.stop(); if ((shots.changed || deal.changed) && !done) Promise.resolve(saved()).catch(fail); }, footer: `<button type="button" class="btn" data-close>${edits ? '취소' : '닫기'}</button><button type="button" class="btn primary" data-ok${edits ? '' : ' hidden disabled'}>저장</button>`, canClose: () => done || !edits || (snap() === first && !shots.busy) || confirm(shots.busy ? '사진을 올리는 중입니다. 그만두고 닫을까요?' : '저장하지 않은 내용이 있습니다. 닫을까요?') });
+  m.el.classList.add('crew-pop');
   const f = m.el.querySelector('form'), ok = m.el.querySelector('[data-ok]');
   // 차량은 여러 대까지. 이름 없는 칸이라 저장할 때 따로 모음
   const pick = (k, name, list, v = '') => `<span style="min-width:0"><select class="inp" data-${k} aria-label="${name}"><option value="">${name}</option>${[...new Set([...list, v])].filter(Boolean).map(x => `<option value="${esc(x)}"${x === v ? ' selected' : ''}>${esc(x)}</option>`).join('')}<option value="*">직접 적기</option></select></span>`;
@@ -537,7 +584,7 @@ function editTeam(t, { banks, companies: list, others = [], can_add: canAdd, car
   const body = () => ({ ...formData(f), cars: [...cars.children].map(x => ({ ton: x.querySelector('[data-ton]').value, type: x.querySelector('[data-type]').value, no: x.querySelector('[data-no]').value })) });
   const snap = () => JSON.stringify(body());
   first = snap();
-  if (!edits) m.el.querySelectorAll('form input, form select, form button:not([data-see]):not([data-rrn-see])').forEach(x => { x.disabled = true; });
+  if (!edits) m.el.querySelectorAll('form input, form select, form button:not([data-rrn-see])').forEach(x => { x.disabled = true; });
   const go = async () => {
     if (ok.disabled) return;
     ok.disabled = true;
