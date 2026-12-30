@@ -24,5 +24,7 @@ $ok('엑셀 97-2003 파일', [substr($f, 0, 8), strlen($f) % 512], ["\xD0\xCF\x1
 $ok('머리글·은행 이름·앞자리 0·예금주', array_map(fn($s) => str_contains($f, $u($s)), ['입금은행', '입금계좌번호', '이체금액', '받는사람', '국민은행', '012345678', '가상인', '012-34']), [true, true, true, true, true, true, true, false]);
 $ok('금액은 숫자', str_contains($f, pack('e', 2345678)), true);
 $ok('은행 코드로', str_contains(TransferFile::make([['bank' => '국민은행', 'account' => '1', 'amount' => 1, 'holder' => 'a']], true), $u('004')), true);
+$b = TransferFile::bulk([['bank' => '국민은행', 'account' => '012-34-5678', 'amount' => 2345678, 'mine' => '가상팀', 'yours' => '보낸곳']], false);
+$ok('대량이체: 양식의 여섯 칸과 값', array_map(fn($s) => str_contains($b, $u($s)), ['Sheet1', ...TransferFile::BULK_HEAD, '국민은행', '012345678', '가상팀', '보낸곳', '받는사람']), [...array_fill(0, 11, true), false]);
 echo $fail ? "$fail 실패\n" : "모두 통과\n";
 exit($fail ? 1 : 0);

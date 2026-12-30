@@ -37,11 +37,12 @@ class CrewController
         $month = Db::one('SELECT m.confirmed_at, u.name FROM crew_months m LEFT JOIN users u ON u.id = m.confirmed_by WHERE m.ym = ?', [$ym]);
         $info = Team::all();
         $paid = array_column(Db::all('SELECT partner_id, pay_on, result FROM crew_payrolls WHERE ym = ?', [$ym]), null, 'partner_id');
+        $got = Transfer::got($ym);
         return [
             'ym' => $ym, 'banks' => StaffPrivate::BANKS, 'companies' => Team::companies(), 'others' => Team::others(), 'car_tons' => OptionController::names('ton'), 'car_types' => Team::CAR_TYPES, 'can_rrn' => Team::seesRrn(),
             'confirmed_at' => $month['confirmed_at'] ?? null, 'confirmed_by' => $month['name'] ?? null,
             'can_add' => Auth::can('master.edit'), 'by_payroll' => $ym >= CrewPay::since(), // 임시직은 급여 관리에서 확정한 뒤 지급 완료
-            'items' => array_map(function ($t) use ($ym, $rows, $last, $info, $month, $paid) {
+            'items' => array_map(function ($t) use ($ym, $rows, $last, $info, $month, $paid, $got) {
                 $team = Team::of($info, (int)$t['id']);
                 $row = $rows[$t['id']] ?? null;
                 $due = Calc::due($ym, $team['pay_month'], $team['pay_day']);
@@ -50,7 +51,7 @@ class CrewController
                 'due' => $due, 'pay_on' => $row['pay_on'] ?? (empty($month['confirmed_at']) ? $due : null), // 확정한 달은 적힌 그대로
                 'off' => !$t['is_team'] ? '직영설치팀 아님' : ($t['status'] !== 'active' ? PartnerController::STATUSES[$t['status']] : null),
                 'saved' => $row !== null, 'payroll' => $paid[$t['id']]['pay_on'] ?? null, 'payroll_day' => isset($paid[$t['id']]) ? self::payrollDay($paid[$t['id']]) : null, // 급여 관리에서 확정한 임시직과 거기 적은 실제 지급일
-                'paid_on' => $row['paid_on'] ?? null, 'paid_at' => $row['paid_at'] ?? null, 'paid_by' => $row['paid_name'] ?? null,
+                'paid_on' => $row['paid_on'] ?? null, 'paid_at' => $row['paid_at'] ?? null, 'paid_by' => $row['paid_name'] ?? null, 'got' => $got[(int)$t['id']] ?? null,
                 ] + ['company' => $row['company'] ?? $team['company'], 'team_name' => $row['team_name'] ?? $team['team_name']] + $team + self::row($row ?? ['tax' => $team['pay_type'] ?? $last[$t['id']] ?? 'vat']);
             }, $teams),
         ];
@@ -293,6 +294,13 @@ class CrewController
             Audit::log('crew', 'settlement', null, 'unpaid', ['ym' => $ym, 'teams' => [$id => $on]]);
         });
         return ['ok' => true];
+    }
+
+    /** 기업은행 대량이체 엑셀 {ym, ids, again, yours, bank}. make 가 없으면 넣을 팀과 빠지는 팀만 보여 줌 */
+    public function transfer(Request $req): array
+    {
+        self::guard();
+        return Transfer::run(ProfitController::ym((string)$req->get('ym')), $req);
     }
 
     /** 급여 관리에서 확정할 때 적은 실제 지급일 */
