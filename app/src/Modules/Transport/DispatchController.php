@@ -379,7 +379,7 @@ class DispatchController
             $data['eta_at'] = $eta;
         }
         Db::update('dispatches', $data, (int)$d['id']);
-        Audit::log('transport', 'dispatch', (int)$d['id'], 'status', Audit::diff($d, $data));
+        Audit::log('transport', 'dispatch', (int)$d['id'], 'status', Audit::diff($d, array_diff_key($data, ['updated_by' => 1, 'updated_at' => 1])));
         return ['ok' => true];
     }
 

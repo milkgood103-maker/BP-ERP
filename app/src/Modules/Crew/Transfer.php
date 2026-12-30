@@ -69,6 +69,10 @@ class Transfer
                     'differs' => !in_array(Calc::bare($a['holder']), [Calc::bare($s['name']), Calc::bare($s['full_name'])], true)];
                 $file[] = ['bank' => $a['bank'], 'account' => $a['account'], 'amount' => (int)$s['pay'], 'mine' => $mine, 'yours' => $yours];
             }
+            $same = self::sameAccounts();
+            foreach ($file as $i => $x) {
+                $items[$i]['same'] = array_values(array_diff($same[self::accountKey($x)] ?? [], [$items[$i]['name']]));
+            }
             $sum = array_sum(array_column($items, 'amount'));
             if (!$make) {
                 return ['items' => $items, 'skip' => $skip, 'sum' => $sum, 'print_max' => self::PRINT_MAX];
@@ -81,6 +85,27 @@ class Transfer
             Audit::log('crew', 'transfer', null, 'download', ['ym' => $ym, 'teams' => array_column($items, 'id'), 'bank' => $code ? 'code' : 'name']);
             return ['file' => base64_encode($out)];
         });
+    }
+
+    private static function accountKey(array $a): string
+    {
+        return $a['bank'] . preg_replace('/\D/', '', $a['account']);
+    }
+
+    /** 계좌마다 그 계좌를 쓰는 설치팀 이름. 잘못 붙여 넣은 계좌를 이체 전에 찾게 (12-30 점검) @return array<string, string[]> */
+    private static function sameAccounts(): array
+    {
+        $out = [];
+        foreach (Db::all("SELECT t.partner_id, COALESCE(NULLIF(p.short_name, ''), p.name) AS name FROM crew_teams t JOIN partners p ON p.id = t.partner_id ORDER BY name") as $t) {
+            try {
+                if ($a = Team::forTransfer((int)$t['partner_id'])) {
+                    $out[self::accountKey($a)][] = $t['name'];
+                }
+            } catch (HttpException $e) {
+                // 풀지 못하는 계좌는 견주지 않음
+            }
+        }
+        return $out;
     }
 
     /** 그 달 팀마다 마지막으로 이체 엑셀을 받은 때와 사람 @return array<int, string> */

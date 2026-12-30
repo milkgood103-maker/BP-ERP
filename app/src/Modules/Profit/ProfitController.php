@@ -144,7 +144,23 @@ class ProfitController
         foreach (Db::all('SELECT customer_name, center, SUM(amount) AS won FROM expenses WHERE from_ym <= ? AND (to_ym IS NULL OR to_ym >= ?) GROUP BY customer_name, center', [$ym, $ym]) as $r) {
             $add('expense', $r['customer_name'], $r['center'], 0, $r['won']);
         }
+        $this->outside($ym, $from, $to, $gaps);
         return [$entries, $names, $gaps];
+    }
+
+    /** 아직 손익에 넣지 않는 두 가지. 설치 정산·보관비 정산과 이중 계산될 수 있어 넣는 방법을 정할 때까지 빠졌다고만 알림 (12-30 점검) */
+    private function outside(string $ym, string $from, string $to, array &$gaps): void
+    {
+        try {
+            if ($n = (int)Db::value('SELECT COUNT(*) FROM crew_settlements WHERE ym = ? AND supply <> 0', [$ym])) {
+                $gaps[] = ['to' => 'crew', 'text' => "설치팀 정산 {$n}팀의 금액은 손익에 넣지 않았습니다"];
+            }
+            if ($n = (int)Db::value("SELECT COUNT(*) FROM inouts WHERE work_date BETWEEN ? AND ? AND status <> 'cancel' AND removed_at IS NULL AND unit_price > 0 AND bill_method <> 'none'", [$from, $to])) {
+                $gaps[] = ['to' => 'inouts', 'text' => "입출고 청구 금액 {$n}건은 손익에 넣지 않았습니다"];
+            }
+        } catch (\PDOException $e) {
+            // 입출고(142)·설치팀 정산(146) 표 전
+        }
     }
 
     /**
