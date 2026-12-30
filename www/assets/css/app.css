@@ -629,3 +629,11 @@ body.m .t.crew .inp.num { width: 116px; }
 .at-time { display: flex; flex-direction: column; padding: 2px 4px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; } .at-time b { font-size: 13.5px; color: var(--text); }
 body.m .at-kpis { grid-template-columns: repeat(4, 1fr); gap: 6px; } body.m .at-kpis .kpi { padding: 8px; gap: 2px; border-radius: 10px; } body.m .at-kpis .kpi .l { font-size: 11.5px; white-space: nowrap; overflow: hidden; } body.m .at-kpis .kpi .v { font-size: 16px; } body.m .at-kpis .kpi .v small { font-size: 11px; } body.m .at-kpis .sub { display: none; }
 .filters .io-range { align-self: center; }
+
+/* 권한 관리: 왼쪽 메뉴와 같은 대분류(색 띠)·중분류 (12-30 사용자) */
+.t.perm tr.pg th, [data-plist] .pg { text-align: left; font-size: 14px; font-weight: 700; color: var(--navy); background: #F1F5F9; background: color-mix(in srgb, var(--cat) 28%, #fff); border-left: 5px solid var(--cat); padding: 8px 12px; }
+.t.perm th.pm { text-align: left; vertical-align: top; font-size: inherit; font-weight: 600; line-height: 1.7; color: inherit; background: #fff; white-space: nowrap; border-right: 1px solid var(--line); }
+.t.perm tr.pf > * { border-top: 1px solid #CBD5E1; }
+[data-plist] .pg { margin-top: 10px; border-radius: 6px; }
+[data-plist] .pi { display: grid; gap: 4px; padding: 8px 4px; border-bottom: 1px solid var(--line); }
+.t.perm tbody td:first-of-type { white-space: normal; word-break: keep-all; min-width: 230px; line-height: 1.5; } .t.perm td, .t.perm th { padding-left: 10px; padding-right: 10px; }

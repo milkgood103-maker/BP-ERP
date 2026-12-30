@@ -1,25 +1,56 @@
 // 권한 관리: 사용자 계정 + 직급별·직원별 권한 (수정은 대표만, 12-22 사용자)
 import { RULE } from '../account.js';
+import { MENU_COLORS, ROUTES } from '../app.js';
 import { companiesModal } from '../companies.js';
 import { isMobile } from '../mobile.js';
 import { api, bindPhone, esc, fail, formData, icon, lookups, mdhm, modal, nameOptions, options, phoneNo, saveStaff, showErrors, state, toast } from '../core.js';
 
-const PERM_ROWS = [
-  ['transport.dispatch.view', '배차 조회'], ['transport.dispatch.edit', '배차 등록·수정'], ['transport.dispatch.delete', '배차 삭제'],
-  ['transport.amount.sale', '매출 금액 보기'], ['transport.amount.purchase', '매입 금액 보기'], ['transport.attachment.upload', '사진·인수증 업로드'], ['transport.rate.edit', '수송 단가 등록·수정'],
-  ['transport.settlement.view', '정산 조회'], ['transport.settlement.confirm', '정산 확정'], ['transport.settlement.unconfirm', '정산 확정 해제·확정 후 금액 수정'], ['transport.settlement.close', '월 마감'],
-  ['quote.view', '견적 조회'], ['quote.edit', '견적 등록·수정'], ['quote.cost', '견적 원가·손익, 협력사 견적 보기'], ['quote.delete', '견적 삭제'], ['quote.unconfirm', '견적 확정 풀기'],
-  ['contract.view', '계약 조회 (고객사 단가·계약 구조)'], ['contract.cost', '계약 하불 단가·손익 보기'], ['contract.edit', '계약 등록·수정 (하불 단가 보기도 켜야 함)'], ['contract.delete', '계약 삭제'],
-  ['settle.view', '정산 검증 조회 (하불 단가 보기도 켜야 함)'], ['settle.edit', '정산 원자료 올리기·주문 처리'], ['settle.confirm', '정산 확정'], ['settle.unconfirm', '정산 확정 해제'],
-  ['fault.view', '귀책 관리 조회 (배상·청구 금액 포함)'], ['fault.edit', '귀책 등록·수정·삭제'],
-  ['attendance.view', '근태 관리 보기 (전 직원 출퇴근)'], ['attendance.edit', '근태 시트 연결·판정 기준·근무지 위치·출퇴근 승인'], ['payroll.manage', '급여 관리·도급 관리 (전 직원 급여 보기·설정·확정)'],
-  ['payslip.view', '급여명세서 전 직원 보기 (공개한 명세서만)'],
-  ['crew.manage', '설치팀 정산 (팀별 지급액 보기·입력·확정, 연도별 누계)'],
-  ['supply.request', '비품 요청·도착 확인 (금액은 안 보임)'], ['supply.manage', '비품 구매 입력·비용 보기·품목 관리'], ['supply.login', '비품 쇼핑몰 아이디·패스워드 보기'],
-  ['inout.view', '입출고 관리 보기'], ['inout.edit', '입출고 등록·수정·완료 처리'], ['inout.amount', '입출고 단가·금액 보기와 입력'],
-  ['expense.view', '지출 관리 보기'], ['expense.edit', '지출 등록·수정·삭제'], ['profit.view', '손익 관리 보기 (센터별 급여 합계 포함)'], ['profit.edit', '손익 나누는 기준 정하기'],
-  ['master.view', '기준정보 조회'], ['master.edit', '기준정보 등록·수정'], ['users.manage', '사용자 계정 관리'],
+/**
+ * 권한을 왼쪽 메뉴와 같은 이름·순서로 묶음 (12-30 사용자: 대분류·중분류 메뉴 표시).
+ * [메뉴 주소들, 권한들, 안내, 이름(한 메뉴를 탭으로 나눌 때만)] 이름과 대분류는 app.js ROUTES 의 title·crumb 를 그대로 씀. 권한은 한 번씩만 넣을 것(칸이 곧 저장되는 값). 안내만 있는 줄은 다른 권한을 같이 쓰는 메뉴
+ */
+const PERM_MENUS = [
+  [['faults'], [['fault.view', '귀책 관리 조회 (배상·청구 금액 포함)'], ['fault.edit', '귀책 등록·수정·삭제']]],
+  [['settlement-extras'], [], '정산관리 > 정산 검증의 권한을 같이 씁니다'],
+  [['dispatch'], [['transport.dispatch.view', '배차 조회'], ['transport.dispatch.edit', '배차 등록·수정'], ['transport.dispatch.delete', '배차 삭제'], ['transport.amount.sale', '매출 금액 보기 (켜면 수송 단가 메뉴도 보임)'], ['transport.amount.purchase', '매입 금액 보기'], ['transport.attachment.upload', '사진·인수증 업로드']]],
+  [['analytics'], [], '정산관리 > 수송 정산의 [정산 조회]를 같이 씁니다'],
+  [['rates'], [['transport.rate.edit', '수송 단가 등록·수정']]],
+  [['inouts'], [['inout.view', '입출고 관리 보기'], ['inout.edit', '입출고 등록·수정·완료 처리'], ['inout.amount', '입출고 단가·금액 보기와 입력']]],
+  [['quotes', 'quote-prices', 'quote-presets'], [['quote.view', '견적 조회'], ['quote.edit', '견적 등록·수정'], ['quote.delete', '견적 삭제'], ['quote.unconfirm', '견적 확정 풀기']]],
+  [['contract-new'], [['contract.edit', '계약 등록·수정 (하불 단가 보기도 켜야 함)']]],
+  [['contracts'], [['contract.view', '계약 조회 (고객사 단가·계약 구조)'], ['contract.cost', '계약 하불 단가·손익 보기'], ['contract.delete', '계약 삭제']]],
+  [['vendor-quotes'], [['quote.cost', '견적 원가·손익, 협력사 견적 보기']]],
+  [['settlement-progress', 'partner-settlements', 'settlement-maps', 'settlement-docs', 'carrier-bills'], [['settle.view', '정산 검증 조회 (하불 단가 보기도 켜야 함)'], ['settle.edit', '정산 원자료 올리기·주문 처리'], ['settle.confirm', '정산 확정'], ['settle.unconfirm', '정산 확정 해제']]],
+  [['settlement'], [['transport.settlement.view', '정산 조회'], ['transport.settlement.confirm', '정산 확정'], ['transport.settlement.unconfirm', '정산 확정 해제·확정 후 금액 수정'], ['transport.settlement.close', '월 마감']]],
+  [['crew'], [['crew.settle.view', '월 정산·연도별 누계 보기 (팀별 지급액)'], ['crew.settle.edit', '월 정산 입력·저장'], ['crew.settle.confirm', '월 정산 확정·풀기, 지급 완료 처리 (이체 엑셀은 지급 계좌도 켜야 함)']], '', '설치팀 정산'],
+  [['crew'], [['crew.view', '설치팀 현황 보기 (계약·차량·연락처·사진, 계좌는 뒤 4자리만)'], ['crew.edit', '설치팀 등록·수정, 전자계약 보내기·서명본 보기 (새 등록은 기준정보 등록·수정도 켜야 함)'], ['crew.account', '지급 계좌 전체 번호 보기·넣기·고치기 (정보·정산·이체 엑셀 포함)']], '', '설치팀 정보'],
+  [['staff'], [], '설정 > 권한 관리의 [사용자 계정 관리]를 같이 씁니다'],
+  [['attendance'], [['attendance.view', '근태 관리 보기 (전 직원 출퇴근)'], ['attendance.edit', '근태 시트 연결·판정 기준·근무지 위치·출퇴근 승인']]],
+  [['overtime', 'leave'], [], '신청은 직원 본인이, 승인은 대표·수석매니저가 합니다 (따로 켜는 권한 없음)'],
+  [['payroll', 'outsource', 'labor'], [['payroll.manage', '급여 관리·도급 관리 (전 직원 급여 보기·설정·확정)']]],
+  [['my-payslips'], [['payslip.view', '급여명세서 전 직원 보기 (공개한 명세서만, 본인 것은 누구나 봄)']]],
+  [['supplies', 'supply-stock'], [['supply.request', '비품 요청·도착 확인 (금액은 안 보임)'], ['supply.login', '비품 쇼핑몰 아이디·패스워드 보기']]],
+  [['supply-stats'], [['supply.manage', '비품 구매 입력·비용 보기·품목 관리']]],
+  [['partners', 'places', 'options'], [['master.view', '기준정보 조회'], ['master.edit', '기준정보 등록·수정']]],
+  [['profit'], [['profit.view', '손익 관리 보기 (센터별 급여 합계 포함)'], ['profit.edit', '손익 나누는 기준 정하기']]],
+  [['expenses'], [['expense.view', '지출 관리 보기'], ['expense.edit', '지출 등록·수정·삭제']]],
+  [['users'], [['users.manage', '사용자 계정 관리']]],
+  [['backup'], [], '대표만 볼 수 있습니다'],
 ];
+/** 대분류마다 [이름, 색, 중분류들]. 위 목록에 빠진 권한은 저장할 때 꺼지지 않게 "기타"로 보여 줌. keys 를 주면 그 권한만(안내 줄은 뺌) */
+function permGroups(all, keys = null) {
+  const listed = new Set(PERM_MENUS.flatMap(([, rows]) => rows.map(([p]) => p))), left = all.filter(p => !listed.has(p));
+  const out = new Map();
+  for (const [menus, rows, note, tab] of PERM_MENUS) {
+    const show = keys ? rows.filter(([p]) => keys.includes(p)) : rows;
+    if (!show.length && (keys || !note)) continue;
+    const group = ROUTES[menus[0]].crumb;
+    out.set(group, [...(out.get(group) || []), { menus: tab ? [tab] : menus.map(m => ROUTES[m].title), rows: show, note }]);
+  }
+  const rest = keys ? left.filter(p => keys.includes(p)) : left;
+  if (rest.length) out.set('기타', [{ menus: ['기타'], rows: rest.map(p => [p, esc(p)]) }]);
+  return [...out].map(([name, items]) => ({ name, color: MENU_COLORS[name] || '#CBD5E1', items }));
+}
 const has = (list, p) => list.some(x => x === '*' || x === p || (x.endsWith('.*') && p.startsWith(x.slice(0, -1))));
 
 export async function render(page, actions) {
@@ -46,11 +77,14 @@ export async function render(page, actions) {
   ${r.items.map(u => `<tr class="click" data-u="${u.id}"><td><b>${esc(u.name)}</b></td><td>${esc(u.login_id)}</td><td>${esc(r.roles[u.role] || u.role)}${u.custom ? ' <span class="tag">개별 권한</span>' : ''}</td><td>${esc(where(u))}</td><td>${esc(u.phone || '—')}</td><td>${esc(mdhm(u.last_login_at) || '—')}</td><td>${status(u)}</td></tr>`).join('')}
   </tbody></table></div>`}</section>
   <section class="card" data-matrix><div class="card-h"><h2>직급별 권한</h2>${canEdit ? '<span class="sub">대표만 바꿀 수 있습니다 · 칸을 누르고 [직급 권한 저장]</span>' : '<span class="sub">권한 변경은 대표만 할 수 있습니다</span>'}</div><div class="scroll-x">
-  <table class="t"><thead><tr><th>권한</th>${roles.map(([k, l]) => `<th style="text-align:center">${esc(l)}${r.role_custom.includes(k) ? `<br><span class="tag">변경됨</span>${canEdit ? ` <button type="button" class="btn link sm" data-reset-role="${k}">기본값</button>` : ''}` : ''}</th>`).join('')}</tr></thead><tbody>
-  ${PERM_ROWS.map(([p, label]) => `<tr><td>${label}</td>${roles.map(([k]) => {
-    const on = has(r.matrix[k] || [], p), locked = k === 'ceo' || (r.external_keys[k] && !r.external_keys[k].includes(p));
-    return `<td style="text-align:center">${canEdit && !locked ? `<input type="checkbox" data-rp="${k}|${p}"${on ? ' checked' : ''}>` : on ? '<span style="color:var(--navy);font-weight:700">●</span>' : '<span class="sub">—</span>'}</td>`;
-  }).join('')}</tr>`).join('')}
+  <table class="t perm"><thead><tr><th>메뉴</th><th>권한</th>${roles.map(([k, l]) => `<th style="text-align:center">${esc(l)}${r.role_custom.includes(k) ? `<br><span class="tag">변경됨</span>${canEdit ? ` <button type="button" class="btn link sm" data-reset-role="${k}">기본값</button>` : ''}` : ''}</th>`).join('')}</tr></thead><tbody>
+  ${permGroups(r.keys).map(g => `<tr class="pg" style="--cat:${g.color}"><th colspan="${roles.length + 2}" scope="colgroup">${esc(g.name)}</th></tr>${g.items.map(it => {
+    const menu = `<th class="pm" scope="rowgroup" rowspan="${it.rows.length || 1}">${it.menus.map(esc).join('<br>')}</th>`;
+    return it.rows.length ? it.rows.map(([p, label], i) => `<tr${i ? '' : ' class="pf"'}>${i ? '' : menu}<td>${label}</td>${roles.map(([k]) => {
+      const on = has(r.matrix[k] || [], p), locked = k === 'ceo' || (r.external_keys[k] && !r.external_keys[k].includes(p));
+      return `<td style="text-align:center">${canEdit && !locked ? `<input type="checkbox" data-rp="${k}|${p}"${on ? ' checked' : ''}>` : on ? '<span style="color:var(--navy);font-weight:700">●</span>' : '<span class="sub">—</span>'}</td>`;
+    }).join('')}</tr>`).join('') : `<tr class="pf">${menu}<td colspan="${roles.length + 1}"><span class="sub">${it.note}</span></td></tr>`;
+  }).join('')}`).join('')}
   </tbody></table></div>
   <div class="card-b" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">${canEdit ? '<button type="button" class="btn primary" data-save-roles>직급 권한 저장</button>' : ''}<span class="sub">대표는 항상 모든 권한을 가집니다. 도급사와 임시직은 처음에 본인 출퇴근만 되고, 배차·사진·비품 요청·입출고·기준정보만 켤 수 있습니다. 협력사는 매입 금액만, 고객사는 매출 금액만 켤 수 있습니다(자기 회사 배차만 봄). 직원 한 사람만 다르게 주려면 위 사용자 줄을 눌러 [이 직원만 따로]를 고르세요.</span></div></section>`;
   page.querySelector('[data-save-roles]')?.addEventListener('click', async () => {
@@ -58,7 +92,7 @@ export async function render(page, actions) {
       for (const [k] of roles) {
         if (k === 'ceo') continue;
         const list = [...page.querySelectorAll(`[data-rp^="${k}|"]`)].filter(c => c.checked).map(c => c.dataset.rp.split('|')[1]);
-        const before = (r.matrix[k] || []).filter(p => PERM_ROWS.some(([x]) => x === p));
+        const before = (r.matrix[k] || []).filter(p => r.keys.includes(p));
         if (list.slice().sort().join() === before.slice().sort().join()) continue;
         await api('/permissions', { method: 'PUT', body: { scope: 'role', target: k, permissions: list } });
       }
@@ -125,7 +159,7 @@ export async function render(page, actions) {
       <div style="display:flex;gap:16px;align-items:center;margin-bottom:8px"><b>권한</b>
         <label style="display:flex;gap:6px;align-items:center"><input type="radio" name="pmode" value="role"${u.custom ? '' : ' checked'}> 직급 기본 따름</label>
         <label style="display:flex;gap:6px;align-items:center"><input type="radio" name="pmode" value="user"${u.custom ? ' checked' : ''}> 이 직원만 따로</label></div>
-      <div class="grid g2" data-plist style="gap:4px 16px">${PERM_ROWS.filter(([p]) => !r.external_keys[u.role] || r.external_keys[u.role].includes(p)).map(([p, label]) => `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-pp="${p}"${has(u.permissions || [], p) ? ' checked' : ''}> ${label}</label>`).join('')}</div>
+      <div data-plist>${permGroups(r.keys, r.external_keys[u.role] || r.keys).map(g => `<div class="pg" style="--cat:${g.color}">${esc(g.name)}</div>${g.items.map(it => `<div class="pi"><b>${it.menus.map(esc).join(' · ')}</b><div class="grid g2" style="gap:4px 16px">${it.rows.map(([p, label]) => `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-pp="${p}"${has(u.permissions || [], p) ? ' checked' : ''}> ${label}</label>`).join('')}</div></div>`).join('')}`).join('')}</div>
       <p class="sub" style="margin:6px 0 0">역할을 바꾸면 저장 후 다시 열어 권한을 확인하세요.</p></div>` : ''}`, { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>저장</button>' });
     const f = m.el.querySelector('[data-f]');
     const sync = () => {

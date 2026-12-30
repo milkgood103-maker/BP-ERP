@@ -9,7 +9,7 @@ use App\Core\HttpException;
 use App\Core\Input;
 use App\Core\Request;
 
-/** 설치팀 전자계약 (155). 직원 쪽은 crew.manage, 상대방 쪽은 링크 토큰과 본인 확인으로만 */
+/** 설치팀 전자계약 (155). 직원 쪽은 crew.edit, 상대방 쪽은 링크 토큰과 본인 확인으로만 */
 class ContractController
 {
     public function form(Request $req): array

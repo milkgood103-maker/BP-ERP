@@ -18,6 +18,9 @@ class Team
     public const CAR_TYPES = ['카고', '탑차', '윙바디'];
     private const EMPTY = ['company' => null, 'company_id' => null, 'company_old' => null, 'team_name' => null, 'cars' => [], 'rep_name' => null, 'birth_on' => null, 'contract_on' => null, 'contract_end' => null, 'pay_type' => null, 'pay_month' => 1, 'pay_day' => null, 'bank' => null, 'account' => null, 'holder' => null, 'rrn' => null];
 
+    /** 설치팀 현황 권한이 없으면 가리는 칸 */
+    public const HIDDEN = ['cars' => [], 'rep_name' => null, 'birth_on' => null, 'contract_on' => null, 'contract_end' => null, 'bank' => null, 'account' => null, 'holder' => null, 'rrn' => null];
+
     /** @return array<int, array> 팀 id => 계약일·은행·계좌(뒤 4자리)·예금주. 풀지 못한 값은 목록을 막지 않고 표시만 */
     public static function all(): array
     {
@@ -105,6 +108,10 @@ class Team
         }
         $v = StaffPrivate::clean(array_intersect_key($in, array_flip(['bank', 'account', 'holder', 'account_delete', 'rrn', 'rrn_delete'])));
         $r = Db::one('SELECT * FROM crew_teams WHERE partner_id = ?', [$id]) ?? ['company' => null, 'company_id' => null, 'team_name' => null, 'cars' => null, 'rep_name' => null, 'birth_on' => null, 'contract_on' => null, 'contract_end' => null, 'tax' => null, 'pay_month' => 1, 'pay_day' => null, 'bank' => null, 'account' => null, 'holder' => null, 'rrn' => null];
+        // 계좌를 바꾸면 돈이 나가는 곳이 바뀌므로 팀 정보 수정과 따로 켬
+        if (array_intersect_key($v, array_flip(['bank', 'account', 'holder'])) && !Auth::can('crew.account')) {
+            throw new HttpException(403, '지급 계좌를 다룰 권한이 없습니다.');
+        }
         if (array_key_exists('rrn', $v)) {
             if (!self::seesRrn()) {
                 throw new HttpException(403, '주민등록번호를 다룰 권한이 없습니다.');
