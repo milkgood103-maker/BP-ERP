@@ -47,7 +47,44 @@ class RouteController
         if (!self::enabled()) {
             throw new HttpException(409, '지도 키가 아직 등록되지 않았습니다.');
         }
-        return ['map' => $this->route($req->input())['map']];
+        return array_intersect_key($this->route($req->input()), ['map' => 1, 'duration_min' => 1]);
+    }
+
+    /**
+     * 소요 시간이 비어 있는 배차를 계산해 저장 (12-30 사용자: 지연 우려 기준). 저장했으면 다시 지도를 부르지 않음.
+     * 길을 못 찾은 배차는 0 으로 남겨 되풀이하지 않고, 지도 서비스 자체가 안 되면 그대로 두고 멈춤
+     */
+    public function fill(Request $req): array
+    {
+        if (!Auth::isInternal()) {
+            throw new HttpException(403, '권한이 없습니다.');
+        }
+        if (!self::enabled()) {
+            return ['filled' => 0, 'more' => false];
+        }
+        $where = DispatchController::NEED_MINUTES_SQL;
+        $filled = 0;
+        $until = microtime(true) + 8;
+        foreach (Db::all("SELECT d.id, d.origin, d.destination, d.waypoints, d.origin_address, d.destination_address, d.waypoint_addresses
+                          FROM dispatches d WHERE $where ORDER BY d.requested_arrival_at LIMIT 10") as $d) {
+            if (microtime(true) > $until) {
+                break;
+            }
+            try {
+                $min = min($this->route($d)['duration_min'], 14400);
+            } catch (HttpException $e) {
+                if ($e->getCode() !== 422) {
+                    return ['filled' => $filled, 'more' => false];
+                }
+                $min = 0;
+            }
+            // 계산하는 사이 장소를 바꿔 저장했으면 넣지 않음
+            Db::query('UPDATE dispatches SET duration_min = ? WHERE id = ? AND duration_min IS NULL AND origin = ? AND destination = ? AND waypoints <=> ?
+                       AND origin_address <=> ? AND destination_address <=> ? AND waypoint_addresses <=> ?',
+                [$min, $d['id'], $d['origin'], $d['destination'], $d['waypoints'], $d['origin_address'], $d['destination_address'], $d['waypoint_addresses']]);
+            $filled++;
+        }
+        return ['filled' => $filled, 'more' => $filled > 0 && Db::value("SELECT 1 FROM dispatches d WHERE $where LIMIT 1") !== null];
     }
 
     /** 화면 지도(Dynamic Map)를 띄울 때 쓰는 Client ID. 화면에 나가도 되는 값(비밀 키는 서버에만) */

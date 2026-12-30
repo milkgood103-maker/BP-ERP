@@ -129,6 +129,7 @@ export function detailSummary(v, places) {
       ${kv('파렛트', esc([v.pallet_type, v.pallets && `${num(v.pallets)}개`].filter(Boolean).join(' ')))}
       ${kv('거리', v.distance_km ? `${num(v.distance_km)} km` : '')}
       ${kv('도착 예정', esc(mdhm(v.eta_at, v.load_at)))}
+      ${kv('예상 소요 시간', v.load_now && v.duration_min > 0 ? `${v.duration_min >= 60 ? `${Math.floor(v.duration_min / 60)}시간 ` : ''}${v.duration_min % 60}분` : '')}
       ${kv('실제 도착', esc(mdhm(v.arrived_at)))}
       ${kv('협력사', esc([v.carrier_name, v.haul_carrier_name].filter(Boolean).join(' → ')))}
       ${kv('차량번호', esc(v.plate_no))}${kv('입차 예정', v.entry_at ? esc(mdhm(v.entry_at)) : '<span class="sub">아직 없음</span>')}

@@ -31,11 +31,16 @@ class DispatchController
     /** 하차 기한 (SQL). 즉시 하차는 그 날 끝까지 */
     public const DUE_SQL = "IF(d.unload_now = 1, DATE(d.requested_arrival_at) + INTERVAL 86399 SECOND, d.requested_arrival_at)";
     /**
-     * 차량 정보 늦음 (12-21 사용자 요청): 상차 시간 1시간이 지나도 차량번호가 안 들어온 배차 → 지연 우려, 목록 맨 위.
-     * 즉시 상차는 시간이 없어 등록 시각(상차일 0시보다 늦으면)부터 1시간
+     * 차량 정보 늦음 → 지연 우려, 목록 맨 위 (12-30 사용자): 하차 시간 - 예상 소요 시간 - 1시간까지 차량번호가 안 들어온 배차.
+     * 하차 시간이 없거나(즉시 하차 포함) 소요 시간을 모르면 전 기준: 상차 1시간 뒤, 즉시 상차는 등록 시각(상차일 0시보다 늦으면) 1시간 뒤
      */
     public const NO_CAR_SQL = "(d.status IN ('waiting','assigned') AND (d.plate_no IS NULL OR d.plate_no = '')
-        AND IF(d.load_now = 1, GREATEST(d.created_at, d.load_at), d.load_at) + INTERVAL 1 HOUR < NOW())";
+        AND IF(d.unload_now = 0 AND d.requested_arrival_at IS NOT NULL AND d.duration_min > 0,
+               d.requested_arrival_at - INTERVAL (d.duration_min + 60) MINUTE,
+               IF(d.load_now = 1, GREATEST(d.created_at, d.load_at), d.load_at) + INTERVAL 1 HOUR) <= NOW())";
+    /** 소요 시간을 아직 계산하지 않아 위 기준을 쓸 수 없는 배차. 배차마다 한 번만 계산해 저장 (RouteController::fill) */
+    public const NEED_MINUTES_SQL = "(d.status IN ('waiting','assigned') AND (d.plate_no IS NULL OR d.plate_no = '') AND d.duration_min IS NULL
+        AND d.unload_now = 0 AND d.requested_arrival_at IS NOT NULL AND d.load_at >= CURDATE() - INTERVAL 7 DAY)";
     /** 상차 대기로 바뀐 뒤 30분이 지나도 완료가 안 됨 (12-21 사용자 요청, 목록 맨 위). 상차일 전에는 띄우지 않고 상차일 당일부터 (12-26 사용자) */
     public const STUCK_SQL = "(d.status = 'assigned' AND d.load_at < CURDATE() + INTERVAL 1 DAY AND COALESCE(d.assigned_at, d.updated_at, d.created_at) + INTERVAL 30 MINUTE < NOW())";
     /** 목록 맨 위로 올릴 배차 */
@@ -86,6 +91,9 @@ class DispatchController
         return [
             'items' => array_map([$this, 'present'], $rows),
             'status_counts' => $statusCounts,
+            // 소요 시간을 계산할 배차가 있으면 화면이 목록을 그린 뒤 한 번 요청함
+            'need_minutes' => Auth::isInternal() && Auth::can('transport.dispatch.edit') && RouteController::enabled()
+                && Db::value('SELECT 1 FROM dispatches d WHERE ' . self::NEED_MINUTES_SQL . ' LIMIT 1') !== null,
         ];
     }
 
@@ -978,7 +986,7 @@ class DispatchController
     private function rev(int $id): string
     {
         $row = array_diff_key(Db::one('SELECT * FROM dispatches WHERE id = ?', [$id]) ?? [], array_flip(self::CARRIER_KEYS),
-            ['carrier_note' => 1, 'carrier_submitted_at' => 1, 'assigned_at' => 1, 'updated_at' => 1, 'updated_by' => 1, 'submission_checked_at' => 1, 'submission_checked_by' => 1]);
+            ['duration_min' => 1, 'carrier_note' => 1, 'carrier_submitted_at' => 1, 'assigned_at' => 1, 'updated_at' => 1, 'updated_by' => 1, 'submission_checked_at' => 1, 'submission_checked_by' => 1]);
         return md5(json_encode([$row, self::extraSig(self::extras($id)), $this->chargeSig($this->charges($id))], JSON_UNESCAPED_UNICODE));
     }
 
@@ -1045,6 +1053,18 @@ class DispatchController
         }
     }
 
+    /** 예상 소요 시간(분). 안 보내면(예전 화면) 장소가 그대로일 때만 저장된 값 유지, 비면 NULL(다시 계산) */
+    private function minutesFrom(array $in, ?array $before): ?int
+    {
+        if (array_key_exists('duration_min', $in)) {
+            $m = Input::int($in, 'duration_min');
+            return $m > 0 ? min($m, 14400) : null;
+        }
+        $same = $before && $before['origin'] === Input::str($in, 'origin', 150) && $before['destination'] === Input::str($in, 'destination', 150)
+            && (!array_key_exists('waypoints', $in) || implode("\n", self::waypointList($in['waypoints'])) === (string)$before['waypoints']);
+        return $same && $before['duration_min'] !== null ? (int)$before['duration_min'] : null;
+    }
+
     /** @return array{0: array, 1: array} [배차 데이터, 청구 라인] */
     private function validate(array $in, ?array $before = null): array
     {
@@ -1091,6 +1111,7 @@ class DispatchController
             'waypoints' => array_key_exists('waypoints', $in) ? (implode("\n", self::waypointList($in['waypoints'])) ?: null) : ($before['waypoints'] ?? null),
             'destination' => Input::str($in, 'destination', 150),
             'distance_km' => Input::num($in, 'distance_km'),
+            'duration_min' => $this->minutesFrom($in, $before),
             'vehicle_type' => Input::str($in, 'vehicle_type', 30),
             // 차량 구분: 윙바디 / 카고. 안 보내면(예전 화면) 저장된 값 유지
             'body_type' => array_key_exists('body_type', $in) ? Input::str($in, 'body_type', 20) : ($before['body_type'] ?? null),

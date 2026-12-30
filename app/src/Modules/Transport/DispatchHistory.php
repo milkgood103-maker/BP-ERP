@@ -11,7 +11,7 @@ class DispatchHistory
 {
     private const LIMIT = 200;
     /** 사람이 볼 필요 없는 값 */
-    private const SKIP = ['assigned_at', 'sale_rate_id', 'purchase_rate_id', 'vehicle_id', 'weight_kg', 'cbm', 'waypoint_contacts', 'carrier_submitted_at',
+    private const SKIP = ['assigned_at', 'duration_min', 'sale_rate_id', 'purchase_rate_id', 'vehicle_id', 'weight_kg', 'cbm', 'waypoint_contacts', 'carrier_submitted_at',
         'origin_sido', 'origin_sigungu', 'origin_dong', 'dest_sido', 'dest_sigungu', 'dest_dong'];
     private const SALE = ['sale', 'sale_amount', 'extra_sale', 'target_amount', 'charges', 'split_basis', 'confirmed_edit'];
     private const BUY = ['purchase', 'purchase_amount', 'extra_purchase', 'haul_amount', 'haul_carrier_id', 'carrier'];

@@ -112,6 +112,19 @@ function highlight() {
   document.querySelectorAll('[data-row]').forEach(tr => tr.classList.toggle('sel', Number(tr.dataset.row) === selectedId));
 }
 
+// 예상 소요 시간이 없는 배차(지연 우려 기준에 씀)를 서버가 한 번 계산해 저장하게 하고, 저장됐으면 목록을 다시 그림. 지도가 안 되면 화면을 새로 열 때까지 다시 묻지 않음
+let filling = false;
+async function fillMinutes(page) {
+  if (filling) return;
+  filling = true;
+  try {
+    let r, done = 0;
+    do { r = await api('/transport/route/fill', { method: 'POST' }); done += r.filled; } while (r.more);
+    if (!done) return;
+    filling = false;
+    if (page.querySelector('[data-list]')?.isConnected) loadList(page);
+  } catch { /* 목록은 그대로 */ }
+}
 let listSeq = 0;
 async function loadList(page) {
   const list = page.querySelector('[data-list]');
@@ -119,6 +132,7 @@ async function loadList(page) {
   const seq = ++listSeq;
   try { r = await api('/transport/dispatches', { query: { ...filters, limit: LIST_MAX } }); } catch (e) { if (seq === listSeq) fail(e); return; }
   if (seq !== listSeq) return; // 그 사이 조건이 바뀌었으면 버림
+  if (r.need_minutes) fillMinutes(page);
   const cnt = r.status_counts;
   const all = Object.entries(cnt).filter(([k]) => k !== 'cancelled').reduce((a, [, v]) => a + v, 0);
   page.querySelector('[data-tabs]').innerHTML = TABS.map(([k, label]) => {
@@ -439,7 +453,7 @@ async function openPanel(page, id, editing = false, prefill = null) {
         </div>
         <div class="grid g2">
           <label class="field">운송 거리${auto}<span class="unit-wrap"><input class="inp num" name="distance_km" inputmode="decimal" value="${esc(v.distance_km ?? '')}" ${dis}><i>km</i></span></label>
-          <label class="field">예상 소요 시간${auto}<input class="inp" data-eta-text placeholder="예: 3시간 20분" ${dis}><input type="hidden" name="eta_at" value="${esc(toLocalInput(v.eta_at))}"></label>
+          <label class="field">예상 소요 시간${auto}<input class="inp" data-eta-text placeholder="예: 3시간 20분" ${dis}><input type="hidden" name="eta_at" value="${esc(toLocalInput(v.eta_at))}"><input type="hidden" name="duration_min" value="${esc(Number(v.duration_min) || '')}"></label>
         </div>
         ${editable ? `<div class="sub" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span data-route>${L.route_enabled ? '상차지와 하차지를 넣으면 거리, 도착 시간, 하차 일시가 계산됩니다.' : '지도 키를 등록하기 전이라 거리와 도착 시간은 직접 적어 주세요.'}</span>${L.route_enabled ? '<button type="button" class="btn link" data-calc style="height:28px;font-size:12px">다시 계산</button>' : ''}</div>` : ''}
         ${L.map_key ? '<div class="dmap" data-map hidden></div>' : ''}
@@ -837,10 +851,12 @@ async function openPanel(page, id, editing = false, prefill = null) {
   const mapBox = panel.querySelector('[data-map]');
   let routeTimer, routeSeq = 0, minutes = null, autoKm = null, autoEta = null, autoUnload = null;
   const isNow = f => form[f]?.value === '1'; // 즉시 상차·하차 (시간 없음)
+  const setMinutes = m => { minutes = m; form.duration_min.value = m || ''; }; // 걸리는 시간(분)은 따로 저장 (지연 우려 기준, 즉시 상차도)
+  if (Number(v.duration_min) > 0) minutes = Number(v.duration_min);
   // 저장된 배차: 상차 일시만 바꿔도 같은 이동 시간만큼 같이 옮김. 하차 일시가 예상 도착과 같으면 자동으로 들어간 값으로 봄
   if (d && !v.carrier_submitted_at && !isNow('load_now') && form.load_at.value && form.eta_at.value) {
     const gap = Math.round((new Date(form.eta_at.value) - new Date(form.load_at.value)) / 60000);
-    if (gap > 0) minutes = gap;
+    if (gap > 0) setMinutes(gap);
     // 하차 일시는 30분 단위로 올려 저장되므로 예상 도착을 같은 방식으로 올려 비교
     const up30 = v => { const t = new Date(v); if (isNaN(t)) return v; t.setMinutes(Math.ceil(t.getMinutes() / 30) * 30, 0, 0); return `${ymd(t)}T${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`; };
     const unloadAt = form.requested_arrival_at.value;
@@ -850,9 +866,8 @@ async function openPanel(page, id, editing = false, prefill = null) {
   const etaText = panel.querySelector('[data-eta-text]');
   function showEta() {
     if (!etaText) return;
-    etaText.placeholder = isNow('load_now') ? '즉시 상차는 계산 안 함' : '예: 3시간 20분';
-    if (isNow('load_now')) { etaText.value = ''; return; }
-    const m = form.load_at.value && form.eta_at.value ? Math.round((new Date(form.eta_at.value) - new Date(form.load_at.value)) / 60000) : null;
+    // 즉시 상차는 상차 시간이 없어 도착 일시 없이 걸리는 시간만
+    const m = isNow('load_now') ? minutes : form.load_at.value && form.eta_at.value ? Math.round((new Date(form.eta_at.value) - new Date(form.load_at.value)) / 60000) : null;
     if (m == null || m < 0) { etaText.value = ''; return; }
     const day = Math.floor(m / 1440), h = Math.floor(m % 1440 / 60), mm = m % 60;
     etaText.value = [day && `${day}일`, h && `${h}시간`, (mm || (!day && !h)) && `${mm}분`].filter(Boolean).join(' ');
@@ -869,13 +884,13 @@ async function openPanel(page, id, editing = false, prefill = null) {
   }
   etaText?.addEventListener('change', () => {
     const m = parseDuration(etaText.value);
-    if (m == null) { form.eta_at.value = ''; autoEta = null; setDirty(); return; }
-    if (isNow('load_now')) { toast('즉시 상차는 상차 시간이 없어 소요 시간을 넣을 수 없습니다.', true); etaText.value = ''; return; }
+    if (m == null) { form.eta_at.value = ''; autoEta = null; if (isNow('load_now')) setMinutes(null); setDirty(); return; }
+    if (isNow('load_now') && m > 0) { setMinutes(m); setDirty(); showEta(); return; }
     if (Number.isNaN(m) || !form.load_at.value) { toast(form.load_at.value ? '예: 3시간 20분 처럼 적어 주세요.' : '상차 일시를 먼저 넣어 주세요.', true); showEta(); return; }
     const t = new Date(form.load_at.value); t.setMinutes(t.getMinutes() + m);
     const at = `${ymd(t)}T${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`;
     if (!isNow('unload_now') && (!form.requested_arrival_at.value || form.requested_arrival_at.value === autoUnload)) { form.requested_arrival_at.value = at; autoUnload = form.requested_arrival_at.value; }
-    minutes = m; autoEta = null; form.eta_at.value = at;
+    setMinutes(m); autoEta = null; form.eta_at.value = at;
     setDirty(); showEta();
   });
   function setEta() {
@@ -892,10 +907,11 @@ async function openPanel(page, id, editing = false, prefill = null) {
     if (!editable || !L.route_enabled) return;
     const seq = ++routeSeq;
     const body = { origin: form.origin.value.trim(), destination: form.destination.value.trim(), origin_address: form.origin_address.value.trim(), destination_address: form.destination_address.value.trim(), ...viaBody(true) };
-    minutes = null;
+    setMinutes(null);
     // 자동으로 채웠던 값은 장소가 바뀌면 맞지 않으므로 지움 (직접 적은 값은 둠)
     if (autoKm != null && form.distance_km.value === autoKm) form.distance_km.value = '';
-    if (autoEta && form.eta_at.value === autoEta) { form.eta_at.value = ''; showEta(); }
+    if (autoEta && form.eta_at.value === autoEta) form.eta_at.value = '';
+    showEta();
     if (autoUnload && form.requested_arrival_at.value === autoUnload) form.requested_arrival_at.value = '';
     hideRouteMap(mapBox);
     if (!body.origin || !body.destination) { routeMsg.textContent = '상차지와 하차지를 넣으면 거리와 도착 시간이 계산됩니다.'; return; }
@@ -903,24 +919,29 @@ async function openPanel(page, id, editing = false, prefill = null) {
     try {
       const r = await api('/transport/route', { method: 'POST', body });
       if (seq !== routeSeq || !form.isConnected) return;
-      minutes = r.duration_min;
+      setMinutes(r.duration_min);
       autoKm = form.distance_km.value = String(r.distance_km);
-      setEta(); setDirty();
+      setEta(); showEta(); setDirty();
       const h = Math.floor(minutes / 60);
       routeMsg.textContent = `${r.distance_km} km · ${h ? h + '시간 ' : ''}${minutes % 60}분 (승용차 기준, 상하차 시간 제외)`;
       drawRouteMap(mapBox, L.map_key, r.map);
     } catch (e) { if (seq === routeSeq) routeMsg.textContent = `${e.message} 거리와 도착 시간을 직접 적어 주세요.`; }
   }
-  function queueRoute() { routeSeq++; hideRouteMap(mapBox); clearTimeout(routeTimer); routeTimer = setTimeout(calcRoute, 800); }
+  function queueRoute() { routeSeq++; if (editable && L.route_enabled) setMinutes(null); hideRouteMap(mapBox); clearTimeout(routeTimer); routeTimer = setTimeout(calcRoute, 800); }
   // 저장된 배차를 열면 지도만 불러옴 (거리·시간 칸은 건드리지 않음). 지도를 못 불러와도 배차 창은 그대로
   if (mapBox && d && form.origin?.value.trim() && form.destination?.value.trim()) {
     const seq = routeSeq;
     api('/transport/route/map', { method: 'POST', body: { origin: form.origin.value.trim(), destination: form.destination.value.trim(), origin_address: form.origin_address.value.trim(), destination_address: form.destination_address.value.trim(), ...viaBody(true) } })
-      .then(r => { if (seq === routeSeq && form.isConnected) drawRouteMap(mapBox, L.map_key, r.map); })
+      .then(r => {
+        if (seq !== routeSeq || !form.isConnected) return;
+        if (minutes == null && isNow('load_now')) { setMinutes(r.duration_min); showEta(); } // 전에 등록한 즉시 상차 배차
+        drawRouteMap(mapBox, L.map_key, r.map);
+      })
       .catch(() => hideRouteMap(mapBox));
   }
   panel.querySelector('[data-calc]')?.addEventListener('click', calcRoute);
   showEta();
+  if (isNew && minutes == null && form.origin.value.trim() && form.destination.value.trim()) queueRoute(); // 복사·자주쓰는 배차로 연 새 배차
   if (editable) form.load_at.addEventListener('change', () => { setEta(); showEta(); });
   // [즉시 상차]·[즉시 하차]: 켜면 시간 칸이 빠지고 날짜만, 끄면 시간을 다시 고름
   const dt = { load_now: bindDateTime(form, 'load_at', 'load_now'), unload_now: bindDateTime(form, 'requested_arrival_at', 'unload_now') };
@@ -932,7 +953,9 @@ async function openPanel(page, id, editing = false, prefill = null) {
     dt[f].setNow(on);
     if (on) {
       if (f === 'unload_now') autoUnload = null;
-      if (f === 'load_now' && autoEta && form.eta_at.value === autoEta) { form.eta_at.value = ''; autoEta = null; }
+      // 상차 시간에서 저절로 계산됐던 하차 일시도 비움 (남으면 엉뚱한 시각으로 지연 우려가 뜸). 직접 적은 하차 일시는 그대로
+      if (f === 'load_now' && autoUnload && form.requested_arrival_at.value === autoUnload) { form.requested_arrival_at.value = ''; autoUnload = null; }
+      if (f === 'load_now' && !v.carrier_submitted_at) { form.eta_at.value = ''; autoEta = null; } // 상차 시간이 없으면 도착 예정도 없음. 걸리는 시간은 남김
     } else if (f === 'load_now') setEta();
     showEta(); setDirty();
   }));
@@ -958,7 +981,7 @@ async function openPanel(page, id, editing = false, prefill = null) {
       if (!el.name || el.closest('[data-files-sec]')) continue;
       if (el.type === 'checkbox') o[el.name] = el.checked ? 1 : 0; else if (el.type === 'radio') { if (el.checked) o[el.name] = el.value; } else o[el.name] = el.value;
     }
-    if (!all) for (const k of ['load_at', 'unload_at', 'eta_at', 'arrived_at', 'status', 'plate_no', 'driver_name', 'driver_phone', 'vehicle_id', 'sale_amount', 'purchase_amount', 'target_amount', 'haul_amount', 'sale_rate_id', 'purchase_rate_id', 'fault_reason', 'fault_note', 'split_basis', 'vehicle_note', 'entry_at']) delete o[k];
+    if (!all) for (const k of ['load_at', 'unload_at', 'eta_at', 'duration_min', 'arrived_at', 'status', 'plate_no', 'driver_name', 'driver_phone', 'vehicle_id', 'sale_amount', 'purchase_amount', 'target_amount', 'haul_amount', 'sale_rate_id', 'purchase_rate_id', 'fault_reason', 'fault_note', 'split_basis', 'vehicle_note', 'entry_at']) delete o[k];
     Object.assign(o, viaBody());
     o.origin_address = sideAddress('origin')[1]; o.destination_address = sideAddress('dest')[1];
     o.center_id = findPlace(places, form.origin.value)?.id ?? '';
