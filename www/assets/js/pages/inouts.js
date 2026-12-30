@@ -41,12 +41,13 @@ export async function render(page, actions, loaded) {
   actions.querySelectorAll('[data-new]').forEach(b => { b.onclick = () => edit(null, { kind: b.dataset.new, work_date: week || isMobile() ? newDay() : view.ym === now.slice(0, 7) ? now : `${view.ym}-01` }); });
 
   const seg = (name, list) => `<div class="seg" role="group">${list.map(([v, l]) => `<button type="button" data-${name}="${v}" aria-pressed="${view[name] === v}">${l}</button>`).join('')}</div>`;
-  const syncText = r.sync.connected ? (r.sync.at ? `구글 캘린더에서 ${mdhm(r.sync.at, now)}에 받음` : '구글에서 첫 전송을 기다리는 중') : '구글 캘린더와 아직 연결되지 않음';
+  const out = r.sync.connected && r.sync.out;
+  const syncText = !r.sync.import ? '구글에서 가져오기 꺼짐' : r.sync.connected ? (r.sync.at ? `구글 캘린더에서 ${mdhm(r.sync.at, now)}에 받음` : '구글에서 첫 전송을 기다리는 중') : '구글 캘린더와 아직 연결되지 않음';
   page.innerHTML = `
   <div class="io-bar">${seg('span', [['month', '월별'], ['week', '주간']])}<div class="io-month"><button type="button" class="btn sm" data-move="-1" aria-label="이전 ${week ? '주' : '달'}">‹</button><label>${week ? `<input type="date" class="inp" data-wd value="${view.day}" aria-label="이 날짜가 든 주">` : `<input type="month" class="inp" data-ym value="${view.ym}" aria-label="달">`}</label><button type="button" class="btn sm" data-move="1" aria-label="다음 ${week ? '주' : '달'}">›</button><button type="button" class="btn sm" data-now>${week ? '이번 주' : '이번 달'}</button></div>${week ? `<b class="io-range">${dayText(from)} ~ ${dayText(to)}</b>` : ''}
     ${seg('mode', [['cal', '달력'], ['list', '목록']])}${seg('kind', [['', '전체'], ['in', '<i class="io-dot in"></i>입고'], ['out', '<i class="io-dot out"></i>출고']])}
     <select class="inp" data-center aria-label="센터">${nameOptions(r.centers, view.center, '모든 센터')}</select><span class="io-cust"><select class="inp" data-customer aria-label="고객사">${nameOptions(r.customers, view.customer, '모든 고객사')}</select></span>
-    <span class="sub${r.sync.stale ? ' o' : ''}">${syncText}${r.sync.stale ? ' · 한 시간 넘게 소식이 없습니다' : ''}</span></div>
+    <span class="sub${r.sync.stale ? ' o' : ''}">${syncText}${r.sync.stale ? ' · 한 시간 넘게 소식이 없습니다' : ''}${out ? `<br>${out.error ? `<span class="o">${esc(out.customer)} 입고를 구글에 적지 못했습니다: ${esc(out.error)}</span>` : out.at ? `${esc(out.customer)} 입고를 구글로 ${mdhm(out.at, now)}에 맞춤` : `<span class="o">${esc(out.customer)} 입고를 구글로 보내려면 새 연결 코드를 붙여넣어 주세요</span>`}` : ''}</span></div>
   <section class="kpis io-kpis" data-kpis></section><div data-body></div>`;
   const $ = q => page.querySelector(q);
   const jump = () => render(page, actions, r).catch(fail); // 이미 받은 기간 안의 주는 다시 묻지 않음
@@ -162,13 +163,13 @@ export async function render(page, actions, loaded) {
   }
 
   function edit(x, preset = {}) {
-    const v = x || { status: 'plan', unit_qty: 1, center: view.center, customer_name: view.customer, ...preset }, ro = !r.can_edit, lock = x?.google && !x.removed, dis = c => (c ? ' disabled' : '');
+    const v = x || { status: 'plan', unit_qty: 1, center: view.center, customer_name: view.customer, ...preset }, ro = !r.can_edit, lock = x?.lock, dis = c => (c ? ' disabled' : '');
     const radio = (name, list, val) => `<div class="seg io-seg" role="radiogroup">${list.map(([k, l]) => `<label><input type="radio" name="${name}" value="${k}"${String(val ?? '') === k ? ' checked' : ''}${dis(ro)}><span>${l}</span></label>`).join('')}</div>`;
     const m = modal(x ? `${KIND[x.kind]} 내용` : '입출고 등록', `<form class="io-form" autocomplete="off">
-      ${x?.google ? `<div class="notice${x.removed ? '' : ' navy'}">${icon.link}<div>${x.removed ? '구글 캘린더에서 지워진 일정입니다. 실제로 있었는지 확인해 주세요.' : '구글 캘린더에서 온 일정입니다. 날짜와 시간은 구글에서 고치면 따라 바뀝니다.'}<br><b>${esc(x.g_title)}</b>${x.g_note ? `<br>${esc(x.g_note)}` : ''}</div></div>` : ''}
+      ${x?.google ? `<div class="notice${x.removed ? '' : ' navy'}">${icon.link}<div>${x.removed ? '구글 캘린더에서 지워진 일정입니다. 실제로 있었는지 확인해 주세요.' : x.lock ? '구글 캘린더에서 온 일정입니다. 날짜와 시간은 구글에서 고치면 따라 바뀝니다.' : '구글 캘린더에서 받아 둔 일정입니다. 여기서 고쳐도 구글 캘린더는 바뀌지 않습니다.'}<br><b>${esc(x.g_title)}</b>${x.g_note ? `<br>${esc(x.g_note)}` : ''}</div></div>` : x?.outgoing ? `<div class="notice navy">${icon.link}<div>구글 캘린더 "${esc(r.sync.out.calendar)}"에도 올라가는 입고입니다. 고치거나 취소·삭제하면 5분쯤 뒤 캘린더도 바뀝니다. 단가와 메모는 보내지 않습니다.</div></div>` : ''}
       <div class="io-two"><div class="field">구분${radio('kind', [['in', '<i class="io-dot in"></i>입고'], ['out', '<i class="io-dot out"></i>출고']], v.kind)}</div><div class="field">상태${radio('status', Object.entries(STATUS), v.status)}</div></div>
       <div class="grid g3"><label class="field">날짜<input type="date" class="inp" name="work_date" value="${esc(v.work_date || '')}"${dis(ro || lock)}></label><label class="field">시간<input type="time" class="inp" name="work_time" value="${esc(v.work_time || '')}"${dis(ro || lock)}></label><label class="field">센터<select class="inp" name="center"${dis(ro)}>${nameOptions(r.centers, v.center || '', '정하지 않음')}</select></label></div>
-      <div class="grid g2"><label class="field">고객사<select class="inp" name="customer_name"${dis(ro)}>${nameOptions(r.customers, v.customer_name || '', '선택')}</select></label><label class="field">품목·내용<input class="inp" name="item" maxlength="200" value="${esc(v.item || '')}" placeholder="예: A4용지"${dis(ro)}></label></div>
+      <div class="grid g2"><label class="field"><span>고객사${x?.google ? '' : ' <span class="o">필수</span>'}</span><select class="inp" name="customer_name"${dis(ro)}>${nameOptions(r.customers, v.customer_name || '', '선택')}</select></label><label class="field">품목·내용<input class="inp" name="item" maxlength="200" value="${esc(v.item || '')}" placeholder="예: A4용지"${dis(ro)}></label></div>
       <fieldset class="io-box"><legend>차량·수량</legend>
         ${radio('unit', [['truck', '차량'], ['container', '컨테이너'], ['', '정하지 않음']], v.unit || '')}
         <div data-spec class="io-specs"></div>
@@ -238,12 +239,13 @@ export async function render(page, actions, loaded) {
   async function connect() {
     const s = await api('/inouts/sync'), c = s.sync;
     const m = modal('구글 캘린더 연결', `
-      <div class="notice navy">${icon.link}<div>${c.connected ? (c.at ? `연결되어 있습니다. 마지막으로 받은 시각 ${esc(mdhm(c.at))}` : '연결 코드를 만들었고, 구글에서 첫 전송을 기다리고 있습니다.') : '이름에 "입고"나 "출고"가 들어 있는 구글 캘린더의 일정이 ERP 달력에 들어옵니다. 캘린더를 공개하지 않아도 되고, 일정이 바뀔 때와 10분마다 맞춰집니다.'}</div></div>
-      ${s.calendars.length ? `<section><b>받고 있는 캘린더</b><p class="sub" style="margin:4px 0 8px">한 고객사만 쓰는 캘린더면 고객사를 정해 두세요. 제목에 고객사가 없는 일정에 들어가고, 지금 비어 있는 줄도 채웁니다.</p><form data-c class="io-cals">${s.calendars.map((k, i) => `<div class="io-calrow"><span><span class="io-n ${k.kind}">${KIND[k.kind]}</span> <b>${esc(k.name)}</b> <span class="sub">${k.count}건</span></span><label class="field">기본 고객사<select class="inp" name="customer${i}">${nameOptions(r.customers, k.customer || '', '정하지 않음')}</select></label><label class="field">기본 센터<select class="inp" name="center${i}">${nameOptions(r.centers, k.center || '', '정하지 않음')}</select></label></div>`).join('')}</form></section>` : ''}
+      <div class="notice navy">${icon.link}<div>${c.connected ? (c.at ? `연결되어 있습니다. 마지막으로 받은 시각 ${esc(mdhm(c.at))}` : '연결 코드를 만들었고, 구글에서 첫 전송을 기다리고 있습니다.') : '이름에 "입고"나 "출고"가 들어 있는 구글 캘린더의 일정이 ERP 달력에 들어옵니다. 캘린더를 공개하지 않아도 되고, 일정이 바뀔 때와 5분마다 맞춰집니다.'}</div></div>
+      ${s.calendars.length ? `<form data-c class="io-sync"><section><b>ERP 입고를 구글로 보내기</b><p class="sub" style="margin:4px 0 8px">고른 고객사의 입고를 ERP에서 등록하면 캘린더에도 적습니다. 날짜·시간·품목·차량·수량만 보내고 단가·청구 방식·메모는 보내지 않습니다. 캘린더를 바꾸면 이미 보낸 일정은 앞 캘린더에 남습니다.</p><div class="grid g2"><label class="field">고객사<select class="inp" name="out_customer">${nameOptions(r.customers, c.out?.customer || '', '정하지 않음')}</select></label><label class="field">캘린더<select class="inp" name="out_calendar"><option value="">보내지 않음</option>${s.calendars.filter(k => k.kind === 'in').map(k => `<option value="${esc(k.id)}"${c.out?.id === k.id ? ' selected' : ''}>${esc(k.name)}</option>`).join('')}</select></label></div></section>
+      <section><b>구글에서 받는 캘린더</b><p style="margin:6px 0"><label><input type="checkbox" name="import"${c.import ? ' checked' : ''}> 구글에서 가져오기</label> <span class="sub">끄면 새 일정이 들어오지 않고, 이미 받은 입출고는 남아 ERP에서 날짜까지 고칠 수 있습니다</span></p><p class="sub" style="margin:4px 0 8px">한 고객사만 쓰는 캘린더면 고객사를 정해 두세요. 제목에 고객사가 없는 일정에 들어가고, 지금 비어 있는 줄도 채웁니다.</p><div class="io-cals">${s.calendars.map((k, i) => `<div class="io-calrow"><span><span class="io-n ${k.kind}">${KIND[k.kind]}</span> <b>${esc(k.name)}</b> <span class="sub">${k.count}건</span></span><label class="field">기본 고객사<select class="inp" name="customer${i}">${nameOptions(r.customers, k.customer || '', '정하지 않음')}</select></label><label class="field">기본 센터<select class="inp" name="center${i}">${nameOptions(r.centers, k.center || '', '정하지 않음')}</select></label></div>`).join('')}</div></section></form>` : ''}
       <section><b>연결 방법</b> <span class="sub">입고 캘린더를 볼 수 있는 구글 계정으로 한 번만 합니다</span>
         <ol style="margin:8px 0 0;padding-left:20px;line-height:1.9">
           <li><button type="button" class="btn sm primary" data-key>${c.connected ? '새 코드 복사' : '코드 복사'}</button> ${c.connected ? '<span class="sub">새로 만들면 이전 코드는 멈춥니다</span>' : ''}</li>
-          <li><a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener">구글 Apps Script 새 프로젝트</a>를 엽니다.</li>
+          <li><a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener">구글 Apps Script 새 프로젝트</a>를 엽니다.${c.connected ? ' 전에 만든 프로젝트가 있으면 새로 만들지 말고 <a href="https://script.google.com/home" target="_blank" rel="noopener">그 프로젝트</a>를 엽니다.' : ''}</li>
           <li>적혀 있던 글을 모두 지우고 붙여넣은 뒤 저장합니다. 코드는 <b>const BP_ERP_URL</b>로 시작해야 합니다.</li>
           <li>위쪽 함수 목록에서 <b>bpInoutConnect</b>를 고르고 <b>실행</b>을 누릅니다.</li>
           <li>구글이 권한을 물으면 허용합니다. "확인하지 않은 앱"이 나오면 고급 › 이동을 누릅니다.</li>
@@ -252,7 +254,7 @@ export async function render(page, actions, loaded) {
         <span class="sub">코드 안에 연결 키가 들어 있습니다. 카톡이나 메일로 보내거나 이 프로젝트를 공유하지 마세요.</span></section>`,
     { wide: true, footer: `${c.connected ? '<button type="button" class="btn warn" data-drop>연결 끊기</button><span class="spacer"></span>' : ''}<button type="button" class="btn" data-close>닫기</button>${s.calendars.length ? '<button type="button" class="btn primary" data-save>캘린더 설정 저장</button>' : ''}` });
     const q = k => m.el.querySelector(k);
-    m.el.querySelectorAll('[data-c] [name^=customer]').forEach(k => combo(k, { free: true, placeholder: '정하지 않음' }));
+    m.el.querySelectorAll('[data-c] [name^=customer], [data-c] [name=out_customer]').forEach(k => combo(k, { free: true, placeholder: '정하지 않음' }));
     q('[data-key]').onclick = async () => {
       const code = q('[data-code]');
       // 이 창에서 이미 만들었으면 같은 코드를 다시 복사 (새로 만들면 방금 붙여넣은 코드가 멈춤)
@@ -265,15 +267,17 @@ export async function render(page, actions, loaded) {
         q('[data-key]').textContent = '코드 다시 복사';
       }
       code.hidden = false; code.focus(); code.select();
-      try { await navigator.clipboard.writeText(code.value); toast('복사했습니다. 새 Apps Script 프로젝트에 붙여넣으세요.'); } catch { toast('코드가 선택되어 있습니다. Ctrl+C로 복사하세요.'); }
+      try { await navigator.clipboard.writeText(code.value); toast('복사했습니다. Apps Script 프로젝트에 붙여넣으세요.'); } catch { toast('코드가 선택되어 있습니다. Ctrl+C로 복사하세요.'); }
     };
     q('[data-drop]')?.addEventListener('click', async () => {
       if (!confirm('구글 캘린더에서 더 이상 일정을 받지 않습니다. 이미 받은 것은 남습니다. 연결을 끊을까요?')) return;
       try { await api('/inouts/key', { method: 'DELETE' }); m.close(); await again('연결을 끊었습니다.'); } catch (e) { fail(e); }
     });
     q('[data-save]')?.addEventListener('click', async () => {
-      const v = formData(q('[data-c]'));
-      try { const res = await api('/inouts/sync', { method: 'PUT', body: { calendars: Object.fromEntries(s.calendars.map((k, i) => [k.id, { customer: v[`customer${i}`], center: v[`center${i}`] }])) } }); m.close(); await again(res.filled ? `저장했습니다. 비어 있던 ${res.filled}칸을 채웠습니다.` : '저장했습니다.'); } catch (e) { fail(e); }
+      const v = formData(q('[data-c]')), on = q('[name=import]').checked;
+      if (c.import && !on && !confirm('구글에서 새 일정을 가져오지 않습니다. 이미 받은 것은 남습니다. 끌까요?')) return;
+      if (!c.import && on && !confirm('다시 켜면 구글에서 온 입출고의 날짜와 시간이 구글 캘린더 내용으로 돌아갑니다. 켤까요?')) return;
+      try { const res = await api('/inouts/sync', { method: 'PUT', body: { import: on, out: { calendar: v.out_calendar, customer: v.out_customer }, calendars: Object.fromEntries(s.calendars.map((k, i) => [k.id, { customer: v[`customer${i}`], center: v[`center${i}`] }])) } }); m.close(); await again(res.filled ? `저장했습니다. 비어 있던 ${res.filled}칸을 채웠습니다.` : '저장했습니다.'); } catch (e) { fail(e); }
     });
   }
 }

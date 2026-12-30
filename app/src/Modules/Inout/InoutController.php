@@ -133,7 +133,7 @@ class InoutController
         self::guard();
         Db::transaction(function () use ($req) {
             $old = $this->lock($req->id());
-            if ($old['source'] !== null && $old['removed_at'] === null) {
+            if (SyncController::locked($old)) {
                 throw new HttpException(422, '구글 캘린더의 일정은 여기서 지워도 다시 들어옵니다. 구글에서 지우거나 상태를 [취소]로 바꿔 주세요.');
             }
             Db::query('DELETE FROM inouts WHERE id = ?', [$old['id']]);
@@ -163,6 +163,8 @@ class InoutController
             $out[$k] = $r[$k] === null ? null : (int)$r[$k];
         }
         $out['google'] = $r['source'] !== null;
+        $out['lock'] = SyncController::locked($r);
+        $out['outgoing'] = SyncController::outgoing($r);
         $out['removed'] = $r['removed_at'] !== null;
         if (Auth::can('inout.amount')) {
             $out['unit_price'] = $r['unit_price'] === null ? null : (float)$r['unit_price'];
@@ -226,9 +228,13 @@ class InoutController
             'bill_method' => $pick('bill_method', self::METHODS),
             'memo' => Input::str($in, 'memo', 500),
         ];
-        if ($old && $old['source'] !== null && $old['removed_at'] === null) {
+        if ($old && SyncController::locked($old)) {
             // 날짜·시간은 구글 캘린더가 원본 (여기서 바꿔도 10분 뒤 되돌아감)
             $d = ['work_date' => $old['work_date'], 'work_time' => $old['work_time']] + $d;
+        }
+        // 고객사는 꼭 고름(12-30 사용자). 구글에서 온 줄과 전부터 비어 있던 줄은 다른 칸을 고칠 때 막지 않음
+        if ($d['customer_name'] === null && (!$old || ($old['source'] === null && $old['customer_name'] !== null))) {
+            $err['customer_name'] = '고객사를 골라 주세요.';
         }
         if ($d['kind'] === null) {
             $err['kind'] = '입고인지 출고인지 골라 주세요.';
@@ -245,7 +251,7 @@ class InoutController
             $err['spec'] = '피트를 골라 주세요.';
         }
         if ($d['customer_name'] === null && $d['item'] === null && !($old && $old['source'] !== null)) {
-            $err['customer_name'] = '고객사나 품목을 적어 주세요.';
+            $err['customer_name'] ??= '고객사나 품목을 적어 주세요.';
         }
         // 금액: 볼 권한이 없으면 단가는 건드리지 않음 (청구 방식이 바뀌면 비워 다시 정하게 함)
         $m = self::METHODS[$d['bill_method'] ?? ''] ?? null;

@@ -3,8 +3,10 @@
 declare(strict_types=1);
 require dirname(__DIR__) . '/app/src/Modules/Inout/Title.php';
 require dirname(__DIR__) . '/app/src/Modules/Inout/InoutController.php';
+require dirname(__DIR__) . '/app/src/Modules/Inout/SyncController.php';
 
 use App\Modules\Inout\InoutController;
+use App\Modules\Inout\SyncController;
 use App\Modules\Inout\Title;
 
 $fail = 0;
@@ -50,4 +52,9 @@ check('박스당 소수 단가', InoutController::amount(['bill_method' => 'box'
 check('건당', InoutController::amount(['bill_method' => 'flat'] + $r), 3500);
 check('월 계약에 포함', InoutController::amount(['bill_method' => 'month', 'unit_price' => null] + $r), 0);
 check('방식 미정', InoutController::amount(['bill_method' => null] + $r), null);
+
+$g = ['item' => 'OD26-154-01 소파', 'unit' => 'container', 'spec' => '40ft', 'unit_qty' => '2', 'pallets' => '16', 'boxes' => null, 'handling' => 'hand', 'status' => 'plan', 'unit_price' => '3500.0', 'memo' => '내부 메모'];
+check('구글로 보내는 제목', SyncController::title($g), 'OD26-154-01 소파 / 40ft 컨테이너 2대 / 16파레트 / 수작업');
+check('취소는 제목 앞에', SyncController::title(['status' => 'cancel', 'unit' => 'truck', 'spec' => '5톤', 'unit_qty' => 1, 'pallets' => null, 'handling' => null] + $g), '[취소] OD26-154-01 소파 / 5톤');
+check('품목을 안 적은 입고', SyncController::title(['item' => null, 'unit' => 'truck', 'spec' => null, 'unit_qty' => 1, 'pallets' => null, 'handling' => null] + $g), '입고 / 차량');
 exit($fail ? 1 : 0);

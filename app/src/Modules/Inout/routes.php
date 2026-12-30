@@ -16,3 +16,4 @@ $router->add('PUT', '/inouts/{id}', [InoutController::class, 'update'], 'inout.e
 $router->add('DELETE', '/inouts/{id}', [InoutController::class, 'destroy'], 'inout.edit');
 // 구글의 Apps Script 가 보냄: 로그인 대신 연결 키로 확인
 $router->add('POST', '/inouts/push', [SyncController::class, 'push'], 'public');
+$router->add('POST', '/inouts/feed', [SyncController::class, 'feed'], 'public');

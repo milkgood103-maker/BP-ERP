@@ -15,11 +15,14 @@ use App\Modules\Settlement\SettlementController;
 /**
  * 구글 캘린더 → 입출고. 캘린더를 공개하지 않고 구글 쪽(www/assets/js/inout-script.js)에서 보냄.
  * 이름에 "입고"나 "출고"가 든 캘린더의 일정이 한 줄씩 들어오고, 날짜·시간은 늘 구글을 따름.
- * 제목에서 읽은 칸은 사람이 고치지 않은 동안만 제목을 따라 바뀜
+ * 제목에서 읽은 칸은 사람이 고치지 않은 동안만 제목을 따라 바뀜.
+ * 반대로 고른 고객사 하나의 입고 중 ERP 에서 등록한 것은 고객사가 보는 캘린더로 보냄(feed, 12-30 사용자).
+ * 보낸 일정에는 표시(bpErp)를 달아 구글 쪽 코드가 되돌려 보내지 않으므로 두 건이 되지 않음. 구글에서 온 줄은 되보내지 않음
  */
 class SyncController
 {
     private const MAX_EVENTS = 5000;
+    private static ?array $cache = null;
 
     public static function allowed(): bool
     {
@@ -29,7 +32,73 @@ class SyncController
     public static function state(): array
     {
         $s = self::all();
-        return ['connected' => !empty($s['key_hash']), 'at' => $s['push_at'] ?? null, 'stale' => !empty($s['push_at']) && time() - strtotime($s['push_at']) > 3600];
+        $out = self::out();
+        return [
+            'connected' => !empty($s['key_hash']), 'at' => $s['push_at'] ?? null, 'import' => self::importing(),
+            'stale' => self::importing() && !empty($s['push_at']) && time() - strtotime($s['push_at']) > 3600,
+            'out' => $out ? $out + ['at' => $s['out_at'] ?? null, 'error' => $s['out_error'] ?? null] : null,
+        ];
+    }
+
+    /** 구글에서 가져오기를 켜 두었는지 (기본 켜짐) */
+    public static function importing(): bool
+    {
+        return (self::cached()['import'] ?? '1') !== '0';
+    }
+
+    /** 날짜·시간을 구글이 정하는 줄인지 */
+    public static function locked(array $r): bool
+    {
+        return $r['source'] !== null && $r['removed_at'] === null && self::importing();
+    }
+
+    /** 구글로 보낼 고객사와 캘린더. 정하지 않았으면 null */
+    private static function out(): ?array
+    {
+        $s = self::cached();
+        $id = $s['out_calendar'] ?? null;
+        $name = $s['out_customer'] ?? null;
+        return $id && $name ? ['id' => $id, 'customer' => $name, 'calendar' => self::calendars($s)[$id]['name'] ?? ''] : null;
+    }
+
+    /** 구글로 보내는 줄: 고른 고객사의 입고 중 ERP 에서 등록한 것만 */
+    public static function outgoing(array $r): bool
+    {
+        $out = self::out();
+        return $out && $r['kind'] === 'in' && $r['source'] === null && $r['customer_name'] !== null && Title::plain($r['customer_name']) === Title::plain($out['customer']);
+    }
+
+    /** 고객사가 보는 제목. 단가·청구 방식·메모·센터는 넣지 않음 */
+    public static function title(array $r): string
+    {
+        $n = (int)$r['unit_qty'];
+        $unit = $r['unit'] === null ? '' : trim($r['spec'] . ' ' . ($r['unit'] === 'container' ? '컨테이너' : ($r['spec'] === null ? '차량' : ''))) . ($n > 1 ? " {$n}대" : '');
+        $parts = [$r['item'] ?? '입고', $unit, $r['pallets'] ? number_format((int)$r['pallets']) . '파레트' : '', $r['boxes'] ? number_format((int)$r['boxes']) . '박스' : '', $r['handling'] === 'hand' ? '수작업' : ''];
+        return ($r['status'] === 'cancel' ? '[취소] ' : '') . implode(' / ', array_filter($parts, fn($p) => $p !== ''));
+    }
+
+    /**
+     * 구글 쪽 코드가 5분마다 물어 캘린더를 ERP 와 같게 맞춤. 보낸 것을 따로 적어 두지 않고 늘 있어야 할 일정 전체를 주므로
+     * 중간에 끊겨도 다음 번에 맞춰짐. ?done=1 은 맞춘 결과 {error}
+     */
+    public function feed(Request $req): array
+    {
+        InoutController::ready();
+        self::checkKey();
+        if ($req->query('done')) {
+            self::put(['out_at' => date('Y-m-d H:i:s'), 'out_error' => Input::str($req->input(), 'error', 300)]);
+            return ['ok' => true];
+        }
+        $out = self::out();
+        if (!$out) {
+            return ['ok' => true, 'calendar' => null];
+        }
+        $from = date('Y-m-d', strtotime('-30 days'));
+        $to = date('Y-m-d', strtotime('+365 days'));
+        $rows = array_filter(Db::all("SELECT * FROM inouts WHERE kind = 'in' AND source IS NULL AND work_date BETWEEN ? AND ? ORDER BY work_date, id", [$from, $to]), [self::class, 'outgoing']);
+        return ['ok' => true, 'calendar' => $out['id'], 'from' => $from, 'to' => $to, 'events' => array_values(array_map(fn($r) => [
+            'id' => (string)$r['id'], 'date' => $r['work_date'], 'time' => $r['work_time'], 'title' => self::title($r),
+        ], $rows))];
     }
 
     public function show(Request $req): array
@@ -45,7 +114,7 @@ class SyncController
     {
         $this->guard();
         $in = (array)$req->get('calendars');
-        return Db::transaction(function () use ($in) {
+        return Db::transaction(function () use ($in, $req) {
             $cals = self::calendars(self::all(true));
             $filled = 0;
             foreach ($cals as $id => $c) {
@@ -59,8 +128,14 @@ class SyncController
                     }
                 }
             }
-            self::put(['calendars' => json_encode($cals, JSON_UNESCAPED_UNICODE)]);
-            Audit::log('inout', 'calendar', null, 'update', $cals);
+            $id = Input::str((array)$req->get('out'), 'calendar', 191);
+            $name = Input::str((array)$req->get('out'), 'customer', 100);
+            if ($id !== null && (($cals[$id]['kind'] ?? '') !== 'in' || $name === null)) {
+                throw new HttpException(422, $name === null ? '구글로 보낼 고객사를 골라 주세요.' : '받을 입고 캘린더를 목록에서 골라 주세요.');
+            }
+            $set = ['calendars' => json_encode($cals, JSON_UNESCAPED_UNICODE), 'import' => $req->get('import') ? '1' : '0', 'out_calendar' => $id, 'out_customer' => $name];
+            self::put($set);
+            Audit::log('inout', 'calendar', null, 'update', $set);
             return ['filled' => $filled];
         });
     }
@@ -86,10 +161,9 @@ class SyncController
     public function push(Request $req): array
     {
         InoutController::ready();
-        $hash = self::all()['key_hash'] ?? null;
-        $key = $_SERVER['HTTP_X_ERP_KEY'] ?? '';
-        if (!$hash || !hash_equals($hash, hash('sha256', $key))) {
-            throw new HttpException(403, '연결 키가 맞지 않습니다. ERP 입출고 관리의 [구글 캘린더 연결]에서 새 코드를 받아 주세요.');
+        self::checkKey();
+        if (!self::importing()) {
+            return ['ok' => true, 'off' => true]; // 가져오기를 끈 동안은 받아도 넣지 않음
         }
         $id = (string)$req->query('id', '');
         $of = (int)$req->query('of', 1);
@@ -195,6 +269,20 @@ class SyncController
         return $sum;
     }
 
+    private static function checkKey(): void
+    {
+        $hash = self::all()['key_hash'] ?? null;
+        if (!$hash || !hash_equals($hash, hash('sha256', $_SERVER['HTTP_X_ERP_KEY'] ?? ''))) {
+            throw new HttpException(403, '연결 키가 맞지 않습니다. ERP 입출고 관리의 [구글 캘린더 연결]에서 새 코드를 받아 주세요.');
+        }
+    }
+
+    /** 한 요청 안에서 줄마다 다시 읽지 않게 */
+    private static function cached(): array
+    {
+        return self::$cache ??= self::all();
+    }
+
     private static function calendars(array $set): array
     {
         return json_decode((string)($set['calendars'] ?? ''), true) ?: [];
@@ -207,6 +295,7 @@ class SyncController
 
     private static function put(array $data): void
     {
+        self::$cache = null;
         foreach ($data as $k => $v) {
             Db::query('INSERT INTO inout_settings (name, value) VALUES (?, ?) ON DUPLICATE KEY UPDATE value = VALUES(value)', [$k, $v]);
         }
