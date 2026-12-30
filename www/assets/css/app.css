@@ -25,18 +25,22 @@ button { cursor: pointer; }
 .brand img { width: 40px; height: 40px; border-radius: 8px; display: block; }
 .brand b { color: #fff; font-size: 15px; display: block; }
 .brand small { font-size: 12px; color: var(--side-muted); }
-.nav-group { display: flex; flex-direction: column; gap: 2px; }
-.nav-title { font-size: 11px; font-weight: 600; letter-spacing: .06em; color: var(--side-muted); padding: 4px 10px; }
-button.nav-title { display: flex; align-items: center; gap: 6px; width: 100%; border: 0; border-radius: 6px; background: none; font-family: inherit; text-align: left; cursor: pointer; padding: 6px 10px; }
-button.nav-title:hover { background: rgba(255,255,255,.08); color: #fff; }
+/* 묶음마다 --cat 색 하나(app.js MENU_COLORS): 이름 띠·글자·아이콘·고른 메뉴의 왼쪽 줄 (12-30 사용자) */
+.nav-group { --cat: #CBD5E1; display: flex; flex-direction: column; gap: 2px; }
+.nav-title { font-size: 13px; font-weight: 700; letter-spacing: .02em; color: var(--cat); padding: 7px 10px; }
+button.nav-title { display: flex; align-items: center; gap: 6px; width: 100%; margin-bottom: 2px; border: 0; border-left: 4px solid var(--cat); border-radius: 6px; background: rgba(255,255,255,.1); background: color-mix(in srgb, var(--cat) 20%, transparent); font-family: inherit; text-align: left; cursor: pointer; padding: 7px 10px 7px 8px; }
+button.nav-title:hover { background: rgba(255,255,255,.18); background: color-mix(in srgb, var(--cat) 32%, transparent); }
+.side :focus-visible { outline-color: #fff; }
 .nav .nav-title svg { width: 14px; height: 14px; flex: 0 0 14px; margin-left: auto; transition: transform .15s; }
 .nav-group.shut .nav-title svg { transform: rotate(-90deg); }
 .nav-group.shut > :not(.nav-title) { display: none; }
 .nav-group.shut:has([aria-current="page"]) .nav-title { color: #fff; }
+.nav a > svg { color: var(--cat); }
 .nav-group.shut:has(.badge:not([hidden])) .nav-title span::after { content: ""; display: inline-block; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; background: var(--orange); vertical-align: 1px; }
 .nav a, .nav .soon { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 8px; font-size: 14px; text-decoration: none; color: var(--side-text); }
 .nav a:hover { background: rgba(255,255,255,.08); color: #fff; }
-.nav a[aria-current="page"] { background: #fff; color: var(--navy); font-weight: 700; }
+.nav a[aria-current="page"] { background: #fff; color: var(--navy); font-weight: 700; box-shadow: inset 4px 0 0 var(--cat); }
+.nav a[aria-current="page"] > svg { color: inherit; }
 .nav .soon { color: var(--side-muted); }
 .nav .soon em { margin-left: auto; font-style: normal; font-size: 10px; padding: 2px 6px; border-radius: 4px; background: #174386; color: #C3CEE2; }
 .nav svg { width: 18px; height: 18px; flex: 0 0 18px; }

@@ -159,6 +159,11 @@ function layout(current) {
 /** 왼쪽 메뉴 묶음을 폴더처럼 접고 폄 (12-24 사용자). 묶음 이름(.nav-title)이 있으면 저절로 되고, 접은 묶음은 이 기기에 기억.
  *  다른 메뉴로 옮기면 그 메뉴가 든 묶음은 폄. 같은 메뉴 안에서 움직일 때는 접어 둔 그대로 */
 const FOLD_KEY = 'bp_menu_closed';
+/** 묶음마다 다른 색 (12-30 사용자: 카테고리를 색으로 구분). 색은 app.css 의 .nav-group 에서 씀. 새 묶음은 여기에 한 줄 더하면 되고, 없으면 회색 */
+const MENU_COLORS = {
+  정산운영: '#FCD34D', 수송관리: '#7DD3FC', 입출고관리: '#86EFAC', 견적관리: '#F9A8D4', 계약관리: '#C4B5FD', 정산관리: '#FDBA74',
+  인사관리: '#5EEAD4', 비품관리: '#D9F99D', 기준정보: '#93C5FD', 손익관리: '#FDA4AF', 설정: '#CBD5E1',
+};
 let lastMenu = null;
 function foldMenu(current) {
   let closed = [];
@@ -172,6 +177,7 @@ function foldMenu(current) {
     btn.className = 'nav-title';
     btn.innerHTML = `<span>${esc(name)}</span><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>`;
     title.replaceWith(btn);
+    if (MENU_COLORS[name]) group.style.setProperty('--cat', MENU_COLORS[name]);
     const show = () => { const shut = closed.includes(name); group.classList.toggle('shut', shut); btn.setAttribute('aria-expanded', String(!shut)); };
     if (current !== lastMenu && closed.includes(name) && group.querySelector('[aria-current="page"]')) { closed = closed.filter(x => x !== name); save(); }
     btn.onclick = () => { closed = closed.includes(name) ? closed.filter(x => x !== name) : [...closed, name]; save(); show(); };
