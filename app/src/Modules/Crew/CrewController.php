@@ -322,6 +322,97 @@ class CrewController
         return ['added' => $added, 'skipped' => $skipped];
     }
 
+    /**
+     * 설치팀을 창 하나에서 등록 (12-30 사용자): 거래처(직영설치팀)와 팀 정보를 함께 저장.
+     * 이름이나 사업자번호가 같은 거래처가 있으면 만들지 않고 {matches, can_new}를 돌려줌 → 화면에서 고른 것을 partner_id(그 거래처를 씀) 또는 add_new(사업자번호만 같을 때 따로 등록)로 다시 보냄
+     */
+    public function newTeam(Request $req): array
+    {
+        self::guard();
+        if (!Auth::can('master.edit')) {
+            throw new HttpException(403, '거래처를 등록할 권한이 없습니다.');
+        }
+        $in = $req->input();
+        $name = Input::str($in, 'name', 50);
+        $bare = $name === null ? '' : Calc::bare($name);
+        if ($bare === '') {
+            throw HttpException::validation(['name' => '설치팀 이름을 적어 주세요.']);
+        }
+        $biz = PartnerController::bizNo(Input::str($in, 'biz_no', 20));
+        if ($biz !== null && strlen(preg_replace('/\D/', '', $biz)) !== 10) {
+            throw HttpException::validation(['biz_no' => '사업자번호는 숫자 10자리입니다. 없으면 비워 두세요.']);
+        }
+        $found = [];
+        foreach (Db::all('SELECT p.*, ' . self::TEAM . ' AS is_team FROM partners p ORDER BY p.id') as $p) {
+            $byName = Calc::bare($p['name']) === $bare || ($p['short_name'] ?? '') !== '' && Calc::bare($p['short_name']) === $bare;
+            if ($byName || ($biz !== null && $p['biz_no'] !== null && PartnerController::bizNo($p['biz_no']) === $biz)) {
+                if ($byName && $p['is_team']) {
+                    throw HttpException::validation(['name' => '"' . ($p['short_name'] ?: $p['name']) . '" 이름으로 이미 등록된 설치팀입니다' . ($p['status'] === 'active' ? '. 설치팀 정보에서 고치거나, 다른 팀이면 이름을 다르게 적어 주세요.' : "(거래상태 '" . PartnerController::STATUSES[$p['status']] . "'). 거래처 관리에서 거래중으로 바꿔 주세요.")]);
+                }
+                $found[(int)$p['id']] = $p + ['by_name' => $byName];
+            }
+        }
+        $use = Input::int($in, 'partner_id');
+        $canNew = !array_filter($found, fn($p) => $p['by_name']);
+        if ($found && !($use !== null && isset($found[$use])) && !($canNew && Input::bool($in, 'add_new'))) {
+            return ['can_new' => $canNew, 'matches' => array_values(array_map(fn($p) => ['id' => (int)$p['id'], 'name' => $p['short_name'] ?: $p['name'], 'full_name' => $p['name'], 'biz_no' => $p['biz_no'], 'by_name' => $p['by_name'],
+                'why_not' => $p['is_team'] ? '이미 등록된 설치팀' : ($p['status'] === 'active' ? null : "거래상태가 '" . PartnerController::STATUSES[$p['status']] . "'")], $found))];
+        }
+        $old = $use === null ? null : ($found[$use] ?? null);
+        if ($old && ($old['is_team'] || $old['status'] !== 'active')) {
+            throw HttpException::validation(['name' => '이 거래처는 설치팀으로 새로 등록할 수 없습니다. 거래처 관리에서 상태를 확인해 주세요.']);
+        }
+        $contact = ['name' => Input::str($in, 'rep_name', 50), 'phone' => Input::str($in, 'phone', 30)];
+        return ['id' => Db::transaction(function () use ($in, $name, $biz, $old, $contact) {
+            if ($old) {
+                $id = (int)$old['id'];
+                $in = self::keepOld($id, $in);
+                self::makeTeam($old, $biz, $contact);
+            } else {
+                try { // 약칭은 적은 이름 그대로("02.이름"), 상호명은 번호를 뺀 이름
+                    $id = PartnerController::save(['name' => trim(preg_replace('/^\s*\d+\s*[.)_-]\s*/u', '', $name)), 'short_name' => $name, 'biz_no' => $biz, 'is_carrier' => 1, 'carrier_roles' => ['crew'], 'contacts' => $contact['phone'] === null ? [] : [$contact]]);
+                } catch (HttpException $e) {
+                    throw isset($e->fields['short_name']) ? HttpException::validation(['name' => $e->fields['short_name']]) : $e;
+                }
+            }
+            if (($in['company_id'] ?? null) === 'self') {
+                $in['company_id'] = $id;
+            }
+            Team::save($id, $in);
+            return $id;
+        })];
+    }
+
+    /** 이미 있는 거래처를 직영설치팀으로도 씀. 다른 내용은 그대로 두고 비어 있는 사업자번호·담당자만 채움 */
+    private static function makeTeam(array $p, ?string $biz, array $contact): void
+    {
+        $id = (int)$p['id'];
+        // 종류를 정하지 않은 협력사는 "직영설치팀" 하나만 되면 배차·계약의 협력사 목록에서 빠지므로 "설치"도 함께
+        $roles = PartnerController::roles(($p['carrier_roles'] ?: ($p['is_carrier'] ? 'install' : '')) . ',crew');
+        $set = ['is_carrier' => 1, 'carrier_roles' => implode(',', $roles)] + (($p['biz_no'] ?? '') === '' && $biz !== null ? ['biz_no' => $biz] : []);
+        Db::update('partners', $set + ['updated_at' => date('Y-m-d H:i:s')], $id);
+        if ($contact['phone'] !== null && !Db::value('SELECT id FROM partner_contacts WHERE partner_id = ? LIMIT 1', [$id])) {
+            Db::insert('partner_contacts', $contact + ['partner_id' => $id, 'is_primary' => 1, 'sort' => 0]);
+        }
+        PartnerController::syncLinks($id);
+        Audit::log('transport', 'partner', $id, 'update', Audit::diff($p, $set) + ['via' => '설치팀 등록']);
+    }
+
+    /** 전에 설치팀이었던 거래처면 이번에 비워 둔 칸은 전에 적은 것을 살림 */
+    private static function keepOld(int $id, array $in): array
+    {
+        $old = Team::of(Team::all(), $id);
+        foreach (['company_id', 'team_name', 'rep_name', 'birth_on', 'contract_on', 'pay_type', 'pay_day'] as $k) {
+            if (($in[$k] ?? '') === '' && $old[$k] !== null) {
+                $in[$k] = $old[$k];
+            }
+        }
+        if (Team::cars($in['cars'] ?? []) === null) {
+            $in['cars'] = $old['cars'];
+        }
+        return $in;
+    }
+
     /** 그 달을 잠그고 확정했는지 돌려줌 (트랜잭션 안에서) */
     private static function lock(string $ym): bool
     {

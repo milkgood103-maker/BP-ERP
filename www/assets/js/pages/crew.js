@@ -24,7 +24,7 @@ const coTable = list => `<table class="t crew"><thead><tr><th>소속사</th><th 
 const teamsIn = l => new Set(l.filter(x => INPUT.some(k => x[k])).map(x => x.id)).size;
 const coSheet = list => companies(list).map(c => { const l = list.filter(x => coOf(x) === c); return [{ v: c, s: 'cell' }, { v: teamsIn(l), s: 'num' }, ...COLS.map(k => ({ v: sum(l, k.k) || 0, s: 'num' }))]; });
 // 상단 요약 여섯 칸과 순서 (12-30 사용자). 전체 매입 = 표의 합계(수수료 빼기 전). 다른 뜻이면 k 만 바꾸면 됨
-const SUMMARY = [{ k: 'gross', l: '전체 매입', sub: () => '수수료를 빼기 전 합계' }, { k: 'cod', l: '착불비' }, { k: 'pay', l: '실지급액', main: 1 }, { k: 'supply', l: '공급가액' }, { k: 'fee', l: '수수료' }, { k: 'vat', l: '부가세', sub: v => v('income') ? `소득세(3.3%) ${won(v('income'))} 별도` : '' }];
+const SUMMARY = [{ k: 'gross', l: '전체 매입', sub: () => '수수료를 빼기 전 합계' }, { k: 'cod', l: '착불비' }, { k: 'pay', l: '실지급액', main: 1 }, { k: 'fee', l: '수수료' }, { k: 'supply', l: '공급가액' }, { k: 'vat', l: '부가세', sub: v => v('income') ? `소득세(3.3%) ${won(v('income'))} 별도` : '' }];
 /** v = 칸 → 금액, note = 실지급액 아래 글 */
 const summary = (v, note) => `<div class="kpis crew-kpis" data-kpis>${SUMMARY.map(c => { const sub = c.main ? note : c.sub?.(v); return `<div class="kpi${c.main ? ' dark' : ''}"><span class="l">${c.l}</span><span class="v">${won(v(c.k))}<small> 원</small></span>${sub ? `<span class="sub">${sub}</span>` : ''}</div>`; }).join('')}</div>`;
 // 저장하지 않은 달은 다른 메뉴에 다녀와도 남김 (로그인한 사람마다)
@@ -219,11 +219,7 @@ async function monthly(box, actions, ym, go) {
     if (!confirm(ask)) return;
     try { await api(`/crew/${what}`, { method: 'POST', body: { ym } }); await reload(done); } catch (e) { fail(e); }
   }
-  /** 거래처로 등록한 뒤 바로 지급 방식·지급일·계좌를 고르게 함 */
-  function addTeam() {
-    const had = r.items.map(t => t.id);
-    editPartner({ ...newPartner(), is_carrier: 1, roles: ['crew'] }, { onSaved: async () => { await reload(); const t = r.items.find(x => !had.includes(x.id)); if (t) setup(t); } });
-  }
+  function addTeam() { editTeam(NEW, r, () => reload('등록했습니다.')); }
 
   /** 이체에 쓰게 전체 계좌번호를 함께 넣음 (받은 사람은 이력에 남음). 임시직은 급여 관리에서 이체하므로 계좌를 넣지 않음 */
   async function excel() {
@@ -304,11 +300,7 @@ async function teamList(box, actions, ym, go) {
   if (co && !r.items.some(t => coOf(t) === co)) co = '';
   const shown = () => r.items.filter(t => !co || coOf(t) === co);
   actions.innerHTML = `${r.items.length ? `<button type="button" class="btn" data-info-xlsx>${icon.down}엑셀 다운로드</button>` : ''}${r.items.some(t => t.account) ? '<button type="button" class="btn" data-full>계좌번호 전체 보기</button>' : ''}${r.can_add ? `<button type="button" class="btn primary" data-new>${icon.plus}설치팀 등록</button>` : ''}`;
-  actions.querySelector('[data-new]')?.addEventListener('click', () => editPartner({ ...newPartner(), is_carrier: 1, roles: ['crew'] }, { onSaved: async () => {
-    const now = await api('/crew/teams'), t = now.items.find(x => !r.items.some(y => y.id === x.id));
-    await reload();
-    if (t) editTeam(t, now, () => reload('저장했습니다.'));
-  } }));
+  actions.querySelector('[data-new]')?.addEventListener('click', () => editTeam(NEW, r, () => reload('등록했습니다.')));
   actions.querySelector('[data-full]')?.addEventListener('click', async e => {
     try { full = Object.keys(full).length ? {} : await fullAccounts(r.items); e.target.textContent = Object.keys(full).length ? '계좌번호 가리기' : '계좌번호 전체 보기'; draw(); } catch (err) { fail(err); }
   });
@@ -339,10 +331,17 @@ async function teamList(box, actions, ym, go) {
   }
 }
 
-/** 팀 정보 창. 계좌번호는 비워 두면 저장한 것 그대로 */
+/** 팀 정보 창. 계좌번호는 비워 두면 저장한 것 그대로. NEW 를 주면 등록 창: 거래처(직영설치팀)까지 한 번에 만듦 (12-30 사용자) */
+const NEW = { cars: [], pay_month: 1 };
 function editTeam(t, { banks, companies: list, others = [], can_add: canAdd, car_types: carTypes = [], car_tons: carTons = [], can_rrn: canRrn }, saved) {
   const plain = location.protocol === 'http:' && !['localhost', '127.0.0.1'].includes(location.hostname), dis = plain ? ' disabled' : '';
-  const m = modal(`${t.name} 설치팀 정보`, `<form class="grid g2" novalidate><label class="field"><span style="display:flex;justify-content:space-between;align-items:center">소속사${canAdd ? '<button type="button" class="btn link sm" data-company-new style="height:20px;padding:0">+ 협력사 등록</button>' : ''}</span><select class="inp" name="company_id" aria-label="소속사">${options(list, t.company_id, { empty: '선택' })}</select><span class="sub"${t.company_old ? ' style="color:var(--orange)"' : ''}>${t.company_old ? `전에 적은 "${esc(t.company_old)}"을(를) 협력사에서 다시 골라 주세요` : '거래처 관리에 등록한 협력사와 직영설치팀에서 고릅니다'}</span></label>
+  // 아직 없는 팀은 "팀 자신"을 번호로 고를 수 없어 self 로 보냄
+  const picks = () => t.id ? list : [{ id: 'self', name: '이 설치팀 자신', full_name: '자기 회사 이름으로 일하는 팀' }, ...list];
+  let done = false, first = '';
+  // 소속사 칸은 label 로 감싸지 말 것: label 안에서는 이름을 눌러 골라도 첫 버튼([+ 협력사 등록])이 함께 눌림 (v361~v369 의 오류)
+  const m = modal(t.id ? `${t.name} 설치팀 정보` : '설치팀 등록', `<form class="grid g2" novalidate>${t.id ? '' : `<label class="field" style="grid-column:1/-1">설치팀 이름 (필수)<input class="inp" name="name" maxlength="50" autocomplete="off" placeholder="예: 17.홍길동"><span class="sub">거래처 관리에도 직영설치팀으로 함께 등록됩니다</span></label><div data-dup style="grid-column:1/-1" hidden></div>
+      <label class="field">사업자번호<input class="inp" name="biz_no" maxlength="20" inputmode="numeric" autocomplete="off" placeholder="없으면 비워 두세요"></label><label class="field">연락처<input class="inp" name="phone" maxlength="30" inputmode="tel" autocomplete="off"></label>`}
+      <div class="field"><span style="display:flex;justify-content:space-between;align-items:center">소속사${canAdd ? '<button type="button" class="btn link sm" data-company-new style="height:20px;padding:0">+ 협력사 등록</button>' : ''}</span><select class="inp" name="company_id" aria-label="소속사">${options(picks(), t.company_id, { empty: '선택' })}</select><span class="sub"${t.company_old ? ' style="color:var(--orange)"' : ''}>${t.company_old ? `전에 적은 "${esc(t.company_old)}"을(를) 협력사에서 다시 골라 주세요` : '거래처 관리에 등록한 협력사와 직영설치팀에서 고릅니다'}</span></div>
       <label class="field">팀명<input class="inp" name="team_name" maxlength="100" autocomplete="off" value="${esc(t.team_name || '')}"></label>
       <label class="field">대표자 성명<input class="inp" name="rep_name" maxlength="50" autocomplete="off" value="${esc(t.rep_name || '')}" placeholder="${esc(t.ceo_name || '')}"><span class="sub">계약서와 동의서를 받는 대표자 개인${t.ceo_name ? '. 비우면 거래처의 대표자명을 씁니다' : ''}</span></label>
       <label class="field">대표자 생년월일<input class="inp" type="date" name="birth_on" min="1900-01-01" max="${today()}" value="${esc(t.birth_on || '')}"></label>
@@ -357,7 +356,7 @@ function editTeam(t, { banks, companies: list, others = [], can_add: canAdd, car
       ${canRrn ? `<div class="field" data-rrn-box hidden><label for="crew-rrn">주민등록번호</label><span style="display:flex;gap:6px"><input class="inp" id="crew-rrn" name="rrn" inputmode="numeric" autocomplete="off" maxlength="14" placeholder="${esc(t.rrn || '000000-0000000')}"${dis}>${t.rrn ? `<button type="button" class="btn sm" data-rrn-see style="align-self:center"${dis}>전체 보기</button>` : ''}</span><span class="sub" data-rrn-note></span>${t.rrn ? '<label class="ck"><input type="checkbox" name="rrn_delete"> 저장된 주민등록번호 지우기</label>' : ''}</div>` : ''}
       ${t.company_old ? '<label class="ck"><input type="checkbox" name="company_clear"> 전에 적은 소속사 이름 지우기</label>' : ''}
       ${t.account ? '<label class="ck"><input type="checkbox" name="account_delete"> 저장된 계좌 지우기</label>' : ''}${plain ? '<span class="sub">계좌번호와 주민등록번호는 https 주소로 접속해야 넣을 수 있습니다.</span>' : ''}</form>`,
-  { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>저장</button>' });
+  { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>' + (t.id ? '저장' : '등록') + '</button>', canClose: () => done || snap() === first || confirm('저장하지 않은 내용이 있습니다. 닫을까요?') });
   const f = m.el.querySelector('form'), ok = m.el.querySelector('[data-ok]');
   // 차량은 여러 대까지. 이름 없는 칸이라 저장할 때 따로 모음
   const pick = (k, name, list, v = '') => `<span style="min-width:0"><select class="inp" data-${k} aria-label="${name}"><option value="">${name}</option>${[...new Set([...list, v])].filter(Boolean).map(x => `<option value="${esc(x)}"${x === v ? ' selected' : ''}>${esc(x)}</option>`).join('')}<option value="*">직접 적기</option></select></span>`;
@@ -377,7 +376,7 @@ function editTeam(t, { banks, companies: list, others = [], can_add: canAdd, car
   (t.cars?.length ? t.cars : [{}]).forEach(addCar);
   m.el.querySelector('[data-car-add]').onclick = () => { addCar(); cars.lastElementChild.querySelector('[data-ton]').focus(); };
   let typed = ''; // 소속사로 찾다가 못 찾은 이름
-  combo(f.company_id, { placeholder: '협력사 이름을 적어 찾기', extra: o => { const c = list.find(c => String(c.id) === o.value); return c ? [[c.full_name === c.name ? '' : c.full_name, c.id === t.id ? '이 팀 자신' : c.crew ? '직영설치팀' : ''].filter(Boolean).join(' · '), c.full_name] : ''; },
+  combo(f.company_id, { placeholder: '협력사 이름을 적어 찾기', extra: o => { const c = picks().find(c => String(c.id) === o.value); return c ? [[c.full_name === c.name ? '' : c.full_name, c.id === t.id ? '이 팀 자신' : c.crew ? '직영설치팀' : ''].filter(Boolean).join(' · '), c.full_name] : ''; },
     none: x => whyNot(x, list, others), miss: x => { typed = x; toast(whyNot(x, list, others), true); } });
   // 거래처를 다른 창에서 등록했거나 화면을 오래 켜 두었어도 새 목록에서 고르게, 창을 열 때와 돌아올 때 다시 받음
   const fresh = async added => {
@@ -385,7 +384,7 @@ function editTeam(t, { banks, companies: list, others = [], can_add: canAdd, car
     if (!m.el.isConnected) return;
     ({ companies: list, others } = r);
     const news = list.filter(c => !had.has(c.id)), now = added && news.length === 1 ? String(news[0].id) : f.company_id.value;
-    f.company_id.innerHTML = options(list, now, { empty: '선택' });
+    f.company_id.innerHTML = options(picks(), now, { empty: '선택' });
     if (added) { f.company_id.value = now; typed = ''; } // 칸 글자도 바꿈. 아닐 때는 적던 글자를 그대로 둠
   };
   const back = () => { if (!m.el.isConnected) removeEventListener('focus', back); else if (!document.querySelector('#partner-form')) fresh().catch(() => {}); };
@@ -411,14 +410,32 @@ function editTeam(t, { banks, companies: list, others = [], can_add: canAdd, car
   const years = () => { m.el.querySelector('[data-served]').innerHTML = served(f.contract_on.value, t.status || t.off); };
   f.contract_on.addEventListener('input', years); f.contract_on.addEventListener('change', years); years();
   f.account.oninput = () => { const x = f.account.value.replace(/[^\d-]/g, ''); if (x !== f.account.value) f.account.value = x; };
-  const go = async () => {
+  const body = () => ({ ...formData(f), cars: [...cars.children].map(x => ({ ton: x.querySelector('[data-ton]').value, type: x.querySelector('[data-type]').value, no: x.querySelector('[data-no]').value })) });
+  const snap = () => JSON.stringify(body());
+  first = snap();
+  // 이름이나 사업자번호가 같은 거래처가 있으면 중복으로 만들지 않고 그것을 쓸지 물음
+  const dup = m.el.querySelector('[data-dup]');
+  const ask = r => {
+    dup.innerHTML = `<div class="notice" style="display:flex;flex-direction:column;align-items:stretch;gap:10px"><b>${r.matches.some(x => x.by_name) ? '이름이 같은' : '사업자번호가 같은'} 거래처가 이미 있습니다</b>${r.matches.map(x => `<div style="display:flex;gap:12px;align-items:center;justify-content:space-between"><span>${esc(x.name)}${x.full_name !== x.name ? ` <span class="sub">${esc(x.full_name)}</span>` : ''}<span class="sub"> · 사업자번호 ${x.biz_no ? esc(bizNo(x.biz_no)) : '없음'}</span></span>${x.why_not ? `<span class="sub">${esc(x.why_not)}</span>` : `<button type="button" class="btn sm primary" data-use="${x.id}">이 거래처로 등록</button>`}</div>`).join('')}
+      <span class="sub">${r.matches.some(x => !x.why_not) ? '그 거래처의 내용은 그대로 두고 직영설치팀으로도 쓰게 됩니다. ' : ''}${r.can_new ? '같은 사업자번호의 다른 팀이면 새로 등록하세요.' : '다른 팀이면 이름을 다르게 적어 주세요.'}</span>${r.can_new ? '<button type="button" class="btn sm" data-add-new style="align-self:flex-start">다른 팀으로 새로 등록</button>' : ''}</div>`;
+    dup.hidden = false;
+    dup.querySelectorAll('[data-use]').forEach(b => { b.onclick = () => go({ partner_id: Number(b.dataset.use) }); });
+    dup.querySelector('[data-add-new]')?.addEventListener('click', () => go({ add_new: 1 }));
+    dup.scrollIntoView({ block: 'nearest' });
+  };
+  if (dup) ['name', 'biz_no'].forEach(k => f.querySelector(`[name=${k}]`).addEventListener('input', () => { dup.hidden = true; }));
+  const go = async (more = {}) => {
     if (ok.disabled) return;
     ok.disabled = true;
-    try { await api(`/crew/teams/${t.id}`, { method: 'PUT', body: { ...formData(f), cars: [...cars.children].map(x => ({ ton: x.querySelector('[data-ton]').value, type: x.querySelector('[data-type]').value, no: x.querySelector('[data-no]').value })) } }); } catch (e) { ok.disabled = false; showErrors(f, e); return; }
+    try {
+      const r = await api(t.id ? `/crew/teams/${t.id}` : '/crew/teams/new', { method: t.id ? 'PUT' : 'POST', body: { ...body(), ...more } });
+      if (r.matches) { ok.disabled = false; f.querySelectorAll('.err').forEach(x => x.remove()); f.querySelectorAll('.has-err').forEach(x => x.classList.remove('has-err')); ask(r); return; }
+    } catch (e) { ok.disabled = false; if (dup) dup.hidden = true; showErrors(f, e); f.querySelector('.err')?.scrollIntoView({ block: 'nearest' }); return; }
+    done = true;
     m.close();
     try { await saved(); } catch (e) { fail(e); }
   };
-  ok.onclick = go; f.onsubmit = e => { e.preventDefault(); go(); };
+  ok.onclick = () => go(); f.onsubmit = e => { e.preventDefault(); go(); };
 }
 
 /* ---------- 연도별 누계 ---------- */

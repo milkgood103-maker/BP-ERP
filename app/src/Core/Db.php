@@ -116,6 +116,9 @@ class Db
     public static function transaction(callable $fn, int $tries = 1)
     {
         $pdo = self::pdo();
+        if ($pdo->inTransaction()) { // 이미 묶여 있으면 바깥 것에 함께 묶음 (하나라도 실패하면 바깥에서 모두 되돌림)
+            return $fn();
+        }
         $pdo->beginTransaction();
         try {
             $result = $fn();
