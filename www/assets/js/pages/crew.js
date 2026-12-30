@@ -67,7 +67,7 @@ async function monthly(box, actions, ym, go) {
     actions.querySelector('[data-paste]')?.addEventListener('click', () => paste());
     actions.querySelector('[data-save]')?.addEventListener('click', save);
     actions.querySelector('[data-xlsx]')?.addEventListener('click', excel);
-    actions.querySelector('[data-confirm]')?.addEventListener('click', () => mark('confirm', `${ymText(ym)} 설치팀 정산을 확정할까요?\n확정하면 풀기 전에는 고칠 수 없습니다.`, '확정했습니다.'));
+    actions.querySelector('[data-confirm]')?.addEventListener('click', () => mark('confirm', `${ymText(ym)} 설치팀 정산을 확정할까요?\n확정하면 풀기 전에는 고칠 수 없습니다.${r.items.some(t => t.saved && t.tax === 'income') ? '\n임시직 팀은 급여 관리의 지급일로 넘어갑니다.' : ''}`, '확정했습니다.'));
     actions.querySelector('[data-release]')?.addEventListener('click', () => mark('release', `${ymText(ym)} 확정을 풀까요?`, '확정을 풀었습니다.'));
     if (!r.items.length) {
       box.innerHTML = `<section class="card"><div class="empty">직영설치팀으로 등록한 거래처가 없습니다.<br>거래처 관리에서 협력사 종류를 "직영설치팀"으로 고르면 여기에 나옵니다.<br><br>${r.can_add ? '<button type="button" class="btn primary" data-new>설치팀 등록</button> ' : ''}<button type="button" class="btn" data-paste2>엑셀 표로 한 번에 등록</button></div></section>`;
@@ -81,7 +81,7 @@ async function monthly(box, actions, ym, go) {
     box.innerHTML = `<div data-kpis></div>
       <section class="card"><div class="card-h"><h2>${ymText(ym)} 설치팀 정산</h2>${days.some(d => d !== '-') ? `<select class="inp sm" data-only aria-label="지급일로 보기" style="width:190px"><option value="">지급일 전체</option>${days.map(d => `<option value="${d}"${d === only ? ' selected' : ''}>${d === '-' ? '지급일 없음' : d} (${r.items.filter(t => (rowOf(t).pay_on || '-') === d).length}팀)</option>`).join('')}</select>` : ''}${locked() ? `<span class="pill green">확정</span><span class="sub">${esc(r.confirmed_at.slice(0, 16))}${r.confirmed_by ? ` · ${esc(r.confirmed_by)}` : ''}</span>` : '<span class="sub" data-dirty></span>'}${r.can_add && !locked() ? '<button type="button" class="btn sm" data-new style="margin-left:auto">+ 설치팀 등록</button>' : ''}</div>
       <div class="scroll-x"><table class="t crew"><thead><tr><th>설치팀</th>${COLS.map(c => `<th class="r${pin(c.k)}">${head(c)}</th>${c.k === 'supply' ? '<th>지급 방식</th>' : ''}`).join('')}<th>지급일</th><th>계좌</th><th>계약일</th><th>메모</th></tr></thead>
-      <tbody>${list.map((t, y) => { const v = rowOf(t); return `<tr data-id="${t.id}"><td><b>${esc(t.name)}</b>${t.off ? `<div class="sub" style="color:var(--orange)">${esc(t.off)}</div>` : ''}</td>${COLS.map(c => c.in
+      <tbody>${list.map((t, y) => { const v = rowOf(t); return `<tr data-id="${t.id}"><td><b>${esc(t.name)}</b>${t.off ? `<div class="sub" style="color:var(--orange)">${esc(t.off)}</div>` : ''}<div class="sub" data-hand></div></td>${COLS.map(c => c.in
         ? `<td><input class="inp sm num${FEW.includes(c.k) ? ' few' : ''}" data-k="${c.k}" data-y="${y}" value="${v[c.k] ? comma(v[c.k]) : ''}" inputmode="text" ${dis} aria-label="${esc(t.name)} ${c.l}"></td>`
         : `<td class="r${pin(c.k)}" data-o="${c.k}"></td>${c.k === 'supply' ? `<td><select class="inp sm" data-k="tax" ${dis} aria-label="${esc(t.name)} 지급 방식" style="width:172px">${Object.entries(TAX).map(([k, l]) => `<option value="${k}"${v.tax === k ? ' selected' : ''}>${l}</option>`).join('')}</select></td>` : ''}`).join('')}
         <td><input class="inp sm" type="date" data-k="pay_on" value="${esc(v.pay_on || '')}" ${dis} aria-label="${esc(t.name)} 지급일" style="width:140px"></td><td><button type="button" class="btn ${t.account ? 'link ' : ''}sm" data-team title="계좌·계약일 넣기와 고치기">${t.account ? `${esc(t.bank)} ${esc(t.account)}${t.holder ? ` ${esc(t.holder)}` : ''}` : '계좌 넣기'}</button></td><td>${esc(t.contract_on || '—')}</td>
@@ -115,12 +115,14 @@ async function monthly(box, actions, ym, go) {
   function refresh(id, all = true) {
     const v = rowOf(r.items.find(t => t.id === id)), tr = box.querySelector(`tr[data-id="${id}"]`);
     tr.querySelectorAll('[data-o]').forEach(td => { const k = td.dataset.o, x = amount(v[k]); td.innerHTML = STRONG.includes(k) ? `<b>${x}</b>` : x; });
+    // 임시직은 급여 관리에서 지급 (12-30 사용자)
+    tr.querySelector('[data-hand]').innerHTML = v.tax !== 'income' ? '' : v.payroll ? `<a href="#/payroll/run/${v.payroll}">급여 관리에서 확정함</a>` : locked() && v.saved && v.pay_on ? `<a href="#/payroll/run/${v.pay_on}">급여 관리로 넘김</a>` : '급여 관리에서 지급';
     if (all) totals();
   }
   function totals() {
     const list = rows(), n = Object.keys(draft).length, t = Object.fromEntries(COLS.map(c => [c.k, sum(list, c.k)]));
     box.querySelectorAll('[data-s]').forEach(td => { td.innerHTML = amount(t[td.dataset.s]); });
-    box.querySelector('[data-kpis]').outerHTML = `<div class="kpis" data-kpis><div class="kpi dark"><span class="l">실지급</span><span class="v">${won(t.pay)}<small> 원</small></span><span class="sub">${list.filter(x => INPUT.some(k => x[k])).length}팀</span></div>
+    box.querySelector('[data-kpis]').outerHTML = `<div class="kpis" data-kpis><div class="kpi dark"><span class="l">실지급</span><span class="v">${won(t.pay)}<small> 원</small></span><span class="sub">${list.filter(x => INPUT.some(k => x[k])).length}팀${list.some(x => x.tax === 'income' && x.pay) ? ` · 급여 관리에서 지급 ${won(sum(list.filter(x => x.tax === 'income'), 'pay'))}원 포함` : ''}</span></div>
       <div class="kpi"><span class="l">공급가액</span><span class="v">${won(t.supply)}<small> 원</small></span><span class="sub">부가세 ${won(t.vat)}${t.income ? ` · 기타소득세 ${won(t.income)}` : ''}</span></div>
       <div class="kpi"><span class="l">수수료</span><span class="v">${won(t.fee)}<small> 원</small></span></div><div class="kpi"><span class="l">착불비(기지급금)</span><span class="v">${won(t.cod)}<small> 원</small></span></div></div>`;
     const d = box.querySelector('[data-dirty]');
@@ -150,13 +152,13 @@ async function monthly(box, actions, ym, go) {
     editPartner({ ...newPartner(), is_carrier: 1, roles: ['crew'] }, { onSaved: async () => { await reload(); const t = r.items.find(x => !had.includes(x.id)); if (t) setup(t); } });
   }
 
-  /** 이체에 쓰게 전체 계좌번호를 함께 넣음 (받은 사람은 이력에 남음) */
+  /** 이체에 쓰게 전체 계좌번호를 함께 넣음 (받은 사람은 이력에 남음). 임시직은 급여 관리에서 이체하므로 계좌를 넣지 않음 */
   async function excel() {
-    const list = rows(), acc = await fullAccounts(list).catch(fail);
+    const list = rows(), acc = await fullAccounts(list.filter(v => v.tax !== 'income')).catch(fail);
     if (!acc) return;
     const cols = COLS.map(c => c.k);
     download(makeStyledXlsx([[{ v: `${ymText(ym)} 설치팀 정산${only ? ` · 지급일 ${only === '-' ? '없음' : only}` : ''}${locked() ? '' : ' (확정 전)'}`, s: 'title' }], [], ['설치팀', ...COLS.map(head), '지급 방식', '지급일', '은행', '계좌번호', '예금주', '계약일', '메모'].map(v => ({ v, s: 'head' })),
-      ...list.map(v => [{ v: v.name, s: 'cell' }, ...cols.map(k => ({ v: v[k] || 0, s: 'num' })), ...[TAX[v.tax], v.pay_on, acc[v.id]?.bank, acc[v.id]?.account, acc[v.id]?.holder, v.contract_on, v.memo].map(x => ({ v: x || '', s: 'cell' }))]),
+      ...list.map(v => [{ v: v.name, s: 'cell' }, ...cols.map(k => ({ v: v[k] || 0, s: 'num' })), ...[TAX[v.tax], v.pay_on, v.tax === 'income' ? '급여 관리에서 지급' : acc[v.id]?.bank, acc[v.id]?.account, acc[v.id]?.holder, v.contract_on, v.memo].map(x => ({ v: x || '', s: 'cell' }))]),
       [{ v: '합계', s: 'head' }, ...cols.map(k => ({ v: sum(list, k), s: 'num' })), ...Array(7).fill({ v: '', s: 'cell' })]],
     { sheet: `${Number(ym.slice(5))}월`, widths: [16, ...cols.map(() => 13), 20, 13, 13, 20, 13, 13, 24], merges: ['A1:V1'], heights: { 1: 34 }, landscape: true }), `설치팀정산_${ym}.xlsx`);
   }

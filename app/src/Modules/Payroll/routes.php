@@ -1,4 +1,5 @@
 <?php
+use App\Modules\Payroll\CrewPay;
 use App\Modules\Payroll\PayrollController;
 
 /** @var App\Core\Router $router */
@@ -18,6 +19,10 @@ $router->add('POST', '/payroll/send', [PayrollController::class, 'send'], 'payro
 $router->add('GET', '/payroll/ledger-mail', [PayrollController::class, 'ledgerTo'], 'payroll.manage');
 $router->add('POST', '/payroll/ledger-mail', [PayrollController::class, 'ledgerMail'], 'payroll.manage');
 $router->add('POST', '/payroll/transfer', [PayrollController::class, 'transfer'], 'payroll.manage');
+// 임시직 설치팀 (12-30). {id}/release 보다 앞에 둘 것
+$router->add('PUT', '/payroll/crew/payer', [CrewPay::class, 'payer'], 'payroll.manage');
+$router->add('POST', '/payroll/crew/confirm', [CrewPay::class, 'confirm'], 'payroll.manage');
+$router->add('POST', '/payroll/crew/release', [CrewPay::class, 'release'], 'payroll.manage');
 $router->add('POST', '/payroll/{id}/release', [PayrollController::class, 'release'], 'payroll.manage');
 $router->add('GET', '/payroll/history', [PayrollController::class, 'history'], 'payroll.manage');
 $router->add('GET', '/payroll/staff', [PayrollController::class, 'staff'], 'payroll.manage');

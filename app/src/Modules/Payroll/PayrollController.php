@@ -55,7 +55,8 @@ class PayrollController
         unset($x);
         $rate = array_filter(Settings::rates(), fn($r) => $r['effective_on'] <= $payOn);
         return ['rate_note' => ($r = end($rate)) && $r['effective_on'] === '2027-01-01' && (float)$r['data']['employ'] === .009 && str_contains((string)$r['note'], '인상안') ? '2027년 고용보험 근로자 요율이 0.9%로 들어 있습니다. 1.0%로 올리는 안이 공포됐는지 확인하고 [급여 기준]의 요율에서 맞춰 주세요. 0.9% 그대로면 그 줄의 비고를 지우면 이 안내가 사라집니다.' : null,
-            'pay_on' => $payOn, 'items' => $items, 'unknown' => $this->unknown($targets, $payOn), 'next' => $this->nextDays(), 'leavers' => $this->leavers(), 'today' => date('Y-m-d')];
+            'pay_on' => $payOn, 'items' => $items, 'unknown' => $this->unknown($targets, $payOn), 'next' => $this->nextDays(), 'leavers' => $this->leavers(), 'today' => date('Y-m-d'),
+            'crew' => CrewPay::on($payOn), 'crew_lost' => CrewPay::lost(), 'payers' => Affiliation::payers()];
     }
 
     /** 직원마다 이 지급일 전에 확정한 마지막 급여 (퇴사 정산 제외) @return array<int,array{gross:int,pay_on:string}> */
@@ -242,15 +243,16 @@ class PayrollController
         $this->ready();
         header('Cache-Control: no-store');
         $ids = array_values(array_unique(array_map('intval', (array)$req->get('ids', []))));
-        if (!$ids || count($ids) > 1000) {
+        $crew = CrewPay::keys($req->get('crew'));
+        if ((!$ids && !$crew) || count($ids) + count($crew) > 1000) {
             throw new HttpException(422, '확정한 직원을 골라 주세요.');
         }
         $other = Input::bool($req->input(), 'other'); // 예금주가 직원 이름과 다른 사람도 넣기
-        $marks = implode(',', array_fill(0, count($ids), '?'));
+        $marks = implode(',', array_fill(0, max(1, count($ids)), '?'));
         $key = fn(?string $s) => mb_strtolower(preg_replace('/\s+/u', '', (string)$s));
         $before = $this->transferred();
         $groups = $skip = $files = [];
-        $slips = Db::all("SELECT id, user_id, result FROM payroll_slips WHERE id IN ($marks) ORDER BY id", $ids);
+        $slips = Db::all("SELECT id, user_id, result FROM payroll_slips WHERE id IN ($marks) ORDER BY id", $ids ?: [0]);
         usort($slips, fn($a, $b) => $this->place((int)$a['user_id']) <=> $this->place((int)$b['user_id']));
         foreach ($slips as $s) {
             $r = json_decode($s['result'] ?? '', true);
@@ -278,6 +280,20 @@ class PayrollController
             $groups[$payer][] = ['name' => $name, 'holder' => $a['holder'], 'bank' => $a['bank'], 'account' => StaffPrivate::tail($a['account']), 'amount' => $r['net'], 'from' => $r['from'], 'to' => $r['to'], 'got' => $before[(int)$s['id']] ?? null];
             $files[$payer][] = ['slip' => (int)$s['id'], 'amount' => $r['net']] + $a;
         }
+        // 임시직 설치팀 (12-30 사용자): 급여 관리에서 확정한 것만
+        foreach (CrewPay::confirmed($crew) as $k => $x) {
+            [$a, $why, $differs] = $x['net'] <= 0 ? [null, '줄 금액이 0원 이하', false] : CrewPay::account($x);
+            if ($why === null && $differs && !$other) {
+                $why = '예금주가 팀 이름과 다름 (' . $a['holder'] . ')';
+            }
+            if ($why !== null) {
+                $skip[] = ['name' => $x['name'], 'why' => $why, 'other' => $differs];
+                continue;
+            }
+            $payer = Affiliation::payer($x['employer']);
+            $groups[$payer][] = ['name' => $x['name'], 'holder' => $a['holder'], 'bank' => $a['bank'], 'account' => StaffPrivate::tail($a['account']), 'amount' => $x['net'], 'from' => $x['from'], 'to' => $x['to'], 'got' => $before[$k] ?? null];
+            $files[$payer][] = ['crew' => $k, 'amount' => $x['net']] + $a;
+        }
         ksort($groups);
         if ($req->get('payer') === null) {
             return ['groups' => array_map(fn($p, $l) => ['payer' => (string)$p, 'count' => count($l), 'sum' => array_sum(array_column($l, 'amount')), 'items' => $l], array_keys($groups), $groups), 'skip' => $skip];
@@ -288,17 +304,18 @@ class PayrollController
         }
         $code = $req->get('bank') === 'code';
         $file = TransferFile::make($list, $code);
-        Audit::log('payroll', 'transfer', null, 'download', ['slips' => array_column($list, 'slip'), 'count' => count($list), 'bank' => $code ? 'code' : 'name']);
+        Audit::log('payroll', 'transfer', null, 'download', ['slips' => array_column($list, 'slip')] + (($c = array_column($list, 'crew')) ? ['crew' => $c] : []) + ['count' => count($list), 'bank' => $code ? 'code' : 'name']);
         return ['file' => base64_encode($file)];
     }
 
-    /** 명세서마다 마지막으로 이체 파일을 받은 때와 사람 (두 번 이체하지 않게 알림) @return array<int, string> */
+    /** 명세서마다 마지막으로 이체 파일을 받은 때와 사람 (두 번 이체하지 않게 알림) @return array<int|string, string> */
     private function transferred(): array
     {
         $out = [];
         foreach (Db::all("SELECT a.detail, a.created_at, u.name FROM audit_logs a LEFT JOIN users u ON u.id = a.user_id WHERE a.entity = 'transfer' AND a.module = 'payroll' AND a.created_at >= ? ORDER BY a.id", [date('Y-m-d', strtotime('-400 day'))]) as $x) {
-            foreach (json_decode($x['detail'] ?? '', true)['slips'] ?? [] as $id) {
-                $out[(int)$id] = substr($x['created_at'], 0, 16) . ' ' . $x['name'];
+            $d = json_decode($x['detail'] ?? '', true) ?: [];
+            foreach ([...$d['slips'] ?? [], ...$d['crew'] ?? []] as $id) { // 직원은 명세서 번호, 설치팀은 정산월|팀
+                $out[$id] = substr($x['created_at'], 0, 16) . ' ' . $x['name'];
             }
         }
         return $out;
@@ -318,7 +335,7 @@ class PayrollController
         foreach (Db::all("SELECT a.detail, a.created_at, u.name FROM audit_logs a LEFT JOIN users u ON u.id = a.user_id WHERE a.entity = 'ledger' AND a.module = 'payroll' AND a.action = 'mail' AND a.created_at >= ? ORDER BY a.id DESC", [date('Y-m-d', strtotime("$on -90 day"))]) as $x) {
             $d = json_decode($x['detail'] ?? '', true) ?: [];
             if (($d['pay_on'] ?? '') === $on) {
-                $logs[] = ['at' => substr($x['created_at'], 0, 16), 'by' => (string)$x['name'], 'firm' => $d['firm'], 'to' => $d['to'], 'payers' => $d['payers'], 'slips' => $d['slips']];
+                $logs[] = ['at' => substr($x['created_at'], 0, 16), 'by' => (string)$x['name'], 'firm' => $d['firm'], 'to' => $d['to'], 'payers' => $d['payers'], 'slips' => [...$d['slips'], ...$d['crew'] ?? []]];
             }
         }
         return ['firms' => $firms, 'logs' => $logs];
@@ -337,12 +354,14 @@ class PayrollController
         if (!$to || array_diff($to, $mine)) {
             throw new HttpException(422, '거래처 관리에 등록한 이메일을 골라 주세요.');
         }
-        if (!$ids || count($ids) > 1000) {
+        $crew = CrewPay::keys($req->get('crew'));
+        if ((!$ids && !$crew) || count($ids) + count($crew) > 1000) {
             throw new HttpException(422, '보낼 급여가 없습니다.');
         }
-        $marks = implode(',', array_fill(0, count($ids), '?'));
-        $slips = Db::all("SELECT id, result FROM payroll_slips WHERE id IN ($marks) AND pay_on = ? AND result IS NOT NULL", [...$ids, $on]);
-        if (count($slips) !== count($ids)) {
+        $marks = implode(',', array_fill(0, max(1, count($ids)), '?'));
+        $slips = Db::all("SELECT id, result FROM payroll_slips WHERE id IN ($marks) AND pay_on = ? AND result IS NOT NULL", [...($ids ?: [0]), $on]);
+        $teams = array_filter(CrewPay::confirmed($crew), fn($x) => $x['pay_on'] === $on);
+        if (count($slips) !== count($ids) || count($teams) !== count($crew)) {
             throw new HttpException(409, '창을 연 뒤 확정이 풀린 직원이 있습니다. 창을 닫고 다시 확인해 주세요.');
         }
         $payers = [];
@@ -350,8 +369,12 @@ class PayrollController
             $p = Affiliation::payer(json_decode($s['result'], true)['profile']['employer']);
             $payers[$p] = ($payers[$p] ?? 0) + 1;
         }
+        foreach ($teams as $x) {
+            $p = Affiliation::payer($x['employer']);
+            $payers[$p] = ($payers[$p] ?? 0) + 1;
+        }
         ksort($payers);
-        Audit::log('payroll', 'ledger', null, 'mail', ['pay_on' => $on, 'firm' => $firm['name'], 'to' => $to, 'payers' => $payers, 'slips' => $ids]);
+        Audit::log('payroll', 'ledger', null, 'mail', ['pay_on' => $on, 'firm' => $firm['name'], 'to' => $to, 'payers' => $payers, 'slips' => $ids] + ($crew ? ['crew' => $crew] : []));
         return ['ok' => true];
     }
 
@@ -365,11 +388,16 @@ class PayrollController
         }
         $slips = Db::all('SELECT * FROM payroll_slips WHERE result IS NOT NULL AND pay_on BETWEEN ? AND ? ORDER BY id', ["$y-01-01", "$y-12-31"]);
         usort($slips, fn($a, $b) => [$b['pay_on'], $this->place((int)$a['user_id'])] <=> [$a['pay_on'], $this->place((int)$b['user_id'])]);
-        return ['year' => (int)$y, 'items' => array_map(function ($s) {
+        $items = array_map(function ($s) {
             $r = json_decode($s['result'], true);
             return ['id' => (int)$s['id'], 'user_id' => (int)$s['user_id'], 'name' => $r['name'], 'employer' => Affiliation::payer($r['profile']['employer']), 'kind' => $r['profile']['kind'], 'pay_on' => $s['pay_on'], 'paid_on' => $r['paid_on'], 'left_on' => $r['left_on'] ?? null,
                 'from' => $s['period_from'], 'to' => $s['period_to'], 'gross' => $r['gross'], 'off' => $r['off'], 'net' => $r['net'], 'company_total' => $r['company_total'], 'sent_at' => $s['sent_at'], 'seen_at' => $s['seen_at']];
-        }, $slips)];
+        }, $slips);
+        foreach (CrewPay::year($y) as $x) {
+            $items[] = array_intersect_key($x, array_flip(['crew', 'id', 'ym', 'name', 'employer', 'kind', 'pay_on', 'paid_on', 'from', 'to', 'gross', 'off', 'net', 'company_total'])) + ['sent_at' => null, 'seen_at' => null];
+        }
+        usort($items, fn($a, $b) => $b['pay_on'] <=> $a['pay_on']); // 같은 지급일은 직원 먼저, 설치팀은 뒤에
+        return ['year' => (int)$y, 'items' => $items];
     }
 
     public function staff(Request $req): array
@@ -1148,7 +1176,12 @@ class PayrollController
                 $out[$f['pay_on']][] = ['name' => "퇴사 정산 {$this->users()[$id]['name']}", 'from' => $f['from'], 'to' => $f['to']];
             }
         }
+        $crew = CrewPay::days();
+        $own = $out;
+        foreach ($crew as $d => $r) {
+            $out[$d][] = $r;
+        }
         ksort($out);
-        return array_map(fn($d, $l) => ['pay_on' => $d, 'rules' => $l], array_keys($out), $out);
+        return array_map(fn($d, $l) => ['pay_on' => $d, 'rules' => $l, 'crew_only' => !isset($own[$d])], array_keys($out), $out);
     }
 }

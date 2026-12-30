@@ -54,6 +54,14 @@ class Team
         return $out;
     }
 
+    /** 급여이체 파일에 넣을 계좌. 없으면 null. 부르는 쪽에서 이력을 남김 @return array{bank:string,account:string,holder:string}|null */
+    public static function forTransfer(int $id): ?array
+    {
+        $r = Db::one('SELECT * FROM crew_teams WHERE partner_id = ?', [$id]);
+        $v = $r ? array_map('strval', self::plain($r, $id)) : null;
+        return !$v || $v['bank'] === '' || $v['account'] === '' ? null : $v;
+    }
+
     /** 'YYYY-MM-DD' 또는 null */
     public static function date(array $in, string $key, string $label): ?string
     {

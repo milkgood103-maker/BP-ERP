@@ -13,13 +13,14 @@ import { once, printSlip, slipHtml, slipName, slipPdf } from '../payslip.js';
 const TABS = [['run', '급여 계산'], ['staff', '직원 급여 설정'], ['history', '지급내역'], ['settings', '급여 기준']];
 const SIGN_URL = 'https://glosign.com/v2/company/sign/detail'; // 글로싸인 전자계약 (12-23 사용자). 링크만이고 자료는 주고받지 않음
 const KINDS = { regular: '정규직', business: '임시직(3.3%)' };
+const kindName = x => x.crew ? '설치팀 임시직(3.3%)' : KINDS[x.kind];
 const DED = [['tax', '소득세'], ['local', '지방소득세'], ['pension', '국민연금'], ['health', '건강보험'], ['care', '장기요양보험'], ['employ', '고용보험']];
 const md = s => `${Number(s.slice(5, 7))}/${Number(s.slice(8))}`;
 const WEEK = '일월화수목금토';
 const wd = s => WEEK[new Date(`${s}T00:00:00`).getDay()];
 /** 실제로 나온 날(토·휴일 포함), 아래에 평일만 */
 const workDays = w => `<div class="stack" style="align-items:flex-end"><b>${n(w.days)}일</b><span class="sub">평일 ${n(w.worked)}/${w.weekdays}</span></div>`;
-const slipUrl = x => `#/payroll/slip/${x.user_id}/${x.from}/${x.to}/${x.pay_on}`;
+const slipUrl = x => x.crew ? `#/crew/month/${x.ym}` : `#/payroll/slip/${x.user_id}/${x.from}/${x.to}/${x.pay_on}`;
 const sum = (list, f) => list.reduce((a, x) => a + (f(x) || 0), 0);
 const n = v => Number(v || 0).toLocaleString('ko-KR', { maximumFractionDigits: 2 });
 
@@ -75,14 +76,16 @@ async function run(box, actions, [payOn]) {
     const live = list.filter(x => x.status !== 'hold'), warn = list.filter(x => x.status === 'draft' && x.warn.length), moved = list.filter(x => x.changed.length || x.redo);
     const T = (f2) => won(sum(live, f2));
     actions.innerHTML = `<button type="button" class="btn" data-xlsx>${icon.down}급여대장 엑셀</button>${isMobile() ? '' : '<button type="button" class="btn" data-firm title="확정한 급여대장을 지급처별 파일로 첨부해 세무회계 협력사에 보낼 메일을 만듭니다">회계법인에 메일</button>'}`;
-    actions.querySelector('[data-xlsx]').onclick = () => ledger(live, r.pay_on);
+    // 임시직 설치팀 (12-30): 급여대장·이체에는 직원과 함께, 위 숫자와 구분 거르기에는 따로
+    const crew = r.crew.filter(x => (!f.employer || x.employer === f.employer) && !f.kind);
+    actions.querySelector('[data-xlsx]').onclick = () => ledger([...live, ...crew], r.pay_on);
     actions.querySelector('[data-firm]')?.addEventListener('click', () => mailLedger(r.pay_on).catch(e => toast(e.message, true)));
     box.innerHTML = `
       <div class="notice">${icon.shield}<div>첫 지급 전에는 여기 금액을 지금 쓰시는 엑셀과 한 명씩 맞춰 보세요. 이 화면은 돈을 이체하지 않습니다.</div></div>
       <section class="card"><div class="card-b" style="padding:14px 20px"><div class="filters">
         <label class="field">지급일<input class="inp sm" type="date" name="pay_on" value="${r.pay_on}" style="width:150px"></label>
         <label class="field">가까운 지급일<select class="inp sm" name="near" style="width:290px"><option value="">골라서 이동</option>${r.next.map(d => `<option value="${d.pay_on}"${d.pay_on === r.pay_on ? ' selected' : ''}>${md(d.pay_on)}(${wd(d.pay_on)}) · ${esc(d.rules.map(x => x.name).join(', '))}</option>`).join('')}</select></label>
-        <label class="field">지급처<select class="inp sm" name="employer" style="width:150px">${options([...new Set(r.items.map(x => x.employer))].sort().map(x => ({ id: x, name: x })), f.employer, { empty: '전체' })}</select></label>
+        <label class="field">지급처<select class="inp sm" name="employer" style="width:150px">${options([...new Set([...r.items, ...r.crew].map(x => x.employer).filter(Boolean))].sort().map(x => ({ id: x, name: x })), f.employer, { empty: '전체' })}</select></label>
         <label class="field">구분<select class="inp sm" name="kind" style="width:150px">${options(Object.entries(KINDS).map(([id, name]) => ({ id, name })), f.kind, { empty: '전체' })}</select></label>
       </div></div></section>
       ${leaverBox(r.leavers)}
@@ -93,12 +96,13 @@ async function run(box, actions, [payOn]) {
         <div class="kpi"><span class="l">직원</span><span class="v">${list.length}<small>명</small></span><span class="sub">확정 ${list.filter(x => x.status === 'confirmed').length}명 · 보류 ${list.length - live.length}명</span></div>
         <div class="kpi"><span class="l">지급 합계</span><span class="v">${T(x => x.gross)}<small>원</small></span><span class="sub">보류 제외</span></div>
         <div class="kpi"><span class="l">공제 합계</span><span class="v">${T(x => x.off)}<small>원</small></span></div>
-        <div class="kpi dark"><span class="l">차인지급액</span><span class="v">${T(x => x.net)}<small>원</small></span><span class="sub">회사 부담금 ${T(x => x.company_total)}원 별도</span></div>
+        <div class="kpi dark"><span class="l">차인지급액</span><span class="v">${T(x => x.net)}<small>원</small></span><span class="sub">회사 부담금 ${T(x => x.company_total)}원 별도${crew.length ? `<br>설치팀 임시직 ${won(sum(crew, x => x.net))}원 별도` : ''}</span></div>
         <div class="kpi${warn.length ? ' warn' : ''}"><span class="l">확인 필요</span><span class="v">${warn.length}<small>명</small></span><span class="sub">이름을 눌러 확인</span></div></div>
       <section class="card"><div class="card-h"><h2>${md(r.pay_on)}(${wd(r.pay_on)}) 지급</h2><button type="button" class="btn sm" data-transfer disabled title="확정한 직원을 골라 주세요">${icon.down}급여이체 엑셀 (기업은행)</button><button type="button" class="btn sm" data-send disabled>명세서 공개</button><button type="button" class="btn sm primary" data-confirm disabled>고른 직원 확정</button></div>
       <div class="scroll-x"><table class="t pr-list"><thead><tr><th><input type="checkbox" data-all aria-label="모두 고르기"></th><th>직원</th><th>상태</th><th>사원번호</th><th>정산기간</th><th class="r">근무일수</th><th class="r">지각·조퇴</th><th class="r">기본급</th><th class="r">식대</th><th class="r">차량유지비</th><th class="r">급여합계</th><th class="r">추가수당</th><th class="r">그 밖</th><th class="r">지급 합계</th>${DED.map(([, l]) => `<th class="r">${l}</th>`).join('')}<th class="r">그 밖의 공제</th><th class="r">공제 합계</th><th class="r">차인지급액</th><th>확인할 것</th></tr></thead><tbody>
       ${list.map(x => { const p = x.pay, extra = EXTRA.reduce((a, k) => a + (p[k] || 0), 0); return `<tr class="click" data-k="${key(x)}"><td data-stop><input type="checkbox" data-pick aria-label="${esc(x.name)} 고르기"${x.status === 'hold' ? ' disabled' : ''}></td><td><div class="stack"><b>${esc(x.name)}</b>${x.left_on ? `<span class="pill violet" style="align-self:flex-start">퇴사 정산 ${md(x.left_on)}</span>` : ''}<span class="sub">${esc([x.belong, KINDS[x.kind]].filter(Boolean).join(' · '))}</span><span class="sub">지급처 ${esc(x.employer)}</span></div></td><td>${status(x)}</td><td>${esc(x.emp_no || '—')}</td><td>${md(x.from)} ~ ${md(x.to)}</td><td class="r">${workDays(x.work)}</td><td class="r">${x.qty.late ? `${n(x.qty.late)}분` : '—'}</td><td class="r">${won(p.base || 0)}</td><td class="r">${won(p.meal || 0)}</td><td class="r">${won(p.car || 0)}</td><td class="r"><b>${won((p.base || 0) + (p.meal || 0) + (p.car || 0))}</b></td><td class="r">${won(extra)}</td><td class="r">${won((p.late || 0) + (p.add || 0))}</td><td class="r"><b>${won(x.gross)}</b></td>${DED.map(([k]) => `<td class="r">${won(x.deduct[k] || 0)}</td>`).join('')}<td class="r">${won(x.deduct.cut || 0)}</td><td class="r">${won(x.off)}</td><td class="r"><b>${won(x.net)}</b></td><td class="wrap" style="min-width:440px">${x.changed.length || x.redo ? `${x.changed.length ? `<div class="sub o">확정 뒤 출퇴근 ${x.changed.length}일 바뀜</div>` : ''}${x.redo ? `<div class="sub o">지금 기준으로 다시 계산하면 실지급 ${won(x.redo.net)}</div>` : ''}` : x.status === 'confirmed' ? '' : x.warn.map(w => `<div class="sub o">${esc(w)}</div>`).join('')}</td></tr>`; }).join('')}
-      </tbody></table></div></section>` : `<section class="card"><div class="empty">${md(r.pay_on)}에 지급할 직원이 없습니다.<br>[직원 급여 설정]에서 직원마다 정산 기준을 정하면 그 지급일에 나타납니다.</div></section>`}`;
+      </tbody></table></div></section>` : `<section class="card"><div class="empty">${md(r.pay_on)}에 지급할 직원이 없습니다.<br>[직원 급여 설정]에서 직원마다 정산 기준을 정하면 그 지급일에 나타납니다.</div></section>`}${crewBox(crew, r)}`;
+    bindCrew(box, crew, r, load);
     const $ = q => box.querySelector(q);
     box.querySelectorAll('[data-left]').forEach(b => { b.onclick = () => leaveModal(r.leavers.gone.find(x => x.user_id === Number(b.dataset.left)), load); });
     $('[name=pay_on]').onchange = e => e.target.value && (location.hash = `#/payroll/run/${e.target.value}`);
@@ -121,6 +125,45 @@ async function run(box, actions, [payOn]) {
     $('[data-transfer]').onclick = () => transferFile([...pick].map(of), r.pay_on);
     $('[data-send]').onclick = () => sendSlips([...pick].map(of).filter(x => x.status === 'confirmed' && !x.sent_at), load);
   }
+}
+/* ---------- 임시직 설치팀 (12-30 사용자): 설치팀 정산에서 확정한 임시직(3.3%) 팀. 금액은 설치팀 정산에서만 고침 ---------- */
+function crewBox(list, r) {
+  const lost = r.crew_lost.length ? `<div class="notice">${icon.clock}<div><b>지급일이 없는 임시직 설치팀 ${r.crew_lost.length}팀</b> 설치팀 정산에서 지급일을 넣어 주세요. 확정한 달은 확정을 풀고 넣습니다: ${r.crew_lost.map(x => `<a href="#/crew/month/${x.ym}">${esc(x.name)} (${Number(x.ym.slice(5))}월)</a>`).join(', ')}</div></div>` : '';
+  if (!list.length) return lost;
+  const T = f => won(sum(list, f)), pill = { confirmed: '<span class="pill teal">확정</span>', draft: '<span class="pill orange">확정 전</span>', wait: '<span class="pill">설치팀 정산 확정 전</span>' };
+  const payer = x => x.status === 'confirmed' ? esc(x.employer) : `<select class="inp sm" data-payer="${x.partner_id}" aria-label="${esc(x.name)} 지급처" style="width:150px">${options(r.payers.map(p => ({ id: p, name: p })), x.employer, { empty: '고르기' })}</select>`;
+  return `${lost}<section class="card" data-crew><div class="card-h"><h2>설치팀 임시직 ${list.length}팀</h2><span class="sub">설치팀 정산에서 넘어온 3.3% 팀</span><button type="button" class="btn sm" data-crew-transfer disabled title="확정한 팀을 골라 주세요. 위에서 고른 직원도 함께 들어갑니다">${icon.down}급여이체 엑셀 (기업은행)</button><button type="button" class="btn sm primary" data-crew-confirm disabled>고른 팀 확정</button></div>
+    <div class="scroll-x"><table class="t"><thead><tr><th><input type="checkbox" data-crew-all aria-label="설치팀 모두 고르기"></th><th>설치팀</th><th>상태</th><th>정산월</th><th>지급처</th><th class="r">지급액(공급가액)</th><th class="r">소득세</th><th class="r">지방소득세</th><th class="r">착불비(기지급금)</th><th class="r">차인지급액</th><th>확인할 것</th><th></th></tr></thead><tbody>
+    ${list.map(x => `<tr data-c="${esc(x.id)}"><td><input type="checkbox" data-crew-pick aria-label="${esc(x.name)} 고르기"${x.status === 'wait' ? ' disabled' : ''}></td><td><b>${esc(x.name)}</b></td><td>${pill[x.status]}</td><td><a href="#/crew/month/${x.ym}">${Number(x.ym.slice(0, 4))}년 ${Number(x.ym.slice(5))}월</a></td><td>${payer(x)}</td><td class="r">${won(x.gross)}</td><td class="r">${won(x.deduct.tax)}</td><td class="r">${won(x.deduct.local)}</td><td class="r">${won(x.deduct.cut)}</td><td class="r"><b>${won(x.net)}</b></td><td class="wrap">${x.warn.map(w => `<div class="sub o">${esc(w)}</div>`).join('')}</td><td>${x.status === 'confirmed' ? '<button type="button" class="btn sm" data-crew-release>확정 풀기</button>' : ''}</td></tr>`).join('')}</tbody>
+    <tfoot><tr><td></td><td>합계</td><td></td><td></td><td></td><td class="r">${T(x => x.gross)}</td><td class="r">${T(x => x.deduct.tax)}</td><td class="r">${T(x => x.deduct.local)}</td><td class="r">${T(x => x.deduct.cut)}</td><td class="r">${T(x => x.net)}</td><td></td><td></td></tr></tfoot></table></div>
+    <div class="card-b"><span class="sub">금액은 설치팀 정산에서 계산한 그대로이고 3.3%는 한 번만 뺍니다. 확정한 팀은 급여대장, 회계법인 메일, 이체 엑셀, 지급내역에 직원과 함께 들어갑니다.</span></div></section>`;
+}
+function bindCrew(box, list, r, load) {
+  const card = box.querySelector('[data-crew]');
+  if (!card) return;
+  const $ = q => card.querySelector(q), of = el => list.find(x => x.id === el.closest('[data-c]').dataset.c);
+  const picked = () => [...card.querySelectorAll('[data-crew-pick]:checked')].map(of);
+  const staff = () => [...box.querySelectorAll('[data-pick]:checked')].map(c => r.items.find(x => `${x.user_id}|${x.from}` === c.closest('[data-k]').dataset.k)).filter(Boolean);
+  const sync = () => { const p = picked(); $('[data-crew-confirm]').disabled = !p.some(x => x.status === 'draft'); $('[data-crew-transfer]').disabled = !p.some(x => x.status === 'confirmed'); };
+  card.querySelectorAll('[data-crew-pick]').forEach(c => { c.onchange = sync; });
+  $('[data-crew-all]').onchange = e => { card.querySelectorAll('[data-crew-pick]:not(:disabled)').forEach(c => { c.checked = e.target.checked; }); sync(); };
+  card.querySelectorAll('[data-payer]').forEach(s => { s.onchange = async () => { try { await api('/payroll/crew/payer', { method: 'PUT', body: { partner_id: Number(s.dataset.payer), payer: s.value } }); await load(); } catch (e) { toast(e.message, true); } }; });
+  card.querySelectorAll('[data-crew-release]').forEach(b => once(b, async () => {
+    const x = of(b);
+    if (!confirm(`${x.name} 확정을 풀까요?\n이미 이체했다면 두 번 지급되지 않게 확인해 주세요.`)) return;
+    await api('/payroll/crew/release', { method: 'POST', body: { id: x.id } }); toast('확정을 풀었습니다.'); await load();
+  }));
+  $('[data-crew-transfer]').onclick = () => transferFile([...staff(), ...picked()], r.pay_on);
+  $('[data-crew-confirm]').onclick = () => {
+    const l = picked().filter(x => x.status === 'draft'), w = l.filter(x => x.warn.length);
+    const m = modal('설치팀 임시직 확정', `<div>${l.length}팀, 차인지급액 합계 <b>${won(sum(l, x => x.net))}원</b>을 확정합니다. 확정하면 설치팀 정산의 그 달도 고칠 수 없습니다.</div>
+      ${w.length ? `<div class="notice">${icon.shield}<div><b>확인할 것이 남은 팀 ${w.length}곳</b>${w.map(x => `<div>${esc(x.name)}: ${esc(x.warn.join(', '))}</div>`).join('')}</div></div>` : ''}
+      <label class="field">실제 지급일<input class="inp" type="date" name="paid_on" value="${r.pay_on}"></label>`, { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>확정</button>' });
+    once(m.el.querySelector('[data-ok]'), async () => {
+      await api('/payroll/crew/confirm', { method: 'POST', body: { pay_on: r.pay_on, paid_on: m.el.querySelector('[name=paid_on]').value, items: l.map(x => ({ id: x.id, gross: x.gross, net: x.net })) } });
+      m.close(); toast(`${l.length}팀을 확정했습니다.`); await load();
+    });
+  };
 }
 /** 확정 전 점검 (12-29): 확정하지 않은 직원의 흔한 실수를 종류별로 모아 보여 줌. 막지는 않음 (0원만 확정할 때 다시 물음) */
 function checkBox(list, r) {
@@ -165,7 +208,7 @@ function leaveModal(x, done) {
 }
 
 /** 처음 열면 가장 가까운 지난 지급일이 아니라, 아직 오지 않은 첫 지급일 */
-const defaultDay = r => r.next.find(d => d.pay_on >= r.today)?.pay_on || r.next.at(-1)?.pay_on || r.pay_on;
+const defaultDay = r => { const own = r.next.filter(d => !d.crew_only), l = own.length ? own : r.next; return l.find(d => d.pay_on >= r.today)?.pay_on || l.at(-1)?.pay_on || r.pay_on; };
 
 function confirmPay(list, payOn, done) {
   const w = list.filter(x => x.warn.length);
@@ -188,8 +231,8 @@ function confirmPay(list, payOn, done) {
 /** 기업은행 급여이체 파일 (12-28 사용자). 넣을 사람과 합계를 보여 준 뒤 지급처마다 하나씩 받음 */
 async function transferFile(list, payOn) {
   if (location.protocol === 'http:' && location.hostname !== 'localhost') return toast('계좌번호가 들어가므로 https 주소로 접속해야 받을 수 있습니다.', true);
-  const ids = list.filter(x => x.status === 'confirmed').map(x => x.id), draft = list.filter(x => x.status !== 'confirmed');
-  const ask = (more = {}) => api('/payroll/transfer', { method: 'POST', body: { ids, other, ...more } });
+  const done = list.filter(x => x.status === 'confirmed'), ids = done.filter(x => !x.crew).map(x => x.id), crew = done.filter(x => x.crew).map(x => x.id), draft = list.filter(x => x.status !== 'confirmed');
+  const ask = (more = {}) => api('/payroll/transfer', { method: 'POST', body: { ids, crew, other, ...more } });
   let other = 0, bank = 'name', r;
   const m = modal('기업은행 급여이체 파일', '<div data-t></div>', { wide: true, footer: '<button type="button" class="btn" data-close>닫기</button>' });
   const box = m.el.querySelector('[data-t]');
@@ -239,7 +282,7 @@ function ledgerBook(list) {
   const base = { sz: 9, bd: 'tttt', h: 'center' };
   const money = { ...base, f: '_-* #,##0_-;-* #,##0_-;_-* "-"_-;_-@_-' };
   const p = k => x => x.pay[k] || 0, d = k => x => x.deduct[k] || 0, c = k => x => x.company[k] || 0;
-  const cols = [['지급처', x => x.employer], ['구분', x => KINDS[x.kind]], ['상태', x => x.status === 'confirmed' ? '확정' : '확정 전'], ['직원명', x => x.name], ['정산기간', x => `${md(x.from)}-${md(x.to)}`], ['사원번호', x => x.emp_no], ['근무일수', x => x.work.days], ['평일 근무', x => x.work.worked],
+  const cols = [['지급처', x => x.employer], ['구분', kindName], ['상태', x => x.status === 'confirmed' ? '확정' : '확정 전'], ['직원명', x => x.name], ['정산기간', x => `${md(x.from)}-${md(x.to)}`], ['사원번호', x => x.emp_no], ['근무일수', x => x.work.days], ['평일 근무', x => x.work.worked],
     ['기본급', p('base'), 1], ['식대', p('meal'), 1], ['차량유지비', p('car'), 1], ['급여합계', x => p('base')(x) + p('meal')(x) + p('car')(x), 1], ['평일OT시간', x => x.qty.ot], ['토요근무', x => x.qty.sat], ['휴일근무', x => x.qty.hol + x.qty.hol_over],
     ['추가수당합계', x => EXTRA.reduce((a, k) => a + p(k)(x), 0), 1], ['지각·조퇴(분)', x => x.qty.late], ['지각·조퇴 공제', p('late'), 1], ['기타지급', p('add'), 1], ['급여액', x => x.gross, 1], ...DED.map(([k, l]) => [l, d(k), 1]), ['기타공제', d('cut'), 1], ['공제합계', x => x.off, 1], ['차인지급액', x => x.net, 1],
     ['회사_국민연금', c('pension'), 1], ['회사_건강보험', c('health'), 1], ['회사_장기요양보험', c('care'), 1], ['회사_고용보험', c('employ'), 1], ['회사_산재보험', c('accident'), 1], ['회사부담금합계', x => x.company_total, 1], ['확인할 것', x => x.status === 'confirmed' ? '' : x.warn.join(', ')]];
@@ -254,7 +297,7 @@ function ledgerBook(list) {
 async function mailLedger(payOn) {
   const load = () => api('/payroll/ledger-mail', { query: { pay_on: payOn } });
   let [r, book] = await Promise.all([load(), api('/payroll', { query: { pay_on: payOn } })]);
-  const done = book.items.filter(x => x.status === 'confirmed'), out = book.items.filter(x => x.status !== 'confirmed');
+  const all = [...book.items, ...book.crew], done = all.filter(x => x.status === 'confirmed'), out = all.filter(x => x.status !== 'confirmed');
   if (!done.length) return toast('이 지급일에 확정한 급여가 없습니다. 확정한 뒤 보내 주세요.', true);
   const groups = [...new Set(done.map(x => x.employer || ''))].sort((a, b) => a.localeCompare(b, 'ko')).map(payer => ({ payer: payer || '지급처 없음', list: done.filter(x => (x.employer || '') === payer),
     file: `급여대장_${payer || '지급처없음'}_${payOn}.xlsx`.replace(/[\\/:*?"<>|]/g, ' ') }));
@@ -308,7 +351,7 @@ async function mailLedger(payOn) {
     if (!list.length) return toast('첨부할 지급처를 골라 주세요.', true);
     const file = await eml({ to, subject: $('[data-subject]').value.trim() || title(), ...await signed($('[data-text]').value),
       files: list.map(g => ({ name: g.file, type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', blob: ledgerBook(g.list) })) });
-    await api('/payroll/ledger-mail', { method: 'POST', body: { pay_on: payOn, firm: Number($('[data-firm-id]')?.value) || r.firms[0].id, to, ids: list.flatMap(g => g.list.map(x => x.id)) } });
+    await api('/payroll/ledger-mail', { method: 'POST', body: { pay_on: payOn, firm: Number($('[data-firm-id]')?.value) || r.firms[0].id, to, ids: list.flatMap(g => g.list.filter(x => !x.crew).map(x => x.id)), crew: list.flatMap(g => g.list.filter(x => x.crew).map(x => x.id)) } });
     download(file, `급여대장_${payOn}_메일.eml`);
     m.close(); toast('메일 파일을 내려받았습니다. 열면 아웃룩에 첨부된 새 메일이 열립니다.');
   });
@@ -644,7 +687,7 @@ async function history(box, actions, [year]) {
   actions.innerHTML = '';
   const months = [...new Set(r.items.map(x => x.pay_on.slice(0, 7)))];
   box.innerHTML = `<div style="display:flex;gap:6px;align-items:center"><button type="button" class="btn sm" data-y="-1" aria-label="지난해">‹</button><b>${r.year}년</b><button type="button" class="btn sm" data-y="1" aria-label="다음 해">›</button></div>
-    ${months.map(ym => { const l = r.items.filter(x => x.pay_on.startsWith(ym)); return `<section class="card"><div class="card-h"><h2>${Number(ym.slice(5))}월 지급</h2><span class="sub">${l.length}명 · 지급 ${won(sum(l, x => x.gross))}원 · 회사 부담금 ${won(sum(l, x => x.company_total))}원</span></div><div class="scroll-x"><table class="t"><thead><tr><th>지급일</th><th>직원</th><th>지급처</th><th>정산기간</th><th class="r">지급 합계</th><th class="r">공제 합계</th><th class="r">차인지급액</th><th>명세서</th></tr></thead><tbody>${l.map(x => `<tr class="click" data-h="${slipUrl(x)}"><td>${esc(x.paid_on)}</td><td><b>${esc(x.name)}</b> <span class="sub">${KINDS[x.kind]}</span></td><td>${esc(x.employer)}</td><td>${md(x.from)} ~ ${md(x.to)}${x.left_on ? ' <span class="pill violet">퇴사 정산</span>' : ''}</td><td class="r">${won(x.gross)}</td><td class="r">${won(x.off)}</td><td class="r"><b>${won(x.net)}</b></td><td>${x.seen_at ? '직원이 확인함' : x.sent_at ? '공개' : '<span class="sub o">공개 전</span>'}</td></tr>`).join('')}</tbody></table></div></section>`; }).join('') || '<section class="card"><div class="empty">확정한 급여가 없습니다.</div></section>'}`;
+    ${months.map(ym => { const l = r.items.filter(x => x.pay_on.startsWith(ym)); return `<section class="card"><div class="card-h"><h2>${Number(ym.slice(5))}월 지급</h2><span class="sub">${l.length}명 · 지급 ${won(sum(l, x => x.gross))}원 · 회사 부담금 ${won(sum(l, x => x.company_total))}원</span></div><div class="scroll-x"><table class="t"><thead><tr><th>지급일</th><th>직원</th><th>지급처</th><th>정산기간</th><th class="r">지급 합계</th><th class="r">공제 합계</th><th class="r">차인지급액</th><th>명세서</th></tr></thead><tbody>${l.map(x => `<tr class="click" data-h="${slipUrl(x)}"><td>${esc(x.paid_on)}</td><td><b>${esc(x.name)}</b> <span class="sub">${kindName(x)}</span></td><td>${esc(x.employer)}</td><td>${md(x.from)} ~ ${md(x.to)}${x.left_on ? ' <span class="pill violet">퇴사 정산</span>' : ''}</td><td class="r">${won(x.gross)}</td><td class="r">${won(x.off)}</td><td class="r"><b>${won(x.net)}</b></td><td>${x.crew ? '<span class="sub">없음</span>' : x.seen_at ? '직원이 확인함' : x.sent_at ? '공개' : '<span class="sub o">공개 전</span>'}</td></tr>`).join('')}</tbody></table></div></section>`; }).join('') || '<section class="card"><div class="empty">확정한 급여가 없습니다.</div></section>'}`;
   box.querySelectorAll('[data-y]').forEach(b => { b.onclick = () => { location.hash = `#/payroll/history/${r.year + Number(b.dataset.y)}`; }; });
   box.querySelectorAll('[data-h]').forEach(tr => { tr.onclick = () => { location.hash = tr.dataset.h; }; });
 }
