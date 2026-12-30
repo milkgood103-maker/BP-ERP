@@ -83,6 +83,8 @@ class DispatchHistory
                 return $v === 'company_fault' ? '당사 귀책' : '고객사 청구';
             case 'split_basis':
                 return self::BASES[$v] ?? $v;
+            case 'auto_done':
+                return (int)$v ? '차량등록시 자동완료' : '빈칸';
             case 'load_now':
             case 'unload_now':
                 return (int)$v ? '예' : '아니오';

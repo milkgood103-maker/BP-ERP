@@ -134,6 +134,7 @@ class PublicLinkController
             $diff = \App\Core\Audit::diff($d, $update);
             unset($diff['updated_at'], $diff['carrier_submitted_at']);
             Audit::log('transport', 'dispatch', (int)$d['id'], 'carrier_input', ['by' => $link['carrier_name'] . ' (링크)'] + $diff);
+            DispatchController::autoFinish((int)$d['id'], $d); // 완료 조건이 "차량등록시 자동완료"인 배차
         });
         return ['ok' => true, 'message' => '등록되었습니다. 감사합니다.'];
     }

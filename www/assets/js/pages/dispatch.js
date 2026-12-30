@@ -9,6 +9,7 @@ import { editPartner } from './partners.js';
 import { editCenter } from './places.js';
 import { arrangeDetail, bindSteps, clearDraft, dayTitle, detailSummary, dispatchCards, filterBar, inAndroidApp, isMobile, readDraft, saveDraft } from '../mobile.js';
 
+const AUTO_DONE = '차량등록시 자동완료'; // 완료 조건 (12-30 사용자)
 const TABS = [['', '전체'], ['waiting', '배차 대기'], ['assigned', '상차 대기'], ['delivered', '완료'], ['delayed', '지연 우려'], ['cancelled', '취소']];
 const BASIS_FIELD = { pallet: 'pallets', weight: 'weight_kg', cbm: 'cbm' };
 const BASIS_UNIT = { pallet: '파렛트', weight: 'kg', cbm: 'CBM' };
@@ -478,6 +479,7 @@ async function openPanel(page, id, editing = false, prefill = null) {
       ${editable && showBuy ? '<div class="box" data-carrier-rates></div>' : ''}
       <div class="grid g2">
         <label class="field">협력사 (필수)<select class="inp" name="carrier_id" ${dis}>${options(L.carriers, v.carrier_id, { empty: '선택', label: c => c.kind === 'own' ? `${c.name} (자사)` : c.name })}</select></label>
+        ${state.user.internal ? `<label class="field" title="고르면 차량번호·기사명·기사 연락처가 모두 등록될 때 바로 완료가 됩니다. 비워 두면 고객사에 안내를 보낼 때 완료됩니다.">완료 조건<select class="inp" name="auto_done" ${dis}><option value=""></option><option value="1" ${Number(v.auto_done) ? 'selected' : ''}>${AUTO_DONE}</option></select></label>` : ''}
         <label class="field" data-veh>등록 차량<select class="inp" name="vehicle_id" ${dis}></select></label>
       </div>
       ${showBuy && state.user.internal ? `<div class="grid g2">
@@ -1052,7 +1054,8 @@ async function openPanel(page, id, editing = false, prefill = null) {
       if (d) { body.rev = d.rev; body.was = Object.fromEntries(['carrier_id', 'vehicle_id', 'plate_no', 'driver_name', 'driver_phone', 'entry_at', 'eta_at', 'purchase_amount', 'haul_amount', 'status'].filter(k => k in d).map(k => [k, d[k]])); }
       const send = () => (isNew ? api('/transport/dispatches', { method: 'POST', body }) : api(`/transport/dispatches/${d.id}`, { method: 'PUT', body }));
       const r = await saveConfirmed(body, send);
-      toast((isNew ? `${r.dispatch_no} 등록했습니다.` : '저장했습니다.') + (r.center_contacts_saved ? ' 바꾼 담당자는 센터 등록 정보에도 저장했습니다.' : ''));
+      const wait = !r.auto_done && body.auto_done && body.plate_no?.trim() && !(body.driver_name?.trim() && body.driver_phone?.trim());
+      toast((isNew ? `${r.dispatch_no} 등록했습니다.` : '저장했습니다.') + (r.auto_done ? ' 차량·기사 정보가 있어 완료로 바꿨습니다.' : wait ? ' 기사명과 기사 연락처까지 넣으면 자동 완료됩니다.' : '') + (r.center_contacts_saved ? ' 바꾼 담당자는 센터 등록 정보에도 저장했습니다.' : ''));
       if (r.center_contacts_saved) L = await lookups(true);
       dirty = false;
       if (mobile && isNew) clearDraft();
@@ -1193,7 +1196,7 @@ function setupFiles(panel, d) {
 }
 
 function actionLabel(a) {
-  return { create: '등록', update: '수정', status: '상태 변경', delete: '삭제', attach: '첨부', detach: '첨부 삭제', link: '협력사 링크 생성', carrier_input: '협력사 입력' }[a] || a;
+  return { create: '등록', update: '수정', status: '상태 변경', delete: '삭제', attach: '첨부', detach: '첨부 삭제', link: '협력사 링크 생성', carrier_input: '협력사 입력', auto_done: AUTO_DONE }[a] || a;
 }
 // 즉시 상차·하차: 시간 없이 날짜 + "즉시상차" (같은 날짜 기준이면 날짜 생략)
 function nowText(at, label, base) {
@@ -1241,11 +1244,11 @@ function bindDateTime(form, name, flag) {
   timeEl.addEventListener('change', sync);
   return { setNow(on) { box.classList.toggle('is-now', on); if (!on && !timeEl.value) timeEl.value = '09:00'; desc.set.call(hid, compose()); } };
 }
-const FIELD = { split_basis: '합적 기준', extra_sale: '추가비 청구', extra_purchase: '추가비 지급', memo: '메모', origin_contact_name: '상차지 담당자', origin_contact_phone: '상차지 연락처', destination_contact_name: '하차지 담당자', destination_contact_phone: '하차지 연락처', extras: '추가비', confirmed_edit: '정산 확정 후 수정 (확정 거래처)', haul_carrier_id: '수송협력사', haul_amount: '수송 운임', carrier_note: '협력사 비고', entry_at: '입차 예정 시간', load_now: '즉시 상차', unload_now: '즉시 하차',  dispatch_note: '배차 비고', body_type: '구분', origin_address: '상차지 주소', destination_address: '하차지 주소', waypoint_addresses: '경유지 주소', purpose: '배차 목적', center_id: '센터', pallet_type: '파렛트 유형', handling: '수작업', waypoints: '경유지', fault_note: '귀책 내용', vehicle_note: '비고', status: '상태', carrier_id: '수송사', plate_no: '차량번호', driver_name: '기사', driver_phone: '기사 연락처', eta_at: '도착 예정', purchase_amount: '운임 단가', target_amount: '목표단가', sale_amount: '고객사 운임', vehicle_note: '비고', fault_note: '귀책 내용', charges: '청구', load_at: '상차', origin: '상차지', destination: '하차지', waypoints: '경유지', requested_arrival_at: '하차 일시', billing_type: '청구 구분', fault_reason: '귀책 사유', distance_km: '거리', vehicle_type: '톤수', pallet_type: '파렛트 유형', handling: '수작업', pallets: '파렛트', vehicle_id: '차량', arrived_at: '도착', customer_id: '고객사', by: '입력', kind: '종류', count: '개수', file: '파일', carrier: '수송사', dispatch_no: '배차번호', sale: '매출', purchase: '매입' };
+const FIELD = { auto_done: '완료 조건', split_basis: '합적 기준', extra_sale: '추가비 청구', extra_purchase: '추가비 지급', memo: '메모', origin_contact_name: '상차지 담당자', origin_contact_phone: '상차지 연락처', destination_contact_name: '하차지 담당자', destination_contact_phone: '하차지 연락처', extras: '추가비', confirmed_edit: '정산 확정 후 수정 (확정 거래처)', haul_carrier_id: '수송협력사', haul_amount: '수송 운임', carrier_note: '협력사 비고', entry_at: '입차 예정 시간', load_now: '즉시 상차', unload_now: '즉시 하차',  dispatch_note: '배차 비고', body_type: '구분', origin_address: '상차지 주소', destination_address: '하차지 주소', waypoint_addresses: '경유지 주소', purpose: '배차 목적', center_id: '센터', pallet_type: '파렛트 유형', handling: '수작업', waypoints: '경유지', fault_note: '귀책 내용', vehicle_note: '비고', status: '상태', carrier_id: '수송사', plate_no: '차량번호', driver_name: '기사', driver_phone: '기사 연락처', eta_at: '도착 예정', purchase_amount: '운임 단가', target_amount: '목표단가', sale_amount: '고객사 운임', vehicle_note: '비고', fault_note: '귀책 내용', charges: '청구', load_at: '상차', origin: '상차지', destination: '하차지', waypoints: '경유지', requested_arrival_at: '하차 일시', billing_type: '청구 구분', fault_reason: '귀책 사유', distance_km: '거리', vehicle_type: '톤수', pallet_type: '파렛트 유형', handling: '수작업', pallets: '파렛트', vehicle_id: '차량', arrived_at: '도착', customer_id: '고객사', by: '입력', kind: '종류', count: '개수', file: '파일', carrier: '수송사', dispatch_no: '배차번호', sale: '매출', purchase: '매입' };
 // 처음 등록부터 차례로 (12-30 사용자)
 function historyRow(h) {
   const text = historyText(h.detail);
-  return `<div${h.action === 'create' ? ' class="first"' : ''}><b>${esc(h.user_name || (h.action === 'carrier_input' ? '협력사 링크' : '알 수 없음'))}</b> · ${esc(String(h.created_at).slice(0, 16))} · ${esc(actionLabel(h.action))}${text ? `<br><span>${esc(text)}</span>` : ''}</div>`;
+  return `<div${h.action === 'create' ? ' class="first"' : ''}><b>${esc(h.user_name || (['carrier_input', 'auto_done'].includes(h.action) ? '협력사 링크' : '알 수 없음'))}</b> · ${esc(String(h.created_at).slice(0, 16))} · ${esc(actionLabel(h.action))}${text ? `<br><span>${esc(text)}</span>` : ''}</div>`;
 }
 function historyText(detail) {
   if (!detail) return '';

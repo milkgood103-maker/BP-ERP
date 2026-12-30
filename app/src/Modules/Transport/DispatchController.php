@@ -136,7 +136,8 @@ class DispatchController
         $extras = self::syncWaypointExtras([], $data);
         $data = self::withExtraSums($data, $extras);
         $saved = 0;
-        $id = Db::transaction(function () use ($data, $charges, $extras, $in, &$saved) {
+        $done = false;
+        $id = Db::transaction(function () use ($data, $charges, $extras, $in, &$saved, &$done) {
             $saved = $this->saveCenterContacts($in);
             $data['dispatch_no'] = $this->nextNumber($data['load_at']);
             if ($data['status'] === 'assigned') {
@@ -150,9 +151,10 @@ class DispatchController
             $names = $this->confirmedNames($data + ['id' => $id]);
             $this->allowConfirmed($names, $data['load_at'], $in);
             Audit::log('transport', 'dispatch', $id, 'create', ['dispatch_no' => $data['dispatch_no'], 'sale' => $data['sale_amount'], 'purchase' => $data['purchase_amount']] + ($names ? ['confirmed_edit' => implode(', ', $names)] : []));
+            $done = self::autoFinish($id, null);
             return $id;
         }, 3);
-        return ['id' => $id, 'dispatch_no' => Db::value('SELECT dispatch_no FROM dispatches WHERE id = ?', [$id]), 'suggest_centers' => $this->suggestCenters($data), 'center_contacts_saved' => $saved];
+        return ['id' => $id, 'dispatch_no' => Db::value('SELECT dispatch_no FROM dispatches WHERE id = ?', [$id]), 'suggest_centers' => $this->suggestCenters($data), 'center_contacts_saved' => $saved, 'auto_done' => $done];
     }
 
     public function update(Request $req): array
@@ -195,8 +197,9 @@ class DispatchController
         $extras = self::syncWaypointExtras($extras, $data);
         $data = self::withExtraSums($data, $extras);
         $saved = 0;
+        $done = false;
         $centerIn = $req->input();
-        Db::transaction(function () use ($before, $data, $charges, $extras, $oldExtras, $centerIn, &$saved) {
+        Db::transaction(function () use ($before, $data, $charges, $extras, $oldExtras, $centerIn, &$saved, &$done) {
             $id = (int)$before['id'];
             // 저장하는 사이에 협력사나 다른 직원이 먼저 저장했는지
             $now = Db::one('SELECT * FROM dispatches WHERE id = ? FOR UPDATE', [$id]);
@@ -239,8 +242,32 @@ class DispatchController
             if ($diff) {
                 Audit::log('transport', 'dispatch', $id, 'update', $diff);
             }
+            $done = self::autoFinish($id, $before);
         });
-        return ['ok' => true, 'suggest_centers' => $this->suggestCenters($data), 'center_contacts_saved' => $saved];
+        return ['ok' => true, 'suggest_centers' => $this->suggestCenters($data), 'center_contacts_saved' => $saved, 'auto_done' => $done];
+    }
+
+    /**
+     * 완료 조건 "차량등록시 자동완료" (12-30 사용자): 차량번호·기사명·기사 연락처가 모두 등록되면 완료로 바꿈. 저장한 뒤 같은 트랜잭션 안에서 부름.
+     * 이미 갖춰져 있던 배차는 차량번호가 바뀔 때만 다시 완료 → [완료 되돌리기] 뒤 다른 칸을 고쳐도 되돌린 상태가 유지됨
+     * @param array|null $before 저장하기 전의 배차 (새 배차는 null)
+     */
+    public static function autoFinish(int $id, ?array $before): bool
+    {
+        $d = Db::one('SELECT * FROM dispatches WHERE id = ? FOR UPDATE', [$id]);
+        $ready = fn(array $x) => !empty($x['auto_done']) && trim((string)$x['plate_no']) !== '' && trim((string)$x['driver_name']) !== '' && trim((string)$x['driver_phone']) !== '';
+        $plate = fn(array $x) => preg_replace('/\s+/u', '', (string)$x['plate_no']);
+        if (!$d || !$ready($d) || !$d['carrier_id'] || !in_array($d['status'], ['waiting', 'assigned'], true)
+            || ($before && $ready($before) && $plate($before) === $plate($d))) {
+            return false;
+        }
+        $set = ['status' => 'delivered', 'updated_at' => date('Y-m-d H:i:s')];
+        if ($d['carrier_submitted_at']) {
+            $set['submission_checked_at'] = max($set['updated_at'], $d['carrier_submitted_at']); // 고객사에 알릴 것이 없으므로 "협력사 입력 도착" 알림에서도 뺌
+        }
+        Db::update('dispatches', $set, $id);
+        Audit::log('transport', 'dispatch', $id, 'auto_done', ['status' => [$d['status'], 'delivered']]);
+        return true;
     }
 
     /**
@@ -573,6 +600,7 @@ class DispatchController
         $d['is_split'] = $d['split_basis'] !== null;
         $d['pod_missing'] = $d['status'] === 'delivered' && $d['pod_count'] === 0 && !empty($d['pod_due']);
         $d['load_now'] = (int)($d['load_now'] ?? 0);
+        $d['auto_done'] = (int)($d['auto_done'] ?? 0);
         $d['unload_now'] = (int)($d['unload_now'] ?? 0);
         // 즉시 하차는 그 날 안에만 도착하면 됨
         $due = $d['requested_arrival_at'] && $d['unload_now'] ? substr($d['requested_arrival_at'], 0, 10) . ' 23:59:59' : $d['requested_arrival_at'];
@@ -612,7 +640,7 @@ class DispatchController
             // 약칭은 내부에서만 (12-23 사용자)
             $d['customer_name'] = PartnerController::official('customer', $d['customer_id'], $d['customer_name'] ?? null);
             $d['carrier_name'] = PartnerController::official('carrier', $d['carrier_id'], $d['carrier_name'] ?? null);
-            unset($d['carrier_class'], $d['fault_note'], $d['vehicle_note'], $d['carrier_note'], $d['purpose'], $d['memo'], $d['created_by'], $d['updated_by']);
+            unset($d['carrier_class'], $d['auto_done'], $d['fault_note'], $d['vehicle_note'], $d['carrier_note'], $d['purpose'], $d['memo'], $d['created_by'], $d['updated_by']);
             if (Auth::user()['role'] === 'customer') {
                 unset($d['fault_reason'], $d['carrier_name'], $d['carrier_id']);
                 // 고객사는 자기 몫의 청구액만
@@ -1122,6 +1150,8 @@ class DispatchController
             'weight_kg' => array_key_exists('weight_kg', $in) ? Input::num($in, 'weight_kg') : ($before['weight_kg'] ?? null),
             'cbm' => array_key_exists('cbm', $in) ? Input::num($in, 'cbm') : ($before['cbm'] ?? null),
             'carrier_id' => Input::int($in, 'carrier_id'),
+            // 완료 조건: 1 = 차량등록시 자동완료. 안 보내면(예전 화면) 저장된 값 유지
+            'auto_done' => array_key_exists('auto_done', $in) ? Input::bool($in, 'auto_done') : (int)($before['auto_done'] ?? 0),
             'vehicle_id' => Input::int($in, 'vehicle_id'),
             'plate_no' => Input::str($in, 'plate_no', 30),
             'driver_name' => Input::str($in, 'driver_name', 50),
