@@ -81,7 +81,7 @@ class CrewPay
     private static function rows(): array
     {
         try {
-            $list = Db::all('SELECT s.*, ' . self::NAME . ' AS name, p.name AS full_name, m.confirmed_at AS closed, t.payer, t.pay_month, t.pay_day, t.account IS NOT NULL AS has_account, c.result, c.pay_on AS paid_day
+            $list = Db::all('SELECT s.*, ' . self::NAME . ' AS name, p.name AS full_name, m.confirmed_at AS closed, t.payer, t.company AS team_company, t.pay_month, t.pay_day, t.account IS NOT NULL AS has_account, c.result, c.pay_on AS paid_day
                 FROM crew_settlements s JOIN partners p ON p.id = s.partner_id LEFT JOIN crew_months m ON m.ym = s.ym LEFT JOIN crew_teams t ON t.partner_id = s.partner_id
                 LEFT JOIN crew_payrolls c ON c.ym = s.ym AND c.partner_id = s.partner_id
                 WHERE s.tax = \'income\' ORDER BY s.ym, name, s.partner_id');
@@ -99,7 +99,7 @@ class CrewPay
         foreach ($list as $s) {
             $key = $s['ym'] . '|' . $s['partner_id'];
             $done = $s['result'] === null ? null : json_decode($s['result'], true);
-            $m = $done ?? self::money($s) + ['name' => $s['name'], 'employer' => $s['payer'] === null ? '' : Affiliation::payer($s['payer'])];
+            $m = $done ?? self::money($s) + ['name' => $s['name'], 'employer' => self::employer($s)];
             $payOn = $done ? $s['paid_day'] : ($s['pay_on'] ?? ($s['closed'] ? null : CrewCalc::due($s['ym'], (int)($s['pay_month'] ?? 1), $s['pay_day'] === null ? null : (int)$s['pay_day'])));
             $warn = $done ? [] : array_keys(array_filter([
                 '설치팀 정산을 먼저 확정해 주세요' => !$s['closed'], '지급처를 골라 주세요' => $m['employer'] === '', '계좌 없음' => !$s['has_account'], '착불비가 지급액보다 많음' => $m['net'] < 0,
@@ -113,6 +113,13 @@ class CrewPay
             ];
         }
         return $out;
+    }
+
+    /** 지급처: 급여 관리에서 고른 것, 없으면 소속사가 지급처 목록에 있을 때 그 회사 */
+    private static function employer(array $s): string
+    {
+        $name = Affiliation::payer($s['payer'] ?? $s['team_company']);
+        return $s['payer'] !== null || in_array($name, Affiliation::payers(), true) ? $name : '';
     }
 
     /** 설치팀 정산에 저장한 값 → 급여 모양. 3.3%를 소득세 10 : 지방소득세 1 로 나누기만 하고 합은 그대로 */

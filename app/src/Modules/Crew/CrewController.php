@@ -37,7 +37,7 @@ class CrewController
         $info = Team::all();
         $paid = array_column(Db::all('SELECT partner_id, pay_on FROM crew_payrolls WHERE ym = ?', [$ym]), 'pay_on', 'partner_id');
         return [
-            'ym' => $ym, 'banks' => StaffPrivate::BANKS,
+            'ym' => $ym, 'banks' => StaffPrivate::BANKS, 'companies' => Team::companies(),
             'confirmed_at' => $month['confirmed_at'] ?? null, 'confirmed_by' => $month['name'] ?? null,
             'can_add' => Auth::can('master.edit'),
             'items' => array_map(function ($t) use ($ym, $rows, $last, $info, $month, $paid) {
@@ -49,7 +49,7 @@ class CrewController
                 'due' => $due, 'pay_on' => $row['pay_on'] ?? (empty($month['confirmed_at']) ? $due : null), // 확정한 달은 적힌 그대로
                 'off' => !$t['is_team'] ? '직영설치팀 아님' : ($t['status'] !== 'active' ? PartnerController::STATUSES[$t['status']] : null),
                 'saved' => $row !== null, 'payroll' => $paid[$t['id']] ?? null, // 급여 관리에서 확정한 임시직
-                ] + $team + self::row($row ?? ['tax' => $team['pay_type'] ?? $last[$t['id']] ?? 'vat']);
+                ] + ['company' => $row['company'] ?? $team['company'], 'team_name' => $row['team_name'] ?? $team['team_name']] + $team + self::row($row ?? ['tax' => $team['pay_type'] ?? $last[$t['id']] ?? 'vat']);
             }, $teams),
         ];
     }
@@ -59,7 +59,7 @@ class CrewController
     {
         self::guard();
         $info = Team::all();
-        return ['banks' => StaffPrivate::BANKS, 'can_add' => Auth::can('master.edit'), 'items' => array_map(fn($t) => [
+        return ['banks' => StaffPrivate::BANKS, 'companies' => Team::companies(), 'can_add' => Auth::can('master.edit'), 'items' => array_map(fn($t) => [
             'id' => (int)$t['id'], 'name' => $t['name'], 'full_name' => $t['full_name'], 'biz_no' => $t['biz_no'], 'phone' => $t['phone'],
             'status' => $t['status'] === 'active' ? null : PartnerController::STATUSES[$t['status']],
         ] + Team::of($info, (int)$t['id']), Db::all('SELECT p.id, ' . self::NAME . ' AS name, p.name AS full_name, p.biz_no, p.status,
@@ -164,6 +164,7 @@ class CrewController
             if ($none) {
                 throw new HttpException(422, '임시직은 지급일이 있어야 급여 관리로 넘어갑니다. 지급일을 넣고 저장해 주세요: ' . implode(', ', $none));
             }
+            Db::query('UPDATE crew_settlements s JOIN crew_teams t ON t.partner_id = s.partner_id SET s.company = t.company, s.team_name = t.team_name WHERE s.ym = ?', [$ym]);
             Db::query('UPDATE crew_months SET confirmed_at = ?, confirmed_by = ? WHERE ym = ?', [date('Y-m-d H:i:s'), Auth::id(), $ym]);
             Audit::log('crew', 'month', null, 'confirm', ['ym' => $ym]);
         });
@@ -182,6 +183,7 @@ class CrewController
             if ($paid) {
                 throw new HttpException(409, '급여 관리에서 이미 확정한 임시직 팀이 있어 풀 수 없습니다. 급여 관리에서 먼저 확정을 풀어 주세요: ' . implode(', ', $paid));
             }
+            Db::query('UPDATE crew_settlements SET company = NULL, team_name = NULL WHERE ym = ?', [$ym]);
             Db::query('UPDATE crew_months SET confirmed_at = NULL, confirmed_by = NULL WHERE ym = ?', [$ym]);
             Audit::log('crew', 'month', null, 'release', ['ym' => $ym]);
         });
@@ -197,8 +199,8 @@ class CrewController
         $sums = implode(', ', array_map(fn($k) => "SUM($k) AS $k", [...array_keys(Calc::INPUT), ...Calc::RESULT]));
         return [
             'year' => (int)$year,
-            'items' => array_map(fn($r) => ['id' => (int)$r['partner_id'], 'name' => $r['name'], 'month' => (int)substr($r['ym'], 5)] + self::row($r),
-                Db::all('SELECT s.*, ' . self::NAME . ' AS name FROM crew_settlements s JOIN partners p ON p.id = s.partner_id WHERE s.ym BETWEEN ? AND ? ORDER BY name, s.partner_id, s.ym', ["$year-01", "$year-12"])),
+            'items' => array_map(fn($r) => ['id' => (int)$r['partner_id'], 'name' => $r['name'], 'company' => $r['co'], 'team_name' => $r['tn'], 'month' => (int)substr($r['ym'], 5)] + self::row($r),
+                Db::all('SELECT s.*, ' . self::NAME . ' AS name, COALESCE(s.company, t.company) AS co, COALESCE(s.team_name, t.team_name) AS tn FROM crew_settlements s JOIN partners p ON p.id = s.partner_id LEFT JOIN crew_teams t ON t.partner_id = s.partner_id WHERE s.ym BETWEEN ? AND ? ORDER BY name, s.partner_id, s.ym', ["$year-01", "$year-12"])),
             'confirmed' => array_map(fn($r) => (int)substr($r['ym'], 5), Db::all('SELECT ym FROM crew_months WHERE confirmed_at IS NOT NULL AND ym BETWEEN ? AND ? ORDER BY ym', ["$year-01", "$year-12"])),
             'years' => array_map(fn($r) => ['year' => (int)$r['y'], 'teams' => (int)$r['teams'], 'months' => (int)$r['months']] + self::row($r + ['tax' => 'none']),
                 Db::all("SELECT LEFT(ym, 4) AS y, COUNT(DISTINCT partner_id) AS teams, COUNT(DISTINCT ym) AS months, $sums FROM crew_settlements GROUP BY LEFT(ym, 4) ORDER BY y DESC")),
@@ -254,8 +256,8 @@ class CrewController
         if (!Auth::isInternal()) {
             throw new HttpException(403, '권한이 없습니다.');
         }
-        try { // 업로드 뒤 setup.php(146~148) 전
-            Db::value('SELECT payer FROM crew_teams LIMIT 1');
+        try { // 업로드 뒤 setup.php(146~149) 전
+            Db::value('SELECT company FROM crew_settlements LIMIT 1');
         } catch (\PDOException $e) {
             throw in_array($e->getCode(), ['42S02', '42S22'], true) ? new HttpException(409, '프로그램 업데이트(setup.php)를 마친 뒤 쓸 수 있습니다.') : $e;
         }
