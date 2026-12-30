@@ -13,7 +13,7 @@ const amount = v => v ? `<span${v < 0 ? ' style="color:var(--orange)"' : ''}>${w
 const STRONG = ['gross', 'supply', 'total', 'pay'];
 // 드물게 적는 칸은 좁게, 실지급은 화면이 좁아도 오른쪽에 늘 보이게
 const FEW = ['missed', 'support', 'defect', 'extra', 'etc'], pin = k => k === 'pay' ? ' pin' : '';
-const FORMULA = '합계 = 설치비 + 지급누락 + 비용지원 + 취급하자 + 추가공제 · 공급가액 = 합계 − 수수료 − 기타 · 실지급 = 공급가액 + 세금 − 착불비. 빼야 할 금액은 앞에 - 를 붙여 적으세요.';
+const FORMULA = '합계 = 설치비 + 지급누락 + 비용지원 + 취급하자 + 추가비 · 공급가액 = 합계 − 수수료 − 기타 · 실지급 = 공급가액 + 세금 − 착불비. 빼야 할 금액은 앞에 - 를 붙여 적으세요.';
 // 소속사·팀명 (12-30 사용자)
 const NONE = '소속사 없음', coOf = t => t.company || NONE, belong = t => `<div class="sub">소속사 ${esc(t.company || '—')}</div><div class="sub">팀명 ${esc(t.team_name || '—')}</div>`;
 const companies = list => [...new Set(list.map(coOf))].sort((a, b) => (a === NONE) - (b === NONE) || a.localeCompare(b, 'ko'));
