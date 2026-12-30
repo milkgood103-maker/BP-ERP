@@ -12,7 +12,7 @@ use App\Core\LoginGuard;
 
 /**
  * 설치팀 전자계약 (155, 12-30 사용자). 보낼 때의 계약서 전체를 굳혀 두고, 상대는 링크에서 본인 확인 → 조항 체크 → 서명.
- * 휴대폰 인증은 쓰지 않음(사용자가 정하지 않음). 대신 생년월일과 저장된 계좌 뒤 4자리를 맞춰 봄. 5번 틀리면 링크가 잠김
+ * 휴대폰 인증은 쓰지 않음(사용자가 정하지 않음). 대신 생년월일과 휴대폰 뒤 4자리를 맞춰 봄(12-30 사용자). 5번 틀리면 링크가 잠김
  */
 class Contracts
 {
@@ -75,8 +75,8 @@ class Contracts
     /** 새 계약을 만들 때 미리 채울 상대 정보 */
     public static function defaults(int $team): array
     {
-        $p = Db::one('SELECT p.name, p.ceo_name, p.biz_no, p.address, t.rep_name, t.birth_on, t.contract_on, t.account IS NOT NULL AS account FROM partners p LEFT JOIN crew_teams t ON t.partner_id = p.id WHERE p.id = ?', [$team]);
-        return ['name' => $p['name'], 'ceo' => $p['rep_name'] ?: $p['ceo_name'], 'biz_no' => $p['biz_no'], 'address' => $p['address'], 'birth_on' => $p['birth_on'], 'on' => $p['contract_on'] ?: date('Y-m-d'), 'account' => (bool)$p['account']];
+        $p = Db::one('SELECT p.name, p.ceo_name, p.biz_no, p.address, t.rep_name, t.birth_on, t.contract_on, (SELECT c.phone FROM partner_contacts c WHERE c.partner_id = p.id ORDER BY c.is_primary DESC, c.sort, c.id LIMIT 1) AS phone FROM partners p LEFT JOIN crew_teams t ON t.partner_id = p.id WHERE p.id = ?', [$team]);
+        return ['name' => $p['name'], 'ceo' => $p['rep_name'] ?: $p['ceo_name'], 'biz_no' => $p['biz_no'], 'address' => $p['address'], 'birth_on' => $p['birth_on'], 'on' => $p['contract_on'] ?: date('Y-m-d'), 'phone' => $p['phone']];
     }
 
     /** 계약서 내용 만들기. 번호는 저장할 때 붙음 */
@@ -105,10 +105,15 @@ class Contracts
         if ($birth === null || $birth >= date('Y-m-d')) {
             throw HttpException::validation(['birth_on' => '서명할 사람을 확인하는 데 쓰니 생년월일을 넣어 주세요.']);
         }
-        return Db::transaction(function () use ($team, $doc, $birth) {
+        $phone = preg_replace('/\D/', '', (string)Input::str($in, 'phone', 30));
+        if (!preg_match('/^01\d{8,9}$/', $phone)) {
+            throw HttpException::validation(['phone' => '서명할 사람을 확인하는 데 쓰니 휴대폰번호를 넣어 주세요.']);
+        }
+        $tail = substr($phone, -4);
+        return Db::transaction(function () use ($team, $doc, $birth, $tail) {
             Db::value('SELECT id FROM partners WHERE id = ? FOR UPDATE', [$team]);
             Db::query("UPDATE crew_contracts SET status = 'void', void_reason = '새 계약서로 바꿈', voided_at = NOW() WHERE partner_id = ? AND status = 'open'", [$team]);
-            $id = Db::insert('crew_contracts', ['partner_id' => $team, 'contract_on' => $doc['on'], 'birth_on' => $birth, 'token' => self::token(), 'expires_at' => self::until(), 'created_by' => Auth::id()]);
+            $id = Db::insert('crew_contracts', ['partner_id' => $team, 'contract_on' => $doc['on'], 'birth_on' => $birth, 'phone_tail' => $tail, 'token' => self::token(), 'expires_at' => self::until(), 'created_by' => Auth::id()]);
             $doc['no'] = self::no($id);
             $json = json_encode($doc, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
             Db::update('crew_contracts', ['doc' => $json, 'doc_hash' => hash('sha256', $json)], $id);
@@ -196,10 +201,10 @@ class Contracts
     {
         $c = self::byToken($token);
         $doc = json_decode($c['doc'], true);
-        return ['company' => $doc['a']['name'], 'name' => self::hide($doc['b']['ceo']), 'signed' => $c['status'] === 'signed', 'account' => self::tail((int)$c['partner_id']) !== null, 'locked' => (int)$c['fails'] >= self::FAILS];
+        return ['company' => $doc['a']['name'], 'name' => self::hide($doc['b']['ceo']), 'signed' => $c['status'] === 'signed', 'phone' => $c['phone_tail'] !== null, 'locked' => (int)$c['fails'] >= self::FAILS];
     }
 
-    /** {birth: YYYYMMDD, tail: 계좌 뒤 4자리} → 계약서와 한 시간 쓰는 열쇠 */
+    /** {birth: YYYYMMDD, tail: 휴대폰 뒤 4자리} → 계약서와 한 시간 쓰는 열쇠 */
     public static function check(string $token, array $in): array
     {
         LoginGuard::assertAddress('contract', 30, 15);
@@ -208,7 +213,7 @@ class Contracts
         if (!Db::query('UPDATE crew_contracts SET fails = fails + 1 WHERE id = ? AND token = ? AND fails < ' . self::FAILS, [$c['id'], $token])->rowCount()) {
             throw new HttpException(423, '여러 번 틀려 링크가 잠겼습니다. 담당자에게 새 링크를 요청해 주세요.');
         }
-        $tail = self::tail((int)$c['partner_id']);
+        $tail = $c['phone_tail'];
         $ok = hash_equals(str_replace('-', '', (string)$c['birth_on']), preg_replace('/\D/', '', (string)($in['birth'] ?? '')));
         $ok = ($tail === null || hash_equals($tail, preg_replace('/\D/', '', (string)($in['tail'] ?? '')))) && $ok;
         if (!$ok) {
@@ -241,7 +246,7 @@ class Contracts
             }
             $now = date('Y-m-d H:i:s');
             $sign = json_encode([
-                'at' => $now, 'verified_at' => date('Y-m-d H:i:s', strtotime($c['pass_until']) - self::PASS_MINUTES * 60), 'method' => '생년월일' . (self::tail((int)$c['partner_id']) === null ? '' : '과 계좌번호 뒤 4자리') . ' 일치',
+                'at' => $now, 'verified_at' => date('Y-m-d H:i:s', strtotime($c['pass_until']) - self::PASS_MINUTES * 60), 'method' => '생년월일' . ($c['phone_tail'] === null ? '' : '과 휴대폰번호 뒤 4자리') . ' 일치',
                 'checks' => $need, 'agreed' => $titles, 'ip' => $_SERVER['REMOTE_ADDR'] ?? '', 'ua' => mb_substr(mb_scrub($_SERVER['HTTP_USER_AGENT'] ?? '', 'UTF-8'), 0, 300), 'signature' => $png,
             ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
             Db::query("UPDATE crew_contracts SET status = 'signed', sign = ?, sign_hash = ?, signed_at = ?, sent_at = COALESCE(sent_at, ?), expires_at = NOW() + INTERVAL " . self::KEEP_DAYS . ' DAY WHERE id = ?', [$sign, self::signHash($c['doc_hash'], $sign), $now, $now, $c['id']]);
@@ -253,12 +258,6 @@ class Contracts
     private static function signHash(string $docHash, string $sign): string
     {
         return hash('sha256', "$docHash\n$sign");
-    }
-
-    private static function tail(int $team): ?string
-    {
-        $a = preg_replace('/\D/', '', (string)(Team::forTransfer($team)['account'] ?? ''));
-        return strlen($a) < 4 ? null : substr($a, -4);
     }
 
     /** 홍길동 → 홍*동 */

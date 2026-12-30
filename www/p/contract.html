@@ -52,7 +52,7 @@ function verify(x) {
   if (x.locked) return stop('여러 번 틀려 링크가 잠겼습니다. 담당자에게 새 링크를 요청해 주세요.');
   main.innerHTML = `<form class="card" novalidate><div class="card-b" style="gap:14px"><b style="font-size:16px">본인 확인</b><span class="sub">${x.signed ? '서명한 계약서를 다시 보려면' : '계약서를 열려면'} ${esc(x.name)} 님의 정보를 넣어 주세요.</span>
     <label class="field">생년월일 8자리<input class="inp" name="birth" inputmode="numeric" autocomplete="off" maxlength="10" placeholder="예: 19800131"></label>
-    ${x.account ? '<label class="field">대금 받는 계좌번호의 뒤 4자리<input class="inp" name="tail" inputmode="numeric" autocomplete="off" maxlength="4" placeholder="숫자 4자리"></label>' : ''}
+    ${x.phone ? '<label class="field">휴대폰번호 뒤 4자리<input class="inp" name="tail" inputmode="numeric" autocomplete="off" maxlength="4" placeholder="숫자 4자리"></label>' : ''}
     <span class="errline" role="alert" hidden></span><button class="btn primary lg">확인</button></div></form>`;
   const f = main.querySelector('form'), b = f.querySelector('button'), err = f.querySelector('.errline');
   const say = t => { err.textContent = t; err.hidden = !t; };
@@ -61,7 +61,7 @@ function verify(x) {
     if (b.disabled) return;
     const birth = f.birth.value.replace(/\D/g, ''), tail = f.tail?.value.replace(/\D/g, '');
     if (birth.length !== 8) return say('생년월일을 숫자 8자리로 넣어 주세요.');
-    if (f.tail && tail.length !== 4) return say('계좌번호 뒤 4자리를 넣어 주세요.');
+    if (f.tail && tail.length !== 4) return say('휴대폰번호 뒤 4자리를 넣어 주세요.');
     b.disabled = true; say('');
     try { const r = await call('/check', { birth, tail }); r.signed ? finished(r, false) : read(r); scrollTo(0, 0); }
     catch (x) { b.disabled = false; say(x.message); }

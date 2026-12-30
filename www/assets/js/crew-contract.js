@@ -1,5 +1,5 @@
 // 설치팀 전자계약 (12-30 사용자): 팀 정보 창에서 계약서를 만들어 링크로 보내고, 상대가 휴대폰에서 서명한 계약서를 봄
-import { api, bindBizNo, bizNo, esc, fail, formData, modal, showErrors, toast, today } from './core.js';
+import { api, bindBizNo, bindPhone, bizNo, esc, fail, formData, modal, phoneNo, showErrors, toast, today } from './core.js';
 import { copyText, shareKakao } from './share.js';
 import { contractPdf } from './contract-pdf.js';
 import { loadHtml2pdf } from './pages/quotes.js';
@@ -57,13 +57,14 @@ export function contractBox(box, t) {
         <label class="field">사업자등록번호<input class="inp" name="biz_no" inputmode="numeric" autocomplete="off" value="${esc(bizNo(v.biz_no) || '')}"><span class="sub">없으면 비워 두세요</span></label>
         <label class="field">대표자 성명 (서명할 사람)<input class="inp" name="ceo" maxlength="50" autocomplete="off" value="${esc(v.ceo || '')}"></label>
         <label class="field">대표자 생년월일<input class="inp" type="date" name="birth_on" min="1900-01-01" max="${today()}" value="${esc(v.birth_on || '')}"><span class="sub">서명 전 본인 확인에 씁니다. 계약서에는 나오지 않습니다</span></label>
+        <label class="field">서명할 사람 휴대폰번호<input class="inp" name="phone" inputmode="tel" autocomplete="off" maxlength="13" value="${esc(/^01/.test(String(v.phone || '').replace(/\D/g, '')) ? phoneNo(v.phone) : '')}"><span class="sub">뒤 4자리만 저장해 본인 확인에 씁니다</span></label>
         <label class="field" style="grid-column:1/-1">주소<input class="inp" name="address" maxlength="200" autocomplete="off" value="${esc(v.address || '')}"></label>
         <label class="field">계약일<input class="inp" type="date" name="on" value="${esc(v.on)}"></label></form>
-        <div class="notice navy" style="margin-top:12px"><span>상대방은 링크를 열어 <b>생년월일${v.account ? '과 저장된 계좌번호 뒤 4자리' : ''}</b>를 맞혀야 계약서를 볼 수 있습니다.${v.account ? '' : ' 계좌를 저장해 두면 계좌번호 뒤 4자리도 함께 확인합니다.'} 서명 기한은 ${r.days}일입니다.</span></div>
+        <div class="notice navy" style="margin-top:12px"><span>상대방은 링크를 열어 <b>생년월일과 휴대폰번호 뒤 4자리</b>를 맞혀야 계약서를 볼 수 있습니다. 서명 기한은 ${r.days}일입니다.</span></div>
         ${open ? '<div class="notice" style="margin-top:8px"><span>서명 전인 계약서가 있습니다. 새로 만들면 앞 계약서는 무효가 되고 링크가 막힙니다.</span></div>' : ''}`,
     { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn" data-see>미리 보기</button><button type="button" class="btn primary" data-ok>만들기</button>' });
     const f = m.el.querySelector('form'), ok = m.el.querySelector('[data-ok]');
-    bindBizNo(f.biz_no);
+    bindBizNo(f.biz_no); bindPhone(f.phone);
     m.el.querySelector('[data-see]').onclick = async () => { try { showDoc('계약서 미리 보기', (await api(url, { method: 'POST', body: { ...formData(f), preview: 1 } })).html); } catch (e) { showErrors(f, e); } };
     const go = async () => {
       if (ok.disabled) return;

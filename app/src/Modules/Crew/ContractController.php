@@ -32,7 +32,7 @@ class ContractController
         return ['items' => Contracts::list($id), 'defaults' => Contracts::defaults($id), 'ready' => Contracts::form()['party']['name'] !== '', 'days' => Contracts::DAYS];
     }
 
-    /** {name, ceo, biz_no, address, birth_on, on, preview} */
+    /** {name, ceo, biz_no, address, birth_on, phone, on, preview} */
     public function create(Request $req): array
     {
         self::guard();
@@ -92,10 +92,10 @@ class ContractController
         if (!Auth::isInternal()) {
             throw new HttpException(403, '권한이 없습니다.');
         }
-        try { // 업로드 뒤 setup.php(155) 전
-            Db::value('SELECT id FROM crew_contracts LIMIT 1');
+        try { // 업로드 뒤 setup.php(155·157) 전
+            Db::value('SELECT phone_tail FROM crew_contracts LIMIT 1');
         } catch (\PDOException $e) {
-            throw $e->getCode() === '42S02' ? new HttpException(409, '프로그램 업데이트(setup.php)를 마친 뒤 쓸 수 있습니다.') : $e;
+            throw in_array($e->getCode(), ['42S02', '42S22'], true) ? new HttpException(409, '프로그램 업데이트(setup.php)를 마친 뒤 쓸 수 있습니다.') : $e;
         }
     }
 }
