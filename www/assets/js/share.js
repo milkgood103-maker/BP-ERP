@@ -35,7 +35,7 @@ export async function copyText(text) {
  *  2) 없으면 휴대폰 공유 창(카카오톡 선택 → 채팅방 선택)
  *  3) 그것도 안 되면 복사 → 카톡 채팅방에 붙여넣기
  */
-export async function shareKakao(text, url) {
+export async function shareKakao(text, url, button = '입력하기') {
   const webUrl = url || location.origin + location.pathname;
   // 안드로이드 앱: 앱이 이 주소를 받아 카카오톡 채팅방 고르는 창을 엶
   if (inAndroidApp) { location.href = `bperp://share?text=${encodeURIComponent(url ? `${text}\n${url}` : text)}`; return 'native'; }
@@ -44,7 +44,7 @@ export async function shareKakao(text, url) {
       objectType: 'text',
       text,
       link: { webUrl, mobileWebUrl: webUrl },
-      buttonTitle: url ? '입력하기' : '확인',
+      buttonTitle: url ? button : '확인',
     });
     return 'kakao';
   }

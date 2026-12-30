@@ -1,4 +1,5 @@
 <?php
+use App\Modules\Crew\ContractController;
 use App\Modules\Crew\CrewController;
 
 /** @var App\Core\Router $router */
@@ -20,3 +21,14 @@ $router->add('GET', '/crew/photos/{id}', [CrewController::class, 'photo'], 'crew
 $router->add('DELETE', '/crew/photos/{id}', [CrewController::class, 'deletePhoto'], 'crew.manage');
 $router->add('POST', '/crew/accounts', [CrewController::class, 'accounts'], 'crew.manage');
 $router->add('POST', '/crew/teams', [CrewController::class, 'addTeams'], 'crew.manage');
+// 전자계약 (155)
+$router->add('GET', '/crew/contract-form', [ContractController::class, 'form'], 'crew.manage');
+$router->add('PUT', '/crew/contract-form', [ContractController::class, 'saveForm'], 'crew.manage');
+$router->add('GET', '/crew/teams/{id}/contracts', [ContractController::class, 'list'], 'crew.manage');
+$router->add('POST', '/crew/teams/{id}/contracts', [ContractController::class, 'create'], 'crew.manage');
+$router->add('POST', '/crew/teams/{id}/contracts/outside', [ContractController::class, 'outside'], 'crew.manage');
+$router->add('GET', '/crew/contracts/{id}', [ContractController::class, 'show'], 'crew.manage');
+$router->add('POST', '/crew/contracts/{id}', [ContractController::class, 'change'], 'crew.manage');
+$router->add('GET', '/public/crew-contracts/{token}', [ContractController::class, 'greet'], 'public');
+$router->add('POST', '/public/crew-contracts/{token}/check', [ContractController::class, 'check'], 'public');
+$router->add('POST', '/public/crew-contracts/{token}/sign', [ContractController::class, 'sign'], 'public');

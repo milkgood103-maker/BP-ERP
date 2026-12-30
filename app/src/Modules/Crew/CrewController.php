@@ -63,10 +63,11 @@ class CrewController
         self::guard();
         $info = Team::all();
         $photos = Photos::counts();
+        $contracts = Contracts::states();
         return ['banks' => StaffPrivate::BANKS, 'companies' => Team::companies(), 'others' => Team::others(), 'car_tons' => OptionController::names('ton'), 'car_types' => Team::CAR_TYPES, 'can_rrn' => Team::seesRrn(), 'can_add' => Auth::can('master.edit'), 'items' => array_map(fn($t) => [
             'id' => (int)$t['id'], 'name' => $t['name'], 'full_name' => $t['full_name'], 'ceo_name' => $t['ceo_name'], 'biz_no' => $t['biz_no'], 'phone' => $t['phone'], 'photos' => $photos[(int)$t['id']] ?? 0,
             'status' => $t['status'] === 'active' ? null : PartnerController::STATUSES[$t['status']],
-        ] + Team::of($info, (int)$t['id']), Db::all('SELECT p.id, ' . self::NAME . ' AS name, p.name AS full_name, p.ceo_name, p.biz_no, p.status,
+        ] + ($contracts[(int)$t['id']] ?? ['contract' => 'none', 'contract_at' => null, 'contract_late' => false]) + Team::of($info, (int)$t['id']), Db::all('SELECT p.id, ' . self::NAME . ' AS name, p.name AS full_name, p.ceo_name, p.biz_no, p.status,
                 (SELECT c.phone FROM partner_contacts c WHERE c.partner_id = p.id ORDER BY c.is_primary DESC, c.sort, c.id LIMIT 1) AS phone
              FROM partners p WHERE ' . self::TEAM . " ORDER BY p.status = 'active' DESC, 2, p.id"))];
     }
@@ -78,7 +79,7 @@ class CrewController
         return ['ok' => true];
     }
 
-    private static function teamId(Request $req): int
+    public static function teamId(Request $req): int
     {
         $id = $req->id();
         if (!Db::value('SELECT p.id FROM partners p WHERE p.id = ? AND (' . self::TEAM . ' OR p.id IN (SELECT partner_id FROM crew_settlements))', [$id])) {

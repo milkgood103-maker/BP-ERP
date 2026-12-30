@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>용역계약서 서명</title>
+<link rel="icon" href="../assets/img/favicon.png">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+KR:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/css/app.css?v=1">
+<style>
+  .wrap { max-width: 760px; margin: 0 auto; min-height: 100vh; }
+  .hd { background: var(--navy); color: #fff; padding: 18px 20px; }
+  .hd b { display: block; font-size: 17px; } .hd small { color: #C3CEE2; font-size: 13px; }
+  .body { padding: 16px; display: flex; flex-direction: column; gap: 14px; padding-bottom: 110px; }
+  .inp { height: 50px; font-size: 17px; } .btn.lg { height: 54px; font-size: 16px; width: 100%; justify-content: center; }
+  .paper { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 20px 16px; }
+  .paper .cd { font-size: 15px; }
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; background: #fff; border-top: 1px solid var(--line); padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); z-index: 5; }
+  .bar > div { max-width: 728px; margin: 0 auto; display: flex; gap: 12px; align-items: center; } .bar .btn { flex: 1; } .bar span { font-size: 14px; white-space: nowrap; }
+  .agree { display: flex; gap: 10px; align-items: flex-start; font-size: 15px; line-height: 1.5; padding: 8px 0; } .agree input { width: 22px; height: 22px; margin: 0; flex: none; }
+  .pad { width: 100%; height: 190px; border: 2px dashed var(--input); border-radius: 12px; background: #fff; touch-action: none; display: block; }
+  .bad { outline: 3px solid var(--orange); outline-offset: 2px; }
+  .errline { color: var(--orange); font-weight: 600; font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hd"><b>용역계약서 서명</b><small data-who>불러오는 중…</small></div>
+  <main class="body" id="main"><div class="card empty">불러오는 중…</div></main>
+</div>
+<script type="module">
+import { contractPdf } from '../assets/js/contract-pdf.js?v=1';
+const token = new URLSearchParams(location.search).get('t') || '', url = '../api/public/crew-contracts/' + encodeURIComponent(token);
+const main = document.getElementById('main'), who = document.querySelector('[data-who]');
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const kakao = /KAKAOTALK/i.test(navigator.userAgent);
+
+async function call(path = '', body) {
+  const r = await fetch(url + path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}).catch(() => { throw new Error('인터넷 연결을 확인하고 다시 눌러 주세요.'); });
+  const j = await r.json().catch(() => null);
+  if (!r.ok || !j) throw Object.assign(new Error(j?.error || '잠시 뒤 다시 해 주세요.'), { status: r.status });
+  return j;
+}
+const stop = msg => { who.textContent = ''; main.innerHTML = `<div class="card empty" role="alert">${esc(msg)}</div>`; };
+
+call().then(verify).catch(e => stop(e.message));
+
+function verify(x) {
+  who.textContent = `${x.company} → ${x.name} 님`;
+  if (x.locked) return stop('여러 번 틀려 링크가 잠겼습니다. 담당자에게 새 링크를 요청해 주세요.');
+  main.innerHTML = `<form class="card" novalidate><div class="card-b" style="gap:14px"><b style="font-size:16px">본인 확인</b><span class="sub">${x.signed ? '서명한 계약서를 다시 보려면' : '계약서를 열려면'} ${esc(x.name)} 님의 정보를 넣어 주세요.</span>
+    <label class="field">생년월일 8자리<input class="inp" name="birth" inputmode="numeric" autocomplete="off" maxlength="10" placeholder="예: 19800131"></label>
+    ${x.account ? '<label class="field">대금 받는 계좌번호의 뒤 4자리<input class="inp" name="tail" inputmode="numeric" autocomplete="off" maxlength="4" placeholder="숫자 4자리"></label>' : ''}
+    <span class="errline" role="alert" hidden></span><button class="btn primary lg">확인</button></div></form>`;
+  const f = main.querySelector('form'), b = f.querySelector('button'), err = f.querySelector('.errline');
+  const say = t => { err.textContent = t; err.hidden = !t; };
+  f.onsubmit = async e => {
+    e.preventDefault();
+    if (b.disabled) return;
+    const birth = f.birth.value.replace(/\D/g, ''), tail = f.tail?.value.replace(/\D/g, '');
+    if (birth.length !== 8) return say('생년월일을 숫자 8자리로 넣어 주세요.');
+    if (f.tail && tail.length !== 4) return say('계좌번호 뒤 4자리를 넣어 주세요.');
+    b.disabled = true; say('');
+    try { const r = await call('/check', { birth, tail }); r.signed ? finished(r, false) : read(r); scrollTo(0, 0); }
+    catch (x) { b.disabled = false; say(x.message); }
+  };
+}
+
+function read(r) {
+  main.innerHTML = `<div class="notice navy"><span>끝까지 읽고, 주황색 칸을 하나씩 체크한 다음 맨 아래에서 서명해 주세요.</span></div><section class="paper">${r.html}</section>
+    <section class="card"><div class="card-b" style="gap:6px"><b style="font-size:16px">문서별 동의</b>${r.titles.map((t, i) => `<label class="agree"><input type="checkbox" data-agree="${i}"><span><b>${esc(t)}</b>의 내용을 읽었고 동의합니다.</span></label>`).join('')}</div></section>
+    <section class="card"><div class="card-b" style="gap:10px"><div style="display:flex;align-items:center"><b style="font-size:16px;flex:1">서명</b><button type="button" class="btn sm" data-clear>지우기</button></div><canvas class="pad" aria-label="서명하는 칸"></canvas>
+      <span class="sub">손가락으로 이름을 써 주세요. 이 서명이 위 ${r.titles.length}개 문서에 모두 들어갑니다.</span><span class="errline" role="alert" hidden></span></div></section>
+    <div class="bar"><div><span data-count></span><button type="button" class="btn primary lg" data-go></button></div></div>`;
+  const all = [...main.querySelectorAll('[data-check], [data-agree]')], go = main.querySelector('[data-go]'), err = main.querySelector('.errline'), pad = signPad(main.querySelector('canvas'), () => draw());
+  const next = () => all.find(x => !x.checked) || (pad.empty() ? pad.el : null);
+  const draw = () => {
+    main.querySelector('[data-count]').innerHTML = `확인 <b>${all.filter(x => x.checked).length}</b>/${all.length}`;
+    go.textContent = all.some(x => !x.checked) ? '다음 확인할 곳으로' : pad.empty() ? '서명하러 가기' : '서명하고 계약 완료';
+  };
+  all.forEach(x => { x.onchange = () => { (x.closest('label')).classList.remove('bad'); draw(); }; });
+  main.querySelector('[data-clear]').onclick = () => { pad.clear(); draw(); };
+  draw();
+  go.onclick = async () => {
+    const n = next();
+    if (n) {
+      const at = n.closest('label') || n;
+      main.querySelectorAll('.bad').forEach(x => x.classList.remove('bad'));
+      at.classList.add('bad'); at.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+    if (go.disabled || !confirm('이 내용으로 계약을 맺습니다. 서명한 뒤에는 고칠 수 없습니다. 계속할까요?')) return;
+    go.disabled = true; go.textContent = '보내는 중…'; err.hidden = true;
+    const on = k => [...main.querySelectorAll(`[data-${k}]`)].map(x => Number(x.dataset[k]));
+    try { finished(await call('/sign', { pass: r.pass, checks: on('check'), agreed: on('agree'), signature: pad.png() }), true); scrollTo(0, 0); }
+    catch (x) { go.disabled = false; draw(); err.textContent = x.message; err.hidden = false; err.scrollIntoView({ block: 'center' }); if (x.status === 409 || x.status === 401) go.remove(); }
+  };
+}
+
+/** 서명 칸. 화면을 돌려 크기가 바뀌어도 쓴 것이 남음 */
+function signPad(el, changed) {
+  const lines = [], g = el.getContext('2d');
+  let on = null;
+  const paint = (c, k, dx = 0, dy = 0) => {
+    c.lineWidth = 3.2 * k; c.lineCap = c.lineJoin = 'round'; c.strokeStyle = '#111';
+    for (const l of lines) { c.beginPath(); l.forEach(([x, y], i) => c[i ? 'lineTo' : 'moveTo']((x - dx) * k, (y - dy) * k)); if (l.length === 1) c.lineTo((l[0][0] - dx) * k + 0.1, (l[0][1] - dy) * k); c.stroke(); }
+  };
+  const draw = () => { const k = devicePixelRatio || 1; el.width = el.clientWidth * k; el.height = el.clientHeight * k; paint(g, k); };
+  const at = e => { const r = el.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  el.onpointerdown = e => { e.preventDefault(); el.setPointerCapture(e.pointerId); el.classList.remove('bad'); on = [at(e)]; lines.push(on); draw(); };
+  el.onpointermove = e => { if (on) { on.push(at(e)); draw(); } };
+  el.onpointerup = el.onpointercancel = () => { on = null; changed(); };
+  addEventListener('resize', draw); draw();
+  const long = () => lines.reduce((a, l) => a + l.reduce((s, p, i) => i ? s + Math.hypot(p[0] - l[i - 1][0], p[1] - l[i - 1][1]) : 0, 0), 0);
+  return {
+    el, empty: () => long() < 60, // 점 하나만 찍힌 것은 서명으로 치지 않음
+    clear: () => { lines.length = 0; draw(); },
+    /** 쓴 곳만 잘라 작은 그림으로 */
+    png: () => {
+      const xs = lines.flat().map(p => p[0]), ys = lines.flat().map(p => p[1]), x = Math.min(...xs) - 6, y = Math.min(...ys) - 6, w = Math.max(...xs) - x + 6, h = Math.max(...ys) - y + 6;
+      const k = Math.min(3, 520 / w, 240 / h), c = document.createElement('canvas');
+      c.width = Math.ceil(w * k); c.height = Math.ceil(h * k); paint(c.getContext('2d'), k, x, y);
+      return c.toDataURL('image/png');
+    },
+  };
+}
+
+const tool = () => window.html2pdf ? Promise.resolve(window.html2pdf) : new Promise((ok, no) => {
+  const s = document.createElement('script');
+  s.src = '../assets/vendor/html2pdf.bundle.min.js?v=0.14.0';
+  s.onload = () => ok(window.html2pdf); s.onerror = () => no(new Error('PDF 도구를 불러오지 못했습니다. 다시 눌러 주세요.'));
+  document.head.appendChild(s);
+});
+
+function finished(r, now) {
+  main.innerHTML = `<section class="card"><div class="card-b" style="gap:12px"><b style="font-size:17px;color:var(--green)">${now ? '계약이 완료되었습니다' : '서명을 마친 계약서입니다'}</b><span class="sub">서명한 때 ${esc(r.signed_at)} · 문서 번호 ${esc(r.no)}</span>
+      ${kakao ? `<div class="notice"><span>카카오톡 안에서는 파일 저장이 안 될 수 있습니다. 아래 단추로 다른 브라우저에서 열어 저장해 주세요.</span></div><a class="btn lg" href="kakaotalk://web/openExternal?url=${encodeURIComponent(location.href)}">다른 브라우저로 열기</a>` : ''}
+      <button type="button" class="btn primary lg" data-pdf>계약서 PDF 저장</button><span class="sub">PDF를 꼭 저장해 보관해 주세요. 이 링크로도 서명한 날부터 90일 동안 다시 받을 수 있습니다.</span><span class="errline" role="alert" hidden></span></div></section>
+    <section class="paper">${r.html}</section>`;
+  const b = main.querySelector('[data-pdf]'), err = main.querySelector('.errline');
+  let file = null;
+  b.onclick = async () => {
+    if (b.disabled) return;
+    err.hidden = true;
+    try {
+      if (!file) { b.disabled = true; b.textContent = '준비 중…'; file = URL.createObjectURL(await contractPdf(r.html, await tool(), (n, all) => { b.textContent = `만드는 중 ${n}/${all}쪽`; })); }
+      const a = Object.assign(document.createElement('a'), { href: file, download: `용역계약서_${r.name}_${r.on}.pdf`.replace(/[\\/:*?"<>|]/g, ' ') });
+      document.body.appendChild(a); a.click(); a.remove();
+      b.textContent = '저장이 안 되면 다시 누르기';
+    } catch (x) { err.textContent = x.message; err.hidden = false; b.textContent = '계약서 PDF 저장'; }
+    b.disabled = false;
+  };
+}
+</script>
+</body>
+</html>
