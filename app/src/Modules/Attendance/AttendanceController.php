@@ -12,6 +12,7 @@ use App\Core\LoginGuard;
 use App\Core\Parts;
 use App\Core\Request;
 use App\Modules\Core\Affiliation;
+use App\Modules\Outsource\OutsourceController;
 use App\Modules\Payroll\Calc;
 use App\Modules\Payroll\Settings;
 
@@ -38,6 +39,7 @@ class AttendanceController
                 WHERE work_date BETWEEN ? AND ? AND removed_at IS NOT NULL ORDER BY removed_at DESC, scanned_at', [$from, $to]),
             'today' => date('Y-m-d'),
             'holidays' => array_values(array_filter(array_keys(Overtime::holidays()), fn($d) => $d >= $from && $d <= $to)),
+            'leaves' => $this->leaves($from, $to),
             'sync' => $this->sync($set),
             'grace' => $this->grace($set),
             'users' => Auth::can('attendance.edit') ? $this->fixable() : (object)[],
@@ -45,6 +47,35 @@ class AttendanceController
             'paid' => Auth::can('payslip.view') ? (object)$this->paid($from, $to) : (object)[],
             'me' => PunchController::workerKey(Auth::user()),
         ];
+    }
+
+    /** 달력에 보일 승인된 휴가와 도급 관리에서 고른 연차·결근 (12-30 사용자) [{key, worker, company, date, kind}]. 사유는 보내지 않음 */
+    private function leaves(string $from, string $to): array
+    {
+        $staff = Affiliation::byWorker();
+        $out = [];
+        $add = function (string $key, string $name, string $date, string $kind, ?string $firm = null) use (&$out, $staff) {
+            $out["$date|$key"] ??= ['key' => $key, 'worker' => $name, 'company' => $staff[$key] ?? $firm ?? '없음', 'date' => $date, 'kind' => $kind];
+        };
+        if (LeaveController::ready()) {
+            foreach (Db::all("SELECT u.*, r.kind AS leave_kind, r.dates AS leave_dates FROM leave_requests r JOIN users u ON u.id = r.user_id
+                WHERE r.status = 'approved' AND r.from_on <= ? AND r.to_on >= ? ORDER BY r.id", [$to, $from]) as $r) {
+                foreach (json_decode($r['leave_dates'], true) ?: [] as $d) {
+                    if ($d >= $from && $d <= $to) {
+                        $add(PunchController::workerKey($r), PunchController::workerName($r), $d, $r['leave_kind']);
+                    }
+                }
+            }
+        }
+        try {
+            foreach ((new OutsourceController())->picked($from, $to) as $x) {
+                $add($x['key'], $x['name'], $x['date'], $x['mark'], Affiliation::shown($x['firm']));
+            }
+        } catch (\PDOException $e) {
+            // 도급 표(100) 전
+        }
+        ksort($out);
+        return array_values($out);
     }
 
     /** 이 기간과 겹치는, 명세서 공개까지 끝난 급여 {근태 이름 키: [{from, to, pay_on, sent}]} (12-29 사용자). 금액과 지급처는 보내지 않음 */

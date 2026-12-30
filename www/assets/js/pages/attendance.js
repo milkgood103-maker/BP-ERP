@@ -1,4 +1,4 @@
-// 근태 관리: 구글 시트(출퇴근 설문 응답)에서 받은 기록을 일별·월별로 보기. 찍힌 기록은 시트에서, 계산에 쓰는 시간은 직원 창의 [출퇴근·연장 고치기]에서 고침
+// 근태 관리: 구글 시트(출퇴근 설문 응답)에서 받은 기록을 달력과 표로 보기. 찍힌 기록은 시트에서, 계산에 쓰는 시간은 직원 창의 [출퇴근·연장 고치기]에서 고침
 import { api, can, d, esc, fail, formData, icon, md, mdhm, modal, options, pad, showErrors, toast } from '../core.js';
 import { download, makeFormBook, readBook } from '../xlsx.js';
 import { dayTable } from '../day-form.js';
@@ -7,6 +7,8 @@ import { sheetScript } from '../attendance-script.js';
 import { isMobile } from '../mobile.js';
 import { far, position } from '../geo.js';
 import { copyText } from '../share.js';
+import { combo } from '../combo.js';
+import { LEAVE, staffCalendar, weekOf } from '../attendance-cal.js';
 import { shiftSetup } from '../shift-setup.js';
 
 const INSTALL_URL = 'https://erp.bpfriends.co.kr/erp/install.html';
@@ -73,7 +75,8 @@ export function byWorker(items) {
 
 export async function render(page, actions) {
   const editable = can('attendance.edit');
-  const f = { view: 'day', date: '', center: '', company: '', q: '', only: '' };
+  const f = { view: 'cal', date: '', center: '', company: '', q: '', only: '', worker: '', need: '' };
+  const onCal = () => f.view === 'cal' || f.view === 'week';
   let data = null, today = '', loaded = '', waiting = [];
 
   // 휴대폰은 보기만: 엑셀 저장과 시트 연결은 PC 에서
@@ -102,12 +105,12 @@ export async function render(page, actions) {
     m.el.querySelector('[data-save]')?.addEventListener('click', async () => { try { await api('/attendance/usage', { method: 'PUT', body: { start: m.el.querySelector('[name=start]').value } }); toast('저장했습니다.'); m.close(); usage().catch(fail); } catch (e) { showErrors(m.el, e); } });
   }
 
-  // 그 달 전체 + 앞 7일(최근에 나온 사람 확인용)을 한 번에 받아 화면에서 나눔
+  // 그 달의 달력에 보이는 앞뒤 주 + 그 앞 7일(최근에 나온 사람 확인용)을 한 번에 받아 화면에서 나눔
   async function load(force) {
     const ym = (f.date || iso(new Date())).slice(0, 7);
     if (force || loaded !== ym) {
       if (editable) waiting = (await api('/attendance/requests')).items;
-      data = await api('/attendance', { query: { from: shiftDay(`${ym}-01`, -7), to: monthEnd(ym) } });
+      data = await api('/attendance', { query: { from: shiftDay(`${ym}-01`, -13), to: shiftDay(monthEnd(ym), 6) } });
       loaded = ym; today = data.today;
       if (!f.date) f.date = today;
     }
@@ -122,22 +125,23 @@ export async function render(page, actions) {
     page.innerHTML = `
       ${waitBox()}${notice(s)}${gone().length ? `<div class="notice">${icon.doc}<div>이 달 기록 중 ${gone().length}건이 구글 시트에서 사라져 계산에서 빠졌습니다. 이름이나 시각을 고친 경우에도 이전 기록이 여기에 남습니다. <button type="button" class="btn link sm" data-gone style="height:auto;padding:0">목록 보기</button></div></div>` : ''}
       <section class="card"><div class="card-b" style="padding:14px 20px"><div class="filters m-at">
-        <div class="seg" role="group" aria-label="보기">${[['day', '일별'], ['month', '월별']].map(([k, l]) => `<button type="button" data-view="${k}" aria-pressed="${f.view === k}">${l}</button>`).join('')}</div>
+        <div class="seg" role="group" aria-label="보기">${[['cal', '월 달력'], ['week', '주 달력'], ['day', '일별 표'], ['month', '월별 표']].map(([k, l]) => `<button type="button" data-view="${k}" aria-pressed="${f.view === k}">${l}</button>`).join('')}</div>
         <div style="display:flex;gap:6px;align-items:center"><button type="button" class="btn sm" data-move="-1" aria-label="이전">‹</button>
-          ${f.view === 'day' ? `<input class="inp sm" type="date" name="date" value="${f.date}" aria-label="날짜" style="width:150px">` : `<input class="inp sm" type="month" name="month" value="${f.date.slice(0, 7)}" aria-label="월" style="width:150px">`}
-          <button type="button" class="btn sm" data-move="1" aria-label="다음">›</button><button type="button" class="btn sm" data-today>${f.view === 'day' ? '오늘' : '이번 달'}</button></div>
+          ${['day', 'week'].includes(f.view) ? `<input class="inp sm" type="date" name="date" value="${f.date}" aria-label="${f.view === 'week' ? '이 날짜가 든 주' : '날짜'}" style="width:150px">` : `<input class="inp sm" type="month" name="month" value="${f.date.slice(0, 7)}" aria-label="월" style="width:150px">`}
+          <button type="button" class="btn sm" data-move="1" aria-label="다음">›</button><button type="button" class="btn sm" data-today>${{ day: '오늘', week: '이번 주' }[f.view] || '이번 달'}</button></div>${f.view === 'week' ? `<b class="io-range">${md(weekOf(f.date))} ~ ${md(shiftDay(weekOf(f.date), 6))}</b>` : ''}
         <select class="inp sm" name="center" aria-label="근무지" style="width:150px">${options(uniq(data.items.map(x => x.center)).map(x => ({ id: x, name: x })), f.center, { empty: '근무지 전체' })}</select>
         <select class="inp sm" name="company" aria-label="소속" style="width:150px">${options(sides(data.items).map(x => ({ id: x, name: x === '없음' ? '소속 없음' : x })), f.company, { empty: '소속 전체' })}</select>
-        <input class="inp sm" name="q" value="${esc(f.q)}" placeholder="이름 찾기" aria-label="이름 찾기" style="width:140px">
+        ${onCal() ? `<span style="width:200px"><select class="inp sm" name="worker" aria-label="직원">${options(staff(), f.worker, { empty: '직원 전체' })}</select></span>` : `<input class="inp sm" name="q" value="${esc(f.q)}" placeholder="이름 찾기" aria-label="이름 찾기" style="width:140px">`}
         <span class="spacer"></span>${s.at ? `<span class="sub">시트에서 받은 시각 ${esc(mdhm(s.at))}</span>` : ''}
       </div></div></section>
       <div data-body style="display:flex;flex-direction:column;gap:16px"></div>`;
-    page.querySelectorAll('[data-view]').forEach(b => { b.onclick = () => { f.view = b.dataset.view; f.only = ''; draw(); }; });
+    page.querySelectorAll('[data-view]').forEach(b => { b.onclick = () => { f.view = b.dataset.view; f.only = f.need = f.q = ''; draw(); }; });
     const go = date => { f.date = date; load().catch(fail); };
     page.querySelectorAll('[data-move]').forEach(b => {
       b.onclick = () => {
         const n = Number(b.dataset.move);
         if (f.view === 'day') return go(shiftDay(f.date, n));
+        if (f.view === 'week') return go(shiftDay(f.date, n * 7));
         const [y, mm] = f.date.split('-').map(Number);
         go(iso(new Date(y, mm - 1 + n, 1)));
       };
@@ -146,7 +150,9 @@ export async function render(page, actions) {
     page.querySelector('[name=date]')?.addEventListener('change', e => e.target.value && go(e.target.value));
     page.querySelector('[name=month]')?.addEventListener('change', e => e.target.value && go(`${e.target.value}-01`));
     for (const k of ['center', 'company']) page.querySelector(`[name=${k}]`).onchange = e => { f[k] = e.target.value; body(m); };
-    page.querySelector('[name=q]').oninput = e => { f.q = e.target.value.trim(); body(m); };
+    page.querySelector('[name=q]')?.addEventListener('input', e => { f.q = e.target.value.trim(); body(m); });
+    const who = page.querySelector('[name=worker]');
+    if (who) { who.onchange = () => { f.worker = who.value; body(m); }; combo(who, { placeholder: '직원 전체' }); }
     page.querySelector('[data-gone]')?.addEventListener('click', removed);
     page.querySelector('[data-open-link]')?.addEventListener('click', () => connect().catch(fail));
     page.querySelectorAll('[data-decide]').forEach(b => { b.onclick = async () => {
@@ -173,7 +179,27 @@ export async function render(page, actions) {
     return '';
   }
 
-  const body = m => (f.view === 'day' ? day(m) : monthly(m));
+  const body = m => (onCal() ? calendar() : f.view === 'day' ? day(m) : monthly(m));
+
+  /** 달력에서 고를 직원: 받아 온 기간에 나온 사람과 휴가인 사람 */
+  function staff() {
+    const map = new Map();
+    for (const x of [...(data.leaves || []), ...data.items]) map.set(x.key, `${x.worker}${x.company && x.company !== '없음' ? ` · ${x.company}` : ''}`);
+    if (f.worker && !map.has(f.worker)) map.set(f.worker, f.worker);
+    return [...map].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+  }
+
+  /** 달력 (12-30 사용자: 입출고 화면과 같이) */
+  function calendar() {
+    staffCalendar(page.querySelector('[data-body]'), {
+      data, f, today, small: isMobile(), match, table: records,
+      open: async (key, date) => {
+        if (!date.startsWith(f.date.slice(0, 7))) { f.date = date; try { await load(); } catch (e) { return fail(e); } } // 앞뒤 달의 날
+        person(byWorker(month()).find(w => w.key === key));
+      },
+      sheet: date => { f.view = 'day'; f.need = ''; f.date = date; load().catch(fail); },
+    });
+  }
 
   function day(m) {
     const box = page.querySelector('[data-body]');
@@ -185,6 +211,7 @@ export async function render(page, actions) {
     // 최근 7일 안에 나왔는데 이 날 기록이 없는 사람
     const here = new Set(all.map(x => x.key)), from = shiftDay(f.date, -7);
     const absent = !all.length || f.date > today ? [] : byWorker(data.items.filter(x => x.date >= from && x.date < f.date && match(x))).filter(w => !here.has(w.key));
+    const away = Object.fromEntries((data.leaves || []).filter(x => x.date === f.date).map(x => [x.key, x.kind]));
     const late = byWorker(mm).filter(w => w.late).sort((a, b) => b.late - a.late || b.lateMin - a.lateMin).slice(0, 5);
     const kpi = (key, label, value, sub, warn) => `<button type="button" class="kpi${warn ? ' warn' : ''}" data-only="${key}" aria-pressed="${f.only === key}" style="text-align:left;${key && f.only === key ? 'outline:2px solid var(--navy)' : ''}"><span class="l">${label}</span><span class="v">${value}<small>명</small></span><span class="sub">${sub}</span></button>`;
     box.innerHTML = `<div class="kpis" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">
@@ -195,18 +222,21 @@ export async function render(page, actions) {
       ${kpi('ot', '추가근무', all.filter(x => x.ot).length, sum(all, 'ot') ? `이 날 ${dur(sum(all, 'ot'))}` : '신청 없음')}
       <div class="kpi dark"><span class="l">${ym}월 추가근무 누적</span><span class="v">${hours(sum(mm, 'ot')).toLocaleString('ko-KR')}<small>시간</small></span><span class="sub">신청한 시간만</span></div></div>
     <div class="split"><section class="card list"><div class="card-h"><h2>${md(f.date)} (${weekday(f.date)}) 직원별 출퇴근</h2><span class="sub">${list.length}명 · 줄을 누르면 한 달 기록</span></div>
-      ${list.length && isMobile() ? `<div class="m-list" style="padding:12px">${list.map(x => card(x, `<b class="m-cust">${esc(x.worker)}</b>`, [x.center, x.company === '없음' ? '' : x.company, shiftText(x)])).join('')}</div>`
-      : list.length ? `<div class="scroll-x"><table class="t"><thead><tr><th>직원</th><th>근무지</th><th>근무조</th><th>출근</th><th>퇴근</th><th>상태</th><th>추가근무</th><th>요청사항</th></tr></thead><tbody>
-      ${list.map(x => `<tr class="click" data-w="${esc(x.key)}"><td><div class="stack"><b>${esc(x.worker)}</b><span class="sub">${esc([x.company === '없음' ? '소속 없음' : x.company, x.job].filter(Boolean).join(' · '))}</span></div></td><td>${esc(x.center || '—')}</td><td>${esc(shiftText(x))}</td><td>${x.in || '—'}</td><td>${x.out || '—'}</td><td>${pills(x)}${x.why ? `<span class="sub o">${esc(x.why)}</span>` : ''}</td><td>${x.ot ? `<b>${dur(x.ot)}</b> ` : ''}${x.ot && askCell(x, true) === '—' ? '' : askCell(x, true)}</td><td class="wrap">${esc(x.note || '')}</td></tr>`).join('')}
-      </tbody></table></div>` : `<div class="empty">${all.length ? '이 조건에 맞는 직원이 없습니다.' : '이 날 출퇴근 기록이 없습니다.'}</div>`}</section>
+      ${list.length ? records(list) : `<div class="empty">${all.length ? '이 조건에 맞는 직원이 없습니다.' : '이 날 출퇴근 기록이 없습니다.'}</div>`}</section>
     <aside style="flex:1 1 280px;min-width:0;display:flex;flex-direction:column;gap:16px">
       ${headcount(all)}
-      ${absent.length ? `<section class="card"><div class="card-h"><h2>기록 없는 직원</h2><span class="pill orange">${absent.length}</span></div><div class="card-b" style="gap:8px">${absent.map(w => `<div style="display:flex;gap:8px"><span style="flex:1">${esc(w.worker)} <span class="sub">${esc(w.center || '')}</span></span><span class="sub">마지막 ${md(w.days.at(-1).date)}</span></div>`).join('')}<span class="sub">최근 7일 안에 나온 사람 기준입니다. 쉬는 날인 사람도 들어 있을 수 있습니다.</span></div></section>` : ''}
+      ${absent.length ? `<section class="card"><div class="card-h"><h2>기록 없는 직원</h2><span class="pill orange">${absent.length}</span></div><div class="card-b" style="gap:8px">${absent.map(w => `<div style="display:flex;gap:8px"><span style="flex:1">${esc(w.worker)} <span class="sub">${esc(w.center || '')}</span></span>${away[w.key] ? `<span class="pill violet">${LEAVE[away[w.key]]}</span>` : `<span class="sub">마지막 ${md(w.days.at(-1).date)}</span>`}</div>`).join('')}<span class="sub">최근 7일 안에 나온 사람 기준입니다. 쉬는 날인 사람도 들어 있을 수 있습니다.</span></div></section>` : ''}
       <section class="card"><div class="card-h"><h2>${ym}월 지각 많은 순</h2></div><div class="card-b" style="gap:8px">${late.map(w => `<div style="display:flex;gap:8px"><span style="flex:1">${esc(w.worker)} <span class="sub">${esc(w.center || '')}</span></span><b style="${w.late >= 3 ? 'color:var(--orange)' : ''}">${w.late}회</b><span class="sub">${w.lateMin}분</span></div>`).join('') || '<span class="sub">지각이 없습니다.</span>'}</div></section>
     </aside></div>`;
     box.querySelectorAll('[data-only]').forEach(b => { b.onclick = () => { f.only = f.only === b.dataset.only ? '' : b.dataset.only; day(m); }; });
     bindRows(box, m);
   }
+
+  /** 하루의 직원별 기록. 줄마다 data-w */
+  const records = list => isMobile() ? `<div class="m-list" style="padding:12px">${list.map(x => card(x, `<b class="m-cust">${esc(x.worker)}</b>`, [x.center, x.company === '없음' ? '' : x.company, shiftText(x)])).join('')}</div>`
+    : `<div class="scroll-x"><table class="t"><thead><tr><th>직원</th><th>근무지</th><th>근무조</th><th>출근</th><th>퇴근</th><th>상태</th><th>추가근무</th><th>요청사항</th></tr></thead><tbody>
+      ${list.map(x => `<tr class="click" data-w="${esc(x.key)}"><td><div class="stack"><b>${esc(x.worker)}</b><span class="sub">${esc([x.company === '없음' ? '소속 없음' : x.company, x.job].filter(Boolean).join(' · '))}</span></div></td><td>${esc(x.center || '—')}</td><td>${esc(shiftText(x))}</td><td>${x.in || '—'}</td><td>${x.out || '—'}</td><td>${pills(x)}${x.why ? `<span class="sub o">${esc(x.why)}</span>` : ''}</td><td>${x.ot ? `<b>${dur(x.ot)}</b> ` : ''}${x.ot && askCell(x, true) === '—' ? '' : askCell(x, true)}</td><td class="wrap">${esc(x.note || '')}</td></tr>`).join('')}
+      </tbody></table></div>`;
 
   /** 휴대폰: 하루 기록 한 장 */
   function card(x, title, info, tag = 'button') {
@@ -257,7 +287,7 @@ export async function render(page, actions) {
 
   /** 명세서 공개까지 끝난 급여 (12-29 사용자: 주황색으로 맨 위에) */
   function settled(key) {
-    const ym = f.date.slice(0, 7), list = (data.paid?.[key] || []).filter(x => x.to >= `${ym}-01`); // 지난달 끝 주도 함께 읽어 와서
+    const ym = f.date.slice(0, 7), list = (data.paid?.[key] || []).filter(x => x.to >= `${ym}-01` && x.from <= monthEnd(ym)); // 앞뒤 주도 함께 읽어 와서
     return list.length ? `<div class="notice" style="margin-bottom:12px;align-items:center;flex-wrap:wrap"><span class="pill" style="background:#EA580C;color:#fff;font-size:14px;padding:5px 14px">정산완료</span><div>${list.map(x => `<div><b>${md(x.from)} ~ ${md(x.to)}</b> 근무분 · ${md(x.pay_on)} 지급 · 급여명세서 ${md(x.sent)} 발송</div>`).join('')}</div></div>` : '';
   }
 

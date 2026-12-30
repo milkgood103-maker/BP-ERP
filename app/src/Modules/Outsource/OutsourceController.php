@@ -359,6 +359,25 @@ class OutsourceController
         return $out;
     }
 
+    /** 근태 달력: 도급 관리에서 고른 연차·결근 @return array<int, array> [{key, name, firm, date, mark}] */
+    public function picked(string $from, string $to): array
+    {
+        $out = [];
+        $firms = array_column(Groups::firms(), null, 'id');
+        foreach (Db::all('SELECT firm_id, ym, edits FROM outsource_bills WHERE ym BETWEEN ? AND ? AND edits IS NOT NULL', [substr($from, 0, 7), substr($to, 0, 7)]) as $b) {
+            $marks = (json_decode($b['edits'], true) ?: [])['marks'] ?? [];
+            $names = $marks ? array_column($this->at($this->versions((int)$b['firm_id']), $b['ym'])['data']['people'] ?? [], 'name', 'key') : [];
+            foreach ($marks as $key => $days) {
+                foreach (isset($names[$key]) ? $days : [] as $d => $mark) {
+                    if ($d >= $from && $d <= $to && in_array($mark, ['leave', 'absent'], true)) {
+                        $out[] = ['key' => (string)$key, 'name' => $names[$key], 'firm' => $firms[(int)$b['firm_id']]['name'] ?? null, 'date' => $d, 'mark' => $mark];
+                    }
+                }
+            }
+        }
+        return $out;
+    }
+
     /** 도급비를 확정한 달에 들어 있는 사람 @return string[] 이름 키 */
     public function confirmed(array $months): array
     {
