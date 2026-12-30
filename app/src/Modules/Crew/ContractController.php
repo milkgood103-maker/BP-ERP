@@ -30,7 +30,7 @@ class ContractController
     {
         self::guard();
         $id = CrewController::teamId($req);
-        return ['items' => Contracts::list($id), 'defaults' => Contracts::defaults($id), 'ready' => Contracts::form()['party']['name'] !== '', 'days' => Contracts::DAYS];
+        return ['items' => Contracts::list($id), 'defaults' => Contracts::defaults($id), 'ready' => Contracts::form()['party']['name'] !== '', 'days' => Contracts::DAYS, 'talk' => Talk::ready()];
     }
 
     /** {name, ceo, biz_no, address, birth_on, phone, on, preview} */
@@ -58,19 +58,34 @@ class ContractController
         return Contracts::show(Contracts::one($req->id()));
     }
 
-    /** {do: sent|renew|void, reason} */
+    public function talk(Request $req): array
+    {
+        self::guard();
+        return Talk::settings();
+    }
+
+    public function saveTalk(Request $req): array
+    {
+        self::guard();
+        Talk::save($req->input());
+        return ['talk' => Talk::ready()];
+    }
+
+    /** {do: sent|talk|renew|void, reason} */
     public function change(Request $req): array
     {
         self::guard();
         $id = $req->id();
         $team = (int)Contracts::one($id)['partner_id'];
+        $sent = null;
         match ($req->get('do')) {
+            'talk' => $sent = Talk::press($id),
             'sent' => Contracts::sent($id),
             'renew' => Contracts::renew($id),
             'void' => Contracts::void($id, Input::str($req->input(), 'reason', 200)),
             default => throw new HttpException(422, '알 수 없는 요청입니다.'),
         };
-        return ['items' => Contracts::list($team)];
+        return ['items' => Contracts::list($team), 'sent' => $sent];
     }
 
     public function greet(Request $req): array
@@ -93,8 +108,8 @@ class ContractController
         if (!Auth::isInternal()) {
             throw new HttpException(403, '권한이 없습니다.');
         }
-        try { // 업로드 뒤 setup.php(155·157) 전
-            Db::value('SELECT phone_tail FROM crew_contracts LIMIT 1');
+        try { // 업로드 뒤 setup.php(155·157·161) 전
+            Db::value('SELECT phone_tail, phone FROM crew_contracts LIMIT 1');
         } catch (\PDOException $e) {
             throw in_array($e->getCode(), ['42S02', '42S22'], true) ? new HttpException(409, '프로그램 업데이트(setup.php)를 마친 뒤 쓸 수 있습니다.') : $e;
         }

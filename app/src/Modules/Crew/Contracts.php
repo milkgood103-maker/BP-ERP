@@ -19,7 +19,7 @@ class Contracts
 {
     public const DAYS = 14;          // 서명할 수 있는 날
     private const KEEP_DAYS = 90;    // 서명한 뒤 상대가 링크로 다시 받을 수 있는 날
-    private const FAILS = 5;
+    public const FAILS = 5;
     private const PASS_MINUTES = 60;
 
     /** @return array{party:array,seal:?string,body:string,own:bool} own = 처음 양식을 고친 것 */
@@ -79,11 +79,13 @@ class Contracts
     /** 그 팀의 계약 전부. 서명 전 링크는 다시 보낼 수 있게 함께 줌 */
     public static function list(int $team): array
     {
-        return array_map(fn($r) => [
+        $rows = array_map(fn($r) => [
             'id' => (int)$r['id'], 'no' => self::no((int)$r['id']), 'status' => $r['status'], 'on' => $r['contract_on'], 'outside' => (bool)$r['outside'], 'note' => $r['note'],
             'sent_at' => $r['sent_at'], 'opened_at' => $r['opened_at'], 'signed_at' => $r['signed_at'], 'expires_at' => $r['expires_at'], 'late' => $r['status'] === 'open' && $r['late'], 'locked' => $r['status'] === 'open' && (int)$r['fails'] >= self::FAILS,
-            'void_reason' => $r['void_reason'], 'voided_at' => $r['voided_at'], 'by' => $r['name'], 'url' => $r['status'] === 'open' ? self::url($r['token']) : null,
-        ], Db::all('SELECT c.*, c.doc IS NULL AS outside, c.expires_at < NOW() AS late, u.name FROM (SELECT id, partner_id, status, contract_on, note, doc, token, expires_at, sent_at, opened_at, signed_at, fails, void_reason, voided_at, created_by FROM crew_contracts WHERE partner_id = ?) c LEFT JOIN users u ON u.id = c.created_by ORDER BY c.id DESC', [$team]));
+            'void_reason' => $r['void_reason'], 'voided_at' => $r['voided_at'], 'by' => $r['name'], 'tail' => $r['phone_tail'], 'url' => $r['status'] === 'open' ? self::url($r['token']) : null,
+        ], Db::all('SELECT c.*, c.doc IS NULL AS outside, c.expires_at < NOW() AS late, u.name FROM (SELECT id, phone_tail, partner_id, status, contract_on, note, doc, token, expires_at, sent_at, opened_at, signed_at, fails, void_reason, voided_at, created_by FROM crew_contracts WHERE partner_id = ?) c LEFT JOIN users u ON u.id = c.created_by ORDER BY c.id DESC', [$team]));
+        $talk = Talk::last(array_column($rows, 'id'));
+        return array_map(fn($r) => $r + ['talk' => $talk[$r['id']] ?? null], $rows);
     }
 
     /** 새 계약을 만들 때 미리 채울 상대 정보 */
@@ -123,11 +125,11 @@ class Contracts
         if (!preg_match('/^01\d{8,9}$/', $phone)) {
             throw HttpException::validation(['phone' => '서명할 사람을 확인하는 데 쓰니 휴대폰번호를 넣어 주세요.']);
         }
-        $tail = substr($phone, -4);
-        $id = Db::transaction(function () use ($team, $doc, $birth, $tail) {
+        $id = Db::transaction(function () use ($team, $doc, $birth, $phone) {
             Db::value('SELECT id FROM partners WHERE id = ? FOR UPDATE', [$team]);
-            Db::query("UPDATE crew_contracts SET status = 'void', void_reason = '새 계약서로 바꿈', voided_at = NOW() WHERE partner_id = ? AND status = 'open'", [$team]);
-            $id = Db::insert('crew_contracts', ['partner_id' => $team, 'contract_on' => $doc['on'], 'birth_on' => $birth, 'phone_tail' => $tail, 'token' => self::token(), 'expires_at' => self::until(), 'created_by' => Auth::id()]);
+            Db::query("UPDATE crew_contracts SET phone = NULL WHERE phone IS NOT NULL AND status = 'signed' AND expires_at < NOW()"); // 완료 카톡을 끝내 못 보낸 번호
+            Db::query("UPDATE crew_contracts SET status = 'void', void_reason = '새 계약서로 바꿈', voided_at = NOW(), phone = NULL WHERE partner_id = ? AND status = 'open'", [$team]);
+            $id = Db::insert('crew_contracts', ['partner_id' => $team, 'contract_on' => $doc['on'], 'birth_on' => $birth, 'phone_tail' => substr($phone, -4), 'phone' => Talk::sealPhone($phone), 'token' => self::token(), 'expires_at' => self::until(), 'created_by' => Auth::id()]);
             $doc['no'] = self::no($id);
             $json = json_encode($doc, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
             Db::update('crew_contracts', ['doc' => $json, 'doc_hash' => hash('sha256', $json)], $id);
@@ -157,7 +159,7 @@ class Contracts
         Input::required(['on' => $on], ['on' => '계약일']);
         Db::transaction(function () use ($team, $on, $in) {
             Db::value('SELECT id FROM partners WHERE id = ? FOR UPDATE', [$team]);
-            Db::query("UPDATE crew_contracts SET status = 'void', void_reason = '다른 곳에서 받은 계약으로 표시', voided_at = NOW() WHERE partner_id = ? AND status = 'open'", [$team]);
+            Db::query("UPDATE crew_contracts SET status = 'void', void_reason = '다른 곳에서 받은 계약으로 표시', voided_at = NOW(), phone = NULL WHERE partner_id = ? AND status = 'open'", [$team]);
             $id = Db::insert('crew_contracts', ['partner_id' => $team, 'status' => 'signed', 'contract_on' => $on, 'signed_at' => "$on 00:00:00", 'note' => Input::str($in, 'note', 200), 'created_by' => Auth::id()]);
             Audit::log('crew', 'contract', $id, 'outside', ['team' => $team]);
         });
@@ -204,7 +206,7 @@ class Contracts
         if ($why === null) {
             throw HttpException::validation(['reason' => '무효로 하는 까닭을 적어 주세요.']);
         }
-        if (!Db::query("UPDATE crew_contracts SET status = 'void', void_reason = ?, voided_at = NOW(), pass_hash = NULL WHERE id = ? AND status <> 'void'", [$why, $id])->rowCount()) {
+        if (!Db::query("UPDATE crew_contracts SET status = 'void', void_reason = ?, voided_at = NOW(), phone = NULL, pass_hash = NULL WHERE id = ? AND status <> 'void'", [$why, $id])->rowCount()) {
             throw new HttpException(409, '이미 무효로 한 계약입니다.');
         }
         Audit::log('crew', 'contract', $id, 'void', ['reason' => $why]);
@@ -258,7 +260,7 @@ class Contracts
     public static function sign(string $token, array $in): array
     {
         $png = self::png($in['signature'] ?? '', 'signature', '서명', 60000);
-        return Db::transaction(function () use ($token, $in, $png) {
+        $id = Db::transaction(function () use ($token, $in, $png) {
             $c = self::byToken($token, ' FOR UPDATE');
             if ($c['status'] !== 'open') {
                 throw new HttpException(409, '이미 서명을 마친 계약입니다. 링크를 다시 열면 계약서를 받을 수 있습니다.');
@@ -279,8 +281,10 @@ class Contracts
             ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
             Db::query("UPDATE crew_contracts SET status = 'signed', sign = ?, sign_hash = ?, signed_at = ?, sent_at = COALESCE(sent_at, ?), expires_at = NOW() + INTERVAL " . self::KEEP_DAYS . ' DAY WHERE id = ?', [$sign, self::signHash($c['doc_hash'], $sign), $now, $now, $c['id']]);
             Audit::log('crew', 'contract', (int)$c['id'], 'signed', ['team' => (int)$c['partner_id']]);
-            return ['signed' => true] + self::show(self::one((int)$c['id']));
+            return (int)$c['id'];
         });
+        Talk::signed($id);
+        return ['signed' => true] + self::show(self::one($id));
     }
 
     private static function signHash(string $docHash, string $sign): string
@@ -321,7 +325,7 @@ class Contracts
         return 'BP-S' . str_pad((string)$id, 5, '0', STR_PAD_LEFT);
     }
 
-    private static function url(?string $token): string
+    public static function url(?string $token): string
     {
         return rtrim((string)config('base_url'), '/') . '/p/contract.html?t=' . $token;
     }

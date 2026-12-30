@@ -26,6 +26,8 @@ $router->add('POST', '/crew/teams', [CrewController::class, 'addTeams'], 'crew.e
 // 전자계약 (155). 계약서에는 대표자 이름·주소·도장이 있어 현황 권한으로는 열지 않음
 $router->add('GET', '/crew/contract-form', [ContractController::class, 'form'], 'crew.edit');
 $router->add('PUT', '/crew/contract-form', [ContractController::class, 'saveForm'], 'crew.edit');
+$router->add('GET', '/crew/contract-talk', [ContractController::class, 'talk'], 'crew.edit');
+$router->add('PUT', '/crew/contract-talk', [ContractController::class, 'saveTalk'], 'crew.edit');
 $router->add('GET', '/crew/teams/{id}/contracts', [ContractController::class, 'list'], 'crew.edit');
 $router->add('POST', '/crew/teams/{id}/contracts', [ContractController::class, 'create'], 'crew.edit');
 $router->add('POST', '/crew/teams/{id}/contracts/outside', [ContractController::class, 'outside'], 'crew.edit');
