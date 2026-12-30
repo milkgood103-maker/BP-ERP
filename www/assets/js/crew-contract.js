@@ -179,7 +179,8 @@ async function editTalk(saved) {
       <p class="sub" style="margin:8px 0 0">문구와 버튼 이름은 비즈엠에서 승인된 것과 글자가 같아야 보내집니다. #{ } 칸은 ERP가 채웁니다. 아이디와 키는 암호로 저장되고 다시 보이지 않습니다.</p>`,
   { wide: true, footer: `${r.userid || r.profile ? '<button type="button" class="btn" data-del>설정 지우기</button>' : ''}<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>저장</button>`, canClose: () => done || JSON.stringify(formData(f)) === first || confirm('저장하지 않은 내용이 있습니다. 닫을까요?') });
   const f = m.el.querySelector('form'), ok = m.el.querySelector('[data-ok]');
-  bindPhone(f.contact_phone); first = JSON.stringify(formData(f));
+  bindPhone(f.contact_phone); f.contact_phone.placeholder = '비우면 보낸 직원의 번호'; // bindPhone 이 안내를 바꿔서
+    first = JSON.stringify(formData(f));
   const send = async (body, text) => {
     if (ok.disabled) return;
     ok.disabled = true;

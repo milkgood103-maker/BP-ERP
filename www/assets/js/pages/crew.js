@@ -343,24 +343,25 @@ async function teamList(box, actions, ym, go) {
   const reload = async msg => { await go('teams', ym); if (msg) toast(msg); };
   if (co && !r.items.some(t => coOf(t) === co)) co = '';
   const shown = () => r.items.filter(t => !co || coOf(t) === co);
-  actions.innerHTML = `${r.items.length ? `<button type="button" class="btn" data-info-xlsx>${icon.down}엑셀 다운로드</button><button type="button" class="btn" data-shots title="목록에 보이는 팀의 사진을 팀별 폴더로 묶어 받습니다"></button>` : ''}${usesAccounts() && r.items.some(t => t.account) ? '<button type="button" class="btn" data-full>계좌번호 전체 보기</button>' : ''}${r.can_add ? `<button type="button" class="btn primary" data-new>${icon.plus}설치팀 등록</button>` : ''}`;
+  actions.innerHTML = `${r.items.length ? `<button type="button" class="btn" data-info-xlsx>${icon.down}엑셀 다운로드</button><button type="button" class="btn" data-shots title="목록에 보이는 팀의 사진과 파일을 팀별 폴더로 묶어 받습니다"></button>` : ''}${usesAccounts() && r.items.some(t => t.account) ? '<button type="button" class="btn" data-full>계좌번호 전체 보기</button>' : ''}${r.can_add ? `<button type="button" class="btn primary" data-new>${icon.plus}설치팀 등록</button>` : ''}`;
   actions.querySelector('[data-new]')?.addEventListener('click', () => newTeam(r.items, async () => { await reload(); return api('/crew/teams'); }, () => reload('저장했습니다.')));
   actions.querySelector('[data-full]')?.addEventListener('click', async e => {
     try { full = Object.keys(full).length ? {} : await fullAccounts(r.items); e.target.textContent = Object.keys(full).length ? '계좌번호 가리기' : '계좌번호 전체 보기'; draw(); } catch (err) { fail(err); }
   });
   actions.querySelector('[data-info-xlsx]')?.addEventListener('click', excel);
   const shots = actions.querySelector('[data-shots]');
-  const count = () => { if (shots) { const n = sum(shown(), 'photos'); shots.innerHTML = `${icon.down}전체 사진 다운로드${n ? ` (${n}장)` : ''}`; shots.disabled = !n; } };
-  /** 목록에 보이는 팀의 사진을 팀별 폴더로 나눈 압축 파일 하나로 (12-30 사용자). 접속은 한 번 */
+  const has = list => sum(list, 'photos') + (editsTeams() ? sum(list, 'files') : 0); // 파일은 등록·수정 권한이 있어야 받음
+  const count = () => { if (shots) { const n = has(shown()); shots.innerHTML = `${icon.down}전체 사진·파일 다운로드${n ? ` (${n})` : ''}`; shots.disabled = !n; } };
+  /** 목록에 보이는 팀의 사진과 파일을 팀별 폴더로 나눈 압축 파일 하나로 (12-30 사용자). 접속은 한 번 */
   shots?.addEventListener('click', async () => {
-    const list = shown().filter(t => t.photos), n = sum(list, 'photos');
-    shots.disabled = true; shots.textContent = '사진 받는 중…';
+    const list = shown().filter(t => has([t])), n = has(list);
+    shots.disabled = true; shots.textContent = '받는 중…';
     try {
       const res = await api('/crew/photos/zip', { raw: true, query: { ids: list.map(t => t.id).join(',') } });
       const file = await res.blob().catch(() => null);
-      if (!file) throw new Error('사진을 받다가 끊겼습니다. 소속사를 골라 나누어 받아 주세요.');
-      download(file, `설치팀사진${co ? `_${co.replace(/[\\/:*?"<>|]/g, ' ')}` : ''}_${today()}.zip`);
-      toast(`${list.length}팀 사진 ${n}장을 내려받았습니다.`);
+      if (!file) throw new Error('받다가 끊겼습니다. 소속사를 골라 나누어 받아 주세요.');
+      download(file, `설치팀사진파일${co ? `_${co.replace(/[\\/:*?"<>|]/g, ' ')}` : ''}_${today()}.zip`);
+      toast(`${list.length}팀 사진·파일 ${n}개를 내려받았습니다.`);
     } catch (e) { fail(e); }
     count();
   });
@@ -372,9 +373,9 @@ async function teamList(box, actions, ym, go) {
     const car = (t, k) => t.cars.some(c => c[k]) ? t.cars.map(c => c[k] || '-').join(', ') : '';
     const C = [['팀명', 14, t => t.team_name], ['설치팀', 18, t => t.name], ['상호명', 20, t => t.full_name], ['대표자', 12, t => t.rep_name || t.ceo_name], ['생년월일', 12, t => t.birth_on], ['사업자번호', 15, t => t.biz_no && bizNo(t.biz_no)], ['연락처', 16, t => t.phone && phoneNo(t.phone)],
       ['톤수', 12, t => car(t, 'ton')], ['차종', 14, t => car(t, 'type')], ['차량번호', 20, t => car(t, 'no')], ['계약 여부', 12, t => STATE[t.contract]], ['계약일', 12, t => t.contract_on], ['계약 종료일', 13, t => t.contract_end], ['근무 연수', 20, t => t.contract_on && servedText(t.contract_on, t.contract_end, t.status)], ['지급일', 14, t => t.pay_day && `${MONTHS[t.pay_month]} ${dayText(t.pay_day)}`], ['지급 방식', 20, t => TAX[t.pay_type]],
-      ['은행', 12, t => acc[t.id]?.bank || t.bank], ['계좌번호', 22, t => acc[t.id]?.account], ['예금주', 14, t => acc[t.id]?.holder || t.holder], ['거래 상태', 12, t => t.status || '거래중'], ['소속사', 18, t => t.company], ['사진 수량', 11, t => t.photos, 'num']];
+      ['은행', 12, t => acc[t.id]?.bank || t.bank], ['계좌번호', 22, t => acc[t.id]?.account], ['예금주', 14, t => acc[t.id]?.holder || t.holder], ['거래 상태', 12, t => t.status || '거래중'], ['소속사', 18, t => t.company], ['사진 수량', 11, t => t.photos, 'num'], ['파일 수량', 11, t => t.files, 'num']];
     download(makeStyledXlsx([[{ v: `설치팀 정보${co ? ` · ${co}` : ''} · ${today()} 기준`, s: 'title' }], [], C.map(([v]) => ({ v, s: 'head' })), ...list.map(t => C.map(([, , f, s]) => ({ v: f(t) || (s ? 0 : ''), s: s || 'cell' })))],
-      { sheet: '설치팀 정보', widths: C.map(([, w]) => w), merges: ['A1:V1'], heights: { 1: 34 }, landscape: true }), `설치팀정보_${today()}.xlsx`);
+      { sheet: '설치팀 정보', widths: C.map(([, w]) => w), merges: ['A1:W1'], heights: { 1: 34 }, landscape: true }), `설치팀정보_${today()}.xlsx`);
   }
   function draw() {
     const items = shown();
@@ -382,7 +383,7 @@ async function teamList(box, actions, ym, go) {
     if (!r.items.length) { box.innerHTML = '<section class="card"><div class="empty">직영설치팀으로 등록한 거래처가 없습니다.</div></section>'; return; }
     const none = items.filter(t => !t.status && !t.account).length, again = items.filter(t => t.company_old).length, no = '<span class="sub">—</span>';
     box.innerHTML = `<section class="card"><div class="card-h"><h2>설치팀 ${items.length}팀</h2>${coSelect(companies(r.items), co)}${none ? `<span class="pill orange">계좌 없음 ${none}팀</span>` : ''}${again ? `<span class="pill orange">소속사 다시 고르기 ${again}팀</span>` : ''}<span class="pill">계약 완료 ${items.filter(t => t.contract === 'signed').length}/${items.length}팀</span><span class="sub">${editsTeams() ? `팀을 누르면 전자계약, 소속사, 차량, 계약 기간, 지급일, ${usesAccounts() ? '계좌, ' : ''}사진을 넣거나 고칩니다` : '팀을 누르면 사진과 자세한 정보가 나옵니다'}</span></div>
-      <div class="scroll-x"><table class="t crew name2"><thead><tr><th>팀명</th><th>설치팀</th><th>상호명</th><th>대표자</th><th>생년월일</th><th>사업자번호</th>${r.can_rrn ? '<th>주민등록번호</th>' : ''}<th>연락처</th><th>톤수</th><th>차종</th><th>차량번호</th><th>계약 여부</th><th>계약일</th><th>계약 종료일</th><th>근무 연수</th><th>지급일</th><th>지급 방식</th><th>은행</th><th>계좌번호</th><th>예금주</th><th>소속사</th><th>사진 수량</th></tr></thead><tbody>${items.map(t => `<tr class="click${t.ended ? ' ended' : ''}" data-id="${t.id}" tabindex="0"><td>${t.team_name ? esc(t.team_name) : no}</td><td><b>${esc(t.name)}</b>${t.status ? ` <span class="pill">${esc(t.status)}</span>` : ''}${t.ended ? ENDED : ''}</td><td>${esc(t.full_name)}</td><td>${t.rep_name || t.ceo_name ? esc(t.rep_name || t.ceo_name) : no}</td><td>${t.birth_on ? esc(t.birth_on) : no}</td><td>${t.biz_no ? esc(bizNo(t.biz_no)) : no}</td>${r.can_rrn ? `<td>${t.rrn ? esc(t.rrn) : t.pay_type === 'income' ? '<span class="sub" style="color:var(--orange)">넣어 주세요</span>' : no}</td>` : ''}<td>${t.phone ? esc(phoneNo(t.phone)) : no}</td>${['ton', 'type', 'no'].map(k => `<td style="line-height:22px">${t.cars.length ? t.cars.map(c => c[k] ? esc(c[k]) : '—').join('<br>') : no}</td>`).join('')}<td style="text-align:center">${contractPill(t)}</td><td>${t.contract_on ? esc(t.contract_on) : no}</td><td>${t.contract_end ? esc(t.contract_end) : no}</td><td>${served(t.contract_on, t.contract_end, t.status)}</td><td>${t.pay_day ? `${MONTHS[t.pay_month]} ${dayText(t.pay_day)}` : no}</td><td>${t.pay_type ? TAX[t.pay_type] : '<span class="sub" style="color:var(--orange)">정하지 않음</span>'}</td><td>${t.bank ? esc(t.bank) : no}</td><td>${t.account ? esc(full[t.id]?.account || t.account) : no}</td><td>${t.holder ? esc(t.holder) : no}</td><td>${t.company ? esc(t.company) : no}${t.company_old ? '<div class="sub" style="color:var(--orange)">협력사에서 다시 고르기</div>' : ''}</td><td style="text-align:center">${t.photos ? `${t.photos}장` : no}</td></tr>`).join('')}</tbody></table></div></section>`;
+      <div class="scroll-x"><table class="t crew name2"><thead><tr><th>팀명</th><th>설치팀</th><th>상호명</th><th>대표자</th><th>생년월일</th><th>사업자번호</th>${r.can_rrn ? '<th>주민등록번호</th>' : ''}<th>연락처</th><th>톤수</th><th>차종</th><th>차량번호</th><th>계약 여부</th><th>계약일</th><th>계약 종료일</th><th>근무 연수</th><th>지급일</th><th>지급 방식</th><th>은행</th><th>계좌번호</th><th>예금주</th><th>소속사</th><th>사진 수량</th></tr></thead><tbody>${items.map(t => `<tr class="click${t.ended ? ' ended' : ''}" data-id="${t.id}" tabindex="0"><td>${t.team_name ? esc(t.team_name) : no}</td><td><b>${esc(t.name)}</b>${t.status ? ` <span class="pill">${esc(t.status)}</span>` : ''}${t.ended ? ENDED : ''}</td><td>${esc(t.full_name)}</td><td>${t.rep_name || t.ceo_name ? esc(t.rep_name || t.ceo_name) : no}</td><td>${t.birth_on ? esc(t.birth_on) : no}</td><td>${t.biz_no ? esc(bizNo(t.biz_no)) : no}</td>${r.can_rrn ? `<td>${t.rrn ? esc(t.rrn) : t.pay_type === 'income' ? '<span class="sub" style="color:var(--orange)">넣어 주세요</span>' : no}</td>` : ''}<td>${t.phone ? esc(phoneNo(t.phone)) : no}</td>${['ton', 'type', 'no'].map(k => `<td style="line-height:22px">${t.cars.length ? t.cars.map(c => c[k] ? esc(c[k]) : '—').join('<br>') : no}</td>`).join('')}<td style="text-align:center">${contractPill(t)}</td><td>${t.contract_on ? esc(t.contract_on) : no}</td><td>${t.contract_end ? esc(t.contract_end) : no}</td><td>${served(t.contract_on, t.contract_end, t.status)}</td><td>${t.pay_day ? `${MONTHS[t.pay_month]} ${dayText(t.pay_day)}` : no}</td><td>${t.pay_type ? TAX[t.pay_type] : '<span class="sub" style="color:var(--orange)">정하지 않음</span>'}</td><td>${t.bank ? esc(t.bank) : no}</td><td>${t.account ? esc(full[t.id]?.account || t.account) : no}</td><td>${t.holder ? esc(t.holder) : no}</td><td>${t.company ? esc(t.company) : no}${t.company_old ? '<div class="sub" style="color:var(--orange)">협력사에서 다시 고르기</div>' : ''}</td><td style="text-align:center">${t.photos ? `${t.photos}장` : t.files ? '' : no}${t.files ? `<div class="sub">파일 ${t.files}개</div>` : ''}</td></tr>`).join('')}</tbody></table></div></section>`;
     box.querySelector('[data-co]')?.addEventListener('change', e => { co = e.target.value; draw(); });
     box.querySelectorAll('[data-id]').forEach(tr => {
       const open = () => editTeam(r.items.find(t => t.id === Number(tr.dataset.id)), r, () => reload('저장했습니다.'));
@@ -405,7 +406,21 @@ function newTeam(before, again, saved) {
   } });
 }
 
-const MAX_PHOTOS = 10;
+const MAX_PHOTOS = 10, MAX_FILES = 10, MAX_MB = 10;
+const PHOTO = ['image/jpeg', 'image/png', 'image/webp'], DOCS = ['pdf', 'xlsx', 'xls', 'docx', 'doc', 'hwp', 'hwpx', 'pptx', 'ppt', 'csv', 'txt']; // 서버 Photos::DOCS 와 같게
+const size = n => n < 1048576 ? `${Math.max(1, Math.round(n / 1024))}KB` : `${(n / 1048576).toFixed(1)}MB`;
+/** 카페24가 한 사무실에서 1분 80회 넘게 접속하면 막으므로, 올리는 접속은 최근 1분에 40회까지만. 창을 닫았다 열어도 이어서 셈 */
+const sentAt = [];
+async function turn(live, wait) {
+  for (;;) {
+    if (!live()) throw new Error('그만둠');
+    const now = Date.now();
+    while (sentAt.length && now - sentAt[0] > 60000) sentAt.shift();
+    if (sentAt.length < 40) { sentAt.push(now); return; }
+    wait();
+    await new Promise(ok => setTimeout(ok, 500));
+  }
+}
 /** 사진을 긴 변 max 로 줄인 JPG 로 */
 async function toJpg(file, max, quality) {
   const img = await createImageBitmap(file).catch(() => null);
@@ -417,34 +432,34 @@ async function toJpg(file, max, quality) {
   return { blob: await new Promise(ok => c.toBlob(ok, 'image/jpeg', quality)), url: () => c.toDataURL('image/jpeg', quality) };
 }
 /**
- * 팀 사진 (12-30 사용자: 10장까지). 고르면 바로 저장. 카페24가 한 사무실에서 1분 80회 넘게 접속하면 막으므로
- * 줄여서 한 장씩 보내고, 여러 장이면 1분 50회를 넘지 않게 쉬어 가며 보냄. 원본은 눌렀을 때만 받음.
- * 창 오른쪽에서 등록·크게 보기·전체/선택 내려받기 (12-30 사용자)
+ * 팀 사진과 파일 (12-30 사용자). 사진 10장은 줄여서 작은 그림으로, 파일 10개는 원본 그대로 이름으로 보임. 고르면 바로 저장.
+ * 창 오른쪽에서 등록·크게 보기·전체/선택 내려받기. 사진 원본과 파일은 눌렀을 때만 받음
  */
 function teamPhotos(box, t, lock) {
   const me = { changed: false, busy: false, stop: () => { live = false; document.removeEventListener('paste', paste); Object.values(big).forEach(x => URL.revokeObjectURL(x)); } };
-  let live = true, items = null, note = '';
+  let live = true, items = null, hidden = 0, note = '';
+  const photos = () => items.filter(p => !p.name), docs = () => items.filter(p => p.name), put = r => { items = r.items; hidden = r.hidden; };
   const big = {};
   const picked = new Set();
   const src = async id => big[id] ||= URL.createObjectURL(await (await api(`/crew/photos/${id}`, { raw: true })).blob());
   /** 크게 보기. 옆 사진은 넘길 때 하나씩 받음 */
   const show = async id => {
-    const b = document.createElement('div'), many = items.length > 1;
-    let at = items.findIndex(p => p.id === id), turn = 0;
+    const b = document.createElement('div'), list = photos(), many = list.length > 1;
+    let at = list.findIndex(p => p.id === id), turn = 0;
     b.className = 'lightbox';
     b.innerHTML = `<img alt="">${many ? '<button type="button" class="lb-go" data-go="-1" aria-label="앞 사진">‹</button><button type="button" class="lb-go" data-go="1" aria-label="다음 사진">›</button>' : ''}<span class="lb-no"></span>`;
     const see = async () => {
       const mine = ++turn;
-      b.querySelector('.lb-no').textContent = `${at + 1} / ${items.length} 불러오는 중`;
+      b.querySelector('.lb-no').textContent = `${at + 1} / ${list.length} 불러오는 중`;
       try {
-        const url = await src(items[at].id);
+        const url = await src(list[at].id);
         if (mine !== turn) return;
         const img = b.querySelector('img');
         img.src = url; img.alt = `${t.name} 사진 ${at + 1}`;
-        b.querySelector('.lb-no').textContent = `${at + 1} / ${items.length}`;
+        b.querySelector('.lb-no').textContent = `${at + 1} / ${list.length}`;
       } catch (e) { if (mine === turn) { shut(); fail(e); } }
     };
-    const go = n => { if (many) { at = (at + n + items.length) % items.length; see(); } };
+    const go = n => { if (many) { at = (at + n + list.length) % list.length; see(); } };
     const key = e => {
       if (e.key === 'Escape') { e.stopImmediatePropagation(); shut(); }
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); go(e.key === 'ArrowLeft' ? -1 : 1); }
@@ -455,31 +470,39 @@ function teamPhotos(box, t, lock) {
     document.body.append(b);
     see();
   };
-  /** 한 장은 사진 그대로, 여러 장은 압축 파일 하나로 (접속 한 번) */
+  /** 하나는 그대로, 여러 장은 압축 파일 하나로 (접속 한 번) */
   const get = async (ids, btn) => {
     btn.disabled = true;
     const name = t.name.replace(/[\\/:*?"<>|]/g, ' ');
     try {
-      if (ids.length === 1) {
+      const doc = ids.length === 1 && items.find(p => p.id === ids[0] && p.name);
+      if (doc) download(await (await api(`/crew/photos/${doc.id}`, { raw: true })).blob(), doc.name);
+      else if (ids.length === 1) {
         const file = await (await fetch(await src(ids[0]))).blob();
-        download(file, `${name}_사진${String(items.findIndex(p => p.id === ids[0]) + 1).padStart(2, '0')}.${{ 'image/png': 'png', 'image/webp': 'webp' }[file.type] || 'jpg'}`);
-      } else download(await (await api(`/crew/teams/${t.id}/photos/zip`, { raw: true, query: { ids: ids.join(',') } })).blob(), `${name}_사진${ids.length}장.zip`);
-      toast(`사진 ${ids.length}장을 내려받았습니다.`);
+        download(file, `${name}_사진${String(photos().findIndex(p => p.id === ids[0]) + 1).padStart(2, '0')}.${{ 'image/png': 'png', 'image/webp': 'webp' }[file.type] || 'jpg'}`);
+      } else download(await (await api(`/crew/teams/${t.id}/photos/zip`, { raw: true, query: { ids: ids.join(',') } })).blob(), `${name}_사진파일${ids.length}개.zip`);
+      toast(doc ? `${doc.name}을(를) 내려받았습니다.` : `${ids.length}개를 내려받았습니다.`);
     } catch (e) { fail(e); }
     if (live) draw();
   };
   const draw = () => {
-    const n = items?.length || 0, edits = editsTeams();
+    const n = items?.length || 0, edits = editsTeams(), P = items ? photos() : [], D = items ? docs() : [], room = P.length < MAX_PHOTOS || D.length < MAX_FILES;
     for (const id of picked) if (!items?.some(p => p.id === id)) picked.delete(id);
-    box.innerHTML = `<div class="cp-h"><b>사진 <span class="sub">${items ? n : '…'}/${MAX_PHOTOS}장</span></b>${edits && items && n < MAX_PHOTOS && !me.busy ? `<label class="btn sm primary">${icon.plus}사진 등록<input type="file" accept="image/jpeg,image/png,image/webp" multiple hidden></label>` : ''}</div>
+    const top = box.querySelector('.cf-list')?.scrollTop || 0;
+    box.innerHTML = `<div class="cp-h"><b>사진·파일</b>${edits && items && room && !me.busy ? `<label class="btn sm primary">${icon.plus}사진·파일 등록<input type="file" accept="${[...PHOTO, ...DOCS.map(x => `.${x}`)].join(',')}" multiple hidden></label>` : ''}</div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><button type="button" class="btn sm" data-get-all${me.busy || !n ? ' disabled' : ''}>${icon.down}전체 다운로드</button><button type="button" class="btn sm" data-get disabled>${icon.down}선택 다운로드</button></div>
-      ${n ? `<label class="ck"><input type="checkbox" data-all> 모두 고르기</label>
-      <div class="cp-list">${items.map((p, i) => `<div class="cp"><button type="button" class="cp-see" data-see="${p.id}" aria-label="사진 ${i + 1} 크게 보기">${p.thumb ? `<img src="data:image/jpeg;base64,${esc(p.thumb)}" alt="">` : '보기'}</button><label class="cp-ck"><input type="checkbox" data-pick="${p.id}" aria-label="사진 ${i + 1} 고르기"${picked.has(p.id) ? ' checked' : ''}></label>${me.busy || !edits ? '' : `<button type="button" class="cp-x" data-del="${p.id}" aria-label="사진 ${i + 1} 지우기">×</button>`}</div>`).join('')}</div>` : items ? '<div class="cp-none">등록한 사진이 없습니다</div>' : ''}
-      <span class="sub" role="status">${esc(note || (items ? [edits ? n < MAX_PHOTOS ? '캡처한 화면은 Ctrl+V로 붙여 넣으세요. 등록하면 바로 저장됩니다.' : '' : '', n ? '사진을 누르면 크게 보입니다.' : ''].join(' ').trim() : '불러오는 중'))}</span>`;
+      <div style="display:flex;justify-content:space-between;gap:8px"><span class="sub" data-num>${items ? `사진 ${P.length}/${MAX_PHOTOS}장${edits ? ` · 파일 ${D.length}/${MAX_FILES}개` : hidden ? ` · 파일 ${hidden}개` : ''}` : ''}</span>${n ? '<label class="ck"><input type="checkbox" data-all> 모두 고르기</label>' : ''}</div>
+      ${P.length ? `<div class="cp-list">${P.map((p, i) => `<div class="cp"><button type="button" class="cp-see" data-see="${p.id}" aria-label="사진 ${i + 1} 크게 보기">${p.thumb ? `<img src="data:image/jpeg;base64,${esc(p.thumb)}" alt="">` : '보기'}</button><label class="cp-ck"><input type="checkbox" data-pick="${p.id}" aria-label="사진 ${i + 1} 고르기"${picked.has(p.id) ? ' checked' : ''}></label>${me.busy || !edits ? '' : `<button type="button" class="cp-x" data-del="${p.id}" aria-label="사진 ${i + 1} 지우기">×</button>`}</div>`).join('')}</div>` : ''}
+      ${D.length ? `<div class="cf-list">${D.map(p => `<div class="cf"><input type="checkbox" data-pick="${p.id}" aria-label="${esc(p.name)} 고르기"${picked.has(p.id) ? ' checked' : ''}><button type="button" class="btn link sm" data-doc="${p.id}" title="${esc(p.name)} 내려받기">${esc(p.name)}</button><span class="sub">${size(p.size)}</span>${me.busy || !edits ? '' : `<button type="button" class="cf-x" data-del="${p.id}" aria-label="${esc(p.name)} 지우기">×</button>`}</div>`).join('')}</div>` : ''}
+      ${items && !n ? '<div class="cp-none">등록한 사진이나 파일이 없습니다</div>' : ''}
+      <span class="sub" role="status">${esc(note || (!items ? '불러오는 중' : edits ? `캡처한 화면은 Ctrl+V로 붙여 넣으세요. 등록하면 바로 저장됩니다. 파일은 PDF·엑셀·워드·한글·파워포인트, 하나에 ${MAX_MB}MB까지입니다.` : hidden ? '파일은 설치팀 등록·수정 권한이 있어야 열 수 있습니다.' : ''))}</span>`;
+    if (top) box.querySelector('.cf-list')?.scrollTo(0, top);
+    box.querySelectorAll('[data-doc]').forEach(x => { x.onclick = () => get([Number(x.dataset.doc)], x); });
     box.querySelectorAll('[data-see]').forEach(x => { x.onclick = () => show(Number(x.dataset.see)); });
     box.querySelectorAll('[data-del]').forEach(x => { x.onclick = async () => {
-      if (!confirm('이 사진을 지울까요? 되돌릴 수 없습니다.')) return;
-      try { items = (await api(`/crew/photos/${x.dataset.del}`, { method: 'DELETE' })).items; me.changed = true; draw(); } catch (e) { fail(e); }
+      const p = items.find(i => i.id === Number(x.dataset.del));
+      if (!confirm(`${p.name ? `"${p.name}" 파일을` : '이 사진을'} 지울까요? 되돌릴 수 없습니다.`)) return;
+      try { put(await api(`/crew/photos/${p.id}`, { method: 'DELETE' })); me.changed = true; draw(); } catch (e) { fail(e); }
     }; });
     const input = box.querySelector('input[type=file]');
     if (input) input.onchange = () => send([...input.files]);
@@ -493,45 +516,59 @@ function teamPhotos(box, t, lock) {
     sync();
   };
   const send = async files => {
-    const room = MAX_PHOTOS - items.length, list = files.slice(0, room);
-    if (files.length > room) toast(`사진은 ${MAX_PHOTOS}장까지입니다. 앞의 ${room}장만 올립니다.`, true);
+    const bad = [], over = [];
+    let p = MAX_PHOTOS - photos().length, d = MAX_FILES - docs().length;
+    const list = files.filter(f => {
+      const photo = PHOTO.includes(f.type);
+      if (!photo && !DOCS.includes(f.name.split('.').pop().toLowerCase())) bad.push(`${f.name}: 올릴 수 없는 형식입니다. 사진(JPG·PNG)이나 PDF·엑셀·워드·한글·파워포인트·CSV·TXT 파일을 올려 주세요.`);
+      else if (!photo && f.size > MAX_MB * 1048576) bad.push(`${f.name}: ${size(f.size)}입니다. 파일은 ${MAX_MB}MB까지 올릴 수 있습니다.`);
+      else if (!f.size) bad.push(`${f.name}: 빈 파일입니다.`);
+      else if ((photo ? p-- : d--) > 0) return true;
+      else over.push(f);
+      return false;
+    });
+    if (over.length) bad.push(`사진은 ${MAX_PHOTOS}장, 파일은 ${MAX_FILES}개까지입니다. ${over.length}개는 올리지 않았습니다.`);
+    if (bad.length) toast(bad.join(' '), true);
     if (!list.length) return;
     me.busy = true; lock(true);
-    let asked = 0, sent = 0;
+    let sent = 0;
     for (const [i, file] of list.entries()) {
       if (!live) return;
-      note = `사진 올리는 중 ${i + 1}/${list.length}`; draw();
+      const photo = PHOTO.includes(file.type), say = x => { const v = `올리는 중 ${i + 1}/${list.length}${x}`; if (v !== note) { note = v; const el = box.querySelector('[role=status]'); if (el) el.textContent = v; } };
+      note = `올리는 중 ${i + 1}/${list.length}`; draw();
       try {
-        const { blob } = await toJpg(file, 1800, 0.8), body = new FormData();
-        body.append('files[]', blob, `${i + 1}.jpg`);
-        body.append('thumb', (await toJpg(blob, 240, 0.7)).url().split(',')[1]);
-        const cost = blob.size > 90000 ? Math.ceil(blob.size / 90000) + 1 : 1;
-        if (asked + cost > 20) await new Promise(ok => setTimeout(ok, cost * 2000));
-        if (!live) return;
-        asked += cost;
-        items = (await api(`/crew/teams/${t.id}/photos`, { method: 'POST', body })).items; me.changed = true; sent++;
-      } catch (e) { fail(e); }
+        const body = new FormData();
+        if (photo) {
+          const { blob } = await toJpg(file, 1800, 0.8);
+          body.append('files[]', blob, `${i + 1}.jpg`);
+          body.append('thumb', (await toJpg(blob, 240, 0.7)).url().split(',')[1]);
+        } else { body.append('files[]', file, file.name.normalize('NFC')); body.append('doc', '1'); }
+        let done = '';
+        const pace = async (n, all) => { await turn(() => live, () => say(`${done} · 접속이 몰리지 않게 천천히 올립니다. 창을 닫지 마세요`)); done = all > 1 ? ` (${Math.floor(n / all * 100)}%)` : ''; say(done); };
+        const r = await api(`/crew/teams/${t.id}/photos`, { method: 'POST', body, pace });
+        sentAt.push(Date.now());
+        put(r); me.changed = true; sent++;
+      } catch (e) { if (!live) return; toast(e.fields?.files || e.message, true); }
     }
     me.busy = false; lock(false); note = '';
     if (live) draw();
-    if (sent) toast(`사진 ${sent}장을 올렸습니다.`);
+    if (sent) toast(`${sent}개를 올렸습니다.`);
   };
-  /** 캡처한 화면 붙여넣기 (12-30 사용자). 글자가 함께 있으면(엑셀 칸 등) 글 붙여넣기로 두고, 위에 다른 창이 떠 있으면 받지 않음 */
+  /** 캡처한 화면이나 복사한 파일 붙여넣기 (12-30 사용자). 글자가 함께 있으면(엑셀 칸 등) 글 붙여넣기로 두고, 위에 다른 창이 떠 있으면 받지 않음 */
   function paste(e) {
-    const files = [...e.clipboardData?.files || []].filter(f => f.type.startsWith('image/'));
+    const files = [...e.clipboardData?.files || []];
     if (!files.length || e.clipboardData.getData('text/plain').trim() || !editsTeams() || [...document.querySelectorAll('.modal-bg, .lightbox')].pop() !== box.closest('.modal-bg')) return;
     e.preventDefault();
-    if (!items || me.busy) toast('사진을 올리는 중입니다. 끝난 뒤 다시 붙여 넣어 주세요.', true);
-    else if (items.length >= MAX_PHOTOS) toast(`사진은 ${MAX_PHOTOS}장까지입니다. 지우고 다시 붙여 넣어 주세요.`, true);
+    if (!items || me.busy) toast('올리는 중입니다. 끝난 뒤 다시 붙여 넣어 주세요.', true);
     else send(files);
   }
   document.addEventListener('paste', paste);
   draw();
-  api(`/crew/teams/${t.id}/photos`).then(r => { items = r.items; if (live) draw(); }).catch(e => { note = e.message; if (live) draw(); });
+  api(`/crew/teams/${t.id}/photos`).then(r => { put(r); if (live) draw(); }).catch(e => { note = e.message; if (live) draw(); });
   return me;
 }
 
-/** 팀 정보 창. 계좌번호는 비워 두면 저장한 것 그대로. 사진만 고르는 대로 바로 저장 */
+/** 팀 정보 창. 계좌번호는 비워 두면 저장한 것 그대로. 사진과 파일만 고르는 대로 바로 저장 */
 function editTeam(t, { banks, companies: list, others = [], can_add: canAdd, car_types: carTypes = [], car_tons: carTons = [], can_rrn: canRrn }, saved) {
   const plain = location.protocol === 'http:' && !['localhost', '127.0.0.1'].includes(location.hostname), dis = plain ? ' disabled' : '', edits = editsTeams(), noAcc = plain || !usesAccounts() ? ' disabled' : '';
   let done = false, first = '';
@@ -551,8 +588,8 @@ function editTeam(t, { banks, companies: list, others = [], can_add: canAdd, car
       <label class="field">예금주<input class="inp" name="holder" maxlength="50" autocomplete="off" value="${esc(t.holder || '')}"${noAcc}></label>
       ${canRrn ? `<div class="field" data-rrn-box hidden><label for="crew-rrn">주민등록번호</label><span style="display:flex;gap:6px"><input class="inp" id="crew-rrn" name="rrn" inputmode="numeric" autocomplete="off" maxlength="14" placeholder="${esc(t.rrn || '000000-0000000')}"${dis}>${t.rrn ? `<button type="button" class="btn sm" data-rrn-see style="align-self:center"${dis}>전체 보기</button>` : ''}</span><span class="sub" data-rrn-note></span>${t.rrn ? '<label class="ck"><input type="checkbox" name="rrn_delete"> 저장된 주민등록번호 지우기</label>' : ''}</div>` : ''}
       ${t.company_old ? '<label class="ck"><input type="checkbox" name="company_clear"> 전에 적은 소속사 이름 지우기</label>' : ''}
-      ${t.account && usesAccounts() ? '<label class="ck"><input type="checkbox" name="account_delete"> 저장된 계좌 지우기</label>' : ''}${plain ? '<span class="sub">계좌번호와 주민등록번호는 https 주소로 접속해야 넣을 수 있습니다.</span>' : ''}</form></div><aside class="crew-photos" data-photos aria-label="사진"></aside></div>`,
-  { onClose: () => { shots.stop(); if ((shots.changed || deal.changed) && !done) Promise.resolve(saved()).catch(fail); }, footer: `<button type="button" class="btn" data-close>${edits ? '취소' : '닫기'}</button><button type="button" class="btn primary" data-ok${edits ? '' : ' hidden disabled'}>저장</button>`, canClose: () => done || !edits || (snap() === first && !shots.busy) || confirm(shots.busy ? '사진을 올리는 중입니다. 그만두고 닫을까요?' : '저장하지 않은 내용이 있습니다. 닫을까요?') });
+      ${t.account && usesAccounts() ? '<label class="ck"><input type="checkbox" name="account_delete"> 저장된 계좌 지우기</label>' : ''}${plain ? '<span class="sub">계좌번호와 주민등록번호는 https 주소로 접속해야 넣을 수 있습니다.</span>' : ''}</form></div><aside class="crew-photos" data-photos aria-label="사진·파일"></aside></div>`,
+  { onClose: () => { shots.stop(); if ((shots.changed || deal.changed) && !done) Promise.resolve(saved()).catch(fail); }, footer: `<button type="button" class="btn" data-close>${edits ? '취소' : '닫기'}</button><button type="button" class="btn primary" data-ok${edits ? '' : ' hidden disabled'}>저장</button>`, canClose: () => done || !edits || (snap() === first && !shots.busy) || confirm(shots.busy ? '사진이나 파일을 올리는 중입니다. 그만두고 닫을까요?' : '저장하지 않은 내용이 있습니다. 닫을까요?') });
   m.el.classList.add('big-pop'); // 스크롤 없이 한눈에 (12-30 사용자)
   const f = m.el.querySelector('form'), ok = m.el.querySelector('[data-ok]');
   // 차량은 여러 대까지. 이름 없는 칸이라 저장할 때 따로 모음

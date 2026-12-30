@@ -66,9 +66,9 @@ class CrewController
         $photos = Photos::counts();
         $contracts = Contracts::states();
         return ['banks' => StaffPrivate::BANKS, 'companies' => Team::companies(), 'others' => Team::others(), 'car_tons' => OptionController::names('ton'), 'car_types' => Team::CAR_TYPES, 'can_rrn' => Team::seesRrn(), 'can_add' => self::adds(), 'items' => array_map(fn($t) => [
-            'id' => (int)$t['id'], 'ended' => Team::ended(Team::of($info, (int)$t['id'])), 'name' => $t['name'], 'full_name' => $t['full_name'], 'ceo_name' => $t['ceo_name'], 'biz_no' => $t['biz_no'], 'phone' => $t['phone'], 'photos' => $photos[(int)$t['id']] ?? 0,
+            'id' => (int)$t['id'], 'ended' => Team::ended(Team::of($info, (int)$t['id'])), 'name' => $t['name'], 'full_name' => $t['full_name'], 'ceo_name' => $t['ceo_name'], 'biz_no' => $t['biz_no'], 'phone' => $t['phone'], 
             'status' => $t['status'] === 'active' ? null : PartnerController::STATUSES[$t['status']],
-        ] + ($contracts[(int)$t['id']] ?? ['contract' => 'none', 'contract_at' => null, 'contract_late' => false]) + Team::of($info, (int)$t['id']), Team::endedLast(Db::all('SELECT p.id, ' . self::NAME . ' AS name, p.name AS full_name, p.ceo_name, p.biz_no, p.status,
+        ] + ($photos[(int)$t['id']] ?? ['photos' => 0, 'files' => 0]) + ($contracts[(int)$t['id']] ?? ['contract' => 'none', 'contract_at' => null, 'contract_late' => false]) + Team::of($info, (int)$t['id']), Team::endedLast(Db::all('SELECT p.id, ' . self::NAME . ' AS name, p.name AS full_name, p.ceo_name, p.biz_no, p.status,
                 (SELECT c.phone FROM partner_contacts c WHERE c.partner_id = p.id ORDER BY c.is_primary DESC, c.sort, c.id LIMIT 1) AS phone
              FROM partners p WHERE ' . self::TEAM . " ORDER BY p.status = 'active' DESC, 2, p.id"), $info))];
     }
@@ -98,16 +98,16 @@ class CrewController
     public function photos(Request $req): array
     {
         self::guard();
-        return ['items' => Photos::list(self::teamId($req))];
+        return Photos::list(self::teamId($req));
     }
 
-    /** 사진 한 장씩 */
+    /** 사진이나 파일(doc) 하나씩 */
     public function addPhoto(Request $req): array
     {
         self::guard();
         $id = self::teamId($req);
-        Photos::upload($id, $req->files('files') ?: throw HttpException::validation(['files' => '올릴 사진을 골라 주세요.']), $req->get('thumb'));
-        return ['items' => Photos::list($id)];
+        Photos::upload($id, $req->files('files') ?: throw HttpException::validation(['files' => '올릴 사진이나 파일을 골라 주세요.']), $req->get('thumb'), (bool)$req->get('doc'));
+        return Photos::list($id);
     }
 
     public function photo(Request $req): void
@@ -139,7 +139,7 @@ class CrewController
     public function deletePhoto(Request $req): array
     {
         self::guard();
-        return ['items' => Photos::list(Photos::delete($req->id()))];
+        return Photos::list(Photos::delete($req->id()));
     }
 
     /** 임시직 팀의 전체 주민등록번호. 본 사람은 이력에 남음 */

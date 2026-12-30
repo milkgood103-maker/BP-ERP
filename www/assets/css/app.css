@@ -665,3 +665,7 @@ body.m .crew-cols, body.m .crew-cars { grid-template-columns: minmax(0, 1fr); } 
 }
 body.m [data-contract] .bh { flex-wrap: wrap; } body.m [data-contract] .bh > span { flex-basis: 100% !important; }
 .t.crew tr.ended td { color: #8A94A6; } .t.crew tr.ended .inp { color: #8A94A6; }
+.cf-list { display: grid; max-height: 176px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; } .cf { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 8px 4px 10px; border-top: 1px solid var(--line); } .cf:first-child { border-top: 0; }
+.cf .btn.link { flex: 1; min-width: 0; height: 26px; padding: 0; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; } .cf input { width: 18px; height: 18px; margin: 0; flex: none; accent-color: var(--navy); } .cf .sub { flex: none; }
+.cf-x { flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); font-size: 17px; line-height: 24px; cursor: pointer; } .cf-x:hover { background: #EEF1F6; color: var(--ink, #101828); }
+@media (max-height: 820px) and (min-width: 1001px) { .cf-list { max-height: 108px; } }

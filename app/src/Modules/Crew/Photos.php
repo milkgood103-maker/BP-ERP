@@ -7,44 +7,60 @@ use App\Core\Audit;
 use App\Core\Auth;
 use App\Core\Db;
 use App\Core\HttpException;
+use App\Core\Parts;
 use App\Modules\Supply\Photos as Files;
 
 /**
  * 설치팀 사진 (12-30 사용자): 팀마다 10장. 파일 확인·저장·보내기는 비품 사진과 같이 쓰고 폴더만 다름(storage/crew).
  * 카페24가 1분 80회 넘는 접속을 막으므로 목록은 작은 그림을 한 번에 보내고, 원본은 눌렀을 때만 하나씩 보냄. 여러 장 내려받기는 압축 파일 하나로 묶어 접속 한 번에 보냄
+ * 문서 파일도 같은 표에 둠(162, name 이 있는 줄): 팀마다 10개, 원본 그대로. 사업자등록증·계약서·통장 사본이 들어오므로
+ * 전자계약처럼 crew.edit 가 있어야 이름을 보고 열 수 있음. 서버에서 실행되거나 브라우저에서 열리지 않게 .bin 으로 두고 늘 내려받기로 보냄
  */
 class Photos extends Files
 {
     public const MAX = 10;
+    public const MAX_FILES = 10;
+    public const MAX_MB = 10;
+    private const ZIP_MB = 500;
+    /** 받는 파일과 앞머리. PK = 새 오피스·한글, OLE = 옛 오피스·한글과 암호를 건 새 오피스 */
+    private const DOCS = ['pdf' => ['%PDF'], 'xlsx' => ['PK', self::OLE], 'docx' => ['PK', self::OLE], 'pptx' => ['PK', self::OLE], 'hwpx' => ['PK', self::OLE], 'doc' => [self::OLE, '{\rtf', 'PK'], 'ppt' => [self::OLE, 'PK'], 'hwp' => [self::OLE, 'HWP Document', 'PK'], 'xls' => [], 'csv' => [], 'txt' => []];
+    private const OLE = "\xD0\xCF\x11\xE0";
     protected const FOLDER = 'crew';
 
-    /** @return list<array{id:int,thumb:?string,at:string}> */
+    public static function seesFiles(): bool
+    {
+        return Auth::can('crew.edit');
+    }
+
+    /** 창에 보낼 것. 파일을 볼 권한이 없으면 개수만 */
     public static function list(int $team): array
     {
-        return array_map(fn($p) => ['id' => (int)$p['id'], 'thumb' => $p['thumb'], 'at' => $p['created_at']], Db::all('SELECT id, thumb, created_at FROM crew_photos WHERE partner_id = ? ORDER BY id', [$team]));
+        $all = Db::all('SELECT id, name, size_bytes, thumb, created_at FROM crew_photos WHERE partner_id = ? ORDER BY id', [$team]);
+        $see = self::seesFiles() ? $all : array_values(array_filter($all, fn($p) => $p['name'] === null));
+        return ['items' => array_map(fn($p) => ['id' => (int)$p['id'], 'name' => $p['name'], 'size' => (int)$p['size_bytes'], 'thumb' => $p['thumb'], 'at' => $p['created_at']], $see), 'hidden' => count($all) - count($see)];
     }
 
-    /** @return array<int,int> 팀별 장수 */
+    /** @return array<int,array{photos:int,files:int}> 팀별 사진 장수와 파일 개수 */
     public static function counts(): array
     {
-        return array_map('intval', array_column(Db::all('SELECT partner_id, COUNT(*) AS n FROM crew_photos GROUP BY partner_id'), 'n', 'partner_id'));
+        return array_map(fn($r) => ['photos' => (int)$r['n'] - (int)$r['f'], 'files' => (int)$r['f']], array_column(Db::all('SELECT partner_id, COUNT(*) AS n, COUNT(name) AS f FROM crew_photos GROUP BY partner_id'), null, 'partner_id'));
     }
 
-    public static function upload(int $team, array $files, mixed $thumb): void
+    public static function upload(int $team, array $files, mixed $thumb, bool $doc): void
     {
         if (count($files) !== 1) {
-            throw HttpException::validation(['files' => '사진은 한 장씩 보내 주세요.']);
+            throw HttpException::validation(['files' => '하나씩 보내 주세요.']);
         }
-        $saved = self::take($files);
+        $saved = $doc ? [self::takeDoc($files[0])] : self::take($files);
         try {
-            Db::transaction(function () use ($team, $saved, $thumb) {
+            Db::transaction(function () use ($team, $saved, $thumb, $doc) {
                 Db::query('INSERT IGNORE INTO crew_teams (partner_id) VALUES (?)', [$team]);
-                Db::value('SELECT partner_id FROM crew_teams WHERE partner_id = ? FOR UPDATE', [$team]); // 두 곳에서 함께 올려도 10장을 넘지 않게
-                if ((int)Db::value('SELECT COUNT(*) FROM crew_photos WHERE partner_id = ?', [$team]) >= self::MAX) {
-                    throw HttpException::validation(['files' => '사진은 한 팀에 ' . self::MAX . '장까지 올릴 수 있습니다.']);
+                Db::value('SELECT partner_id FROM crew_teams WHERE partner_id = ? FOR UPDATE', [$team]); // 두 곳에서 함께 올려도 10개를 넘지 않게
+                if ((int)Db::value('SELECT COUNT(*) FROM crew_photos WHERE partner_id = ? AND name IS ' . ($doc ? 'NOT NULL' : 'NULL'), [$team]) >= ($doc ? self::MAX_FILES : self::MAX)) {
+                    throw HttpException::validation(['files' => $doc ? '파일은 한 팀에 ' . self::MAX_FILES . '개까지 올릴 수 있습니다.' : '사진은 한 팀에 ' . self::MAX . '장까지 올릴 수 있습니다.']);
                 }
-                $id = Db::insert('crew_photos', $saved[0] + ['partner_id' => $team, 'thumb' => self::thumb($thumb), 'uploaded_by' => Auth::id()]);
-                Audit::log('crew', 'team', $team, 'photo_add', ['photo' => $id]);
+                $id = Db::insert('crew_photos', $saved[0] + ['partner_id' => $team, 'thumb' => $doc ? null : self::thumb($thumb), 'uploaded_by' => Auth::id()]);
+                Audit::log('crew', 'team', $team, $doc ? 'file_add' : 'photo_add', [$doc ? 'file' : 'photo' => $id]);
             });
         } catch (\Throwable $e) {
             self::drop($saved);
@@ -52,31 +68,102 @@ class Photos extends Files
         }
     }
 
-    public static function one(int $id): array
+    /** 파일 이름과 앞머리가 맞는지 보고 원본 그대로 둠 */
+    private static function takeDoc(array $f): array
     {
-        return Db::one('SELECT * FROM crew_photos WHERE id = ?', [$id]) ?? throw new HttpException(404, '없는 사진입니다.');
+        $name = self::docName((string)$f['name']);
+        if ($f['error'] !== UPLOAD_ERR_OK || $f['size'] < 1 || $f['size'] > self::MAX_MB * 1024 * 1024) {
+            throw HttpException::validation(['files' => "$name: " . self::MAX_MB . 'MB 이하의 파일만 올릴 수 있습니다. 빈 파일은 올릴 수 없습니다.']);
+        }
+        if ($why = self::problem($name, (string)file_get_contents($f['tmp_name'], false, null, 0, 1024))) {
+            throw HttpException::validation(['files' => "$name: $why"]);
+        }
+        $stored = date('Y/m/') . bin2hex(random_bytes(12)) . '.bin';
+        $path = self::dir() . "/$stored";
+        if (!is_dir(dirname($path)) && !@mkdir(dirname($path), 0775, true) && !is_dir(dirname($path))) {
+            throw new HttpException(500, '저장 폴더를 만들 수 없습니다.');
+        }
+        if (!Parts::move($f['tmp_name'], $path)) {
+            throw new HttpException(500, '파일 저장에 실패했습니다.');
+        }
+        return ['stored_name' => $stored, 'mime' => 'application/octet-stream', 'size_bytes' => (int)filesize($path), 'name' => $name];
     }
 
-    /** 한 팀에서 고른 사진(없으면 전부) @param int[]|null $ids */
+    /** 받을 수 없는 까닭. 괜찮으면 null */
+    public static function problem(string $name, string $head): ?string
+    {
+        $ext = strtolower(pathinfo($name, PATHINFO_EXTENSION));
+        if (!isset(self::DOCS[$ext])) {
+            return '올릴 수 없는 형식입니다. PDF, 엑셀, 워드, 한글, 파워포인트, CSV, TXT 파일을 올려 주세요.';
+        }
+        if (str_starts_with($head, 'MZ') || str_starts_with($head, "\x7fELF") || str_starts_with($head, '#!') || stripos($head, '<?php') !== false) {
+            return '실행 파일은 올릴 수 없습니다.';
+        }
+        foreach (self::DOCS[$ext] as $sign) {
+            if ($ext === 'pdf' ? str_contains($head, $sign) : str_starts_with($head, $sign)) {
+                return null;
+            }
+        }
+        return self::DOCS[$ext] ? '파일 내용이 ' . strtoupper($ext) . ' 형식이 아닙니다. 원래 프로그램에서 다시 저장해 올려 주세요.' : null;
+    }
+
+    /** 폴더와 보이지 않는 글자를 빼고, 길면 확장자를 남기고 자름 */
+    public static function docName(string $name): string
+    {
+        $name = preg_replace('~^.*[\\\\/]~us', '', mb_scrub($name, 'UTF-8'));
+        $name = trim(preg_replace(['~\p{C}+~u', '~[\\\\/:*?"<>|]+~u'], ['', ' '], $name));
+        $ext = pathinfo($name, PATHINFO_EXTENSION);
+        $base = $ext === '' ? $name : mb_substr($name, 0, mb_strlen($name) - mb_strlen($ext) - 1);
+        return (mb_substr(trim($base), 0, 150) ?: '파일') . ($ext === '' ? '' : '.' . mb_substr($ext, 0, 10));
+    }
+
+    public static function one(int $id): array
+    {
+        return Db::one('SELECT * FROM crew_photos WHERE id = ?', [$id]) ?? throw new HttpException(404, '이미 지웠거나 없는 사진·파일입니다.');
+    }
+
+    public static function send(array $p): void
+    {
+        if ($p['name'] === null) {
+            parent::send($p);
+            return;
+        }
+        if (!self::seesFiles()) {
+            throw new HttpException(403, '파일은 설치팀 등록·수정 권한이 있어야 열 수 있습니다.');
+        }
+        $path = self::dir() . '/' . $p['stored_name'];
+        if (!is_file($path)) {
+            throw new HttpException(404, '파일이 서버에 없습니다.');
+        }
+        Audit::log('crew', 'team', (int)$p['partner_id'], 'file_download', ['file' => (int)$p['id']]);
+        header('Content-Type: application/octet-stream');
+        header("Content-Disposition: attachment; filename*=UTF-8''" . rawurlencode($p['name']));
+        header('Content-Length: ' . filesize($path));
+        header('Cache-Control: no-store');
+        header('X-Content-Type-Options: nosniff');
+        readfile($path);
+    }
+
+    /** 한 팀에서 고른 사진과 파일(없으면 전부) @param int[]|null $ids */
     public static function sendZip(int $team, string $name, ?array $ids): void
     {
         $files = [];
-        foreach (self::files($team) as $no => $p) {
+        foreach (self::files($team, $name) as $p) {
             if ($ids === null || in_array((int)$p['id'], $ids, true)) {
                 if (!is_file($p['path'])) {
-                    throw new HttpException(404, "{$no}번째 사진 파일이 서버에 없습니다. 그 사진을 빼고 골라 받아 주세요.");
+                    throw new HttpException(404, "서버에 없는 파일입니다: {$p['name']}. 빼고 골라 받아 주세요.");
                 }
-                $files[(int)$p['id']] = ['name' => self::fileName($name, $no, $p['path'])] + $p;
+                $files[$p['id']] = $p;
             }
         }
         if (!$files || ($ids !== null && count($files) !== count(array_unique($ids)))) {
-            throw new HttpException(404, '사진이 바뀌었습니다. 창을 닫고 다시 열어 주세요.');
+            throw new HttpException(404, '사진이나 파일이 바뀌었습니다. 창을 닫고 다시 열어 주세요.');
         }
         Audit::log('crew', 'team', $team, 'photo_download', ['photos' => array_keys($files)]);
         self::zip($files);
     }
 
-    /** 여러 팀의 사진을 팀별 폴더로 (12-30 사용자) @param array<int,string> $teams 팀 id => 이름 */
+    /** 여러 팀의 사진과 파일을 팀별 폴더로 (12-30 사용자) @param array<int,string> $teams 팀 id => 이름 */
     public static function sendTeams(array $teams): void
     {
         $files = $lost = $used = [];
@@ -84,30 +171,39 @@ class Photos extends Files
             $folder = self::safe($name);
             $folder = isset($used[$folder]) ? "$folder ($id)" : $folder; // 이름이 같은 팀
             $used[$folder] = true;
-            foreach (self::files($id) as $no => $p) {
+            foreach (self::files($id, $name) as $p) {
                 if (is_file($p['path'])) {
-                    $files[] = ['name' => "$folder/" . self::fileName($name, $no, $p['path'])] + $p;
+                    $files[] = ['name' => "$folder/{$p['name']}"] + $p;
                 } else {
-                    $lost[] = "$name {$no}번째";
+                    $lost[] = "$name {$p['name']}";
                 }
             }
         }
         if ($lost) {
-            throw new HttpException(404, '사진 파일이 서버에 없습니다: ' . implode(', ', $lost) . '. 팀 정보 창에서 그 사진을 지우고 다시 받아 주세요.');
+            throw new HttpException(404, '서버에 없는 파일이 있습니다: ' . implode(', ', $lost) . '. 팀 정보 창에서 지우고 다시 받아 주세요.');
         }
         if (!$files) {
-            throw new HttpException(404, '등록한 사진이 없습니다.');
+            throw new HttpException(404, '등록한 사진이나 파일이 없습니다.');
         }
         Audit::log('crew', 'team', null, 'photo_download', ['teams' => array_keys($teams), 'count' => count($files)]);
         self::zip($files);
     }
 
-    /** @return array<int, array{id:int,path:string,at:int}> 번호(1부터) => 사진 */
-    private static function files(int $team): array
+    /** 내려받을 것과 그 이름(겹치면 번호를 붙임). 파일은 볼 권한이 있을 때만 @return list<array{id:int,name:string,path:string,at:int}> */
+    private static function files(int $team, string $name): array
     {
-        $out = [];
-        foreach (Db::all('SELECT id, stored_name, created_at FROM crew_photos WHERE partner_id = ? ORDER BY id', [$team]) as $i => $p) {
-            $out[$i + 1] = ['id' => (int)$p['id'], 'path' => self::dir() . '/' . $p['stored_name'], 'at' => strtotime($p['created_at'])];
+        $out = $used = [];
+        $no = 0;
+        foreach (Db::all('SELECT id, name, stored_name, created_at FROM crew_photos WHERE partner_id = ? ORDER BY id', [$team]) as $p) {
+            if ($p['name'] !== null && !self::seesFiles()) {
+                continue;
+            }
+            $as = $p['name'] ?? self::fileName($name, ++$no, $p['stored_name']);
+            for ($n = 2, $base = $as; isset($used[mb_strtolower($as)]); $n++) {
+                $as = preg_replace('~(\.[^.]*)?$~u', " ($n)$1", $base, 1);
+            }
+            $used[mb_strtolower($as)] = true;
+            $out[] = ['id' => (int)$p['id'], 'name' => $as, 'path' => self::dir() . '/' . $p['stored_name'], 'at' => strtotime($p['created_at'])];
         }
         return $out;
     }
@@ -129,6 +225,9 @@ class Photos extends Files
      */
     private static function zip(array $files): void
     {
+        if (array_sum(array_map(fn($f) => filesize($f['path']), $files)) > self::ZIP_MB * 1024 * 1024) {
+            throw new HttpException(422, '한 번에 받기에는 너무 큽니다(' . self::ZIP_MB . 'MB까지). 소속사를 고르거나 팀마다 나누어 받아 주세요.');
+        }
         @set_time_limit(300);
         $list = '';
         $at = 0;
@@ -157,13 +256,13 @@ class Photos extends Files
         echo $list, $end;
     }
 
-    /** 지운 사진의 팀을 돌려줌 */
+    /** 지운 사진·파일의 팀을 돌려줌 */
     public static function delete(int $id): int
     {
         $p = self::one($id);
         Db::query('DELETE FROM crew_photos WHERE id = ?', [$id]);
         self::drop([$p]);
-        Audit::log('crew', 'team', (int)$p['partner_id'], 'photo_delete', ['photo' => $id]);
+        Audit::log('crew', 'team', (int)$p['partner_id'], $p['name'] === null ? 'photo_delete' : 'file_delete', ['photo' => $id]);
         return (int)$p['partner_id'];
     }
 

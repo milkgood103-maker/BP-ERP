@@ -9,7 +9,7 @@ export class ApiError extends Error {
   constructor(status, body) { super(body?.error || '요청 실패'); this.status = status; this.fields = body?.fields || {}; }
 }
 
-export async function api(path, { method = 'GET', body, query, raw } = {}) {
+export async function api(path, { method = 'GET', body, query, raw, pace } = {}) {
   let url = 'api' + path;
   if (query) {
     const q = new URLSearchParams(Object.entries(query).filter(([, v]) => v !== '' && v != null));
@@ -19,7 +19,7 @@ export async function api(path, { method = 'GET', body, query, raw } = {}) {
   const t = token();
   if (t) { headers.Authorization = 'Bearer ' + t; headers['X-Auth-Token'] = t; }
   let payload = body;
-  if (body instanceof FormData && [...body.values()].reduce((a, v) => a + (v.size ?? 0), 0) > PART) payload = JSON.stringify(await sendFiles(body));
+  if (body instanceof FormData && [...body.values()].reduce((a, v) => a + (v.size ?? 0), 0) > PART) payload = JSON.stringify(await sendFiles(body, pace));
   else if (body && !(body instanceof FormData)) payload = JSON.stringify(body);
   if (typeof payload === 'string') {
     headers['Content-Type'] = 'application/json';
@@ -41,11 +41,12 @@ export async function api(path, { method = 'GET', body, query, raw } = {}) {
 
 /* 카페24는 요청 본문이 128KB를 넘으면 502로 막아, 큰 것은 90KB씩 먼저 보내고 서버(Parts.php)가 합침 */
 const PART = 90000;
-/** 조각을 네 개씩 보냄 → "id:개수" */
-async function sendParts(blob) {
+/** 조각을 네 개씩 보냄 → "id:개수". pace(보낼 순번, 모두)가 있으면 조각마다 기다렸다 보냄 (접속이 몰리지 않게) */
+async function sendParts(blob, pace) {
   const id = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join(''), count = Math.ceil(blob.size / PART);
   let next = 0;
   const one = async n => {
+    await pace?.(n + 1, count);
     for (let left = 2; ; left--) {
       const res = await fetch(`api/parts?id=${id}&n=${n}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', Authorization: 'Bearer ' + token(), 'X-Auth-Token': token() }, body: blob.slice(n * PART, (n + 1) * PART) }).catch(e => { if (!left) throw e; });
       if (res?.ok) return;
@@ -56,12 +57,12 @@ async function sendParts(blob) {
   await Promise.all([1, 2, 3, 4].map(async () => { while (next < count) await one(next++); }));
   return `${id}:${count}`;
 }
-async function sendFiles(form) {
+async function sendFiles(form, pace) {
   const out = { _files: {} };
   for (const [k, v] of form) {
     if (!(v instanceof Blob)) { out[k] = v; continue; }
     if (v.size > 15 * 1024 * 1024) throw new ApiError(422, { error: `${v.name}: 15MB 이하만 올릴 수 있습니다.` });
-    const [id, count] = (await sendParts(await smallPhoto(v))).split(':');
+    const [id, count] = (await sendParts(await smallPhoto(v), pace)).split(':');
     (out._files[k.replace('[]', '')] ||= []).push({ id, count: Number(count), name: v.name });
   }
   return out;

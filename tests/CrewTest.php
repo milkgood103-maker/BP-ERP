@@ -3,6 +3,8 @@
 declare(strict_types=1);
 require dirname(__DIR__) . '/app/src/Modules/Crew/Calc.php';
 require dirname(__DIR__) . '/app/src/Modules/Payroll/CrewPay.php';
+require dirname(__DIR__) . '/app/src/Modules/Supply/Photos.php';
+require dirname(__DIR__) . '/app/src/Modules/Crew/Photos.php';
 
 use App\Modules\Crew\Calc;
 
@@ -27,4 +29,11 @@ foreach ([[4674000, 2765000], [3506001, 0], [15, 3], [0, 100]] as [$supply, $cod
     $okPay = $okPay && $m['gross'] === $supply && $m['tax'] + $m['local'] === -$r['income'] && $m['gross'] - $m['off'] === $r['pay'] && $m['net'] === $r['pay'];
 }
 echo ($okPay ? 'PASS ' : 'FAIL ') . "급여로 넘긴 금액이 실지급과 같음\n";
-exit($fail || !$ok || !$okDue || !$okPay ? 1 : 0);
+// 설치팀 파일: 받는 형식과 이름 (12-30)
+$ole = "\xD0\xCF\x11\xE0";
+$bad = fn($n, $h) => \App\Modules\Crew\Photos::problem($n, $h) !== null;
+$okDoc = !$bad('계약서.PDF', "%PDF-1.7") && !$bad('표.xlsx', "PK\x03\x04") && !$bad('암호.xlsx', $ole) && !$bad('문서.hwp', $ole) && !$bad('옛표.xls', '<html>') && !$bad('a.txt', '글')
+    && $bad('a.exe', 'MZ') && $bad('a.pdf', 'MZ') && $bad('a.txt', "<?php echo 1;") && $bad('a.xlsx', '<html>') && $bad('a.pdf.html', '<html>') && $bad('이름없음', '%PDF')
+    && \App\Modules\Crew\Photos::docName("C:\\폴더\\../사업자\u{202E}등록증?.pdf") === '사업자등록증.pdf' && mb_strlen(\App\Modules\Crew\Photos::docName(str_repeat('가', 300) . '.pdf')) === 154;
+echo ($okDoc ? 'PASS ' : 'FAIL ') . "설치팀 파일 형식과 이름\n";
+exit(!$okDoc || $fail || !$ok || !$okDue || !$okPay ? 1 : 0);
