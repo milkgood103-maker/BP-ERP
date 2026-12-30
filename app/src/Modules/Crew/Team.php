@@ -46,6 +46,19 @@ class Team
         return array_merge(self::EMPTY, $all[$id] ?? []);
     }
 
+    /** 계약 종료일이 지났는지. 종료일 당일까지는 일하는 팀 */
+    public static function ended(array $team): bool
+    {
+        return $team['contract_end'] !== null && $team['contract_end'] < date('Y-m-d');
+    }
+
+    /** 계약이 끝난 팀은 맨 아래로, 나머지 순서는 그대로 (12-30 사용자) @param array[] $rows id 가 있는 줄 */
+    public static function endedLast(array $rows, array $all): array
+    {
+        usort($rows, fn($a, $b) => self::ended(self::of($all, (int)$a['id'])) <=> self::ended(self::of($all, (int)$b['id'])));
+        return $rows;
+    }
+
     /** 전체 계좌번호. 이력을 먼저 남김 (번호는 남기지 않음) @param int[] $ids */
     public static function reveal(array $ids): array
     {

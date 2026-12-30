@@ -51,10 +51,10 @@ class CrewController
                 'id' => (int)$t['id'], 'name' => $t['name'], 'full_name' => $t['full_name'], 'ceo_name' => $t['ceo_name'], 'biz_no' => $t['biz_no'],
                 'due' => $due, 'pay_on' => $row['pay_on'] ?? (empty($month['confirmed_at']) ? $due : null), // 확정한 달은 적힌 그대로
                 'off' => !$t['is_team'] ? '직영설치팀 아님' : ($t['status'] !== 'active' ? PartnerController::STATUSES[$t['status']] : null),
-                'saved' => $row !== null, 'payroll' => $paid[$t['id']]['pay_on'] ?? null, 'payroll_day' => isset($paid[$t['id']]) ? self::payrollDay($paid[$t['id']]) : null, // 급여 관리에서 확정한 임시직과 거기 적은 실제 지급일
+                'ended' => Team::ended($team), 'saved' => $row !== null, 'payroll' => $paid[$t['id']]['pay_on'] ?? null, 'payroll_day' => isset($paid[$t['id']]) ? self::payrollDay($paid[$t['id']]) : null, // 급여 관리에서 확정한 임시직과 거기 적은 실제 지급일
                 'paid_on' => $row['paid_on'] ?? null, 'paid_at' => $row['paid_at'] ?? null, 'paid_by' => $row['paid_name'] ?? null, 'got' => $got[(int)$t['id']] ?? null,
                 ] + ['company' => $row['company'] ?? $team['company'], 'team_name' => $row['team_name'] ?? $team['team_name']] + $hide + $team + self::row($row ?? ['tax' => $team['pay_type'] ?? $last[$t['id']] ?? 'vat']);
-            }, $teams),
+            }, Team::endedLast($teams, $info)),
         ];
     }
 
@@ -66,11 +66,11 @@ class CrewController
         $photos = Photos::counts();
         $contracts = Contracts::states();
         return ['banks' => StaffPrivate::BANKS, 'companies' => Team::companies(), 'others' => Team::others(), 'car_tons' => OptionController::names('ton'), 'car_types' => Team::CAR_TYPES, 'can_rrn' => Team::seesRrn(), 'can_add' => self::adds(), 'items' => array_map(fn($t) => [
-            'id' => (int)$t['id'], 'name' => $t['name'], 'full_name' => $t['full_name'], 'ceo_name' => $t['ceo_name'], 'biz_no' => $t['biz_no'], 'phone' => $t['phone'], 'photos' => $photos[(int)$t['id']] ?? 0,
+            'id' => (int)$t['id'], 'ended' => Team::ended(Team::of($info, (int)$t['id'])), 'name' => $t['name'], 'full_name' => $t['full_name'], 'ceo_name' => $t['ceo_name'], 'biz_no' => $t['biz_no'], 'phone' => $t['phone'], 'photos' => $photos[(int)$t['id']] ?? 0,
             'status' => $t['status'] === 'active' ? null : PartnerController::STATUSES[$t['status']],
-        ] + ($contracts[(int)$t['id']] ?? ['contract' => 'none', 'contract_at' => null, 'contract_late' => false]) + Team::of($info, (int)$t['id']), Db::all('SELECT p.id, ' . self::NAME . ' AS name, p.name AS full_name, p.ceo_name, p.biz_no, p.status,
+        ] + ($contracts[(int)$t['id']] ?? ['contract' => 'none', 'contract_at' => null, 'contract_late' => false]) + Team::of($info, (int)$t['id']), Team::endedLast(Db::all('SELECT p.id, ' . self::NAME . ' AS name, p.name AS full_name, p.ceo_name, p.biz_no, p.status,
                 (SELECT c.phone FROM partner_contacts c WHERE c.partner_id = p.id ORDER BY c.is_primary DESC, c.sort, c.id LIMIT 1) AS phone
-             FROM partners p WHERE ' . self::TEAM . " ORDER BY p.status = 'active' DESC, 2, p.id"))];
+             FROM partners p WHERE ' . self::TEAM . " ORDER BY p.status = 'active' DESC, 2, p.id"), $info))];
     }
 
     public function saveTeam(Request $req): array
@@ -123,6 +123,17 @@ class CrewController
         $id = self::teamId($req);
         $ids = (string)$req->query('ids', '');
         Photos::sendZip($id, (string)Db::value('SELECT ' . self::NAME . ' FROM partners p WHERE p.id = ?', [$id]), $ids === '' ? null : array_map('intval', explode(',', $ids)));
+    }
+
+    /** 여러 팀의 사진을 한 번에. ids = 목록에 보이는 팀 */
+    public function photosZip(Request $req): void
+    {
+        self::guard();
+        $ids = array_slice(array_unique(array_filter(array_map('intval', explode(',', (string)$req->query('ids', ''))))), 0, 500);
+        if (!$ids) {
+            throw new HttpException(422, '사진을 받을 팀이 없습니다.');
+        }
+        Photos::sendTeams(array_column(Db::all('SELECT p.id, ' . self::NAME . ' AS name FROM partners p WHERE p.id IN (' . implode(',', $ids) . ') AND ' . self::TEAM . ' ORDER BY 2, p.id'), 'name', 'id'));
     }
 
     public function deletePhoto(Request $req): array

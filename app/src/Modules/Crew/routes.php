@@ -18,6 +18,7 @@ $router->add('POST', '/crew/teams/{id}/rrn', [CrewController::class, 'rrn'], 'cr
 $router->add('GET', '/crew/teams/{id}/photos', [CrewController::class, 'photos'], 'crew.view');
 $router->add('POST', '/crew/teams/{id}/photos', [CrewController::class, 'addPhoto'], 'crew.edit');
 $router->add('GET', '/crew/teams/{id}/photos/zip', [CrewController::class, 'photoZip'], 'crew.view');
+$router->add('GET', '/crew/photos/zip', [CrewController::class, 'photosZip'], 'crew.view'); // {id} 보다 앞에 둘 것
 $router->add('GET', '/crew/photos/{id}', [CrewController::class, 'photo'], 'crew.view');
 $router->add('DELETE', '/crew/photos/{id}', [CrewController::class, 'deletePhoto'], 'crew.edit');
 $router->add('POST', '/crew/accounts', [CrewController::class, 'accounts'], 'crew.account');

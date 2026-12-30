@@ -60,7 +60,7 @@ export function contractBox(box, t) {
         <label class="field">대표자 생년월일<input class="inp" type="date" name="birth_on" min="1900-01-01" max="${today()}" value="${esc(v.birth_on || '')}"><span class="sub">서명 전 본인 확인에 씁니다. 계약서에는 나오지 않습니다</span></label>
         <label class="field">서명할 사람 휴대폰번호<input class="inp" name="phone" inputmode="tel" autocomplete="off" maxlength="13" value="${esc(/^01/.test(String(v.phone || '').replace(/\D/g, '')) ? phoneNo(v.phone) : '')}"><span class="sub">뒤 4자리만 저장해 본인 확인에 씁니다</span></label>
         <div class="field" style="grid-column:1/-1"><span>설치팀 사업장 주소</span><div style="display:flex;gap:6px"><input class="inp" name="address" aria-label="설치팀 사업장 주소" maxlength="200" autocomplete="off" value="${esc(v.address || '')}" style="flex:1"><button type="button" class="btn" data-addr>주소 찾기</button></div><span class="sub">${v.address ? '거래처에 등록된 주소입니다' : v.keep ? '거래처에 등록된 주소가 없습니다. 여기 적으면 거래처에도 저장되어 다음부터 저절로 나옵니다' : '거래처에 등록된 주소가 없습니다'}</span></div>
-        <label class="field">계약일<input class="inp" type="date" name="on" value="${esc(v.on)}"></label></form>
+        <label class="field">계약일<input class="inp" type="date" name="on" value="${today()}"></label></form>
         <div class="notice navy" style="margin-top:12px"><span>상대방은 링크를 열어 <b>생년월일과 휴대폰번호 뒤 4자리</b>를 맞혀야 계약서를 볼 수 있습니다. 서명 기한은 ${r.days}일입니다.</span></div>
         ${open ? '<div class="notice" style="margin-top:8px"><span>서명 전인 계약서가 있습니다. 새로 만들면 앞 계약서는 무효가 되고 링크가 막힙니다.</span></div>' : ''}`,
     { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn" data-see>미리 보기</button><button type="button" class="btn primary" data-ok>만들기</button>' });

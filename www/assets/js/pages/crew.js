@@ -32,6 +32,8 @@ const coSheet = list => companies(list).map(c => { const l = list.filter(x => co
 const SUMMARY = [{ k: 'gross', l: '전체 매입', sub: () => '수수료를 빼기 전 합계' }, { k: 'cod', l: '착불비' }, { k: 'pay', l: '실지급액', main: 1 }, { k: 'fee', l: '수수료' }, { k: 'supply', l: '공급가액' }, { k: 'vat', l: '부가세', sub: v => v('income') ? `소득세(3.3%) ${won(v('income'))} 별도` : '' }];
 /** v = 칸 → 금액, note = 실지급액 아래 글 */
 const summary = (v, note) => `<div class="kpis crew-kpis" data-kpis>${SUMMARY.map(c => { const sub = c.main ? note : c.sub?.(v); return `<div class="kpi${c.main ? ' dark' : ''}"><span class="l">${c.l}</span><span class="v">${won(v(c.k))}<small> 원</small></span>${sub ? `<span class="sub">${sub}</span>` : ''}</div>`; }).join('')}</div>`;
+// 계약 종료일이 지난 팀: 서버가 맨 아래로 내려 줌. 흐리게, 이름 아래 표시 (12-30 사용자)
+const ENDED = '<div><span class="pill" data-ended>계약 종료</span></div>';
 // 저장하지 않은 달은 다른 메뉴에 다녀와도 남김 (로그인한 사람마다)
 let drafts = {}, draftsOf = null, item = 'pay', co = '';
 
@@ -112,7 +114,7 @@ async function monthly(box, actions, ym, go) {
       <section class="card"><div class="card-h"><h2>${ymText(ym)} 설치팀 정산</h2>${coSelect(companies(r.items), co)}${days.some(d => d !== '-') ? `<select class="inp sm" data-only aria-label="지급일로 보기" style="width:190px"><option value="">지급일 전체</option>${days.map(d => `<option value="${d}"${d === only ? ' selected' : ''}>${d === '-' ? '지급일 없음' : d} (${r.items.filter(t => (rowOf(t).pay_on || '-') === d).length}팀)</option>`).join('')}</select>` : ''}${locked() ? `<span class="pill green">확정</span><span class="sub">${esc(r.confirmed_at.slice(0, 16))}${r.confirmed_by ? ` · ${esc(r.confirmed_by)}` : ''}</span>` : '<span class="sub" data-dirty></span>'}${r.can_add && !locked() ? `<button type="button" class="btn sm primary" data-new style="margin-left:auto">${icon.plus}설치팀 등록</button>` : ''}</div>
       <div class="card-b" data-paybar style="display:flex;flex-flow:row wrap;align-items:center;gap:8px 20px;padding:12px 24px"></div>
       <div class="scroll-x"><table class="t crew"><thead><tr><th>설치팀</th>${COLS.map(c => `<th class="r${pin(c.k)}">${head(c)}</th>`).join('')}<th>지급일</th><th>지급 방식</th><th>지급 상태</th><th>계좌</th><th>계약일</th><th>메모</th></tr></thead>
-      <tbody>${list.map((t, y) => { const v = rowOf(t); return `<tr data-id="${t.id}"><td><b>${esc(t.name)}</b>${belong(t)}${!editsTeams() || (t.company && t.team_name) ? '' : '<button type="button" class="btn link sm" data-team style="height:22px;padding:0;font-size:12px">소속사·팀명 넣기</button>'}${t.off ? `<div class="sub" style="color:var(--orange)">${esc(t.off)}</div>` : ''}<div class="sub" data-hand></div></td>${COLS.map(c => c.in
+      <tbody>${list.map((t, y) => { const v = rowOf(t); return `<tr data-id="${t.id}"${t.ended ? ' class="ended"' : ''}><td><b>${esc(t.name)}</b>${t.ended ? ENDED : ''}${belong(t)}${!editsTeams() || (t.company && t.team_name) ? '' : '<button type="button" class="btn link sm" data-team style="height:22px;padding:0;font-size:12px">소속사·팀명 넣기</button>'}${t.off ? `<div class="sub" style="color:var(--orange)">${esc(t.off)}</div>` : ''}<div class="sub" data-hand></div></td>${COLS.map(c => c.in
         ? `<td><input class="inp sm num${FEW.includes(c.k) ? ' few' : ''}" data-k="${c.k}" data-y="${y}" value="${v[c.k] ? comma(v[c.k]) : ''}" inputmode="text" ${dis} aria-label="${esc(t.name)} ${c.l}"></td>`
         : `<td class="r${pin(c.k)}" data-o="${c.k}"></td>`).join('')}
         <td><input class="inp sm" type="date" data-k="pay_on" value="${esc(v.pay_on || '')}" ${dis} aria-label="${esc(t.name)} 지급일" style="width:140px"></td><td><select class="inp sm" data-k="tax" ${dis} aria-label="${esc(t.name)} 지급 방식" style="width:172px">${Object.entries(TAX).map(([k, l]) => `<option value="${k}"${v.tax === k ? ' selected' : ''}>${l}</option>`).join('')}</select></td><td data-paid style="white-space:nowrap"></td><td>${editsTeams() ? `<button type="button" class="btn ${t.account ? 'link ' : ''}sm" data-team title="계좌·계약일 넣기와 고치기">${t.account ? accText(t) : usesAccounts() ? '계좌 넣기' : '계좌 없음'}</button>` : t.account ? accText(t) : '<span class="sub">—</span>'}</td><td>${esc(t.contract_on || '—')}</td>
@@ -341,12 +343,27 @@ async function teamList(box, actions, ym, go) {
   const reload = async msg => { await go('teams', ym); if (msg) toast(msg); };
   if (co && !r.items.some(t => coOf(t) === co)) co = '';
   const shown = () => r.items.filter(t => !co || coOf(t) === co);
-  actions.innerHTML = `${r.items.length ? `<button type="button" class="btn" data-info-xlsx>${icon.down}엑셀 다운로드</button>` : ''}${usesAccounts() && r.items.some(t => t.account) ? '<button type="button" class="btn" data-full>계좌번호 전체 보기</button>' : ''}${r.can_add ? `<button type="button" class="btn primary" data-new>${icon.plus}설치팀 등록</button>` : ''}`;
+  actions.innerHTML = `${r.items.length ? `<button type="button" class="btn" data-info-xlsx>${icon.down}엑셀 다운로드</button><button type="button" class="btn" data-shots title="목록에 보이는 팀의 사진을 팀별 폴더로 묶어 받습니다"></button>` : ''}${usesAccounts() && r.items.some(t => t.account) ? '<button type="button" class="btn" data-full>계좌번호 전체 보기</button>' : ''}${r.can_add ? `<button type="button" class="btn primary" data-new>${icon.plus}설치팀 등록</button>` : ''}`;
   actions.querySelector('[data-new]')?.addEventListener('click', () => newTeam(r.items, async () => { await reload(); return api('/crew/teams'); }, () => reload('저장했습니다.')));
   actions.querySelector('[data-full]')?.addEventListener('click', async e => {
     try { full = Object.keys(full).length ? {} : await fullAccounts(r.items); e.target.textContent = Object.keys(full).length ? '계좌번호 가리기' : '계좌번호 전체 보기'; draw(); } catch (err) { fail(err); }
   });
   actions.querySelector('[data-info-xlsx]')?.addEventListener('click', excel);
+  const shots = actions.querySelector('[data-shots]');
+  const count = () => { if (shots) { const n = sum(shown(), 'photos'); shots.innerHTML = `${icon.down}전체 사진 다운로드${n ? ` (${n}장)` : ''}`; shots.disabled = !n; } };
+  /** 목록에 보이는 팀의 사진을 팀별 폴더로 나눈 압축 파일 하나로 (12-30 사용자). 접속은 한 번 */
+  shots?.addEventListener('click', async () => {
+    const list = shown().filter(t => t.photos), n = sum(list, 'photos');
+    shots.disabled = true; shots.textContent = '사진 받는 중…';
+    try {
+      const res = await api('/crew/photos/zip', { raw: true, query: { ids: list.map(t => t.id).join(',') } });
+      const file = await res.blob().catch(() => null);
+      if (!file) throw new Error('사진을 받다가 끊겼습니다. 소속사를 골라 나누어 받아 주세요.');
+      download(file, `설치팀사진${co ? `_${co.replace(/[\\/:*?"<>|]/g, ' ')}` : ''}_${today()}.zip`);
+      toast(`${list.length}팀 사진 ${n}장을 내려받았습니다.`);
+    } catch (e) { fail(e); }
+    count();
+  });
   draw();
   /** 설치팀 정보 엑셀 (12-30 사용자). 계좌번호는 월 정산 엑셀처럼 전체(받은 사람은 이력에 남음), 주민등록번호는 넣지 않음 */
   async function excel() {
@@ -361,10 +378,11 @@ async function teamList(box, actions, ym, go) {
   }
   function draw() {
     const items = shown();
+    count();
     if (!r.items.length) { box.innerHTML = '<section class="card"><div class="empty">직영설치팀으로 등록한 거래처가 없습니다.</div></section>'; return; }
     const none = items.filter(t => !t.status && !t.account).length, again = items.filter(t => t.company_old).length, no = '<span class="sub">—</span>';
     box.innerHTML = `<section class="card"><div class="card-h"><h2>설치팀 ${items.length}팀</h2>${coSelect(companies(r.items), co)}${none ? `<span class="pill orange">계좌 없음 ${none}팀</span>` : ''}${again ? `<span class="pill orange">소속사 다시 고르기 ${again}팀</span>` : ''}<span class="pill">계약 완료 ${items.filter(t => t.contract === 'signed').length}/${items.length}팀</span><span class="sub">${editsTeams() ? `팀을 누르면 전자계약, 소속사, 차량, 계약 기간, 지급일, ${usesAccounts() ? '계좌, ' : ''}사진을 넣거나 고칩니다` : '팀을 누르면 사진과 자세한 정보가 나옵니다'}</span></div>
-      <div class="scroll-x"><table class="t crew name2"><thead><tr><th>팀명</th><th>설치팀</th><th>상호명</th><th>대표자</th><th>생년월일</th><th>사업자번호</th>${r.can_rrn ? '<th>주민등록번호</th>' : ''}<th>연락처</th><th>톤수</th><th>차종</th><th>차량번호</th><th>계약 여부</th><th>계약일</th><th>계약 종료일</th><th>근무 연수</th><th>지급일</th><th>지급 방식</th><th>은행</th><th>계좌번호</th><th>예금주</th><th>소속사</th><th>사진 수량</th></tr></thead><tbody>${items.map(t => `<tr class="click" data-id="${t.id}" tabindex="0"><td>${t.team_name ? esc(t.team_name) : no}</td><td><b>${esc(t.name)}</b>${t.status ? ` <span class="pill">${esc(t.status)}</span>` : ''}</td><td>${esc(t.full_name)}</td><td>${t.rep_name || t.ceo_name ? esc(t.rep_name || t.ceo_name) : no}</td><td>${t.birth_on ? esc(t.birth_on) : no}</td><td>${t.biz_no ? esc(bizNo(t.biz_no)) : no}</td>${r.can_rrn ? `<td>${t.rrn ? esc(t.rrn) : t.pay_type === 'income' ? '<span class="sub" style="color:var(--orange)">넣어 주세요</span>' : no}</td>` : ''}<td>${t.phone ? esc(phoneNo(t.phone)) : no}</td>${['ton', 'type', 'no'].map(k => `<td style="line-height:22px">${t.cars.length ? t.cars.map(c => c[k] ? esc(c[k]) : '—').join('<br>') : no}</td>`).join('')}<td style="text-align:center">${contractPill(t)}</td><td>${t.contract_on ? esc(t.contract_on) : no}</td><td>${t.contract_end ? esc(t.contract_end) : no}</td><td>${served(t.contract_on, t.contract_end, t.status)}</td><td>${t.pay_day ? `${MONTHS[t.pay_month]} ${dayText(t.pay_day)}` : no}</td><td>${t.pay_type ? TAX[t.pay_type] : '<span class="sub" style="color:var(--orange)">정하지 않음</span>'}</td><td>${t.bank ? esc(t.bank) : no}</td><td>${t.account ? esc(full[t.id]?.account || t.account) : no}</td><td>${t.holder ? esc(t.holder) : no}</td><td>${t.company ? esc(t.company) : no}${t.company_old ? '<div class="sub" style="color:var(--orange)">협력사에서 다시 고르기</div>' : ''}</td><td style="text-align:center">${t.photos ? `${t.photos}장` : no}</td></tr>`).join('')}</tbody></table></div></section>`;
+      <div class="scroll-x"><table class="t crew name2"><thead><tr><th>팀명</th><th>설치팀</th><th>상호명</th><th>대표자</th><th>생년월일</th><th>사업자번호</th>${r.can_rrn ? '<th>주민등록번호</th>' : ''}<th>연락처</th><th>톤수</th><th>차종</th><th>차량번호</th><th>계약 여부</th><th>계약일</th><th>계약 종료일</th><th>근무 연수</th><th>지급일</th><th>지급 방식</th><th>은행</th><th>계좌번호</th><th>예금주</th><th>소속사</th><th>사진 수량</th></tr></thead><tbody>${items.map(t => `<tr class="click${t.ended ? ' ended' : ''}" data-id="${t.id}" tabindex="0"><td>${t.team_name ? esc(t.team_name) : no}</td><td><b>${esc(t.name)}</b>${t.status ? ` <span class="pill">${esc(t.status)}</span>` : ''}${t.ended ? ENDED : ''}</td><td>${esc(t.full_name)}</td><td>${t.rep_name || t.ceo_name ? esc(t.rep_name || t.ceo_name) : no}</td><td>${t.birth_on ? esc(t.birth_on) : no}</td><td>${t.biz_no ? esc(bizNo(t.biz_no)) : no}</td>${r.can_rrn ? `<td>${t.rrn ? esc(t.rrn) : t.pay_type === 'income' ? '<span class="sub" style="color:var(--orange)">넣어 주세요</span>' : no}</td>` : ''}<td>${t.phone ? esc(phoneNo(t.phone)) : no}</td>${['ton', 'type', 'no'].map(k => `<td style="line-height:22px">${t.cars.length ? t.cars.map(c => c[k] ? esc(c[k]) : '—').join('<br>') : no}</td>`).join('')}<td style="text-align:center">${contractPill(t)}</td><td>${t.contract_on ? esc(t.contract_on) : no}</td><td>${t.contract_end ? esc(t.contract_end) : no}</td><td>${served(t.contract_on, t.contract_end, t.status)}</td><td>${t.pay_day ? `${MONTHS[t.pay_month]} ${dayText(t.pay_day)}` : no}</td><td>${t.pay_type ? TAX[t.pay_type] : '<span class="sub" style="color:var(--orange)">정하지 않음</span>'}</td><td>${t.bank ? esc(t.bank) : no}</td><td>${t.account ? esc(full[t.id]?.account || t.account) : no}</td><td>${t.holder ? esc(t.holder) : no}</td><td>${t.company ? esc(t.company) : no}${t.company_old ? '<div class="sub" style="color:var(--orange)">협력사에서 다시 고르기</div>' : ''}</td><td style="text-align:center">${t.photos ? `${t.photos}장` : no}</td></tr>`).join('')}</tbody></table></div></section>`;
     box.querySelector('[data-co]')?.addEventListener('change', e => { co = e.target.value; draw(); });
     box.querySelectorAll('[data-id]').forEach(tr => {
       const open = () => editTeam(r.items.find(t => t.id === Number(tr.dataset.id)), r, () => reload('저장했습니다.'));
@@ -404,7 +422,7 @@ async function toJpg(file, max, quality) {
  * 창 오른쪽에서 등록·크게 보기·전체/선택 내려받기 (12-30 사용자)
  */
 function teamPhotos(box, t, lock) {
-  const me = { changed: false, busy: false, stop: () => { live = false; Object.values(big).forEach(x => URL.revokeObjectURL(x)); } };
+  const me = { changed: false, busy: false, stop: () => { live = false; document.removeEventListener('paste', paste); Object.values(big).forEach(x => URL.revokeObjectURL(x)); } };
   let live = true, items = null, note = '';
   const big = {};
   const picked = new Set();
@@ -454,10 +472,10 @@ function teamPhotos(box, t, lock) {
     const n = items?.length || 0, edits = editsTeams();
     for (const id of picked) if (!items?.some(p => p.id === id)) picked.delete(id);
     box.innerHTML = `<div class="cp-h"><b>사진 <span class="sub">${items ? n : '…'}/${MAX_PHOTOS}장</span></b>${edits && items && n < MAX_PHOTOS && !me.busy ? `<label class="btn sm primary">${icon.plus}사진 등록<input type="file" accept="image/jpeg,image/png,image/webp" multiple hidden></label>` : ''}</div>
-      ${n ? `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><button type="button" class="btn sm" data-get-all${me.busy ? ' disabled' : ''}>${icon.down}전체 다운로드</button><button type="button" class="btn sm" data-get></button></div>
-      <label class="ck"><input type="checkbox" data-all> 모두 고르기</label>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><button type="button" class="btn sm" data-get-all${me.busy || !n ? ' disabled' : ''}>${icon.down}전체 다운로드</button><button type="button" class="btn sm" data-get disabled>${icon.down}선택 다운로드</button></div>
+      ${n ? `<label class="ck"><input type="checkbox" data-all> 모두 고르기</label>
       <div class="cp-list">${items.map((p, i) => `<div class="cp"><button type="button" class="cp-see" data-see="${p.id}" aria-label="사진 ${i + 1} 크게 보기">${p.thumb ? `<img src="data:image/jpeg;base64,${esc(p.thumb)}" alt="">` : '보기'}</button><label class="cp-ck"><input type="checkbox" data-pick="${p.id}" aria-label="사진 ${i + 1} 고르기"${picked.has(p.id) ? ' checked' : ''}></label>${me.busy || !edits ? '' : `<button type="button" class="cp-x" data-del="${p.id}" aria-label="사진 ${i + 1} 지우기">×</button>`}</div>`).join('')}</div>` : items ? '<div class="cp-none">등록한 사진이 없습니다</div>' : ''}
-      <span class="sub" role="status">${esc(note || (items ? [edits ? '사진 등록은 바로 저장됩니다.' : '', n ? '사진을 누르면 크게 보입니다.' : ''].join(' ').trim() : '불러오는 중'))}</span>`;
+      <span class="sub" role="status">${esc(note || (items ? [edits ? n < MAX_PHOTOS ? '캡처한 화면은 Ctrl+V로 붙여 넣으세요. 등록하면 바로 저장됩니다.' : '' : '', n ? '사진을 누르면 크게 보입니다.' : ''].join(' ').trim() : '불러오는 중'))}</span>`;
     box.querySelectorAll('[data-see]').forEach(x => { x.onclick = () => show(Number(x.dataset.see)); });
     box.querySelectorAll('[data-del]').forEach(x => { x.onclick = async () => {
       if (!confirm('이 사진을 지울까요? 되돌릴 수 없습니다.')) return;
@@ -498,6 +516,16 @@ function teamPhotos(box, t, lock) {
     if (live) draw();
     if (sent) toast(`사진 ${sent}장을 올렸습니다.`);
   };
+  /** 캡처한 화면 붙여넣기 (12-30 사용자). 글자가 함께 있으면(엑셀 칸 등) 글 붙여넣기로 두고, 위에 다른 창이 떠 있으면 받지 않음 */
+  function paste(e) {
+    const files = [...e.clipboardData?.files || []].filter(f => f.type.startsWith('image/'));
+    if (!files.length || e.clipboardData.getData('text/plain').trim() || !editsTeams() || [...document.querySelectorAll('.modal-bg, .lightbox')].pop() !== box.closest('.modal-bg')) return;
+    e.preventDefault();
+    if (!items || me.busy) toast('사진을 올리는 중입니다. 끝난 뒤 다시 붙여 넣어 주세요.', true);
+    else if (items.length >= MAX_PHOTOS) toast(`사진은 ${MAX_PHOTOS}장까지입니다. 지우고 다시 붙여 넣어 주세요.`, true);
+    else send(files);
+  }
+  document.addEventListener('paste', paste);
   draw();
   api(`/crew/teams/${t.id}/photos`).then(r => { items = r.items; if (live) draw(); }).catch(e => { note = e.message; if (live) draw(); });
   return me;
@@ -508,24 +536,24 @@ function editTeam(t, { banks, companies: list, others = [], can_add: canAdd, car
   const plain = location.protocol === 'http:' && !['localhost', '127.0.0.1'].includes(location.hostname), dis = plain ? ' disabled' : '', edits = editsTeams(), noAcc = plain || !usesAccounts() ? ' disabled' : '';
   let done = false, first = '';
   // 소속사 칸은 label 로 감싸지 말 것: label 안에서는 이름을 눌러 골라도 첫 버튼([+ 협력사 등록])이 함께 눌림 (v361~v369 의 오류)
-  const m = modal(`${t.name} 설치팀 정보`, `<div class="crew-cols"><div style="min-width:0">${edits ? '<div data-contract style="margin-bottom:16px"></div>' : ''}<form class="grid g2" novalidate><div class="field"><span style="display:flex;justify-content:space-between;align-items:center">소속사${canAdd ? '<button type="button" class="btn link sm" data-company-new style="height:20px;padding:0">+ 협력사 등록</button>' : ''}</span><select class="inp" name="company_id" aria-label="소속사">${options(list, t.company_id, { empty: '선택' })}</select><span class="sub"${t.company_old ? ' style="color:var(--orange)"' : ''}>${t.company_old ? `전에 적은 "${esc(t.company_old)}"을(를) 협력사에서 다시 골라 주세요` : '거래처 관리에 등록한 협력사와 직영설치팀에서 고릅니다'}</span></div>
+  const m = modal(`${t.name} 설치팀 정보`, `<div class="crew-cols"><div style="min-width:0">${edits ? '<div data-contract style="margin-bottom:14px"></div>' : ''}<form class="grid g4" novalidate><div class="field"><span style="display:flex;justify-content:space-between;align-items:center">소속사${canAdd ? '<button type="button" class="btn link sm" data-company-new style="height:20px;padding:0">+ 협력사 등록</button>' : ''}</span><select class="inp" name="company_id" aria-label="소속사">${options(list, t.company_id, { empty: '선택' })}</select>${t.company_old ? `<span class="sub" style="color:var(--orange)">전에 적은 "${esc(t.company_old)}"을(를) 협력사에서 다시 골라 주세요</span>` : ''}</div>
       <label class="field">팀명<input class="inp" name="team_name" maxlength="100" autocomplete="off" value="${esc(t.team_name || '')}"></label>
-      <label class="field">대표자 성명<input class="inp" name="rep_name" maxlength="50" autocomplete="off" value="${esc(t.rep_name || '')}" placeholder="${esc(t.ceo_name || '')}"><span class="sub">계약서와 동의서를 받는 대표자 개인${t.ceo_name ? '. 비우면 거래처의 대표자명을 씁니다' : ''}</span></label>
+      <label class="field">대표자 성명<input class="inp" name="rep_name" maxlength="50" autocomplete="off" value="${esc(t.rep_name || '')}" placeholder="${esc(t.ceo_name || '')}" title="계약서와 동의서를 받는 대표자 개인${t.ceo_name ? '. 비우면 거래처의 대표자명을 씁니다' : ''}"></label>
       <label class="field">대표자 생년월일<input class="inp" type="date" name="birth_on" min="1900-01-01" max="${today()}" value="${esc(t.birth_on || '')}"></label>
-      <div class="field" style="grid-column:1/-1"><span style="display:flex;justify-content:space-between;align-items:center">톤수 · 차종 · 차량번호<button type="button" class="btn link sm" data-car-add style="height:20px;padding:0">+ 차량 추가</button></span><div data-cars style="display:flex;flex-direction:column;gap:8px"></div></div>
+      <div class="field s4"><span style="display:flex;justify-content:space-between;align-items:center">톤수 · 차종 · 차량번호<button type="button" class="btn link sm" data-car-add style="height:20px;padding:0">+ 차량 추가</button></span><div data-cars class="crew-cars"></div></div>
       <label class="field">계약일<input class="inp" type="date" name="contract_on" value="${esc(t.contract_on || '')}"><span class="sub">근무 연수 <span data-served></span></span></label>
-      <label class="field">계약 종료일<input class="inp" type="date" name="contract_end" value="${esc(t.contract_end || '')}"><span class="sub">정해지지 않았으면 비워 두세요</span></label>
-      <label class="field" style="grid-column:1/-1">지급 방식<select class="inp" name="pay_type"><option value="">고르기</option>${Object.entries(TAX).map(([k, l]) => `<option value="${k}"${t.pay_type === k ? ' selected' : ''}>${l}</option>`).join('')}</select><span class="sub">사업자등록증이 없으면 임시직</span></label>
+      <label class="field">계약 종료일 (정해졌으면)<input class="inp" type="date" name="contract_end" value="${esc(t.contract_end || '')}"></label>
+      <label class="field">지급 방식<select class="inp" name="pay_type"><option value="">고르기</option>${Object.entries(TAX).map(([k, l]) => `<option value="${k}"${t.pay_type === k ? ' selected' : ''}>${l}</option>`).join('')}</select><span class="sub">사업자등록증이 없으면 임시직</span></label>
       <label class="field">지급하는 달<select class="inp" name="pay_month">${MONTHS.map((l, i) => `<option value="${i}"${t.pay_month === i ? ' selected' : ''}>정산월의 ${l}</option>`).join('')}</select></label>
       <label class="field">지급일<select class="inp" name="pay_day"><option value="">정하지 않음</option>${[...Array(31)].map((_, i) => `<option value="${i + 1}"${t.pay_day === i + 1 ? ' selected' : ''}>${dayText(i + 1)}</option>`).join('')}</select></label>
       <label class="field">은행<select class="inp" name="bank"${noAcc}>${nameOptions(banks, t.bank, '고르기')}</select></label>
-      <label class="field">계좌번호<input class="inp" name="account" inputmode="numeric" autocomplete="off" maxlength="24" placeholder="${esc(t.account || (noAcc ? '' : '숫자와 - 만'))}"${noAcc}>${!usesAccounts() ? '<span class="sub">계좌는 따로 권한이 있어야 넣고 고칩니다</span>' : t.account ? '<span class="sub">비워 두면 저장한 번호 그대로입니다</span>' : ''}</label>
+      <label class="field">계좌번호${t.account && usesAccounts() ? ' (비우면 그대로)' : ''}<input class="inp" name="account" inputmode="numeric" autocomplete="off" maxlength="24" placeholder="${esc(t.account || (noAcc ? '' : '숫자와 - 만'))}"${noAcc}>${!usesAccounts() ? '<span class="sub">계좌는 따로 권한이 있어야 넣고 고칩니다</span>' : ''}</label>
       <label class="field">예금주<input class="inp" name="holder" maxlength="50" autocomplete="off" value="${esc(t.holder || '')}"${noAcc}></label>
       ${canRrn ? `<div class="field" data-rrn-box hidden><label for="crew-rrn">주민등록번호</label><span style="display:flex;gap:6px"><input class="inp" id="crew-rrn" name="rrn" inputmode="numeric" autocomplete="off" maxlength="14" placeholder="${esc(t.rrn || '000000-0000000')}"${dis}>${t.rrn ? `<button type="button" class="btn sm" data-rrn-see style="align-self:center"${dis}>전체 보기</button>` : ''}</span><span class="sub" data-rrn-note></span>${t.rrn ? '<label class="ck"><input type="checkbox" name="rrn_delete"> 저장된 주민등록번호 지우기</label>' : ''}</div>` : ''}
       ${t.company_old ? '<label class="ck"><input type="checkbox" name="company_clear"> 전에 적은 소속사 이름 지우기</label>' : ''}
       ${t.account && usesAccounts() ? '<label class="ck"><input type="checkbox" name="account_delete"> 저장된 계좌 지우기</label>' : ''}${plain ? '<span class="sub">계좌번호와 주민등록번호는 https 주소로 접속해야 넣을 수 있습니다.</span>' : ''}</form></div><aside class="crew-photos" data-photos aria-label="사진"></aside></div>`,
   { onClose: () => { shots.stop(); if ((shots.changed || deal.changed) && !done) Promise.resolve(saved()).catch(fail); }, footer: `<button type="button" class="btn" data-close>${edits ? '취소' : '닫기'}</button><button type="button" class="btn primary" data-ok${edits ? '' : ' hidden disabled'}>저장</button>`, canClose: () => done || !edits || (snap() === first && !shots.busy) || confirm(shots.busy ? '사진을 올리는 중입니다. 그만두고 닫을까요?' : '저장하지 않은 내용이 있습니다. 닫을까요?') });
-  m.el.classList.add('crew-pop');
+  m.el.classList.add('big-pop'); // 스크롤 없이 한눈에 (12-30 사용자)
   const f = m.el.querySelector('form'), ok = m.el.querySelector('[data-ok]');
   // 차량은 여러 대까지. 이름 없는 칸이라 저장할 때 따로 모음
   const pick = (k, name, list, v = '') => `<span style="min-width:0"><select class="inp" data-${k} aria-label="${name}"><option value="">${name}</option>${[...new Set([...list, v])].filter(Boolean).map(x => `<option value="${esc(x)}"${x === v ? ' selected' : ''}>${esc(x)}</option>`).join('')}<option value="*">직접 적기</option></select></span>`;

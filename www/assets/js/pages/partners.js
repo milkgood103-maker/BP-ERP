@@ -122,30 +122,25 @@ export function editPartner(p = newPartner(), { editable = can('master.edit'), o
   const dis = editable ? '' : 'disabled';
   const chk = (n, v) => `<input type="checkbox" name="${n}" ${v == 1 ? 'checked' : ''} ${dis} style="width:18px;height:18px;accent-color:var(--navy)">`;
   let saved = '';
-  const m = modal(p.id ? (editable ? '거래처 수정' : '거래처 정보') : p.copy_of ? '거래처 복사' : '거래처 등록', `${p.copy_of ? '<div class="notice" style="margin-bottom:14px">약칭만 바꿔서 등록하세요. 배차·견적·계약·정산은 약칭별로 나뉘고, 밖으로 나가는 문서에는 상호명이 적힙니다.</div>' : ''}<form data-form id="partner-form" novalidate style="display:flex;flex-direction:column;gap:16px">
-      <div class="grid g2">
+  const m = modal(p.id ? (editable ? '거래처 수정' : '거래처 정보') : p.copy_of ? '거래처 복사' : '거래처 등록', `${p.copy_of ? '<div class="notice" style="margin-bottom:14px">약칭만 바꿔서 등록하세요. 배차·견적·계약·정산은 약칭별로 나뉘고, 밖으로 나가는 문서에는 상호명이 적힙니다.</div>' : ''}<form data-form id="partner-form" novalidate >
+      <div class="grid g4">
         <div class="field" data-types-field><span>구분 (필수)</span>
           <div style="display:flex;gap:18px;flex-wrap:wrap;padding:8px 0">${TYPES.map(([k, l]) => `<label style="display:flex;gap:6px;align-items:center">${chk('is_' + k, p['is_' + k])}${l}</label>`).join('')}</div>
-          <input type="hidden" name="types">
-          <div data-roles-box style="display:flex;gap:4px 14px;flex-wrap:wrap;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--th)"${p.is_carrier == 1 ? '' : ' hidden'}><span class="sub" style="width:100%">협력사 종류 <span style="font-weight:400">여러 개 선택 · 고르지 않으면 미분류 · 직영설치팀은 설치팀 정산에 나오고, 그것만 고르면 배차·계약의 협력사 목록에서는 빠짐</span></span>${ROLES.map(([k, l]) => `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-crole="${k}" ${(p.roles || []).includes(k) ? 'checked' : ''} ${dis} style="width:16px;height:16px;accent-color:var(--navy)">${l}</label>`).join('')}</div></div>
-        <label class="field">거래상태<select class="inp" name="status" ${dis}>${Object.entries(STATUS).map(([k, [l]]) => `<option value="${k}"${p.status === k ? ' selected' : ''}>${l}</option>`).join('')}</select>
-          <span class="sub">보류·거래종료는 새 배차의 선택 목록에서 빠집니다.</span></label>
-      </div>
-      <div class="grid">
+          <input type="hidden" name="types"></div>
+        <label class="field">거래상태<select class="inp" name="status" ${dis} title="보류·거래종료는 새 배차의 선택 목록에서 빠집니다">${Object.entries(STATUS).map(([k, [l]]) => `<option value="${k}"${p.status === k ? ' selected' : ''}>${l}</option>`).join('')}</select>
+          <span class="sub">보류·거래종료는 새 배차 목록에서 빠짐</span></label>
+          <div data-roles-box class="s2" style="display:flex;gap:4px 14px;flex-wrap:wrap;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--th)"${p.is_carrier == 1 ? '' : ' hidden'}><span class="sub" style="width:100%">협력사 종류 <span style="font-weight:400">여러 개 선택 · 직영설치팀만 고르면 설치팀 정산에만 나오고 배차·계약 목록에서는 빠짐</span></span>${ROLES.map(([k, l]) => `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-crole="${k}" ${(p.roles || []).includes(k) ? 'checked' : ''} ${dis} style="width:16px;height:16px;accent-color:var(--navy)">${l}</label>`).join('')}</div>
         <label class="field">상호명<input class="inp" name="name" value="${esc(p.name)}" ${dis} placeholder="사업자등록증의 상호명으로 적어주세요"></label>
         <label class="field">약칭<input class="inp" name="short_name" value="${esc(p.short_name)}" ${dis} placeholder="선택 · 예: 포워드엠"></label>
         <label class="field">사업자번호<input class="inp" name="biz_no" value="${esc(p.biz_no)}" ${dis}></label>
-      </div>
-      <div class="grid">
         <label class="field">대표자명<input class="inp" name="ceo_name" value="${esc(p.ceo_name)}" ${dis}></label>
         <label class="field">업태<input class="inp" name="biz_type" value="${esc(p.biz_type)}" ${dis} placeholder="예: 운수 및 창고업"></label>
         <label class="field">종목<input class="inp" name="biz_item" value="${esc(p.biz_item)}" ${dis} placeholder="예: 화물운송주선"></label>
-      </div>
-      <div class="field"><span>주소</span><div style="display:flex;gap:6px"><input class="inp" name="address" value="${esc(p.address || '')}" ${dis} style="flex:1">${editable ? '<button type="button" class="btn" data-search>주소 검색</button>' : ''}</div>
+      <div class="field s2"><span>주소</span><div style="display:flex;gap:6px"><input class="inp" name="address" value="${esc(p.address || '')}" ${dis} style="flex:1">${editable ? '<button type="button" class="btn" data-search>주소 검색</button>' : ''}</div>
         <input type="hidden" name="sido" value="${esc(p.sido || '')}"><input type="hidden" name="sigungu" value="${esc(p.sigungu || '')}"><input type="hidden" name="dong" value="${esc(p.dong || '')}">
         <span class="sub" data-region>${p.sido ? esc(regionLabel(p.sido, p.sigungu, p.dong)) : ''}</span></div>
-      <label class="field">메모<textarea class="inp" name="memo" rows="2" ${dis}>${esc(p.memo)}</textarea></label>
-
+      <label class="field s4">메모<textarea class="inp" name="memo" rows="1" ${dis}>${esc(p.memo)}</textarea></label>
+      </div>
       <div class="box"><div class="bh"><span style="flex:1">담당자 <span class="sub">연락처·이메일은 이후 이메일·카톡 발송 대상이 됩니다</span></span>${editable ? '<button type="button" class="btn sm" data-add-ct>+ 담당자 추가</button>' : ''}</div>
         <div class="scroll-x"><table class="t ct"><thead><tr><th>대표</th><th>이름</th><th>연락처</th><th>이메일</th><th>담당 업무</th><th>이메일 수신</th><th>카톡·문자 수신</th><th></th></tr></thead><tbody data-cts></tbody></table></div></div>
     </form>
@@ -157,7 +152,7 @@ export function editPartner(p = newPartner(), { editable = can('master.edit'), o
     footer: `<button type="button" class="btn" data-close>${editable ? '취소' : '닫기'}</button>${editable ? `<button class="btn primary" form="partner-form" data-ok>${p.id ? '저장' : '등록'}</button>` : ''}`,
     canClose: () => !editable || snapshot() === saved || confirm('저장하지 않은 내용이 있습니다. 닫을까요?'),
   });
-  m.el.style.maxWidth = '1000px';
+  m.el.classList.add('big-pop'); // 스크롤 없이 한눈에 (12-30 사용자)
 
   const form = m.el.querySelector('[data-form]');
   const snapshot = () => JSON.stringify(formData(form)) + [...form.querySelectorAll('[data-crole]')].map(x => x.checked) + [...form.querySelectorAll('[data-k][type=checkbox]')].map(x => x.checked) + [...form.querySelectorAll('[data-k=primary]')].findIndex(x => x.checked);
