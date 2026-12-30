@@ -1,6 +1,7 @@
 // 설치팀 정산 (12-30 사용자): 거래처 관리의 직영설치팀을 불러와 달마다 정산하고, 연도별 누계를 봄. 칸 순서는 사용자 엑셀 양식 그대로
-import { api, bizNo, esc, fail, formData, icon, modal, nameOptions, phoneNo, showErrors, state, toast, today, won } from '../core.js';
+import { api, bizNo, esc, fail, formData, icon, modal, nameOptions, options, phoneNo, showErrors, state, toast, today, won } from '../core.js';
 import { COLS, INPUT, RESULT, TAX, calc, cells, match, money, parse, sum } from '../crew-calc.js';
+import { combo } from '../combo.js';
 import { comma, liveComma } from './quotes.js';
 import { editPartner, newPartner } from './partners.js';
 import { download, makeStyledXlsx, makeStyledBook, readSheet } from '../xlsx.js';
@@ -248,9 +249,9 @@ async function teamList(box, actions, ym, go) {
   draw();
   function draw() {
     if (!r.items.length) { box.innerHTML = '<section class="card"><div class="empty">직영설치팀으로 등록한 거래처가 없습니다.</div></section>'; return; }
-    const none = r.items.filter(t => !t.status && !t.account).length, no = '<span class="sub">—</span>';
-    box.innerHTML = `<section class="card"><div class="card-h"><h2>설치팀 ${r.items.length}팀</h2>${none ? `<span class="pill orange">계좌 없음 ${none}팀</span>` : ''}<span class="sub">팀을 누르면 소속사, 팀명, 계약일, 지급 방식, 지급일, 계좌를 넣거나 고칩니다</span></div>
-      <div class="scroll-x"><table class="t"><thead><tr><th>설치팀</th><th>소속사</th><th>팀명</th><th>상호명</th><th>사업자번호</th><th>연락처</th><th>계약일</th><th>지급 방식</th><th>지급일</th><th>은행</th><th>계좌번호</th><th>예금주</th></tr></thead><tbody>${r.items.map(t => `<tr class="click" data-id="${t.id}" tabindex="0"><td><b>${esc(t.name)}</b>${t.status ? ` <span class="pill">${esc(t.status)}</span>` : ''}</td><td>${t.company ? esc(t.company) : no}</td><td>${t.team_name ? esc(t.team_name) : no}</td><td>${esc(t.full_name)}</td><td>${t.biz_no ? esc(bizNo(t.biz_no)) : no}</td><td>${t.phone ? esc(phoneNo(t.phone)) : no}</td><td>${t.contract_on ? esc(t.contract_on) : no}</td><td>${t.pay_type ? TAX[t.pay_type] : '<span class="sub" style="color:var(--orange)">정하지 않음</span>'}</td><td>${t.pay_day ? `${MONTHS[t.pay_month]} ${dayText(t.pay_day)}` : no}</td><td>${t.bank ? esc(t.bank) : no}</td><td>${t.account ? esc(full[t.id]?.account || t.account) : no}</td><td>${t.holder ? esc(t.holder) : no}</td></tr>`).join('')}</tbody></table></div></section>`;
+    const none = r.items.filter(t => !t.status && !t.account).length, again = r.items.filter(t => t.company_old).length, no = '<span class="sub">—</span>';
+    box.innerHTML = `<section class="card"><div class="card-h"><h2>설치팀 ${r.items.length}팀</h2>${none ? `<span class="pill orange">계좌 없음 ${none}팀</span>` : ''}${again ? `<span class="pill orange">소속사 다시 고르기 ${again}팀</span>` : ''}<span class="sub">팀을 누르면 소속사, 팀명, 계약일, 지급 방식, 지급일, 계좌를 넣거나 고칩니다</span></div>
+      <div class="scroll-x"><table class="t"><thead><tr><th>설치팀</th><th>소속사</th><th>팀명</th><th>상호명</th><th>사업자번호</th><th>연락처</th><th>계약일</th><th>지급 방식</th><th>지급일</th><th>은행</th><th>계좌번호</th><th>예금주</th></tr></thead><tbody>${r.items.map(t => `<tr class="click" data-id="${t.id}" tabindex="0"><td><b>${esc(t.name)}</b>${t.status ? ` <span class="pill">${esc(t.status)}</span>` : ''}</td><td>${t.company ? esc(t.company) : no}${t.company_old ? '<div class="sub" style="color:var(--orange)">협력사에서 다시 고르기</div>' : ''}</td><td>${t.team_name ? esc(t.team_name) : no}</td><td>${esc(t.full_name)}</td><td>${t.biz_no ? esc(bizNo(t.biz_no)) : no}</td><td>${t.phone ? esc(phoneNo(t.phone)) : no}</td><td>${t.contract_on ? esc(t.contract_on) : no}</td><td>${t.pay_type ? TAX[t.pay_type] : '<span class="sub" style="color:var(--orange)">정하지 않음</span>'}</td><td>${t.pay_day ? `${MONTHS[t.pay_month]} ${dayText(t.pay_day)}` : no}</td><td>${t.bank ? esc(t.bank) : no}</td><td>${t.account ? esc(full[t.id]?.account || t.account) : no}</td><td>${t.holder ? esc(t.holder) : no}</td></tr>`).join('')}</tbody></table></div></section>`;
     box.querySelectorAll('[data-id]').forEach(tr => {
       const open = () => editTeam(r.items.find(t => t.id === Number(tr.dataset.id)), r, () => reload('저장했습니다.'));
       tr.onclick = open; tr.onkeydown = e => { if (e.key === 'Enter') open(); };
@@ -259,9 +260,9 @@ async function teamList(box, actions, ym, go) {
 }
 
 /** 팀 정보 창. 계좌번호는 비워 두면 저장한 것 그대로 */
-function editTeam(t, { banks, companies: names }, saved) {
+function editTeam(t, { banks, companies: list }, saved) {
   const plain = location.protocol === 'http:' && !['localhost', '127.0.0.1'].includes(location.hostname), dis = plain ? ' disabled' : '';
-  const m = modal(`${t.name} 설치팀 정보`, `<form class="grid g2" novalidate><label class="field">소속사<input class="inp" name="company" list="crew-companies" maxlength="100" autocomplete="off" value="${esc(t.company || '')}" placeholder="고르거나 적기"><datalist id="crew-companies">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist></label>
+  const m = modal(`${t.name} 설치팀 정보`, `<form class="grid g2" novalidate><label class="field">소속사<select class="inp" name="company_id">${options(list.filter(c => c.id !== t.id), t.company_id, { empty: '선택' })}</select><span class="sub"${t.company_old ? ' style="color:var(--orange)"' : ''}>${t.company_old ? `전에 적은 "${esc(t.company_old)}"을(를) 협력사에서 다시 골라 주세요` : '거래처 관리에 등록한 협력사에서 고릅니다'}</span></label>
       <label class="field">팀명<input class="inp" name="team_name" maxlength="100" autocomplete="off" value="${esc(t.team_name || '')}"></label>
       <label class="field">지급 방식<select class="inp" name="pay_type"><option value="">고르기</option>${Object.entries(TAX).map(([k, l]) => `<option value="${k}"${t.pay_type === k ? ' selected' : ''}>${l}</option>`).join('')}</select><span class="sub">사업자등록증이 없으면 임시직</span></label>
       <label class="field">계약일<input class="inp" type="date" name="contract_on" value="${esc(t.contract_on || '')}"></label>
@@ -270,9 +271,11 @@ function editTeam(t, { banks, companies: names }, saved) {
       <label class="field">은행<select class="inp" name="bank"${dis}>${nameOptions(banks, t.bank, '고르기')}</select></label>
       <label class="field">계좌번호<input class="inp" name="account" inputmode="numeric" autocomplete="off" maxlength="24" placeholder="${esc(t.account || '숫자와 - 만')}"${dis}>${t.account ? '<span class="sub">비워 두면 저장한 번호 그대로입니다</span>' : ''}</label>
       <label class="field">예금주<input class="inp" name="holder" maxlength="50" autocomplete="off" value="${esc(t.holder || '')}"${dis}></label>
+      ${t.company_old ? '<label class="ck"><input type="checkbox" name="company_clear"> 전에 적은 소속사 이름 지우기</label>' : ''}
       ${t.account ? '<label class="ck"><input type="checkbox" name="account_delete"> 저장된 계좌 지우기</label>' : ''}${plain ? '<span class="sub">계좌번호는 https 주소로 접속해야 넣을 수 있습니다.</span>' : ''}</form>`,
   { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>저장</button>' });
   const f = m.el.querySelector('form'), ok = m.el.querySelector('[data-ok]');
+  combo(f.company_id, { placeholder: '협력사 이름을 적어 찾기', extra: o => list.find(c => String(c.id) === o.value)?.full_name, miss: x => toast(`"${x}"은(는) 등록된 협력사가 아닙니다. 거래처 관리에서 협력사로 먼저 등록해 주세요.`, true) });
   f.account.oninput = () => { const x = f.account.value.replace(/[^\d-]/g, ''); if (x !== f.account.value) f.account.value = x; };
   const go = async () => {
     if (ok.disabled) return;

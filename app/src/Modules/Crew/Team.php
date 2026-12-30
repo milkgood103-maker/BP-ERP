@@ -8,14 +8,12 @@ use App\Core\Auth;
 use App\Core\Db;
 use App\Core\HttpException;
 use App\Core\Input;
-use App\Modules\Core\Affiliation;
-use App\Modules\Core\SignupController;
 use App\Modules\Payroll\StaffPrivate;
 
 /** 설치팀의 계약일·지급 방식·지급일·지급 계좌 (147). 계좌는 급여 계좌와 같은 키로 암호문만 저장하고 화면에는 뒤 4자리만. 전체를 볼 때는 이력을 남김 */
 class Team
 {
-    private const EMPTY = ['company' => null, 'team_name' => null, 'contract_on' => null, 'pay_type' => null, 'pay_month' => 1, 'pay_day' => null, 'bank' => null, 'account' => null, 'holder' => null];
+    private const EMPTY = ['company' => null, 'company_id' => null, 'company_old' => null, 'team_name' => null, 'contract_on' => null, 'pay_type' => null, 'pay_month' => 1, 'pay_day' => null, 'bank' => null, 'account' => null, 'holder' => null];
 
     /** @return array<int, array> 팀 id => 계약일·은행·계좌(뒤 4자리)·예금주. 풀지 못한 값은 목록을 막지 않고 표시만 */
     public static function all(): array
@@ -34,7 +32,7 @@ class Team
 
     private static function terms(array $r): array
     {
-        return ['company' => $r['company'], 'team_name' => $r['team_name'], 'contract_on' => $r['contract_on'], 'pay_type' => $r['tax'], 'pay_month' => (int)$r['pay_month'], 'pay_day' => $r['pay_day'] === null ? null : (int)$r['pay_day']];
+        return ['company' => $r['company_name'], 'company_id' => $r['company_id'] === null ? null : (int)$r['company_id'], 'company_old' => $r['company_id'] === null ? $r['company'] : null, 'team_name' => $r['team_name'], 'contract_on' => $r['contract_on'], 'pay_type' => $r['tax'], 'pay_month' => (int)$r['pay_month'], 'pay_day' => $r['pay_day'] === null ? null : (int)$r['pay_day']];
     }
 
     public static function of(array $all, int $id): array
@@ -74,30 +72,35 @@ class Team
         return $on;
     }
 
-    /** 소속사로 고를 이름: 이미 적은 것, 직원 소속 목록, 급여 지급처(급여 관리 권한이 있을 때만). 띄어쓰기·대소문자만 다르면 하나로 @return string[] */
+    /** 소속사 이름: 이어진 협력사의 지금 이름(약칭 먼저), 아직 잇지 못했으면 전에 적은 이름. t = crew_teams, cp = 소속사 partners */
+    public const COMPANY = "COALESCE(NULLIF(cp.short_name, ''), cp.name, t.company)";
+
+    /** 소속사로 고를 협력사 (12-30 사용자). 직영설치팀으로만 등록한 곳은 빼고, 이미 고른 곳은 거래가 끝났어도 넣음 @return array [{id, name, full_name}] */
     public static function companies(): array
     {
-        $out = [];
-        foreach ([...array_column(Db::all('SELECT DISTINCT company FROM crew_teams WHERE company IS NOT NULL ORDER BY company'), 'company'), ...SignupController::companyNames(), ...(Auth::can('payroll.manage') ? Affiliation::payers() : [])] as $n) {
-            $out[Affiliation::key($n)] ??= $n;
-        }
-        return array_values($out);
+        return array_map(fn($p) => ['id' => (int)$p['id'], 'name' => $p['short_name'] ?: $p['name'], 'full_name' => $p['name']],
+            Db::all("SELECT id, name, short_name FROM partners WHERE (is_carrier = 1 AND status = 'active' AND COALESCE(carrier_roles, '') <> 'crew')
+                OR id IN (SELECT company_id FROM crew_teams WHERE company_id IS NOT NULL) ORDER BY COALESCE(NULLIF(short_name, ''), name), id"));
     }
 
-    /** {company, team_name, contract_on, pay_type, pay_month, pay_day, bank, account, holder, account_delete}. 계좌번호 칸이 비면 저장한 번호 그대로 */
+    /** {company_id, company_clear, team_name, contract_on, pay_type, pay_month, pay_day, bank, account, holder, account_delete}. 계좌번호 칸이 비면 저장한 번호 그대로 */
     public static function save(int $id, array $in): void
     {
         $day = Input::int($in, 'pay_day');
-        $company = Input::str($in, 'company', 100);
-        foreach ($company === null ? [] : self::companies() as $n) { // 이미 있는 회사면 그 표기로
-            $company = Affiliation::key($n) === Affiliation::key($company) ? $n : $company;
-        }
-        $plain = ['company' => $company, 'team_name' => Input::str($in, 'team_name', 100), 'contract_on' => self::date($in, 'contract_on', '계약일'), 'tax' => isset(Calc::TAX[$in['pay_type'] ?? '']) ? $in['pay_type'] : null, 'pay_month' => max(0, min(3, Input::int($in, 'pay_month') ?? 1)), 'pay_day' => $day];
+        $plain = ['team_name' => Input::str($in, 'team_name', 100), 'contract_on' => self::date($in, 'contract_on', '계약일'), 'tax' => isset(Calc::TAX[$in['pay_type'] ?? '']) ? $in['pay_type'] : null, 'pay_month' => max(0, min(3, Input::int($in, 'pay_month') ?? 1)), 'pay_day' => $day];
         if ($day !== null && ($day < 1 || $day > 31)) {
             throw HttpException::validation(['pay_day' => '지급일을 확인해 주세요.']);
         }
         $v = StaffPrivate::clean(array_intersect_key($in, array_flip(['bank', 'account', 'holder', 'account_delete'])));
-        $r = Db::one('SELECT * FROM crew_teams WHERE partner_id = ?', [$id]) ?? ['company' => null, 'team_name' => null, 'contract_on' => null, 'tax' => null, 'pay_month' => 1, 'pay_day' => null, 'bank' => null, 'account' => null, 'holder' => null];
+        $r = Db::one('SELECT * FROM crew_teams WHERE partner_id = ?', [$id]) ?? ['company' => null, 'company_id' => null, 'team_name' => null, 'contract_on' => null, 'tax' => null, 'pay_month' => 1, 'pay_day' => null, 'bank' => null, 'account' => null, 'holder' => null];
+        if (array_key_exists('company_id', $in)) {
+            $company = Input::int($in, 'company_id');
+            if ($company !== null && ($company === $id || !in_array($company, array_column(self::companies(), 'id'), true))) {
+                throw HttpException::validation(['company_id' => '등록된 협력사에서 골라 주세요.']);
+            }
+            // 전에 직접 적은 이름은 협력사를 고르거나 지우기를 고를 때까지 남김
+            $plain += ['company_id' => $company, 'company' => $company !== null || Input::bool($in, 'company_clear') ? null : $r['company']];
+        }
         if (array_key_exists('bank', $v) && !array_key_exists('account', $v)) {
             if ($r['account'] !== null && $v['bank'] === null) {
                 throw HttpException::validation(['bank' => '은행을 골라 주세요. 계좌를 지우려면 [저장된 계좌 지우기]를 고르세요.']);
@@ -138,6 +141,6 @@ class Team
 
     private static function rows(): array
     {
-        return array_column(Db::all('SELECT * FROM crew_teams'), null, 'partner_id');
+        return array_column(Db::all('SELECT t.*, ' . self::COMPANY . ' AS company_name FROM crew_teams t LEFT JOIN partners cp ON cp.id = t.company_id'), null, 'partner_id');
     }
 }
