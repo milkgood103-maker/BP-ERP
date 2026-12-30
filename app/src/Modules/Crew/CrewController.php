@@ -37,7 +37,7 @@ class CrewController
         $info = Team::all();
         $paid = array_column(Db::all('SELECT partner_id, pay_on FROM crew_payrolls WHERE ym = ?', [$ym]), 'pay_on', 'partner_id');
         return [
-            'ym' => $ym, 'banks' => StaffPrivate::BANKS, 'companies' => Team::companies(),
+            'ym' => $ym, 'banks' => StaffPrivate::BANKS, 'companies' => Team::companies(), 'others' => Team::others(),
             'confirmed_at' => $month['confirmed_at'] ?? null, 'confirmed_by' => $month['name'] ?? null,
             'can_add' => Auth::can('master.edit'),
             'items' => array_map(function ($t) use ($ym, $rows, $last, $info, $month, $paid) {
@@ -59,7 +59,7 @@ class CrewController
     {
         self::guard();
         $info = Team::all();
-        return ['banks' => StaffPrivate::BANKS, 'companies' => Team::companies(), 'can_add' => Auth::can('master.edit'), 'items' => array_map(fn($t) => [
+        return ['banks' => StaffPrivate::BANKS, 'companies' => Team::companies(), 'others' => Team::others(), 'can_add' => Auth::can('master.edit'), 'items' => array_map(fn($t) => [
             'id' => (int)$t['id'], 'name' => $t['name'], 'full_name' => $t['full_name'], 'biz_no' => $t['biz_no'], 'phone' => $t['phone'],
             'status' => $t['status'] === 'active' ? null : PartnerController::STATUSES[$t['status']],
         ] + Team::of($info, (int)$t['id']), Db::all('SELECT p.id, ' . self::NAME . ' AS name, p.name AS full_name, p.biz_no, p.status,

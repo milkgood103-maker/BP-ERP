@@ -8,9 +8,10 @@ import { esc } from './core.js';
  * - 코드가 select.value 를 바꾸거나 옵션을 새로 채우면 칸 글자도 따라감
  * - free: 목록에 없는 이름도 적은 그대로 씀 (12-24 사용자: 정산의 청구 협력사)
  * - 옆으로 미는 표(.scroll-x) 안에서는 목록이 표에 잘리지 않게 화면에 띄우고, 아래가 좁으면 위로 폄
+ * - none: 맞는 이름이 없을 때 목록 자리에 보일 글 (적은 글자를 받음)
  * - miss: 목록에 없는 이름이라 되돌릴 때 그 글자로 부름
  */
-export function combo(sel, { extra = () => '', placeholder = '이름을 적어 찾기', free = false, miss = () => {} } = {}) {
+export function combo(sel, { extra = () => '', placeholder = '이름을 적어 찾기', free = false, miss = () => {}, none = () => '맞는 이름이 없습니다' } = {}) {
   if (!sel || sel.dataset.combo) return;
   sel.dataset.combo = '1';
   const text = document.createElement('input');
@@ -66,7 +67,7 @@ export function combo(sel, { extra = () => '', placeholder = '이름을 적어 �
     const typed = text.value.trim();
     if (free && q && !items.some(x => key(x.label) === q)) items.push({ value: typed, label: typed, group: '', more: '목록에 없는 이름 그대로 쓰기', hay: '', add: true });
     list.innerHTML = items.length ? items.map((x, i) => `<div class="pl-opt" data-i="${i}"><b>${esc(x.value ? x.label : x.label || '비움')}</b>${x.group ? `<span class="pl-op">${esc(x.group)}</span>` : ''}${x.more && key(x.more) !== key(x.label) ? `<span class="pl-ad">${esc(x.more)}</span>` : ''}</div>`).join('')
-      : '<div class="pl-opt" style="cursor:default"><span class="pl-ad">맞는 이름이 없습니다</span></div>';
+      : `<div class="pl-opt" style="cursor:default"><span class="pl-ad" style="white-space:normal">${esc(none(text.value.trim()))}</span></div>`;
     list.hidden = false; text.setAttribute('aria-expanded', 'true');
     float(true);
     mark(q && items.length ? 0 : -1);

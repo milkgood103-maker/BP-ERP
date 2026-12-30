@@ -37,6 +37,18 @@ const NO = /^(\d+)[.)_-]/;
 export const bare = v => squash(v).replace(NO, '');
 const no = v => { const m = squash(v).match(NO); return m ? Number(m[1]) : null; };
 
+/** 소속사로 적은 이름을 못 고른 까닭 (12-30 사용자). list = 고를 수 있는 곳, others = 거래처에는 있지만 못 고르는 곳 [{name, full_name, why}] */
+export function whyNot(name, list, others) {
+  const q = squash(name), names = p => [squash(p.name), squash(p.full_name)], label = p => squash(p.name) === squash(p.full_name) ? p.name : `${p.name}(${p.full_name})`;
+  const has = l => l.filter(p => names(p).some(x => x && q && (x.includes(q) || q.includes(x)))), same = l => l.filter(p => names(p).includes(q));
+  const show = l => l.slice(0, 3).map(label).join(', ') + (l.length > 3 ? ` 외 ${l.length - 3}곳` : '');
+  if (same(list).length) return `"${name}"과(와) 이름이 같은 협력사는 목록에서 눌러 골라 주세요: ${show(same(list))}`;
+  const off = same(others).length ? same(others) : has(list).length ? [] : has(others);
+  if (off.length) return `${label(off[0])}은(는) 거래처에 있지만 고를 수 없습니다. ${off[0].why}. 거래처 관리에서 고쳐 주세요.`;
+  if (has(list).length) return `비슷한 이름의 협력사가 있습니다. 목록에서 눌러 골라 주세요: ${show(has(list))}`;
+  return `"${name}"은(는) 거래처에 등록되지 않은 이름입니다. [협력사 등록]으로 먼저 등록해 주세요.`;
+}
+
 /** 엑셀에서 복사한 글자 → 줄·칸 */
 export const cells = text => String(text).replace(/\r/g, '').split('\n').filter(l => l.trim()).map(l => l.split('\t'));
 

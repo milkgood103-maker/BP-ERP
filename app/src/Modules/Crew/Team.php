@@ -8,6 +8,7 @@ use App\Core\Auth;
 use App\Core\Db;
 use App\Core\HttpException;
 use App\Core\Input;
+use App\Modules\Transport\PartnerController;
 use App\Modules\Payroll\StaffPrivate;
 
 /** 설치팀의 계약일·지급 방식·지급일·지급 계좌 (147). 계좌는 급여 계좌와 같은 키로 암호문만 저장하고 화면에는 뒤 4자리만. 전체를 볼 때는 이력을 남김 */
@@ -75,12 +76,21 @@ class Team
     /** 소속사 이름: 이어진 협력사의 지금 이름(약칭 먼저), 아직 잇지 못했으면 전에 적은 이름. t = crew_teams, cp = 소속사 partners */
     public const COMPANY = "COALESCE(NULLIF(cp.short_name, ''), cp.name, t.company)";
 
-    /** 소속사로 고를 협력사 (12-30 사용자). 직영설치팀으로만 등록한 곳은 빼고, 이미 고른 곳은 거래가 끝났어도 넣음 @return array [{id, name, full_name}] */
+    /** 소속사로 고를 협력사 (12-30 사용자). 자기 회사 이름으로 일하는 팀이 있어 직영설치팀과 팀 자신도 넣음. 이미 고른 곳은 거래가 끝났어도 넣음 @return array [{id, name, full_name, crew}] */
     public static function companies(): array
     {
-        return array_map(fn($p) => ['id' => (int)$p['id'], 'name' => $p['short_name'] ?: $p['name'], 'full_name' => $p['name']],
-            Db::all("SELECT id, name, short_name FROM partners WHERE (is_carrier = 1 AND status = 'active' AND COALESCE(carrier_roles, '') <> 'crew')
-                OR id IN (SELECT company_id FROM crew_teams WHERE company_id IS NOT NULL) ORDER BY COALESCE(NULLIF(short_name, ''), name), id"));
+        return array_map(fn($p) => ['id' => (int)$p['id'], 'name' => $p['short_name'] ?: $p['name'], 'full_name' => $p['name'], 'crew' => in_array('crew', explode(',', (string)$p['carrier_roles']), true)],
+            Db::all('SELECT id, name, short_name, carrier_roles FROM partners WHERE ' . self::PICK . " ORDER BY COALESCE(NULLIF(short_name, ''), name), id"));
+    }
+
+    private const PICK = "((is_carrier = 1 AND status = 'active') OR id IN (SELECT company_id FROM crew_teams WHERE company_id IS NOT NULL))";
+
+    /** 거래처에는 있지만 소속사로 고를 수 없는 곳과 그 까닭. 찾는 이름이 왜 안 나오는지 알려 주는 데만 씀 @return array [{name, full_name, why}] */
+    public static function others(): array
+    {
+        return array_map(fn($p) => ['name' => $p['short_name'] ?: $p['name'], 'full_name' => $p['name'],
+            'why' => implode(', ', array_filter([$p['is_carrier'] ? null : "구분에 '협력사'가 체크되지 않았습니다", $p['status'] === 'active' ? null : "거래상태가 '" . (PartnerController::STATUSES[$p['status']] ?? $p['status']) . "'입니다"]))],
+            Db::all('SELECT name, short_name, is_carrier, status FROM partners WHERE NOT ' . self::PICK . ' ORDER BY id'));
     }
 
     /** {company_id, company_clear, team_name, contract_on, pay_type, pay_month, pay_day, bank, account, holder, account_delete}. 계좌번호 칸이 비면 저장한 번호 그대로 */
@@ -95,7 +105,7 @@ class Team
         $r = Db::one('SELECT * FROM crew_teams WHERE partner_id = ?', [$id]) ?? ['company' => null, 'company_id' => null, 'team_name' => null, 'contract_on' => null, 'tax' => null, 'pay_month' => 1, 'pay_day' => null, 'bank' => null, 'account' => null, 'holder' => null];
         if (array_key_exists('company_id', $in)) {
             $company = Input::int($in, 'company_id');
-            if ($company !== null && ($company === $id || !in_array($company, array_column(self::companies(), 'id'), true))) {
+            if ($company !== null && !in_array($company, array_column(self::companies(), 'id'), true)) {
                 throw HttpException::validation(['company_id' => '등록된 협력사에서 골라 주세요.']);
             }
             // 전에 직접 적은 이름은 협력사를 고르거나 지우기를 고를 때까지 남김

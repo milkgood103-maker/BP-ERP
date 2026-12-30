@@ -1,6 +1,6 @@
 // 실행: node tests/crew.test.mjs  (금액·이름은 시험용 값). 식은 서버(CrewTest.php)와 같은 crew-cases.json 으로 견줌
 import { readFileSync } from 'node:fs';
-import { calc, cells, match, money, parse } from '../www/assets/js/crew-calc.js';
+import { calc, cells, match, money, parse, whyNot } from '../www/assets/js/crew-calc.js';
 
 let bad = 0;
 const check = (name, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) bad++; console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : ' → ' + JSON.stringify(got)}`); };
@@ -20,4 +20,6 @@ check('표의 계산과 다르면 알림', parse(cells([H, A.replace('635,000', 
 check('읽지 못한 칸', parse(cells([H, A.replace('300,000', '미정')].join('\n')))[0].bad, ['착불비(기지급금)']);
 const teams = [{ id: 1, name: '02.가나다', full_name: '가나다' }, { id: 2, name: '05.라마바', full_name: '라마바' }, { id: 3, name: '사아자', full_name: '사아자' }, { id: 4, name: '07.김철', full_name: '김철' }, { id: 5, name: '08.김철', full_name: '김철' }];
 check('이름으로 팀 찾기', ['02.가나다', '가나다', '02. 가나다', '9.사아자', '08.김철', '김철', '16.라마바', '없음'].map(x => match(x, teams)?.id ?? null), [1, 1, 1, 3, 5, null, null, null]);
+const co = [{ name: '가온', full_name: '(주)가온물류' }, { name: '나래', full_name: '나래' }, { name: '나래', full_name: '나래설치' }], no = [{ name: '다온', full_name: '다온상사', why: '구분에 협력사가 없음' }];
+check('소속사를 못 고른 까닭', ['다온', '(주)다온상사', '나래', '가온물', '라온'].map(x => whyNot(x, co, no)).map(x => ['고를 수 없습니다', '이름이 같은', '비슷한', '등록되지 않은'].findIndex(w => x.includes(w))), [0, 0, 1, 2, 3]);
 process.exit(bad ? 1 : 0);
