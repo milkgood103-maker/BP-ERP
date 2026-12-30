@@ -1086,7 +1086,7 @@ class PayrollController
             $o[$x['key']] = ($o[$x['key']] ?? 0) + $x['amount'];
             return $o;
         }, []);
-        unset($d['result'], $d['slip'], $d['profile'], $d['edits'], $d['late_cut']);
+        unset($d['result'], $d['slip'], $d['profile'], $d['edits'], $d['late_cut'], $d['off']); // detail 의 off 는 승인된 휴가, 아래 off 는 공제 합계
         $p = $t['slip']['result'] ?? null ? $r['profile'] : $t['profile'];
         return $d + ['belong' => Affiliation::shown($t['user']['company'] ?? null), 'employer' => Affiliation::payer($p['employer']), 'kind' => $p['kind'], 'emp_no' => $p['emp_no'], 'late_hold' => $d['status'] === 'hold' && $t['slip']['pay_on'] < $t['pay_on'],
             'gross' => $r['gross'], 'off' => $r['off'], 'net' => $r['net'], 'taxable' => $r['taxable'], 'pay' => $by($r['pay']), 'deduct' => $by($r['deduct']), 'company' => $r['company'], 'company_total' => $r['company_total'],
