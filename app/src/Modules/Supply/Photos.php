@@ -13,6 +13,7 @@ use App\Modules\Transport\AttachmentController;
 class Photos
 {
     public const MAX = 4;
+    protected const FOLDER = 'supplies'; // 설치팀 사진(Crew/Photos)은 다른 폴더
     private const TYPES = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
 
     /** @param int[] $ids @return array<int, list<array>> 요청 번호별 사진 */
@@ -30,8 +31,8 @@ class Photos
     /** 올린 파일을 확인하고 제자리에 둠. 표에는 아직 안 적음 @return list<array{stored_name:string,mime:string,size_bytes:int}> */
     public static function take(array $files, string $kind = 'arrive'): array
     {
-        if (count($files) > self::MAX) {
-            throw HttpException::validation(['files' => '사진은 ' . self::MAX . '장까지 올릴 수 있습니다.']);
+        if (count($files) > static::MAX) {
+            throw HttpException::validation(['files' => '사진은 ' . static::MAX . '장까지 올릴 수 있습니다.']);
         }
         $types = [];
         foreach ($files as $f) {
@@ -42,7 +43,7 @@ class Photos
         try {
             foreach ($files as $i => $f) {
                 $name = date('Y/m/') . bin2hex(random_bytes(12)) . '.' . self::TYPES[$types[$i]];
-                $path = self::dir() . "/$name";
+                $path = static::dir() . "/$name";
                 if (!is_dir(dirname($path)) && !@mkdir(dirname($path), 0775, true) && !is_dir(dirname($path))) {
                     throw new HttpException(500, '저장 폴더를 만들 수 없습니다.');
                 }
@@ -75,7 +76,7 @@ class Photos
     public static function drop(array $saved): void
     {
         foreach ($saved as $s) {
-            @unlink(self::dir() . '/' . $s['stored_name']);
+            @unlink(static::dir() . '/' . $s['stored_name']);
         }
     }
 
@@ -86,7 +87,7 @@ class Photos
 
     public static function send(array $p): void
     {
-        $path = self::dir() . '/' . $p['stored_name'];
+        $path = static::dir() . '/' . $p['stored_name'];
         if (!is_file($path)) {
             throw new HttpException(404, '사진 파일이 없습니다.');
         }
@@ -97,8 +98,8 @@ class Photos
         readfile($path);
     }
 
-    private static function dir(): string
+    protected static function dir(): string
     {
-        return rtrim((string)config('storage_path'), '/') . '/supplies';
+        return rtrim((string)config('storage_path'), '/') . '/' . static::FOLDER;
     }
 }

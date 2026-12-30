@@ -61,8 +61,9 @@ class CrewController
     {
         self::guard();
         $info = Team::all();
+        $photos = Photos::counts();
         return ['banks' => StaffPrivate::BANKS, 'companies' => Team::companies(), 'others' => Team::others(), 'car_tons' => OptionController::names('ton'), 'car_types' => Team::CAR_TYPES, 'can_rrn' => Team::seesRrn(), 'can_add' => Auth::can('master.edit'), 'items' => array_map(fn($t) => [
-            'id' => (int)$t['id'], 'name' => $t['name'], 'full_name' => $t['full_name'], 'ceo_name' => $t['ceo_name'], 'biz_no' => $t['biz_no'], 'phone' => $t['phone'],
+            'id' => (int)$t['id'], 'name' => $t['name'], 'full_name' => $t['full_name'], 'ceo_name' => $t['ceo_name'], 'biz_no' => $t['biz_no'], 'phone' => $t['phone'], 'photos' => $photos[(int)$t['id']] ?? 0,
             'status' => $t['status'] === 'active' ? null : PartnerController::STATUSES[$t['status']],
         ] + Team::of($info, (int)$t['id']), Db::all('SELECT p.id, ' . self::NAME . ' AS name, p.name AS full_name, p.ceo_name, p.biz_no, p.status,
                 (SELECT c.phone FROM partner_contacts c WHERE c.partner_id = p.id ORDER BY c.is_primary DESC, c.sort, c.id LIMIT 1) AS phone
@@ -72,12 +73,44 @@ class CrewController
     public function saveTeam(Request $req): array
     {
         self::guard();
+        Team::save(self::teamId($req), $req->input());
+        return ['ok' => true];
+    }
+
+    private static function teamId(Request $req): int
+    {
         $id = $req->id();
         if (!Db::value('SELECT p.id FROM partners p WHERE p.id = ? AND (' . self::TEAM . ' OR p.id IN (SELECT partner_id FROM crew_settlements))', [$id])) {
             throw new HttpException(404, '직영설치팀이 아닙니다.');
         }
-        Team::save($id, $req->input());
-        return ['ok' => true];
+        return $id;
+    }
+
+    public function photos(Request $req): array
+    {
+        self::guard();
+        return ['items' => Photos::list(self::teamId($req))];
+    }
+
+    /** 사진 한 장씩 */
+    public function addPhoto(Request $req): array
+    {
+        self::guard();
+        $id = self::teamId($req);
+        Photos::upload($id, $req->files('files') ?: throw HttpException::validation(['files' => '올릴 사진을 골라 주세요.']), $req->get('thumb'));
+        return ['items' => Photos::list($id)];
+    }
+
+    public function photo(Request $req): void
+    {
+        self::guard();
+        Photos::send(Photos::one($req->id()));
+    }
+
+    public function deletePhoto(Request $req): array
+    {
+        self::guard();
+        return ['items' => Photos::list(Photos::delete($req->id()))];
     }
 
     /** 임시직 팀의 전체 주민등록번호. 본 사람은 이력에 남음 */
@@ -334,8 +367,8 @@ class CrewController
         if (!Auth::isInternal()) {
             throw new HttpException(403, '권한이 없습니다.');
         }
-        try { // 업로드 뒤 setup.php(146~152) 전
-            Db::value('SELECT birth_on FROM crew_teams LIMIT 1');
+        try { // 업로드 뒤 setup.php(146~153) 전
+            Db::value('SELECT contract_end FROM crew_teams LIMIT 1');
             Db::value('SELECT paid_on FROM crew_settlements LIMIT 1');
         } catch (\PDOException $e) {
             throw in_array($e->getCode(), ['42S02', '42S22'], true) ? new HttpException(409, '프로그램 업데이트(setup.php)를 마친 뒤 쓸 수 있습니다.') : $e;

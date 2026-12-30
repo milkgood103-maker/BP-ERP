@@ -16,7 +16,7 @@ class Team
 {
     /** 차종에서 고르는 이름. 여기 없는 것은 직접 적음 */
     public const CAR_TYPES = ['카고', '탑차', '윙바디'];
-    private const EMPTY = ['company' => null, 'company_id' => null, 'company_old' => null, 'team_name' => null, 'cars' => [], 'rep_name' => null, 'birth_on' => null, 'contract_on' => null, 'pay_type' => null, 'pay_month' => 1, 'pay_day' => null, 'bank' => null, 'account' => null, 'holder' => null, 'rrn' => null];
+    private const EMPTY = ['company' => null, 'company_id' => null, 'company_old' => null, 'team_name' => null, 'cars' => [], 'rep_name' => null, 'birth_on' => null, 'contract_on' => null, 'contract_end' => null, 'pay_type' => null, 'pay_month' => 1, 'pay_day' => null, 'bank' => null, 'account' => null, 'holder' => null, 'rrn' => null];
 
     /** @return array<int, array> 팀 id => 계약일·은행·계좌(뒤 4자리)·예금주. 풀지 못한 값은 목록을 막지 않고 표시만 */
     public static function all(): array
@@ -35,7 +35,7 @@ class Team
 
     private static function terms(array $r): array
     {
-        return ['company' => $r['company_name'], 'company_id' => $r['company_id'] === null ? null : (int)$r['company_id'], 'company_old' => $r['company_id'] === null ? $r['company'] : null, 'team_name' => $r['team_name'], 'cars' => array_map([self::class, 'splitCar'], json_decode((string)$r['cars'], true) ?: []), 'rep_name' => $r['rep_name'], 'birth_on' => $r['birth_on'], 'contract_on' => $r['contract_on'], 'pay_type' => $r['tax'], 'pay_month' => (int)$r['pay_month'], 'pay_day' => $r['pay_day'] === null ? null : (int)$r['pay_day']];
+        return ['company' => $r['company_name'], 'company_id' => $r['company_id'] === null ? null : (int)$r['company_id'], 'company_old' => $r['company_id'] === null ? $r['company'] : null, 'team_name' => $r['team_name'], 'cars' => array_map([self::class, 'splitCar'], json_decode((string)$r['cars'], true) ?: []), 'rep_name' => $r['rep_name'], 'birth_on' => $r['birth_on'], 'contract_on' => $r['contract_on'], 'contract_end' => $r['contract_end'], 'pay_type' => $r['tax'], 'pay_month' => (int)$r['pay_month'], 'pay_day' => $r['pay_day'] === null ? null : (int)$r['pay_day']];
     }
 
     public static function of(array $all, int $id): array
@@ -104,7 +104,7 @@ class Team
             throw HttpException::validation(['pay_day' => '지급일을 확인해 주세요.']);
         }
         $v = StaffPrivate::clean(array_intersect_key($in, array_flip(['bank', 'account', 'holder', 'account_delete', 'rrn', 'rrn_delete'])));
-        $r = Db::one('SELECT * FROM crew_teams WHERE partner_id = ?', [$id]) ?? ['company' => null, 'company_id' => null, 'team_name' => null, 'cars' => null, 'rep_name' => null, 'birth_on' => null, 'contract_on' => null, 'tax' => null, 'pay_month' => 1, 'pay_day' => null, 'bank' => null, 'account' => null, 'holder' => null, 'rrn' => null];
+        $r = Db::one('SELECT * FROM crew_teams WHERE partner_id = ?', [$id]) ?? ['company' => null, 'company_id' => null, 'team_name' => null, 'cars' => null, 'rep_name' => null, 'birth_on' => null, 'contract_on' => null, 'contract_end' => null, 'tax' => null, 'pay_month' => 1, 'pay_day' => null, 'bank' => null, 'account' => null, 'holder' => null, 'rrn' => null];
         if (array_key_exists('rrn', $v)) {
             if (!self::seesRrn()) {
                 throw new HttpException(403, '주민등록번호를 다룰 권한이 없습니다.');
@@ -128,6 +128,12 @@ class Team
                 throw HttpException::validation(['birth_on' => '생년월일을 확인해 주세요.']);
             }
             $plain += ['rep_name' => Input::str($in, 'rep_name', 50), 'birth_on' => $birth];
+        }
+        if (array_key_exists('contract_end', $in)) {
+            $plain['contract_end'] = self::date($in, 'contract_end', '계약 종료일');
+            if ($plain['contract_end'] !== null && $plain['contract_on'] !== null && $plain['contract_end'] < $plain['contract_on']) {
+                throw HttpException::validation(['contract_end' => '계약 종료일이 계약일보다 빠릅니다.']);
+            }
         }
         if (array_key_exists('cars', $in)) {
             $plain['cars'] = self::cars($in['cars']);

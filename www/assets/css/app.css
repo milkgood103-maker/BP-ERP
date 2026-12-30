@@ -616,6 +616,7 @@ body.m [data-draft] > span { flex-basis: 100% !important; } body.m [data-draft] 
 /* 설치팀 정산 (12-30): 칸이 많아 좁게, 팀 이름은 왼쪽에 고정 */
 .t.crew th, .t.crew td { padding: 8px 6px; } .t.crew th:first-child, .t.crew td:first-child { padding-left: 14px; position: sticky; left: 0; z-index: 1; background: #fff; box-shadow: 1px 0 0 var(--line); }
 .t.crew thead th:first-child, .t.crew tfoot td:first-child { background: var(--th); } .t.crew .inp.num { width: 94px; padding: 0 8px; } .t.crew .inp.num.few { width: 78px; }
+.t.crew.name2 th:first-child, .t.crew.name2 td:first-child { position: static; box-shadow: none; } .t.crew.name2 th:nth-child(2), .t.crew.name2 td:nth-child(2) { position: sticky; left: 0; z-index: 1; background: #fff; box-shadow: 1px 0 0 var(--line); } .t.crew.name2 thead th:nth-child(2) { background: var(--th); } /* 설치팀 정보: 팀명이 앞, 옆으로 밀면 설치팀 이름이 남음 */
 .t.crew thead th, .t.crew-h thead th { text-align: center; } /* 머리글은 가운데 (12-30 사용자) */
 body.m .t.crew .inp.num { width: 116px; }
 .crew-kpis { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; } .crew-kpis .kpi { padding: 16px; } .crew-kpis .kpi .v { font-size: 20px; }
