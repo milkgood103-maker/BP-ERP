@@ -616,6 +616,7 @@ body.m [data-draft] > span { flex-basis: 100% !important; } body.m [data-draft] 
 /* 설치팀 정산 (12-30): 칸이 많아 좁게, 팀 이름은 왼쪽에 고정 */
 .t.crew th, .t.crew td { padding: 8px 6px; } .t.crew th:first-child, .t.crew td:first-child { padding-left: 14px; position: sticky; left: 0; z-index: 1; background: #fff; box-shadow: 1px 0 0 var(--line); }
 .t.crew thead th:first-child, .t.crew tfoot td:first-child { background: var(--th); } .t.crew .inp.num { width: 94px; padding: 0 8px; } .t.crew .inp.num.few { width: 78px; }
+.t.crew thead th, .t.crew-h thead th { text-align: center; } /* 머리글은 가운데 (12-30 사용자) */
 body.m .t.crew .inp.num { width: 116px; }
 .t.crew .pin { position: sticky; right: 0; z-index: 1; background: #EEF3FB; box-shadow: -1px 0 0 var(--line); } .t.crew .inp.bad { border-color: var(--orange); } .t.crew td.r { font-variant-numeric: tabular-nums; }
 /* 근태 달력 (12-30): 입출고 달력에 날마다 확인할 것을 얹음 */
