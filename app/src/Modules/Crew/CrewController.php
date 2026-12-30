@@ -9,6 +9,7 @@ use App\Core\Db;
 use App\Core\HttpException;
 use App\Core\Input;
 use App\Core\Request;
+use App\Modules\Payroll\StaffPrivate;
 use App\Modules\Profit\ProfitController;
 use App\Modules\Transport\PartnerController;
 
@@ -29,19 +30,58 @@ class CrewController
         $teams = Db::all('SELECT p.id, ' . self::NAME . ' AS name, p.name AS full_name, p.biz_no, ' . self::TEAM . " AS is_team, p.status FROM partners p
              WHERE (p.status = 'active' AND " . self::TEAM . ') OR p.id IN (SELECT partner_id FROM crew_settlements WHERE ym = ?) ORDER BY 2, p.id', [$ym]);
         $rows = array_column(Db::all('SELECT * FROM crew_settlements WHERE ym = ?', [$ym]), null, 'partner_id');
-        // 처음 적는 달의 세금 구분은 그 팀의 지난 달 것을 따름
+        // 처음 적는 달의 지급 방식은 팀에 정한 것, 없으면 지난 달 것을 따름
         $last = array_column(Db::all('SELECT s.partner_id, s.tax FROM crew_settlements s JOIN (SELECT partner_id, MAX(ym) AS ym FROM crew_settlements WHERE ym < ? GROUP BY partner_id) m ON m.partner_id = s.partner_id AND m.ym = s.ym', [$ym]), 'tax', 'partner_id');
         $month = Db::one('SELECT m.confirmed_at, u.name FROM crew_months m LEFT JOIN users u ON u.id = m.confirmed_by WHERE m.ym = ?', [$ym]);
+        $info = Team::all();
         return [
-            'ym' => $ym,
+            'ym' => $ym, 'banks' => StaffPrivate::BANKS,
             'confirmed_at' => $month['confirmed_at'] ?? null, 'confirmed_by' => $month['name'] ?? null,
             'can_add' => Auth::can('master.edit'),
-            'items' => array_map(fn($t) => [
+            'items' => array_map(function ($t) use ($ym, $rows, $last, $info, $month) {
+                $team = Team::of($info, (int)$t['id']);
+                $row = $rows[$t['id']] ?? null;
+                $due = Calc::due($ym, $team['pay_month'], $team['pay_day']);
+                return [
                 'id' => (int)$t['id'], 'name' => $t['name'], 'full_name' => $t['full_name'], 'biz_no' => $t['biz_no'],
+                'due' => $due, 'pay_on' => $row['pay_on'] ?? (empty($month['confirmed_at']) ? $due : null), // 확정한 달은 적힌 그대로
                 'off' => !$t['is_team'] ? '직영설치팀 아님' : ($t['status'] !== 'active' ? PartnerController::STATUSES[$t['status']] : null),
-                'saved' => isset($rows[$t['id']]),
-            ] + self::row($rows[$t['id']] ?? ['tax' => $last[$t['id']] ?? 'vat']), $teams),
+                'saved' => $row !== null,
+                ] + $team + self::row($row ?? ['tax' => $team['pay_type'] ?? $last[$t['id']] ?? 'vat']);
+            }, $teams),
         ];
+    }
+
+    /** 설치팀 목록: 계약일·지급 방식·지급일·계좌 (147). 거래가 끝난 팀도 나옴 */
+    public function teams(Request $req): array
+    {
+        self::guard();
+        $info = Team::all();
+        return ['banks' => StaffPrivate::BANKS, 'can_add' => Auth::can('master.edit'), 'items' => array_map(fn($t) => [
+            'id' => (int)$t['id'], 'name' => $t['name'], 'full_name' => $t['full_name'], 'biz_no' => $t['biz_no'], 'phone' => $t['phone'],
+            'status' => $t['status'] === 'active' ? null : PartnerController::STATUSES[$t['status']],
+        ] + Team::of($info, (int)$t['id']), Db::all('SELECT p.id, ' . self::NAME . ' AS name, p.name AS full_name, p.biz_no, p.status,
+                (SELECT c.phone FROM partner_contacts c WHERE c.partner_id = p.id ORDER BY c.is_primary DESC, c.sort, c.id LIMIT 1) AS phone
+             FROM partners p WHERE ' . self::TEAM . " ORDER BY p.status = 'active' DESC, 2, p.id"))];
+    }
+
+    public function saveTeam(Request $req): array
+    {
+        self::guard();
+        $id = $req->id();
+        if (!Db::value('SELECT p.id FROM partners p WHERE p.id = ? AND (' . self::TEAM . ' OR p.id IN (SELECT partner_id FROM crew_settlements))', [$id])) {
+            throw new HttpException(404, '직영설치팀이 아닙니다.');
+        }
+        Team::save($id, $req->input());
+        return ['ok' => true];
+    }
+
+    /** 전체 계좌번호 {ids:[]}: [계좌번호 전체 보기]와 이체용 엑셀. 본 사람은 이력에 남음 */
+    public function accounts(Request $req): array
+    {
+        self::guard();
+        $ids = $req->get('ids');
+        return ['items' => (object)Team::reveal(is_array($ids) ? array_map('intval', $ids) : [])];
     }
 
     /** DB 줄 → 화면으로 보내는 값 */
@@ -54,7 +94,7 @@ class CrewController
         return $out + ['tax' => $r['tax'], 'memo' => $r['memo'] ?? null];
     }
 
-    /** 바뀐 팀만 저장 {ym, rows:[{partner_id, 금액 칸, tax, memo}]}. 금액도 메모도 없으면 그 달에서 지움 */
+    /** 바뀐 팀만 저장 {ym, rows:[{partner_id, 금액 칸, tax, pay_on, memo}]}. 금액도 메모도 없으면 그 달에서 지움 */
     public function save(Request $req): array
     {
         self::guard();
@@ -75,7 +115,7 @@ class CrewController
                 if (!isset($names[$id])) {
                     throw new HttpException(422, '직영설치팀이 아닌 곳이 있습니다. 화면을 새로 열어 주세요.');
                 }
-                $data = ['tax' => isset(Calc::TAX[$r['tax'] ?? '']) ? $r['tax'] : 'vat', 'memo' => Input::str($r, 'memo', 300)];
+                $data = ['tax' => isset(Calc::TAX[$r['tax'] ?? '']) ? $r['tax'] : 'vat', 'memo' => Input::str($r, 'memo', 300), 'pay_on' => Team::date($r, 'pay_on', '지급일')];
                 $empty = $data['memo'] === null;
                 foreach (Calc::INPUT as $k => $label) {
                     $v = str_replace([',', ' '], '', (string)($r[$k] ?? ''));
@@ -110,6 +150,12 @@ class CrewController
             }
             if (!Db::value('SELECT 1 FROM crew_settlements WHERE ym = ? LIMIT 1', [$ym])) {
                 throw new HttpException(422, '저장한 정산이 없습니다.');
+            }
+            // 지급일을 따로 적지 않은 팀은 지금 조건의 날짜로 굳힘
+            $info = Team::all();
+            foreach (Db::all('SELECT id, partner_id FROM crew_settlements WHERE ym = ? AND pay_on IS NULL', [$ym]) as $r) {
+                $t = Team::of($info, (int)$r['partner_id']);
+                Db::update('crew_settlements', ['pay_on' => Calc::due($ym, $t['pay_month'], $t['pay_day'])], (int)$r['id']);
             }
             Db::query('UPDATE crew_months SET confirmed_at = ?, confirmed_by = ? WHERE ym = ?', [date('Y-m-d H:i:s'), Auth::id(), $ym]);
             Audit::log('crew', 'month', null, 'confirm', ['ym' => $ym]);
@@ -197,10 +243,10 @@ class CrewController
         if (!Auth::isInternal()) {
             throw new HttpException(403, '권한이 없습니다.');
         }
-        try { // 업로드 뒤 setup.php(146) 전
-            Db::value('SELECT 1 FROM crew_months LIMIT 1');
+        try { // 업로드 뒤 setup.php(146·147) 전
+            Db::value('SELECT pay_on FROM crew_settlements LIMIT 1');
         } catch (\PDOException $e) {
-            throw $e->getCode() === '42S02' ? new HttpException(409, '프로그램 업데이트(setup.php)를 마친 뒤 쓸 수 있습니다.') : $e;
+            throw in_array($e->getCode(), ['42S02', '42S22'], true) ? new HttpException(409, '프로그램 업데이트(setup.php)를 마친 뒤 쓸 수 있습니다.') : $e;
         }
     }
 }

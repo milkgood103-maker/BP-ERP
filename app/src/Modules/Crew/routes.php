@@ -8,4 +8,7 @@ $router->add('PUT', '/crew/month', [CrewController::class, 'save'], 'crew.manage
 $router->add('POST', '/crew/confirm', [CrewController::class, 'confirm'], 'crew.manage');
 $router->add('POST', '/crew/release', [CrewController::class, 'release'], 'crew.manage');
 $router->add('GET', '/crew/year', [CrewController::class, 'year'], 'crew.manage');
+$router->add('GET', '/crew/teams', [CrewController::class, 'teams'], 'crew.manage');
+$router->add('PUT', '/crew/teams/{id}', [CrewController::class, 'saveTeam'], 'crew.manage');
+$router->add('POST', '/crew/accounts', [CrewController::class, 'accounts'], 'crew.manage');
 $router->add('POST', '/crew/teams', [CrewController::class, 'addTeams'], 'crew.manage');

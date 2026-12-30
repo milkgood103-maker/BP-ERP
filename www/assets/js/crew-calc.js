@@ -8,7 +8,7 @@ export const COLS = [
 ];
 export const INPUT = COLS.filter(c => c.in).map(c => c.k);
 export const RESULT = COLS.filter(c => !c.in).map(c => c.k);
-export const TAX = { vat: '부가세 10%', income: '기타소득세 3.3%', none: '세금 없음' };
+export const TAX = { vat: '사업자 (부가세 10%)', income: '임시직 (3.3%)', none: '세금 없음' };
 
 /** 0에서 먼 쪽으로 반올림 (PHP round 와 같게) */
 const round = v => Math.sign(v) * Math.round(Math.abs(v)) || 0;

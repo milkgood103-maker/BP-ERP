@@ -14,7 +14,7 @@ class Calc
     public const ADD = ['prepaid' => '선불비', 'missed' => '지급누락', 'support' => '비용지원', 'defect' => '취급하자', 'extra' => '추가공제'];
     public const INPUT = self::ADD + ['cod' => '착불비(기지급금)', 'fee' => '수수료', 'etc' => '기타'];
     public const RESULT = ['gross', 'supply', 'vat', 'income', 'total', 'pay'];
-    public const TAX = ['vat' => '부가세 10%', 'income' => '기타소득세 3.3%', 'none' => '세금 없음'];
+    public const TAX = ['vat' => '사업자 (부가세 10%)', 'income' => '임시직 (3.3%)', 'none' => '세금 없음'];
 
     /** @param array $r INPUT 의 정수와 tax @return array RESULT */
     public static function run(array $r): array
@@ -29,6 +29,16 @@ class Calc
         $income = $tax === 'income' && $supply > 0 ? -(int)round($supply * 33 / 1000) : 0;
         $total = $supply + $vat + $income;
         return ['gross' => $gross, 'supply' => $supply, 'vat' => $vat, 'income' => $income, 'total' => $total, 'pay' => $total - (int)($r['cod'] ?? 0)];
+    }
+
+    /** 정산월과 지급일 조건 → 지급일. 그 달에 없는 날이면 말일 @param ?int $day 31 = 말일 */
+    public static function due(string $ym, int $months, ?int $day): ?string
+    {
+        if (!$day) {
+            return null;
+        }
+        $first = date('Y-m-01', strtotime("$ym-01 +$months month"));
+        return substr($first, 0, 8) . sprintf('%02d', min($day, (int)date('t', strtotime($first))));
     }
 
     /** 이름 앞의 팀 번호("02.")와 띄어쓰기·(주)를 뺀 이름 */
