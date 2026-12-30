@@ -4,7 +4,9 @@ import { bpMailField } from './signature.js';
 import { savedId, savedPassword, saveLogin } from './remember.js';
 
 const STAFF = ['ceo', 'lead', 'senior', 'manager'];
-export const RULE = role => STAFF.includes(role) ? '8자 이상, 영문·숫자·특수기호(!, @ 등)를 모두 섞어 주세요' : ['temp', 'worker'].includes(role) ? '숫자 4자리 이상' : '8자 이상';
+/** 도급사·임시직: 처음에는 본인 출퇴근만 (서버 Auth::LIMITED) */
+export const LIMITED = ['outsource', 'worker'];
+export const RULE = role => STAFF.includes(role) ? '8자 이상, 영문·숫자·특수기호(!, @ 등)를 모두 섞어 주세요' : LIMITED.includes(role) ? '숫자 4자리 이상' : '8자 이상';
 
 /** 동의 문구 초안 (12-22, 회사 확인 필요) */
 const PRIVACY = `<ul class="terms"><li>모으는 것: 이름, 휴대폰번호, 출퇴근 기록</li><li>쓰는 곳: 본인 확인, 근태 관리, 급여 계산</li><li>보관: 퇴직한 뒤 3년까지</li><li>동의하지 않을 수 있습니다. 그러면 앱 대신 지금처럼 설문으로 출퇴근을 적습니다.</li></ul>`;

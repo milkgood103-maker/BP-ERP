@@ -19,7 +19,7 @@ foreach (['010-1234-5678' => '01012345678', '010 1234 5678' => '01012345678', '+
     '02-1234-5678' => null, '010-123-456' => null, 'hong1234' => null, '01012345678a' => null, '' => null] as $in => $want) {
     check("휴대폰번호 '$in'", Password::mobile((string)$in), $want);
 }
-foreach (['worker', 'temp'] as $role) {
+foreach (['worker', 'outsource'] as $role) {
     check("$role 0000 됨", Password::error('0000', $role), null);
     check("$role 세 자리 거절", Password::error('123', $role) !== null, true);
 }

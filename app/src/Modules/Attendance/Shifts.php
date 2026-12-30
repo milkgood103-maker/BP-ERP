@@ -46,8 +46,8 @@ class Shifts
         if ($pay !== null) {
             return $pay === 'regular' ? 'regular' : 'temp';
         }
-        if ($role === 'temp') {
-            return 'temp';
+        if ($role === 'outsource') {
+            return 'outsource';
         }
         return $role === Auth::WORKER ? ($group === 'own' ? 'regular' : null) : 'regular';
     }

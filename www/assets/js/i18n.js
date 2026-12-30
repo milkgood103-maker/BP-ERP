@@ -30,7 +30,7 @@ const TEXT = [
   ['내 근태', 'Mening davomatim', 'My attendance'], ['인사관리', 'Xodimlar', 'HR'],
   ['추가 근무', 'Qo‘shimcha ish', 'Overtime'],
   ['급여명세서', 'Oylik varaqasi', 'Payslip'],
-  ['임시권한', 'Xodim', 'Staff'], ['임시직', 'Vaqtinchalik xodim', 'Temporary staff'],
+  ['도급사', 'Pudratchi', 'Contractor'], ['임시직', 'Vaqtinchalik xodim', 'Temporary staff'],
   ['언어', 'Til', 'Language'],
   ['저장', 'Saqlash', 'Save'], ['취소', 'Bekor qilish', 'Cancel'], ['닫기', 'Yopish', 'Close'], ['선택', 'Tanlang', 'Select'],
   // 가입
@@ -144,7 +144,7 @@ const TEXT = [
   ['직원 등록', 'Xodimlar ro‘yxati', 'Staff'], ['근태 관리', 'Davomat', 'Attendance'], ['급여 관리', 'Ish haqi', 'Payroll'], ['도급 관리', 'Pudrat', 'Outsourcing'], ['임시직 관리', 'Vaqtinchalik xodimlar', 'Temporary staff'],
   ['기준정보', 'Asosiy ma’lumotlar', 'Basic data'], ['거래처 관리', 'Hamkorlar', 'Partners'], ['센터 등록', 'Markazlar', 'Centers'], ['배차 기준정보', 'Reys sozlamalari', 'Dispatch settings'],
   ['준비중', 'Tayyorlanmoqda', 'Coming soon'], ['예정', 'Tez orada', 'Soon'], ['비품관리', 'Jihozlar', 'Supplies'], ['지출관리', 'Xarajatlar', 'Expenses'], ['손익관리', 'Foyda va zarar', 'Profit and loss'], ['설정', 'Sozlamalar', 'Settings'], ['권한 관리', 'Ruxsatlar', 'Permissions'], ['매칭 관리', 'Moslashtirish', 'Matching'],
-  ['대표', 'Direktor', 'CEO'], ['수석매니저', 'Bosh menejer', 'Lead manager'], ['선임매니저', 'Katta menejer', 'Senior manager'], ['매니저', 'Menejer', 'Manager'], ['임시직', 'Vaqtinchalik xodim', 'Temporary staff'],
+  ['대표', 'Direktor', 'CEO'], ['수석매니저', 'Bosh menejer', 'Lead manager'], ['책임매니저', 'Katta menejer', 'Senior manager'], ['매니저', 'Menejer', 'Manager'], ['임시직', 'Vaqtinchalik xodim', 'Temporary staff'],
   ['<b>승인할 추가 근무 {0}건</b>이 있습니다. 눌러서 확인하세요.', '<b>Tasdiqlash kerak bo‘lgan qo‘shimcha ish: {0} ta.</b> Ko‘rish uchun bosing.', '<b>{0} overtime requests to approve.</b> Tap to check.'],
   ['<b>승인할 출퇴근 {0}건</b>이 있습니다. 눌러서 근태 관리에서 확인하세요.', '<b>Tasdiqlash kerak bo‘lgan kelish-ketish: {0} ta.</b> Ko‘rish uchun bosing.', '<b>{0} clock records to approve.</b> Tap to check in Attendance.'],
   ['적용 시작일', 'Boshlanish sanasi', 'Start date'], ['내 신청', 'Mening arizalarim', 'My requests'], ['승인을 기다리는 신청이 없습니다.', 'Kutilayotgan ariza yo‘q.', 'No requests are waiting.'],

@@ -30,14 +30,14 @@ return [
     'labels' => [
         'ceo' => '대표',
         'lead' => '수석매니저',
-        'senior' => '선임매니저',
+        'senior' => '책임매니저',
         'manager' => '매니저',
-        'temp' => '임시직',
-        'worker' => '임시권한', // 본인 출퇴근만 (이름은 12-23 사용자). 앱에서 가입한 직원의 처음 직급. internal 이 아니므로 회사 자료는 못 봄
-        'carrier' => '협력사(수송사)',
+        'outsource' => '도급사',
+        'worker' => '임시직', // 앱에서 가입한 직원의 처음 직급. 전의 임시권한(worker)과 임시직(temp)을 하나로 합침 (12-30 사용자)
+        'carrier' => '협력사',
         'customer' => '고객사',
     ],
-    'internal' => ['ceo', 'lead', 'senior', 'manager', 'temp'],
+    'internal' => ['ceo', 'lead', 'senior', 'manager'], // 도급사·임시직은 권한을 켜 준 때만 내부 직원으로 봄 (Auth::isInternal)
     'roles' => [
         'ceo' => ['*'],
         'lead' => ['transport.*', 'quote.*', 'contract.*', 'settle.*', 'fault.*', 'attendance.*', 'payslip.view', 'supply.*', 'inout.*', 'master.*', 'users.manage'],
@@ -54,9 +54,8 @@ return [
             'transport.dispatch.view', 'transport.dispatch.edit', 'transport.amount.*',
             'transport.attachment.upload', 'quote.view', 'quote.edit', 'quote.cost', 'contract.view', 'fault.*', 'supply.request', 'inout.*', 'master.view',
         ],
-        'temp' => [
-            'transport.dispatch.view', 'transport.attachment.upload', 'supply.request', 'inout.view', 'master.view',
-        ],
+        // 도급사·임시직: 처음에는 본인 출퇴근만. 권한 관리에서 Auth::LIMITED_KEYS 안의 것을 켤 수 있음
+        'outsource' => [],
         'worker' => [],
         // 외부: 범위는 개발하면서 사용자와 확정 예정. 현재는 최소 권한.
         'carrier' => [

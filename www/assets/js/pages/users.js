@@ -51,7 +51,7 @@ export async function render(page, actions) {
     return `<td style="text-align:center">${canEdit && !locked ? `<input type="checkbox" data-rp="${k}|${p}"${on ? ' checked' : ''}>` : on ? '<span style="color:var(--navy);font-weight:700">●</span>' : '<span class="sub">—</span>'}</td>`;
   }).join('')}</tr>`).join('')}
   </tbody></table></div>
-  <div class="card-b" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">${canEdit ? '<button type="button" class="btn primary" data-save-roles>직급 권한 저장</button>' : ''}<span class="sub">대표는 항상 모든 권한을 가집니다. 협력사는 매입 금액만, 고객사는 매출 금액만 켤 수 있습니다(자기 회사 배차만 봄). 직원 한 사람만 다르게 주려면 위 사용자 줄을 눌러 [이 직원만 따로]를 고르세요.</span></div></section>`;
+  <div class="card-b" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">${canEdit ? '<button type="button" class="btn primary" data-save-roles>직급 권한 저장</button>' : ''}<span class="sub">대표는 항상 모든 권한을 가집니다. 도급사와 임시직은 처음에 본인 출퇴근만 되고, 배차·사진·비품 요청·입출고·기준정보만 켤 수 있습니다. 협력사는 매입 금액만, 고객사는 매출 금액만 켤 수 있습니다(자기 회사 배차만 봄). 직원 한 사람만 다르게 주려면 위 사용자 줄을 눌러 [이 직원만 따로]를 고르세요.</span></div></section>`;
   page.querySelector('[data-save-roles]')?.addEventListener('click', async () => {
     try {
       for (const [k] of roles) {

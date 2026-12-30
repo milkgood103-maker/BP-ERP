@@ -393,7 +393,7 @@ class PunchController
     {
         $this->ready();
         $u = Auth::user();
-        if (!Auth::isInternal() && $u['role'] !== Auth::WORKER) {
+        if (!Auth::isStaff($u)) {
             throw new HttpException(403, '권한이 없습니다.');
         }
         return $u;

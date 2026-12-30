@@ -13,8 +13,13 @@ class Auth
         return self::$perm ??= require APP_ROOT . '/config/permissions.php';
     }
 
-    /** 앱에서 가입한 직원의 처음 직급: 본인 출퇴근만 */
+    /** 임시직. 앱에서 가입한 직원의 처음 직급이고 처음에는 본인 출퇴근만 */
     public const WORKER = 'worker';
+    /** 도급사·임시직: 비밀번호가 숫자 4자리부터라 금액·급여·계정 관리는 켤 수 없음 (12-30) */
+    public const LIMITED = ['outsource', self::WORKER];
+    public const LIMITED_KEYS = [
+        'transport.dispatch.view', 'transport.dispatch.edit', 'transport.attachment.upload', 'supply.request', 'inout.view', 'inout.edit', 'master.view',
+    ];
     /** 없는 아이디도 비밀번호를 맞춰 보는 시간이 같게 */
     private const NO_USER_HASH = '$2y$10$qxHHQwnH3vhc4D842QWOPOj533H9wbx2EJwXxeHnXcB106n7sIhza';
 
@@ -105,11 +110,12 @@ class Auth
         'attendance.view', 'attendance.edit', 'payroll.manage', 'payslip.view', 'supply.request', 'supply.manage', 'supply.login', 'inout.view', 'inout.edit', 'inout.amount',
         'expense.view', 'expense.edit', 'profit.view', 'profit.edit', 'master.view', 'master.edit', 'users.manage',
     ];
-    /** 외부 계정이 받을 수 있는 권한 (그 밖은 화면에서 켜도 저장·적용 안 됨: 협력사에 매출, 고객사에 매입 금액 금지) */
+    /** 외부 계정과 도급사·임시직이 받을 수 있는 권한 (그 밖은 화면에서 켜도 저장·적용 안 됨: 협력사에 매출, 고객사에 매입 금액 금지) */
     public const EXTERNAL_KEYS = [
         'carrier' => ['transport.dispatch.view', 'transport.amount.purchase', 'transport.attachment.upload'],
         'customer' => ['transport.dispatch.view', 'transport.amount.sale', 'transport.attachment.upload'],
-        self::WORKER => [], // 본인 출퇴근만. 더 보게 하려면 매니저 등으로 직급을 바꿈
+        'outsource' => self::LIMITED_KEYS,
+        self::WORKER => self::LIMITED_KEYS,
     ];
 
     private static ?array $overrides = null;
@@ -183,7 +189,13 @@ class Auth
         if (!$user || self::mustChangePassword($user)) {
             return false;
         }
-        return self::matches(self::permissionsFor($user['role'], isset($user['id']) ? (int)$user['id'] : null), $permission);
+        return self::matches(self::granted($user), $permission);
+    }
+
+    /** 이 계정에 적용되는 권한. 가입만 하고 아직 누구인지 확인하지 않은 사람(link_pending)은 임시직 권한을 켜 두어도 본인 출퇴근만 */
+    private static function granted(array $user): array
+    {
+        return !empty($user['link_pending']) ? [] : self::permissionsFor($user['role'], isset($user['id']) ? (int)$user['id'] : null);
     }
 
     /** 매니저 이상은 비밀번호를 규칙에 맞게 바꿀 때까지 회사 자료를 못 봄 (로그인·비밀번호 변경·본인 출퇴근은 됨) */
@@ -208,10 +220,18 @@ class Auth
         }
     }
 
+    /** 회사 자료를 보는 직원. 도급사·임시직은 켜 준 권한이 있을 때만 (없으면 본인 출퇴근만) */
     public static function isInternal(?array $user = null): bool
     {
         $user ??= self::$user;
-        return $user && in_array($user['role'], self::perm()['internal'], true);
+        return $user && (in_array($user['role'], self::perm()['internal'], true) || (in_array($user['role'], self::LIMITED, true) && self::granted($user)));
+    }
+
+    /** 출퇴근·추가 근무·연차를 쓰는 직원 (협력사·고객사가 아닌 모두) */
+    public static function isStaff(?array $user = null): bool
+    {
+        $user ??= self::$user;
+        return $user && (in_array($user['role'], self::perm()['internal'], true) || in_array($user['role'], self::LIMITED, true));
     }
 
     /** 외부 사용자의 소속 범위: ['carrier', id] / ['customer', id] / null(내부) */
@@ -238,9 +258,9 @@ class Auth
             'phone' => $u['phone'],
             'mail_bp' => $u['mail_bp'] ?? null,
             'internal' => self::isInternal($u),
-            'permissions' => self::mustChangePassword($u) ? [] : self::permissionsFor($u['role'], (int)$u['id']),
-            'can_punch' => LoginGuard::ready() && (self::isInternal($u) || $u['role'] === self::WORKER),
-            'can_leave' => (self::isInternal($u) || $u['role'] === self::WORKER) && \App\Modules\Attendance\LeaveController::opens($u),
+            'permissions' => self::mustChangePassword($u) ? [] : self::granted($u),
+            'can_punch' => LoginGuard::ready() && self::isStaff($u),
+            'can_leave' => self::isStaff($u) && \App\Modules\Attendance\LeaveController::opens($u),
             'must_change_password' => self::mustChangePassword($u),
         ];
     }

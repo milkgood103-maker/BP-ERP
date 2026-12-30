@@ -54,7 +54,7 @@ class LoginGuard
         }
         // 대표는 풀어 줄 사람이 없을 수 있어 시간 잠금만
         $role = $user['role'] ?? '';
-        $hard = $role !== 'ceo' && (Password::mobile($key) !== null || in_array($role, [Auth::WORKER, 'temp'], true));
+        $hard = $role !== 'ceo' && (Password::mobile($key) !== null || in_array($role, Auth::LIMITED, true));
         $error = Db::transaction(function () use ($key, $bucket, $hard) {
             Db::query('INSERT IGNORE INTO login_guards (guard_key, device_hash, since) VALUES (?, ?, NOW())', [$key, $bucket]);
             $g = Db::one('SELECT fails, locked, GREATEST(CEIL(TIMESTAMPDIFF(SECOND, NOW(), locked_until) / 60), 0) AS waiting FROM login_guards WHERE guard_key = ? AND device_hash = ? FOR UPDATE', [$key, $bucket]);

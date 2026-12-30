@@ -22,7 +22,7 @@ class UserController
                     CASE u.role WHEN "carrier" THEN (SELECT name FROM carriers WHERE id = u.partner_id)
                                 WHEN "customer" THEN (SELECT name FROM customers WHERE id = u.partner_id) END AS partner_name
              FROM users u LEFT JOIN centers c ON c.id = u.center_id ' . (StaffController::ready() ? 'WHERE u.no_login = 0 ' . (SignupController::instant() ? 'AND u.link_pending = 0 ' : '') : '') . '
-             ORDER BY u.active DESC, FIELD(u.role,"ceo","lead","senior","manager","temp","worker","carrier","customer"), u.name'
+             ORDER BY u.active DESC, FIELD(u.role,"ceo","lead","senior","manager","outsource","worker","carrier","customer"), u.name'
         );
         if (LoginGuard::ready()) {
             $more = array_column(Db::all('SELECT u.id, u.self_signup, u.weak_password, u.company, u.attendance_name, MAX(g.locked) AS locked, MAX(g.locked_until > NOW()) AS waiting

@@ -40,7 +40,7 @@ import * as backup from './pages/backup.js';
 import * as quotePresets from './pages/quote-presets.js';
 import { initDateInput } from './date-input.js';
 import { initDropFile } from './drop-file.js';
-import { mustChangeView, passwordModal, signupForm } from './account.js';
+import { LIMITED, mustChangeView, passwordModal, signupForm } from './account.js';
 import { deviceId } from './geo.js';
 import { langBar } from './i18n.js';
 import { forgetLogin, forgetPassword, savedId, savedPassword, saveLogin } from './remember.js';
@@ -111,7 +111,7 @@ function layout(current) {
   app.innerHTML = `<div class="shell">
   <nav class="side" aria-label="주 메뉴">
     <div class="brand"><img src="assets/img/symbol-reverse.svg" alt="BP프렌즈 로고"><div><b>BP프렌즈</b><small>ERP</small></div></div>
-    <div class="nav nav-group">${navLink('dashboard', '대시보드', icon.dash, current)}${isMobile() || !u.internal ? navLink('punch', '출퇴근', icon.clock, current) : ''}</div>
+    <div class="nav nav-group">${navLink('dashboard', '대시보드', icon.dash, current)}${isMobile() || !u.internal || LIMITED.includes(u.role) ? navLink('punch', '출퇴근', icon.clock, current) : ''}</div>
     ${u.internal && (canSee('faults') || canSee('settlement-extras')) ? `<div class="nav nav-group"><div class="nav-title">정산운영</div>${navLink('faults', '귀책 관리', icon.shield, current)}${navLink('settlement-extras', '추가 정산 관리', icon.wallet, current)}</div>` : ''}
     <div class="nav nav-group"><div class="nav-title">수송관리</div>
       ${navLink('dispatch', '배차 관리', icon.truck, current, '<span class="badge" data-sub-badge hidden></span>')}
@@ -306,7 +306,7 @@ function loginView(id = '') {
 async function login(id, password) {
   const r = await api('/auth/login', { method: 'POST', body: { login_id: id, password, device_id: deviceId(), device: inAndroidApp ? 'android-app' : isMobile() ? 'mobile-web' : 'web' } });
   setToken(r.token); state.user = r.user;
-  const to = r.user.role === 'worker' ? '#/punch' : r.user.internal && !isMobile() ? '#/dashboard' : '#/dispatch';
+  const to = LIMITED.includes(r.user.role) ? '#/punch' : r.user.internal && !isMobile() ? '#/dashboard' : '#/dispatch';
   if (location.hash === to) route(); else location.hash = to; // 주소가 같으면 hashchange 가 오지 않음
 }
 

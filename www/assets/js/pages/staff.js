@@ -1,6 +1,7 @@
 // 직원 등록 (12-23 사용자): 가입 전에 직원을 먼저 등록하고, 가입하면 [권한 관리]에서 확인하고 연결. 급여·주민번호는 급여 관리에서
 import { addCompany, companiesModal } from '../companies.js';
 import { api, bindPhone, can, esc, fail, formData, icon, lookups, modal, nameOptions, options, phoneNo, saveStaff, showErrors, state, toast, today } from '../core.js';
+import { LIMITED } from '../account.js';
 import { profileFields } from '../signature.js';
 
 /** 근무연수 (12-23 사용자). 입사한 날부터 오늘까지, 퇴사일이 있으면 그날까지 일한 것으로 셈. 예) 2024-09-18 → 2026-12-23 = 2년 3개월 5일 */
@@ -86,7 +87,7 @@ export async function render(page, actions) {
     bindPhone(f.phone);
     // 메일 주소는 정규직만, 직책은 직급을 쓰고 부서는 모두 운영본부라 칸이 없음 (12-26 사용자). 급여 설정이 있으면 그 구분, 없으면 매니저 이상을 정규직으로 봄. 감춘 칸은 보내지 않아 적어 둔 값이 지워지지 않음
     const mailInfo = () => {
-      const regular = u.regular ?? !['worker', 'temp'].includes(fixed ? u.role : f.role.value);
+      const regular = u.regular ?? !LIMITED.includes(fixed ? u.role : f.role.value);
       m.el.querySelector('[data-mail-info]').hidden = m.el.querySelector('[data-mail-info]').disabled = !regular;
       f.querySelectorAll('[data-mail-info] input').forEach(x => { x.disabled = !regular; });
       m.el.querySelector('[data-mail-none]').hidden = regular;
@@ -96,7 +97,7 @@ export async function render(page, actions) {
     // 직급을 바꾸면 저장하기 전에 무엇이 달라지는지 알림
     const changed = () => joined && !fixed && f.role.value !== u.role;
     if (joined && !fixed) f.role.onchange = () => {
-      const note = m.el.querySelector('[data-role-note]'), strong = !['worker', 'temp'].includes(f.role.value);
+      const note = m.el.querySelector('[data-role-note]'), strong = !LIMITED.includes(f.role.value);
       note.hidden = !changed();
       note.innerHTML = `${icon.shield}<div>저장하면 <b>${esc(u.role_label)}</b>에서 <b>${esc(f.role.selectedOptions[0].text)}</b>(으)로 바뀌고, 이 직원이 볼 수 있는 메뉴도 함께 바뀝니다.${u.custom && f.role.value !== 'ceo' ? ' 이 직원에게 따로 정해 둔 권한이 있어 메뉴는 그 권한을 따릅니다. 권한 관리에서 확인해 주세요.' : ''}${strong ? ' 비밀번호가 간단하면 새 비밀번호로 바꾼 뒤에 메뉴가 열립니다.' : ''}</div>`;
     };

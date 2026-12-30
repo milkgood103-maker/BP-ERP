@@ -205,7 +205,7 @@ class OvertimeController
             throw new HttpException(503, '추가 근무 신청 준비가 아직 끝나지 않았습니다. setup.php 로 DB 업데이트(104)를 먼저 실행해 주세요.');
         }
         $u = Auth::user();
-        if (!Auth::isInternal() && $u['role'] !== Auth::WORKER) {
+        if (!Auth::isStaff($u)) {
             throw new HttpException(403, '권한이 없습니다.');
         }
         return $u;
