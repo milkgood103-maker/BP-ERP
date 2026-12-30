@@ -107,7 +107,7 @@ class Auth
         'quote.view', 'quote.edit', 'quote.cost', 'quote.delete', 'quote.unconfirm',
         'contract.view', 'contract.edit', 'contract.cost', 'contract.delete',
         'settle.view', 'settle.edit', 'settle.confirm', 'settle.unconfirm', 'fault.view', 'fault.edit',
-        'attendance.view', 'attendance.edit', 'payroll.manage', 'payslip.view', 'supply.request', 'supply.manage', 'supply.login', 'inout.view', 'inout.edit', 'inout.amount',
+        'attendance.view', 'attendance.edit', 'payroll.manage', 'payslip.view', 'crew.manage', 'supply.request', 'supply.manage', 'supply.login', 'inout.view', 'inout.edit', 'inout.amount',
         'expense.view', 'expense.edit', 'profit.view', 'profit.edit', 'master.view', 'master.edit', 'users.manage',
     ];
     /** 외부 계정과 도급사·임시직이 받을 수 있는 권한 (그 밖은 화면에서 켜도 저장·적용 안 됨: 협력사에 매출, 고객사에 매입 금액 금지) */

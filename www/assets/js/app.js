@@ -4,6 +4,7 @@ import * as dashboard from './pages/dashboard.js';
 import * as dispatch from './pages/dispatch.js';
 import * as settlement from './pages/settlement.js';
 import * as analytics from './pages/analytics.js';
+import * as crew from './pages/crew.js';
 import * as partners from './pages/partners.js';
 import * as users from './pages/users.js';
 import * as rates from './pages/rates.js';
@@ -66,6 +67,7 @@ const ROUTES = {
   'settlement-maps': { page: settlementMaps, title: '매칭 관리', crumb: '정산관리', perm: 'settle.view' },
   'carrier-bills': { page: carrierBills, title: '청구데이터', crumb: '정산관리', perm: 'settle.view' },
   'settlement-docs': { page: settlementDocs, title: '정산서 출력', crumb: '정산관리', perm: 'settle.view' },
+  crew: { page: crew, title: '설치팀 정산', crumb: '설치팀관리', perm: 'crew.manage' },
   attendance: { page: attendance, title: '근태 관리', crumb: '인사관리', perm: 'attendance.view' },
   punch: { page: punch, title: '출퇴근', crumb: '내 근태', when: u => u.can_punch && !u.partner_id },
   overtime: { page: overtime, title: '추가 근무', crumb: '인사관리', when: u => u.can_punch && !u.partner_id },
@@ -126,6 +128,7 @@ function layout(current) {
       ${navLink('quote-prices', '고객사별 단가표', icon.doc, current)}</div>
     ${canSee('contracts') ? `<div class="nav nav-group"><div class="nav-title">계약관리</div>${navLink('contract-new', '계약 등록', icon.doc, current)}${navLink('contracts', '계약 조회', icon.shield, current)}</div>` : ''}
     ${canSee('partner-settlements') || canSee('settlement') ? `<div class="nav nav-group"><div class="nav-title">정산관리</div>${navLink('settlement-progress', '정산 진행', icon.dash, current)}${navLink('partner-settlements', '정산 검증', icon.wallet, current)}${navLink('settlement-maps', '매칭 관리', icon.shield, current)}${navLink('settlement-docs', '정산서 출력', icon.doc, current)}${navLink('settlement', '수송 정산', icon.chart, current)}${navLink('carrier-bills', '청구데이터', icon.truck, current)}</div>` : ''}` : ''}
+    ${u.internal && canSee('crew') ? `<div class="nav nav-group"><div class="nav-title">설치팀관리</div>${navLink('crew', '설치팀 정산', icon.wallet, current)}</div>` : ''}
     <div class="nav nav-group"><div class="nav-title">인사관리</div>${navLink('staff', '직원 등록', icon.plus, current)}${navLink('attendance', '근태 관리', icon.clock, current)}${navLink('overtime', '추가 근무', icon.clock, current, '<span class="badge" data-ot-badge hidden></span>')}${navLink('leave', '연차·휴가', icon.doc, current, '<span class="badge" data-lv-badge hidden></span>')}${navLink('payroll', '급여 관리', icon.wallet, current)}${navLink('outsource', '도급 관리', icon.bldg, current)}${navLink('labor', '임시직 관리', icon.wallet, current)}${isMobile() ? '' : navLink('my-payslips', '급여명세서', icon.doc, current)}</div>
     ${canSee('supplies') ? `<div class="nav nav-group"><div class="nav-title">비품관리</div>${navLink('supplies', '비품 구매', icon.box, current, '<span class="badge" data-supply-badge hidden></span>')}${isMobile() ? navLink('supply-arrive', '비품 도착 등록', icon.box, current) : ''}${navLink('supply-stock', '비품 관리', icon.shield, current)}${navLink('supply-stats', '비품 현황', icon.chart, current)}</div>` : ''}
     <div class="nav nav-group"><div class="nav-title">기준정보</div>
@@ -161,7 +164,7 @@ function layout(current) {
 const FOLD_KEY = 'bp_menu_closed';
 /** 묶음마다 다른 색 (12-30 사용자: 카테고리를 색으로 구분). 색은 app.css 의 .nav-group 에서 씀. 새 묶음은 여기에 한 줄 더하면 되고, 없으면 회색 */
 const MENU_COLORS = {
-  정산운영: '#FCD34D', 수송관리: '#7DD3FC', 입출고관리: '#86EFAC', 견적관리: '#F9A8D4', 계약관리: '#C4B5FD', 정산관리: '#FDBA74',
+  정산운영: '#FCD34D', 수송관리: '#7DD3FC', 입출고관리: '#86EFAC', 견적관리: '#F9A8D4', 계약관리: '#C4B5FD', 정산관리: '#FDBA74', 설치팀관리: '#D6B48C',
   인사관리: '#5EEAD4', 비품관리: '#D9F99D', 기준정보: '#93C5FD', 손익관리: '#FDA4AF', 설정: '#CBD5E1',
 };
 let lastMenu = null;

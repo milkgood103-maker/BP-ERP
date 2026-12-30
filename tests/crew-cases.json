@@ -1,0 +1,8 @@
+[
+  { "name": "부가세 팀", "in": { "prepaid": 1000000, "support": 50000, "cod": 300000, "fee": 200000, "tax": "vat" }, "out": { "gross": 1050000, "supply": 850000, "vat": 85000, "income": 0, "total": 935000, "pay": 635000 } },
+  { "name": "부가세는 원 단위 반올림", "in": { "prepaid": 1000015, "tax": "vat" }, "out": { "gross": 1000015, "supply": 1000015, "vat": 100002, "income": 0, "total": 1100017, "pay": 1100017 } },
+  { "name": "기타소득세 3.3%는 뺌", "in": { "prepaid": 2000000, "cod": 500000, "fee": 400000, "tax": "income" }, "out": { "gross": 2000000, "supply": 1600000, "vat": 0, "income": -52800, "total": 1547200, "pay": 1047200 } },
+  { "name": "적은 부호대로 더하고 기타는 뺌", "in": { "prepaid": 1000000, "missed": 30000, "defect": -100000, "extra": -50000, "etc": 10000, "tax": "none" }, "out": { "gross": 880000, "supply": 870000, "vat": 0, "income": 0, "total": 870000, "pay": 870000 } },
+  { "name": "착불비가 더 많으면 실지급이 음수", "in": { "prepaid": 100005, "cod": 200000, "fee": 200010, "tax": "vat" }, "out": { "gross": 100005, "supply": -100005, "vat": -10001, "income": 0, "total": -110006, "pay": -310006 } },
+  { "name": "공급가액이 음수면 기타소득세 없음", "in": { "fee": 1000, "tax": "income" }, "out": { "gross": 0, "supply": -1000, "vat": 0, "income": 0, "total": -1000, "pay": -1000 } }
+]

@@ -3,9 +3,10 @@ import { api, bindBizNo, bindPhone, bizNo, can, esc, fail, formData, icon, looku
 import { openOnClick, regionLabel, searchAddress } from '../address.js';
 
 const TYPES = [['customer', '고객사'], ['operator', '운영사'], ['carrier', '협력사'], ['labor', '인력업체']];
-// 협력사 종류 (12-26 사용자: 고객사 → 운영사 → 협력사, 협력사 밑에 수송·택배·설치·운영·보관·인력·세무회계·기타). 여러 개 가능, 비어 있으면 미분류
-const ROLES = [['haul', '수송'], ['parcel', '택배'], ['install', '설치'], ['operate', '운영'], ['storage', '보관'], ['labor', '인력'], ['tax', '세무회계'], ['etc', '기타']];
-const roleText = ks => ROLES.filter(([k]) => ks.includes(k)).map(([, l]) => l + '협력사').join(', ');
+// 협력사 종류 (12-26 사용자: 고객사 → 운영사 → 협력사, 협력사 밑에 수송·택배·설치·운영·보관·인력·세무회계·기타, 12-30 직영설치팀). 여러 개 가능, 비어 있으면 미분류
+const ROLES = [['haul', '수송'], ['parcel', '택배'], ['install', '설치'], ['crew', '직영설치팀'], ['operate', '운영'], ['storage', '보관'], ['labor', '인력'], ['tax', '세무회계'], ['etc', '기타']];
+const roleName = (k, l) => k === 'crew' ? l : l + '협력사';
+const roleText = ks => ROLES.filter(([k]) => ks.includes(k)).map(([k, l]) => roleName(k, l)).join(', ');
 const STATUS = { active: ['거래중', 'green'], hold: ['보류', 'orange'], ended: ['거래종료', ''] };
 let filter = { type: '', role: '', status: '', q: '' };
 
@@ -24,7 +25,7 @@ export async function render(page, actions) {
   page.innerHTML = `<section class="card">
       <div style="padding:14px 16px;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:10px;align-items:center">
         <div class="seg" data-types aria-label="구분">${[['', '전체'], ...TYPES].map(([k, l]) => `<button type="button" data-t="${k}" aria-pressed="${filter.type === k}">${l}</button>`).join('')}</div>
-        <select class="inp" data-role aria-label="협력사 종류" style="width:auto"${filter.type === 'carrier' ? '' : ' hidden'}><option value="">모든 협력사</option>${ROLES.map(([k, l]) => `<option value="${k}"${filter.role === k ? ' selected' : ''}>${l}협력사</option>`).join('')}<option value="none"${filter.role === 'none' ? ' selected' : ''}>미분류</option></select>
+        <select class="inp" data-role aria-label="협력사 종류" style="width:auto"${filter.type === 'carrier' ? '' : ' hidden'}><option value="">모든 협력사</option>${ROLES.map(([k, l]) => `<option value="${k}"${filter.role === k ? ' selected' : ''}>${roleName(k, l)}</option>`).join('')}<option value="none"${filter.role === 'none' ? ' selected' : ''}>미분류</option></select>
         <input class="inp" data-q placeholder="상호, 약칭, 대표자, 사업자번호, 담당자 검색" aria-label="거래처 검색" value="${esc(filter.q)}" style="flex:1 1 260px;max-width:420px">
         <select class="inp" data-status aria-label="거래상태" style="width:auto"><option value="">모든 상태</option>${Object.entries(STATUS).map(([k, [l]]) => `<option value="${k}"${filter.status === k ? ' selected' : ''}>${l}</option>`).join('')}</select>
         <span class="sub" data-count style="margin-left:auto"></span>
@@ -126,7 +127,7 @@ export function editPartner(p = newPartner(), { editable = can('master.edit'), o
         <div class="field" data-types-field><span>구분 (필수)</span>
           <div style="display:flex;gap:18px;flex-wrap:wrap;padding:8px 0">${TYPES.map(([k, l]) => `<label style="display:flex;gap:6px;align-items:center">${chk('is_' + k, p['is_' + k])}${l}</label>`).join('')}</div>
           <input type="hidden" name="types">
-          <div data-roles-box style="display:flex;gap:4px 14px;flex-wrap:wrap;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--th)"${p.is_carrier == 1 ? '' : ' hidden'}><span class="sub" style="width:100%">협력사 종류 <span style="font-weight:400">여러 개 선택 · 고르지 않으면 미분류</span></span>${ROLES.map(([k, l]) => `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-crole="${k}" ${(p.roles || []).includes(k) ? 'checked' : ''} ${dis} style="width:16px;height:16px;accent-color:var(--navy)">${l}</label>`).join('')}</div></div>
+          <div data-roles-box style="display:flex;gap:4px 14px;flex-wrap:wrap;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--th)"${p.is_carrier == 1 ? '' : ' hidden'}><span class="sub" style="width:100%">협력사 종류 <span style="font-weight:400">여러 개 선택 · 고르지 않으면 미분류 · 직영설치팀은 설치팀 정산에 나오고, 그것만 고르면 배차·계약의 협력사 목록에서는 빠짐</span></span>${ROLES.map(([k, l]) => `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-crole="${k}" ${(p.roles || []).includes(k) ? 'checked' : ''} ${dis} style="width:16px;height:16px;accent-color:var(--navy)">${l}</label>`).join('')}</div></div>
         <label class="field">거래상태<select class="inp" name="status" ${dis}>${Object.entries(STATUS).map(([k, [l]]) => `<option value="${k}"${p.status === k ? ' selected' : ''}>${l}</option>`).join('')}</select>
           <span class="sub">보류·거래종료는 새 배차의 선택 목록에서 빠집니다.</span></label>
       </div>

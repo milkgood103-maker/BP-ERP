@@ -1,0 +1,11 @@
+<?php
+use App\Modules\Crew\CrewController;
+
+/** @var App\Core\Router $router */
+// 팀마다 지급액이 보이므로 기본은 대표만. 권한 관리에서 켤 수 있음
+$router->add('GET', '/crew/month', [CrewController::class, 'month'], 'crew.manage');
+$router->add('PUT', '/crew/month', [CrewController::class, 'save'], 'crew.manage');
+$router->add('POST', '/crew/confirm', [CrewController::class, 'confirm'], 'crew.manage');
+$router->add('POST', '/crew/release', [CrewController::class, 'release'], 'crew.manage');
+$router->add('GET', '/crew/year', [CrewController::class, 'year'], 'crew.manage');
+$router->add('POST', '/crew/teams', [CrewController::class, 'addTeams'], 'crew.manage');

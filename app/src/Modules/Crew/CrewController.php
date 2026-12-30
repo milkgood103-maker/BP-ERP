@@ -1,0 +1,206 @@
+<?php
+declare(strict_types=1);
+
+namespace App\Modules\Crew;
+
+use App\Core\Audit;
+use App\Core\Auth;
+use App\Core\Db;
+use App\Core\HttpException;
+use App\Core\Input;
+use App\Core\Request;
+use App\Modules\Profit\ProfitController;
+use App\Modules\Transport\PartnerController;
+
+/**
+ * 설치팀 정산 (12-30 사용자): 거래처 관리에서 협력사 종류가 "직영설치팀"인 곳을 불러와 달마다 정산하고 연도별 누계를 봄.
+ * 저장할 때 계산한 값을 함께 적어 두므로, 나중에 식이 바뀌어도 이미 저장한 달은 그대로. 이력(audit_logs)에는 금액을 적지 않음
+ */
+class CrewController
+{
+    private const NAME = "COALESCE(NULLIF(p.short_name, ''), p.name)";
+    private const TEAM = "(p.is_carrier = 1 AND COALESCE(FIND_IN_SET('crew', p.carrier_roles), 0) > 0)";
+
+    public function month(Request $req): array
+    {
+        self::guard();
+        $ym = ProfitController::ym((string)$req->query('ym', date('Y-m')));
+        // 직영설치팀이 아니게 되었거나 거래가 끝난 팀도 그 달에 저장한 것이 있으면 나옴
+        $teams = Db::all('SELECT p.id, ' . self::NAME . ' AS name, p.name AS full_name, p.biz_no, ' . self::TEAM . " AS is_team, p.status FROM partners p
+             WHERE (p.status = 'active' AND " . self::TEAM . ') OR p.id IN (SELECT partner_id FROM crew_settlements WHERE ym = ?) ORDER BY 2, p.id', [$ym]);
+        $rows = array_column(Db::all('SELECT * FROM crew_settlements WHERE ym = ?', [$ym]), null, 'partner_id');
+        // 처음 적는 달의 세금 구분은 그 팀의 지난 달 것을 따름
+        $last = array_column(Db::all('SELECT s.partner_id, s.tax FROM crew_settlements s JOIN (SELECT partner_id, MAX(ym) AS ym FROM crew_settlements WHERE ym < ? GROUP BY partner_id) m ON m.partner_id = s.partner_id AND m.ym = s.ym', [$ym]), 'tax', 'partner_id');
+        $month = Db::one('SELECT m.confirmed_at, u.name FROM crew_months m LEFT JOIN users u ON u.id = m.confirmed_by WHERE m.ym = ?', [$ym]);
+        return [
+            'ym' => $ym,
+            'confirmed_at' => $month['confirmed_at'] ?? null, 'confirmed_by' => $month['name'] ?? null,
+            'can_add' => Auth::can('master.edit'),
+            'items' => array_map(fn($t) => [
+                'id' => (int)$t['id'], 'name' => $t['name'], 'full_name' => $t['full_name'], 'biz_no' => $t['biz_no'],
+                'off' => !$t['is_team'] ? '직영설치팀 아님' : ($t['status'] !== 'active' ? PartnerController::STATUSES[$t['status']] : null),
+                'saved' => isset($rows[$t['id']]),
+            ] + self::row($rows[$t['id']] ?? ['tax' => $last[$t['id']] ?? 'vat']), $teams),
+        ];
+    }
+
+    /** DB 줄 → 화면으로 보내는 값 */
+    private static function row(array $r): array
+    {
+        $out = [];
+        foreach ([...array_keys(Calc::INPUT), ...Calc::RESULT] as $k) {
+            $out[$k] = (int)($r[$k] ?? 0);
+        }
+        return $out + ['tax' => $r['tax'], 'memo' => $r['memo'] ?? null];
+    }
+
+    /** 바뀐 팀만 저장 {ym, rows:[{partner_id, 금액 칸, tax, memo}]}. 금액도 메모도 없으면 그 달에서 지움 */
+    public function save(Request $req): array
+    {
+        self::guard();
+        $in = $req->input();
+        $ym = ProfitController::ym((string)($in['ym'] ?? ''));
+        $rows = $in['rows'] ?? null;
+        if (!is_array($rows) || !$rows || count($rows) > 500) {
+            throw new HttpException(422, '저장할 내용이 없습니다.');
+        }
+        Db::transaction(function () use ($ym, $rows) {
+            if (self::lock($ym)) {
+                throw new HttpException(409, '이미 확정한 달입니다. 확정을 풀고 고쳐 주세요.');
+            }
+            $names = array_column(Db::all('SELECT p.id, ' . self::NAME . ' AS name FROM partners p WHERE ' . self::TEAM . ' OR p.id IN (SELECT partner_id FROM crew_settlements WHERE ym = ?)', [$ym]), 'name', 'id');
+            $ids = [];
+            foreach ($rows as $r) {
+                $id = is_array($r) ? (int)($r['partner_id'] ?? 0) : 0;
+                if (!isset($names[$id])) {
+                    throw new HttpException(422, '직영설치팀이 아닌 곳이 있습니다. 화면을 새로 열어 주세요.');
+                }
+                $data = ['tax' => isset(Calc::TAX[$r['tax'] ?? '']) ? $r['tax'] : 'vat', 'memo' => Input::str($r, 'memo', 300)];
+                $empty = $data['memo'] === null;
+                foreach (Calc::INPUT as $k => $label) {
+                    $v = str_replace([',', ' '], '', (string)($r[$k] ?? ''));
+                    if ($v !== '' && !preg_match('/^-?\d{1,11}$/', $v)) {
+                        throw new HttpException(422, "{$names[$id]}의 $label 금액을 확인해 주세요.");
+                    }
+                    $data[$k] = (int)$v;
+                    $empty = $empty && $data[$k] === 0;
+                }
+                $ids[] = $id;
+                if ($empty) {
+                    Db::query('DELETE FROM crew_settlements WHERE ym = ? AND partner_id = ?', [$ym, $id]);
+                    continue;
+                }
+                $data += Calc::run($data) + ['updated_by' => Auth::id()];
+                $cols = array_keys($data);
+                Db::query('INSERT INTO crew_settlements (ym, partner_id, ' . implode(', ', $cols) . ') VALUES (?, ?' . str_repeat(', ?', count($cols)) . ')
+                    ON DUPLICATE KEY UPDATE ' . implode(', ', array_map(fn($c) => "$c = VALUES($c)", $cols)), [$ym, $id, ...array_values($data)]);
+            }
+            Audit::log('crew', 'settlement', null, 'update', ['ym' => $ym, 'teams' => $ids]);
+        });
+        return ['ok' => true];
+    }
+
+    public function confirm(Request $req): array
+    {
+        self::guard();
+        $ym = ProfitController::ym((string)$req->get('ym'));
+        Db::transaction(function () use ($ym) {
+            if (self::lock($ym)) {
+                throw new HttpException(409, '이미 확정한 달입니다.');
+            }
+            if (!Db::value('SELECT 1 FROM crew_settlements WHERE ym = ? LIMIT 1', [$ym])) {
+                throw new HttpException(422, '저장한 정산이 없습니다.');
+            }
+            Db::query('UPDATE crew_months SET confirmed_at = ?, confirmed_by = ? WHERE ym = ?', [date('Y-m-d H:i:s'), Auth::id(), $ym]);
+            Audit::log('crew', 'month', null, 'confirm', ['ym' => $ym]);
+        });
+        return ['ok' => true];
+    }
+
+    public function release(Request $req): array
+    {
+        self::guard();
+        $ym = ProfitController::ym((string)$req->get('ym'));
+        Db::transaction(function () use ($ym) {
+            if (!self::lock($ym)) {
+                throw new HttpException(409, '확정하지 않은 달입니다.');
+            }
+            Db::query('UPDATE crew_months SET confirmed_at = NULL, confirmed_by = NULL WHERE ym = ?', [$ym]);
+            Audit::log('crew', 'month', null, 'release', ['ym' => $ym]);
+        });
+        return ['ok' => true];
+    }
+
+    /** 연도별 누계: 그 해 저장한 줄 전부(화면에서 팀별·월별·항목별로 모음)와 해마다의 합계 */
+    public function year(Request $req): array
+    {
+        self::guard();
+        $year = (string)$req->query('year', date('Y'));
+        ProfitController::ym("$year-01");
+        $sums = implode(', ', array_map(fn($k) => "SUM($k) AS $k", [...array_keys(Calc::INPUT), ...Calc::RESULT]));
+        return [
+            'year' => (int)$year,
+            'items' => array_map(fn($r) => ['id' => (int)$r['partner_id'], 'name' => $r['name'], 'month' => (int)substr($r['ym'], 5)] + self::row($r),
+                Db::all('SELECT s.*, ' . self::NAME . ' AS name FROM crew_settlements s JOIN partners p ON p.id = s.partner_id WHERE s.ym BETWEEN ? AND ? ORDER BY name, s.partner_id, s.ym', ["$year-01", "$year-12"])),
+            'confirmed' => array_map(fn($r) => (int)substr($r['ym'], 5), Db::all('SELECT ym FROM crew_months WHERE confirmed_at IS NOT NULL AND ym BETWEEN ? AND ? ORDER BY ym', ["$year-01", "$year-12"])),
+            'years' => array_map(fn($r) => ['year' => (int)$r['y'], 'teams' => (int)$r['teams'], 'months' => (int)$r['months']] + self::row($r + ['tax' => 'none']),
+                Db::all("SELECT LEFT(ym, 4) AS y, COUNT(DISTINCT partner_id) AS teams, COUNT(DISTINCT ym) AS months, $sums FROM crew_settlements GROUP BY LEFT(ym, 4) ORDER BY y DESC")),
+        ];
+    }
+
+    /** 붙여넣은 표에 있는데 거래처에 없는 팀을 직영설치팀으로 새로 등록 {names:["02.이름"]}. 이미 있는 거래처는 바꾸지 않고 알리기만 함 */
+    public function addTeams(Request $req): array
+    {
+        self::guard();
+        if (!Auth::can('master.edit')) {
+            throw new HttpException(403, '거래처를 등록할 권한이 없습니다.');
+        }
+        $names = $req->input()['names'] ?? null;
+        if (!is_array($names) || !$names || count($names) > 100) {
+            throw new HttpException(422, '등록할 팀이 없습니다.');
+        }
+        $have = [];
+        foreach (Db::all('SELECT name, short_name FROM partners') as $p) {
+            foreach ([$p['name'], $p['short_name']] as $x) {
+                $have[Calc::bare((string)$x)] = $p['short_name'] ?: $p['name'];
+            }
+        }
+        $added = 0;
+        $skipped = [];
+        foreach ($names as $n) {
+            $n = Input::str(['n' => is_string($n) ? $n : ''], 'n', 50);
+            $bare = $n === null ? '' : Calc::bare($n);
+            if ($bare === '') {
+                continue;
+            }
+            if (isset($have[$bare])) {
+                $skipped[] = ['name' => $n, 'partner' => $have[$bare]];
+                continue;
+            }
+            // 약칭은 표의 이름 그대로("02.이름"), 상호명은 번호를 뺀 이름. 사업자번호 등은 거래처 관리에서 채움
+            PartnerController::save(['name' => trim(preg_replace('/^\s*\d+\s*[.)_-]\s*/u', '', $n)), 'short_name' => $n, 'is_carrier' => 1, 'carrier_roles' => ['crew']]);
+            $have[$bare] = $n;
+            $added++;
+        }
+        return ['added' => $added, 'skipped' => $skipped];
+    }
+
+    /** 그 달을 잠그고 확정했는지 돌려줌 (트랜잭션 안에서) */
+    private static function lock(string $ym): bool
+    {
+        Db::query('INSERT IGNORE INTO crew_months (ym) VALUES (?)', [$ym]);
+        return Db::value('SELECT confirmed_at FROM crew_months WHERE ym = ? FOR UPDATE', [$ym]) !== null;
+    }
+
+    private static function guard(): void
+    {
+        if (!Auth::isInternal()) {
+            throw new HttpException(403, '권한이 없습니다.');
+        }
+        try { // 업로드 뒤 setup.php(146) 전
+            Db::value('SELECT 1 FROM crew_months LIMIT 1');
+        } catch (\PDOException $e) {
+            throw $e->getCode() === '42S02' ? new HttpException(409, '프로그램 업데이트(setup.php)를 마친 뒤 쓸 수 있습니다.') : $e;
+        }
+    }
+}

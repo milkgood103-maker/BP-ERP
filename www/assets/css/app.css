@@ -613,3 +613,8 @@ body.m [data-draft] > span { flex-basis: 100% !important; } body.m [data-draft] 
 .io-sync { display: flex; flex-direction: column; gap: 16px; } .io-cals { display: flex; flex-direction: column; gap: 10px; } .io-calrow { display: grid; grid-template-columns: 1fr 170px 170px; gap: 12px; align-items: end; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; } .io-calrow > span { align-self: center; }
 @media (max-width: 760px) { .io-bar > select, .io-cust { width: calc(50% - 6px); } .io-month { width: 100%; } .io-month label { flex: 1; } .io-month .inp { width: 100%; } .io-bar > .sub { margin-left: 0; width: 100%; } .io-calrow { grid-template-columns: 1fr; } .io-kpis { grid-template-columns: 1fr 1fr; } .io-money { flex-wrap: wrap; } }
 .io-cal.small + .card { margin-top: 12px; }
+/* 설치팀 정산 (12-30): 칸이 많아 좁게, 팀 이름은 왼쪽에 고정 */
+.t.crew th, .t.crew td { padding: 8px 6px; } .t.crew th:first-child, .t.crew td:first-child { padding-left: 14px; position: sticky; left: 0; z-index: 1; background: #fff; box-shadow: 1px 0 0 var(--line); }
+.t.crew thead th:first-child, .t.crew tfoot td:first-child { background: var(--th); } .t.crew .inp.num { width: 94px; padding: 0 8px; } .t.crew .inp.num.few { width: 78px; }
+body.m .t.crew .inp.num { width: 116px; }
+.t.crew .pin { position: sticky; right: 0; z-index: 1; background: #EEF3FB; box-shadow: -1px 0 0 var(--line); } .t.crew .inp.bad { border-color: var(--orange); } .t.crew td.r { font-variant-numeric: tabular-nums; }
