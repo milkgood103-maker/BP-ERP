@@ -328,7 +328,8 @@ class PartnerController
         }
         foreach (Db::all('SELECT name, short_name FROM partners WHERE id <> ?', [$before['id'] ?? 0]) as $p) {
             if ($show($p) === $mine) {
-                $errors['short_name'] = '"' . ($p['short_name'] ?: $p['name']) . '" 이름을 쓰는 거래처가 이미 있습니다' . ($p['short_name'] && $p['short_name'] !== $p['name'] ? ' (' . $p['name'] . ')' : '') . '. 견적·계약·정산은 약칭으로 거래처를 구분해서, 약칭이 같으면 두 곳의 정산이 섞입니다. 약칭을 다르게 적어 주세요.';
+                $errors['short_name'] = '"' . ($p['short_name'] ?: $p['name']) . '" 이름을 쓰는 거래처가 이미 있습니다' . ($p['short_name'] && $p['short_name'] !== $p['name'] ? ' (' . $p['name'] . ')' : '') . '. 견적·계약·정산은 약칭으로 거래처를 구분해서, 약칭이 같으면 두 곳의 정산이 섞입니다. 약칭을 다르게 적어 주세요.'
+                    . (!$before && in_array('crew', explode(',', (string)($data['carrier_roles'] ?? '')), true) ? ' 그 거래처를 설치팀으로 쓰려면 새로 등록하지 말고, 거래처 관리에서 그 거래처의 협력사 종류에 "직영설치팀"을 체크해 주세요.' : '');
                 return;
             }
         }

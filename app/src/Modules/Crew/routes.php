@@ -15,4 +15,3 @@ $router->add('PUT', '/crew/teams/{id}', [CrewController::class, 'saveTeam'], 'cr
 $router->add('POST', '/crew/teams/{id}/rrn', [CrewController::class, 'rrn'], 'crew.manage'); // 급여 관리 권한도 봄
 $router->add('POST', '/crew/accounts', [CrewController::class, 'accounts'], 'crew.manage');
 $router->add('POST', '/crew/teams', [CrewController::class, 'addTeams'], 'crew.manage');
-$router->add('POST', '/crew/teams/new', [CrewController::class, 'newTeam'], 'crew.manage'); // 거래처 등록 권한도 봄
