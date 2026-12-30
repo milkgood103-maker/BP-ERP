@@ -2,7 +2,7 @@
 export const ADD = ['prepaid', 'missed', 'support', 'defect', 'extra'];
 /** 사용자 양식의 칸 순서 (12-30). in = 직접 적는 칸, 나머지는 계산 */
 export const COLS = [
-  { k: 'prepaid', l: '선불비', in: 1 }, { k: 'missed', l: '지급누락', in: 1 }, { k: 'support', l: '비용지원', in: 1 }, { k: 'defect', l: '취급하자', in: 1 }, { k: 'extra', l: '추가공제', in: 1 },
+  { k: 'prepaid', l: '설치비', in: 1 }, { k: 'missed', l: '지급누락', in: 1 }, { k: 'support', l: '비용지원', in: 1 }, { k: 'defect', l: '취급하자', in: 1 }, { k: 'extra', l: '추가공제', in: 1 },
   { k: 'gross', l: '합계' }, { k: 'cod', l: '착불비(기지급금)', in: 1 }, { k: 'fee', l: '수수료', in: 1 }, { k: 'etc', l: '기타', in: 1 },
   { k: 'supply', l: '공급가액' }, { k: 'vat', l: '부가세' }, { k: 'income', l: '기타소득세' }, { k: 'total', l: '합계' }, { k: 'pay', l: '실지급' },
 ];
@@ -40,13 +40,13 @@ const no = v => { const m = squash(v).match(NO); return m ? Number(m[1]) : null;
 /** 엑셀에서 복사한 글자 → 줄·칸 */
 export const cells = text => String(text).replace(/\r/g, '').split('\n').filter(l => l.trim()).map(l => l.split('\t'));
 
-/** 머리글 이름 → 칸. 합계는 앞의 것이 gross, 뒤의 것이 total */
+/** 머리글 이름 → 칸. 설치비는 옛 이름 선불비로도 읽음 (12-30 사용자가 이름을 바꿈). 합계는 앞의 것이 gross, 뒤의 것이 total */
 function heads(row) {
   const at = {};
   row.forEach((v, i) => {
     const s = squash(v);
     if (s === '합계') { if (at.gross == null) at.gross = i; else at.total ??= i; return; }
-    const c = COLS.find(c => c.l !== '합계' && (squash(c.l) === s || (c.k === 'cod' && /^착불비/.test(s))));
+    const c = COLS.find(c => c.l !== '합계' && (squash(c.l) === s || (c.k === 'prepaid' && s === '선불비') || (c.k === 'cod' && /^착불비/.test(s))));
     if (c) at[c.k] ??= i;
   });
   return at.prepaid != null && Object.keys(at).length >= 3 ? at : null;
@@ -54,7 +54,7 @@ function heads(row) {
 
 /**
  * 붙여넣은 표 → [{ name, 금액 칸, tax, bad: [읽지 못한 칸], diff: [표의 계산과 다른 칸] }]
- * 머리글이 있으면 이름으로, 없으면 양식 순서로 읽음. 팀 이름은 선불비 바로 앞 칸 (이름 칸을 빼고 복사한 머리글은 한 칸 밀어 맞춤)
+ * 머리글이 있으면 이름으로, 없으면 양식 순서로 읽음. 팀 이름은 설치비 바로 앞 칸 (이름 칸을 빼고 복사한 머리글은 한 칸 밀어 맞춤)
  */
 export function parse(rows) {
   let at = null, start = 0;

@@ -81,13 +81,13 @@ class CrewPay
     private static function rows(): array
     {
         try {
-            $list = Db::all('SELECT s.*, ' . self::NAME . ' AS name, p.name AS full_name, m.confirmed_at AS closed, t.payer, t.company AS team_company, t.pay_month, t.pay_day, t.account IS NOT NULL AS has_account, c.result, c.pay_on AS paid_day
-                FROM crew_settlements s JOIN partners p ON p.id = s.partner_id LEFT JOIN crew_months m ON m.ym = s.ym LEFT JOIN crew_teams t ON t.partner_id = s.partner_id
+            $list = Db::all('SELECT s.*, ' . self::NAME . ' AS name, p.name AS full_name, m.confirmed_at AS closed, t.payer, cp.name AS company_name, cp.short_name AS company_short, t.pay_month, t.pay_day, t.account IS NOT NULL AS has_account, c.result, c.pay_on AS paid_day
+                FROM crew_settlements s JOIN partners p ON p.id = s.partner_id LEFT JOIN crew_months m ON m.ym = s.ym LEFT JOIN crew_teams t ON t.partner_id = s.partner_id LEFT JOIN partners cp ON cp.id = t.company_id
                 LEFT JOIN crew_payrolls c ON c.ym = s.ym AND c.partner_id = s.partner_id
                 WHERE s.tax = \'income\' ORDER BY s.ym, name, s.partner_id');
         } catch (\PDOException $e) {
             if (in_array($e->getCode(), ['42S02', '42S22'], true)) {
-                return []; // 업데이트 148 전
+                return []; // 업데이트 151 전
             }
             throw $e;
         }
@@ -115,11 +115,14 @@ class CrewPay
         return $out;
     }
 
-    /** 지급처: 급여 관리에서 고른 것, 없으면 소속사가 지급처 목록에 있을 때 그 회사 */
+    /** 지급처: 급여 관리에서 고른 것, 없으면 소속사(협력사)의 약칭이나 상호명이 지급처 목록에 있을 때 그 회사. 둘이 서로 다른 지급처를 가리키면 비워 두고 고르게 함 */
     private static function employer(array $s): string
     {
-        $name = Affiliation::payer($s['payer'] ?? $s['team_company']);
-        return $s['payer'] !== null || in_array($name, Affiliation::payers(), true) ? $name : '';
+        if ($s['payer'] !== null) {
+            return Affiliation::payer($s['payer']);
+        }
+        $names = array_unique(array_intersect(array_map([Affiliation::class, 'payer'], array_filter([$s['company_short'], $s['company_name']])), Affiliation::payers()));
+        return count($names) === 1 ? reset($names) : '';
     }
 
     /** 설치팀 정산에 저장한 값 → 급여 모양. 3.3%를 소득세 10 : 지방소득세 1 로 나누기만 하고 합은 그대로 */

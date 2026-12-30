@@ -164,7 +164,7 @@ class CrewController
             if ($none) {
                 throw new HttpException(422, '임시직은 지급일이 있어야 급여 관리로 넘어갑니다. 지급일을 넣고 저장해 주세요: ' . implode(', ', $none));
             }
-            Db::query('UPDATE crew_settlements s JOIN crew_teams t ON t.partner_id = s.partner_id SET s.company = t.company, s.team_name = t.team_name WHERE s.ym = ?', [$ym]);
+            Db::query('UPDATE crew_settlements s JOIN crew_teams t ON t.partner_id = s.partner_id LEFT JOIN partners cp ON cp.id = t.company_id SET s.company = ' . Team::COMPANY . ', s.team_name = t.team_name WHERE s.ym = ?', [$ym]);
             Db::query('UPDATE crew_months SET confirmed_at = ?, confirmed_by = ? WHERE ym = ?', [date('Y-m-d H:i:s'), Auth::id(), $ym]);
             Audit::log('crew', 'month', null, 'confirm', ['ym' => $ym]);
         });
@@ -200,7 +200,7 @@ class CrewController
         return [
             'year' => (int)$year,
             'items' => array_map(fn($r) => ['id' => (int)$r['partner_id'], 'name' => $r['name'], 'company' => $r['co'], 'team_name' => $r['tn'], 'month' => (int)substr($r['ym'], 5)] + self::row($r),
-                Db::all('SELECT s.*, ' . self::NAME . ' AS name, COALESCE(s.company, t.company) AS co, COALESCE(s.team_name, t.team_name) AS tn FROM crew_settlements s JOIN partners p ON p.id = s.partner_id LEFT JOIN crew_teams t ON t.partner_id = s.partner_id WHERE s.ym BETWEEN ? AND ? ORDER BY name, s.partner_id, s.ym', ["$year-01", "$year-12"])),
+                Db::all('SELECT s.*, ' . self::NAME . ' AS name, COALESCE(s.company, ' . Team::COMPANY . ') AS co, COALESCE(s.team_name, t.team_name) AS tn FROM crew_settlements s JOIN partners p ON p.id = s.partner_id LEFT JOIN crew_teams t ON t.partner_id = s.partner_id LEFT JOIN partners cp ON cp.id = t.company_id WHERE s.ym BETWEEN ? AND ? ORDER BY name, s.partner_id, s.ym', ["$year-01", "$year-12"])),
             'confirmed' => array_map(fn($r) => (int)substr($r['ym'], 5), Db::all('SELECT ym FROM crew_months WHERE confirmed_at IS NOT NULL AND ym BETWEEN ? AND ? ORDER BY ym', ["$year-01", "$year-12"])),
             'years' => array_map(fn($r) => ['year' => (int)$r['y'], 'teams' => (int)$r['teams'], 'months' => (int)$r['months']] + self::row($r + ['tax' => 'none']),
                 Db::all("SELECT LEFT(ym, 4) AS y, COUNT(DISTINCT partner_id) AS teams, COUNT(DISTINCT ym) AS months, $sums FROM crew_settlements GROUP BY LEFT(ym, 4) ORDER BY y DESC")),
@@ -256,8 +256,8 @@ class CrewController
         if (!Auth::isInternal()) {
             throw new HttpException(403, '권한이 없습니다.');
         }
-        try { // 업로드 뒤 setup.php(146~149) 전
-            Db::value('SELECT company FROM crew_settlements LIMIT 1');
+        try { // 업로드 뒤 setup.php(146~151) 전
+            Db::value('SELECT company_id FROM crew_teams LIMIT 1');
         } catch (\PDOException $e) {
             throw in_array($e->getCode(), ['42S02', '42S22'], true) ? new HttpException(409, '프로그램 업데이트(setup.php)를 마친 뒤 쓸 수 있습니다.') : $e;
         }
