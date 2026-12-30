@@ -44,7 +44,7 @@ export async function render(page, actions, rest, at) {
       ${can('attendance.view') ? `<a class="btn" href="#/attendance">${icon.clock}전 직원 근태 관리</a>` : ''}${state.hasPayslips && !isMobile() ? `<a class="btn" href="#/my-payslips">${icon.doc}급여명세서</a>` : ''}</div></section>
     ${r.recent.length ? `<section class="card"><div class="card-h"><h2>최근 찍은 기록</h2></div><div class="card-b punch-list">${r.recent.slice(0, 6).map(x => `<div><b>${esc(md(x.scanned_at))} ${esc(hm(x.scanned_at))}</b><span>${KIND[x.kind]}</span><span class="sub">${placeText(x)}</span></div>`).join('')}</div></section>` : ''}
     ${mine.length ? `<section class="card"><div class="card-h"><h2>날짜별 기록</h2></div><div class="card-b punch-list">${mine.map(x => `<div><b>${esc(md(x.date + ' 00:00:00'))} (${WEEK[d(x.date + ' 00:00:00').getDay()]})</b><span>${x.in || '—'} ~ ${x.out || '—'}</span>${pills({ ...x, app: [] })}</div>`).join('')}<span class="sub">잘못된 기록은 관리자에게 알려 주세요.</span></div></section>` : ''}
-    <button type="button" class="btn" data-pw style="align-self:flex-start">비밀번호 바꾸기</button>`;
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn" data-pw>비밀번호 바꾸기</button>${r.point_ready && r.consent ? '<button type="button" class="btn" data-point>위치 저장 동의</button>' : ''}</div>`;
 
   const clock = page.querySelector('[data-clock]'), date = page.querySelector('[data-date]');
   const tick = () => {
@@ -55,6 +55,7 @@ export async function render(page, actions, rest, at) {
   };
   tick(); timer = setInterval(tick, 1000);
   page.querySelector('[data-pw]').onclick = passwordModal;
+  page.querySelector('[data-point]')?.addEventListener('click', async () => { r.point = await askPoint(true, r.point); });
 
   // 센터와 근무조 (12-28 사용자: 근무조를 고르고 출근). 등록한 것이 하나면 고정, 여러 개면 기본이 골라져 있음
   const pickBox = page.querySelector('[data-pick]');
@@ -83,12 +84,14 @@ export async function render(page, actions, rest, at) {
     if (kind === 'in' && !shift) { toast('근무조를 골라 주세요.', true); pickBox.scrollIntoView({ block: 'center' }); return; }
     if (!r.consent && !await askConsent()) return;
     r.consent = true;
+    if (r.point_ready && r.point === null) r.point = await askPoint(false);
     const recent = r.last && now() - d(r.last.scanned_at) < 3600e3 && r.last.kind === kind;
     if (recent && !confirm(tr(`${hm(r.last.scanned_at)}에 이미 ${KIND[kind]}을 찍었습니다. 한 번 더 찍을까요?`))) return;
     buttons.forEach(b => { b.disabled = true; });
     msg.textContent = '위치를 확인하는 중입니다…';
     let at = {};
-    try { at = await position(); } catch (e) {
+    try { at = await position({ indoor: true }); } catch (e) {
+      at = { why: e.why };
       const go = await askNoPlace(e.message, kind);
       if (go !== 'send') {
         buttons.forEach(b => { b.disabled = false; });
@@ -146,4 +149,15 @@ function askReason(x) {
 async function askConsent() {
   if (await ask('위치정보 이용 동의', LOCATION, '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-v="yes">동의하고 찍기</button>') !== 'yes') return false;
   try { await api('/attendance/consent', { method: 'POST', body: { agree_location: 1 } }); return true; } catch (e) { fail(e); return false; }
+}
+/** 찍은 위치를 관리자 지도에 표시하는 동의 (12-31). 동의하지 않아도 출퇴근은 그대로 찍힘. 그냥 닫으면 다음에 다시 물음 */
+const POINT = `<ul class="terms"><li>출근·퇴근을 누른 위치(좌표)를 저장해 승인하는 관리자가 지도로 확인합니다.</li><li>누르는 순간의 위치만 저장하고 90일 뒤에 지웁니다. 다른 곳에 주지 않습니다.</li><li>동의하지 않아도 출퇴근은 지금처럼 찍을 수 있습니다.</li><li>나중에 [위치 저장 동의]에서 그만둘 수 있고, 그때 저장한 위치를 모두 지웁니다.</li></ul>`;
+async function askPoint(tell, now = null) {
+  const v = await ask('찍은 위치 저장 동의', `${now === null ? '' : `<p style="margin:0"><b>${now ? '지금은 저장하고 있습니다.' : '지금은 저장하지 않습니다.'}</b></p>`}${POINT}`, '<button type="button" class="btn" data-v="no">저장 안 함</button><button type="button" class="btn primary" data-v="yes">위치 저장에 동의</button>');
+  if (!v) return now;
+  try {
+    await api('/attendance/consent/point', { method: 'POST', body: { agree: v === 'yes' ? 1 : 0 } });
+    if (tell) toast(v === 'yes' ? '이제 찍은 위치를 저장합니다.' : '저장한 위치를 지웠습니다.');
+    return v === 'yes';
+  } catch (e) { fail(e); return now; }
 }

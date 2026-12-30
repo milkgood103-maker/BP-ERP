@@ -16,7 +16,7 @@ use App\Modules\Transport\RouteController;
 
 /**
  * 앱에서 출근·퇴근 찍기 (12-22 사용자, GPS)
- * - 시각은 서버 시각. 위치는 누른 순간에만 받아 등록된 근무지와 거리만 비교하고 위도·경도는 저장하지 않음
+ * - 시각은 서버 시각. 위치는 누른 순간에만 받아 등록된 근무지와 거리를 비교함. 위도·경도는 따로 동의한 직원 것만 90일 (PunchPoints)
  * - 근무지 반경(기본 50m, 12-22 사용자) 안에서만 바로 인정. 밖이거나 위치를 모르면 사유를 적어 요청하고, 승인하면 누른 시각으로 인정
  * - 구글 설문과 같은 표(attendance_scans, source = 'app')에 쌓음. 이름이 같으면 하루 첫 출근·마지막 퇴근으로 합쳐져 두 번 잡히지 않음
  */
@@ -52,7 +52,7 @@ class PunchController
         $places = self::places($u, $shifts);
         return [
             'now' => date('Y-m-d H:i:s'), 'name' => self::workerName($u), 'company' => $company,
-            'consent' => !empty($u['location_consent_at']), 'app_from' => Db::value("SELECT value FROM attendance_settings WHERE name = 'app_from'") ?: null,
+            'consent' => !empty($u['location_consent_at']), 'point' => PunchPoints::consent($u), 'point_ready' => PunchPoints::ready(), 'app_from' => Db::value("SELECT value FROM attendance_settings WHERE name = 'app_from'") ?: null,
             'leave' => LeaveController::covers($u), 'leave_wait' => LeaveController::waiting($u),
             'requests' => Db::all("SELECT kind, punched_at, reason, status FROM punch_requests WHERE user_id = ? AND (status = 'wait' OR (status = 'rejected' AND decided_at > NOW() - INTERVAL 7 DAY)) ORDER BY punched_at DESC LIMIT 20", [$u['id']]),
             'to_approve' => Auth::can('attendance.edit') ? (int)Db::value("SELECT COUNT(*) FROM punch_requests WHERE status = 'wait'") : 0,
@@ -75,6 +75,19 @@ class PunchController
         }
         Db::query('UPDATE users SET location_consent_at = NOW() WHERE id = ?', [$u['id']]);
         Audit::log('attendance', 'consent', (int)$u['id'], 'create');
+        return ['ok' => true];
+    }
+
+    /** 찍은 위치를 지도에 표시하는 데 동의하거나 그만두기. 그만두면 저장한 위치도 지움 */
+    public function consentPoint(Request $req): array
+    {
+        $u = $this->user();
+        if (!PunchPoints::ready()) {
+            throw new HttpException(503, 'setup.php 로 DB 업데이트(164)를 먼저 실행해 주세요.');
+        }
+        $yes = (bool)Input::bool($req->input(), 'agree');
+        PunchPoints::saveConsent((int)$u['id'], $yes);
+        Audit::log('attendance', 'consent_point', (int)$u['id'], 'update', ['agree' => $yes]);
         return ['ok' => true];
     }
 
@@ -131,11 +144,14 @@ class PunchController
             'device_hash' => ($h = LoginGuard::deviceHash($in['device_id'] ?? null)) !== '' ? substr($h, 0, 16) : null,
         ];
         if ($place !== 'in' && self::needsApproval()) {
+            PunchPoints::dropDrafts((int)$u['id']);
             Db::query("DELETE FROM punch_requests WHERE user_id = ? AND status = 'draft'", [$u['id']]);
-            $id = Db::insert('punch_requests', ['user_id' => $u['id'], 'kind' => $kind, 'punched_at' => $now, 'place' => $place, 'distance_m' => $distance, 'accuracy_m' => $accuracy, 'center' => $site, 'data' => json_encode($row, JSON_UNESCAPED_UNICODE)]);
+            $id = Db::insert('punch_requests', (PunchPoints::ready() && $accuracy === null ? ['why' => PunchPoints::why($in['why'] ?? null)] : []) + ['user_id' => $u['id'], 'kind' => $kind, 'punched_at' => $now, 'place' => $place, 'distance_m' => $distance, 'accuracy_m' => $accuracy, 'center' => $site, 'data' => json_encode($row, JSON_UNESCAPED_UNICODE)]);
+            PunchPoints::add($u, $kind, $now, self::point($in), $accuracy);
             return ['request_id' => $id, 'scanned_at' => $now, 'kind' => $kind, 'center' => $site, 'place' => $place, 'distance_m' => $distance];
         }
         Db::insert('attendance_scans', $row);
+        PunchPoints::add($u, $kind, $now, self::point($in), $accuracy);
         return array_intersect_key($row, array_flip(['scanned_at', 'kind', 'center', 'place', 'distance_m']));
     }
 
@@ -242,8 +258,14 @@ class PunchController
         if (!LoginGuard::ready()) {
             return ['items' => []];
         }
-        return ['items' => array_map(fn($q) => ['company' => Affiliation::shown($q['company'])] + $q, Db::all("SELECT q.id, q.kind, q.punched_at, q.reason, q.place, q.distance_m, q.accuracy_m, q.center, u.name, u.company
-            FROM punch_requests q JOIN users u ON u.id = q.user_id WHERE q.status = 'wait' ORDER BY q.punched_at"))];
+        $why = PunchPoints::ready() ? ', q.why' : '';
+        $items = PunchPoints::attach(Db::all("SELECT q.id, q.user_id, q.kind, q.punched_at, q.reason, q.place, q.distance_m, q.accuracy_m, q.center, u.name, u.company$why
+            FROM punch_requests q JOIN users u ON u.id = q.user_id WHERE q.status = 'wait' ORDER BY q.punched_at"));
+        return [
+            'items' => array_map(fn($q) => ['company' => Affiliation::shown($q['company'])] + $q, $items),
+            'map_key' => RouteController::mapKey(),
+            'sites' => Db::all('SELECT name, lat, lng, radius_m FROM attendance_sites WHERE active = 1'),
+        ];
     }
 
     /** 승인하면 누른 시각이 출퇴근 시각이 됨. 본인 것은 본인이 승인할 수 없음 (대표는 됨) */

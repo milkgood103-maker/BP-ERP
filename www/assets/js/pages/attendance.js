@@ -10,6 +10,7 @@ import { copyText } from '../share.js';
 import { combo } from '../combo.js';
 import { LEAVE, staffCalendar, weekOf } from '../attendance-cal.js';
 import { shiftSetup } from '../shift-setup.js';
+import { drawSpotMap } from '../route-map.js';
 
 const INSTALL_URL = 'https://erp.bpfriends.co.kr/erp/install.html';
 /** 앱 설치 안내 PDF (install.html 을 인쇄한 것. 그 페이지를 고치면 www/download 의 PDF 도 다시 만들 것) */
@@ -23,6 +24,10 @@ const FLAG = {
   late: ['지각', 'orange'], early: ['조기퇴근', 'orange'], half: ['반차', 'navy'], check: ['확인 필요', 'orange'],
   no_in: ['출근 기록 없음', 'orange'], no_out: ['퇴근 기록 없음', 'orange'], working: ['근무 중', 'navy'],
 };
+/** 휴대폰이 위치를 주지 못한 까닭 (punch_requests.why) */
+const NO_SPOT = { denied: '휴대폰의 위치 권한이 꺼져 있었습니다', off: '휴대폰이 위치를 찾지 못했습니다 (위치 기능이 꺼졌거나 신호 없음)', slow: '위치를 찾는 데 시간이 초과됐습니다 (건물 안)', none: '위치를 알려 주지 않는 브라우저입니다' };
+/** 가까운 근무지를 고를 때만 쓰는 어림 거리 */
+const gap = (s, lat, lng) => Math.hypot(s.lat - lat, (s.lng - lng) * 0.8);
 const NEEDS = ['check', 'no_in', 'no_out'];
 const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
 const iso = x => `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}`;
@@ -77,7 +82,8 @@ export async function render(page, actions) {
   const editable = can('attendance.edit');
   const f = { view: 'cal', date: '', center: '', company: '', q: '', only: '', worker: '', need: '' };
   const onCal = () => f.view === 'cal' || f.view === 'week';
-  let data = null, today = '', loaded = '', waiting = [];
+  let data = null, today = '', loaded = '', waiting = [], spots = null, seen = null;
+  const drawn = new Map(); // 승인 요청 번호 → 이미 그린 지도 칸 (보기만 바꿀 때 다시 그리지 않게)
 
   // 휴대폰은 보기만: 엑셀 저장과 시트 연결은 PC 에서
   const sitesBtn = editable ? `<button type="button" class="btn" data-sites>${icon.pin}근무지 위치</button><button type="button" class="btn" data-shifts>${icon.clock}근무조 설정</button>` : '';
@@ -109,7 +115,7 @@ export async function render(page, actions) {
   async function load(force) {
     const ym = (f.date || iso(new Date())).slice(0, 7);
     if (force || loaded !== ym) {
-      if (editable) waiting = (await api('/attendance/requests')).items;
+      if (editable) { spots = await api('/attendance/requests'); waiting = spots.items; }
       data = await api('/attendance', { query: { from: shiftDay(`${ym}-01`, -13), to: shiftDay(monthEnd(ym), 6) } });
       loaded = ym; today = data.today;
       if (!f.date) f.date = today;
@@ -160,6 +166,7 @@ export async function render(page, actions) {
       if (v === '0' && !confirm('인정하지 않을까요? 이 기록은 근태에 들어가지 않습니다.')) return;
       try { await api(`/attendance/requests/${id}`, { method: 'POST', body: { approve: Number(v) } }); toast(v === '1' ? '인정했습니다.' : '인정하지 않았습니다.'); load(true); } catch (e) { fail(e); }
     }; });
+    drawSpots();
     body(m);
   }
 
@@ -167,8 +174,29 @@ export async function render(page, actions) {
   function waitBox() {
     if (!waiting.length) return '';
     return `<section class="card"><div class="card-h"><h2>승인할 출퇴근</h2><span class="pill orange">${waiting.length}</span></div><div class="card-b m-list">${waiting.map(x => `<div class="m-card"><span class="m-row"><b class="m-cust">${esc(x.name)}${x.company ? ` · ${esc(x.company)}` : ''}</b><b>${esc(mdhm(x.punched_at))} ${x.kind === 'in' ? '출근' : '퇴근'}</b></span>
-      <span class="sub">${x.place === 'out' ? `${esc(x.center)}에서 ${far(x.distance_m)}` : '위치 모름'}${x.accuracy_m != null ? ` · 휴대폰 오차 ${far(x.accuracy_m)}` : ''}</span><span>${esc(x.reason)}</span>
+      <span class="sub">${x.place === 'out' ? `${esc(x.center)}에서 ${far(x.distance_m)}` : '위치 모름'}${x.accuracy_m != null ? ` · 휴대폰 오차 ${far(x.accuracy_m)}` : ` · ${NO_SPOT[x.why] || '휴대폰이 위치를 보내지 않았습니다'}`}</span><span>${esc(x.reason)}</span>${spotBox(x)}
       <span class="m-row"><button type="button" class="btn" data-decide="${x.id}|0">인정 안 함</button><button type="button" class="btn primary" data-decide="${x.id}|1">인정</button></span></div>`).join('')}</div></section>`;
+  }
+
+  /** 찍은 곳 지도 (12-31 사용자). 이번 위치가 없으면 그 전에 마지막으로 찍은 곳을 보여 주고 이번 위치가 아니라고 적음 */
+  function spotBox(x) {
+    const p = x.at || x.last;
+    if (!p) return `<span class="sub">${x.accuracy_m != null ? '저장된 위치가 없어 지도를 보여 드릴 수 없습니다. 직원이 위치 저장에 동의하면 다음부터 나옵니다.' : '지도에 표시할 위치가 없습니다.'}</span>`;
+    if (!spots.map_key) return '';
+    return `${x.at ? '' : `<span class="sub o">이번에 찍은 위치가 아닙니다. 마지막으로 확인된 ${esc(mdhm(p.punched_at))} ${p.kind === 'in' ? '출근' : '퇴근'} 위치입니다.</span>`}<div class="dmap" data-map="spot" data-spot="${x.id}"></div>`;
+  }
+  /** 화면에 보일 때 그림 (지도 사용량을 아끼려고) */
+  function drawSpots() {
+    seen?.disconnect();
+    seen = new IntersectionObserver(list => list.forEach(({ isIntersecting, target: el }) => {
+      if (!isIntersecting) return;
+      seen.unobserve(el);
+      drawn.set(el.dataset.spot, el);
+      const x = waiting.find(w => String(w.id) === el.dataset.spot), p = x.at || x.last, lat = Number(p.lat), lng = Number(p.lng);
+      const near = spots.sites.map(s => ({ name: s.name, lat: Number(s.lat), lng: Number(s.lng), radius: Number(s.radius_m) })).sort((a, b) => gap(a, lat, lng) - gap(b, lat, lng))[0];
+      drawSpotMap(el, spots.map_key, { lat, lng, accuracy: Number(p.accuracy_m) || 0, name: `${x.name} ${x.at ? mdhm(p.punched_at).split(' ').pop() : mdhm(p.punched_at)}` }, near);
+    }));
+    page.querySelectorAll('[data-spot]').forEach(el => { const old = drawn.get(el.dataset.spot); if (old) el.replaceWith(old); else seen.observe(el); });
   }
 
   function notice(s) {

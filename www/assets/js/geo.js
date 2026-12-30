@@ -6,16 +6,19 @@ const WHY = {
   2: '지금 위치를 찾지 못했습니다. 휴대폰의 위치(GPS)가 켜져 있는지 확인해 주세요.',
   3: '위치를 찾는 데 시간이 오래 걸립니다. 창가나 바깥에서 다시 해 주세요.',
 };
-/** { lat, lng, accuracy, mock }. 안 되면 안내 문구를 담은 오류 */
-export function position() {
-  return new Promise((ok, no) => {
-    if (!navigator.geolocation) { no(new Error('이 브라우저는 위치를 알려 주지 않습니다.')); return; }
-    navigator.geolocation.getCurrentPosition(
-      async p => ok({ lat: p.coords.latitude, lng: p.coords.longitude, accuracy: Math.round(p.coords.accuracy), mock: await isMock() }),
-      e => no(new Error(WHY[e.code] || WHY[2])),
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
-    );
-  });
+const CODE = { 1: 'denied', 2: 'off', 3: 'slow' };
+const once = opt => new Promise((ok, no) => navigator.geolocation.getCurrentPosition(ok, no, opt));
+/**
+ * { lat, lng, accuracy, mock }. 안 되면 안내 문구와 까닭(why)을 담은 오류
+ * indoor: 건물 안이라 GPS 가 안 잡히면 와이파이·기지국 위치로 한 번 더 찾음 (12-31, 센터 안인데 '위치 모름'이 되던 것)
+ */
+export async function position({ indoor = false } = {}) {
+  if (!navigator.geolocation) throw Object.assign(new Error('이 브라우저는 위치를 알려 주지 않습니다.'), { why: 'none' });
+  try {
+    const p = await once({ enableHighAccuracy: true, timeout: 15000, maximumAge: 0 })
+      .catch(e => { if (!indoor || e.code === 1) throw e; return once({ enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 }); });
+    return { lat: p.coords.latitude, lng: p.coords.longitude, accuracy: Math.round(p.coords.accuracy), mock: await isMock() };
+  } catch (e) { throw Object.assign(new Error(WHY[e.code] || WHY[2]), { why: CODE[e.code] || 'off' }); }
 }
 /** 안드로이드 앱만: 방금 받은 위치가 '가짜 위치' 앱에서 온 것인지 휴대폰에 물어봄 */
 function isMock() {

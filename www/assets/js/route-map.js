@@ -4,6 +4,7 @@ let loading = null;
 let failed = false;
 
 const FAIL_TEXT = '지도를 불러오지 못했습니다. 잠시 뒤 다시 열어 보세요. 배차 등록은 그대로 됩니다.';
+const SPOT_FAIL = '지도를 불러오지 못했습니다. 잠시 뒤 다시 열어 보세요.';
 
 // 회색 빈 상자로 남지 않게 지도 칸 안에 짧은 안내를 보여 줌 (지도가 그려지면 지워짐)
 function note(el, text) {
@@ -16,7 +17,7 @@ function note(el, text) {
 
 function hideAll() {
   failed = true;
-  document.querySelectorAll('[data-map]').forEach(el => { if (!el.hidden) note(el, FAIL_TEXT); });
+  document.querySelectorAll('[data-map]').forEach(el => { if (!el.hidden) note(el, el.dataset.map === 'spot' ? SPOT_FAIL : FAIL_TEXT); });
 }
 
 // 네이버 지도는 인증에 실패하면 이 이름의 함수를 부름 (Client ID 오류, 웹 서비스 URL 미등록, Dynamic Map 사용 신청 전)
@@ -48,12 +49,12 @@ function load(key) {
 const COLOR = { o: '#0B2F6B', v: '#6B7280', d: '#C2410C' };
 const LABEL = { o: '상', v: '경', d: '하' };
 
-function pin(kind, name) {
+function pin(kind, name, text = LABEL[kind] || '') {
   const wrap = document.createElement('div');
   wrap.className = 'map-pin';
   const dot = document.createElement('b');
   dot.style.background = COLOR[kind] || COLOR.v;
-  dot.textContent = LABEL[kind] || '';
+  dot.textContent = text;
   const label = document.createElement('span');
   label.textContent = name || '';
   wrap.append(dot, label);
@@ -103,4 +104,28 @@ const PAD = { top: 36, right: 36, bottom: 36, left: 36 };
 /** 장소가 바뀌어 지금 지도가 맞지 않을 때 */
 export function hideRouteMap(el) {
   if (el) el.hidden = true;
+}
+
+/** 출퇴근을 찍은 곳 (12-31 사용자). spot = { lat, lng, accuracy, name }, site = { lat, lng, radius, name } 가까운 근무지. 근무지는 반경, 찍은 곳은 휴대폰 오차를 원으로 그림 */
+export async function drawSpotMap(el, key, spot, site) {
+  if (failed || !key) { note(el, SPOT_FAIL); return; }
+  note(el, '지도를 불러오는 중…');
+  let maps;
+  try { maps = await load(key); } catch { note(el, SPOT_FAIL); return; }
+  if (failed || !el.isConnected) { if (failed) note(el, SPOT_FAIL); return; }
+  const at = new maps.LatLng(spot.lat, spot.lng), bounds = new maps.LatLngBounds(at, at);
+  const map = new maps.Map(el, { center: at, zoom: 16, scrollWheel: false, zoomControl: true, zoomControlOptions: { position: maps.Position.TOP_RIGHT, style: maps.ZoomControlStyle.SMALL }, mapDataControl: false, logoControlOptions: { position: maps.Position.BOTTOM_LEFT } });
+  const put = (p, kind, text, name, z) => new maps.Marker({ map, position: p, title: name, zIndex: z, icon: { content: pin(kind, name, text), anchor: new maps.Point(11, 11) } });
+  const ring = (center, radius, color) => {
+    if (!radius) return;
+    const c = new maps.Circle({ map, center, radius, strokeColor: color, strokeOpacity: 0.7, strokeWeight: 1.5, fillColor: color, fillOpacity: 0.1 }).getBounds();
+    bounds.extend(c.getMin()); bounds.extend(c.getMax());
+  };
+  if (site) {
+    const p = new maps.LatLng(site.lat, site.lng);
+    bounds.extend(p); ring(p, site.radius, COLOR.o); put(p, 'o', '센', site.name, 1);
+  }
+  ring(at, spot.accuracy, COLOR.d); put(at, 'd', '', spot.name, 2);
+  map.fitBounds(bounds, PAD);
+  note(el, '');
 }

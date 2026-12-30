@@ -21,6 +21,7 @@ $router->add('POST', '/attendance/push', [AttendanceController::class, 'push'], 
 // 앱에서 출퇴근 찍기: 로그인한 직원 본인 것만 (컨트롤러에서 외부 계정은 막음)
 $router->add('GET', '/attendance/me', [PunchController::class, 'me']);
 $router->add('POST', '/attendance/consent', [PunchController::class, 'consent']);
+$router->add('POST', '/attendance/consent/point', [PunchController::class, 'consentPoint']);
 $router->add('POST', '/attendance/punch', [PunchController::class, 'punch']);
 $router->add('POST', '/attendance/punch/{id}/reason', [PunchController::class, 'reason']);
 $router->add('GET', '/attendance/requests', [PunchController::class, 'requests'], 'attendance.edit');
