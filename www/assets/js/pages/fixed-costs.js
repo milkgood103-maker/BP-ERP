@@ -5,6 +5,7 @@ import { BASE, canSplit, isExtra, layoutOf, nextExtra, splitRows, term, visible,
 import { compare, groupQuotes, lineKey, linkKeys, quoteList, scopeQuotes, score } from '../fixed-quotes.js';
 import { FEE_NAME, isPalletLine, palletLines } from '../fixed-pallet.js';
 import { amounts, isMealLine, mealLines } from '../fixed-meals.js';
+import { deltaText, yearDelta } from '../fixed-year.js';
 import { settleMonth } from '../settle-import.js';
 import { download } from '../xlsx.js';
 import { ymText } from './faults.js';
@@ -73,29 +74,39 @@ export async function render(page, actions) {
 
   function years() {
     const ms = Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`);
-    const table = (title, rows, subs = []) => {
+    /* 세 표의 달 칸을 같은 너비로 맞춤 (12-31) */
+    const cols = names => `<colgroup>${names.map(w => `<col style="width:${w}px">`).join('')}${ms.map(() => '<col>').join('')}<col style="width:108px"></colgroup>`;
+    const diff = yearDelta({ categories: [...r.prev.categories, ...r.categories], fees: [...r.prev.fees, ...r.fees], qty: [...r.prev.qty, ...r.qty] });
+    /* 전월 대비 (12-31 사용자): 비용이 늘면 빨강 ▲, 줄면 초록 ▼. 견줄 수 없는 달은 비율을 내지 않음 */
+    const rate = d => !d ? '' : d.skip ? `<div class="fy-d" title="${esc(d.why)}">${d.skip}</div>` : `<div class="fy-d ${d.pct >= 0.05 ? 'up' : d.pct <= -0.05 ? 'down' : ''}">${deltaText(d.pct)}</div>`;
+    const table = (title, rows, subs = [], d = null) => {
       const by = new Map();
       rows.forEach(x => { if (!by.has(x.k)) by.set(x.k, { k: x.k, name: x.name, m: {} }); by.get(x.k).m[x.ym] = x; });
-      const inner = k => Object.keys(FEE_NAME).map(f => [f, subs.filter(s => s.k === k && s.fee === f)]).filter(x => x[1].length).map(([f, l]) => `<tr style="background:#FAFBFC"><td style="padding-left:28px;white-space:nowrap"><span class="sub">└</span> ${FEE_NAME[f]}</td>${ms.map(m => { const s = l.find(z => z.ym === m); return s ? `<td class="r"><span${s.open ? ' style="color:var(--orange)" title="확정 전"' : ''}>${won(s.won)}</span></td>` : cell(0); }).join('')}<td class="r">${won(add(l.map(s => s.won)))}</td></tr>`).join('');
-      const list = [...by.values()], add = v => v.reduce((a, x) => a + x, 0), cell = v => `<td class="r">${v ? won(v) : '<span class="sub">—</span>'}</td>`;
-      return `<div class="scroll-x"><table class="t tight"><thead><tr><th>${title}</th>${ms.map(m => `<th class="r">${Number(m.slice(5))}월</th>`).join('')}<th class="r">합계</th></tr></thead><tbody>
-        ${list.map(x => `<tr><td><b>${esc(x.name)}</b></td>${ms.map(m => x.m[m] ? `<td class="r"><span${x.m[m].open ? ' style="color:var(--orange)" title="확정 전"' : ''}>${won(x.m[m].won)}</span></td>` : cell(0)).join('')}<td class="r"><b>${won(add(Object.values(x.m).map(v => v.won)))}</b></td></tr>${inner(x.k)}`).join('')}
-        <tr style="background:#FAFBFC"><td><b>합계</b></td>${ms.map(m => cell(add(list.map(x => x.m[m]?.won || 0)))).join('')}<td class="r"><b>${won(add(rows.map(x => x.won)))}</b></td></tr></tbody></table></div>`;
+      const inner = k => Object.keys(FEE_NAME).map(f => [f, subs.filter(s => s.k === k && s.fee === f)]).filter(x => x[1].length).map(([f, l]) => `<tr style="background:#FAFBFC"><td style="padding-left:28px;white-space:nowrap"><span class="sub">└</span> ${FEE_NAME[f]}</td>${ms.map(m => { const s = l.find(z => z.ym === m); return s ? `<td class="r"><span${s.open ? ' style="color:var(--orange)" title="확정 전"' : ''}>${won(s.won)}</span>${d ? rate(d.fee(k, f, m)) : ''}</td>` : cell(0); }).join('')}<td class="r">${won(add(l.map(s => s.won)))}</td></tr>`).join('');
+      const list = [...by.values()], add = v => v.reduce((a, x) => a + x, 0), cell = (v, more = '') => `<td class="r">${v ? won(v) + more : '<span class="sub">—</span>'}</td>`;
+      return `<div class="scroll-x"><table class="t tight fy">${cols([190])}<thead><tr><th>${title}</th>${ms.map(m => `<th class="r">${Number(m.slice(5))}월</th>`).join('')}<th class="r">합계</th></tr></thead><tbody>
+        ${list.map(x => `<tr><td><b>${esc(x.name)}</b></td>${ms.map(m => x.m[m] ? `<td class="r"><span${x.m[m].open ? ' style="color:var(--orange)" title="확정 전"' : ''}>${won(x.m[m].won)}</span>${d ? rate(d.category(x.k, m)) : ''}</td>` : cell(0)).join('')}<td class="r"><b>${won(add(Object.values(x.m).map(v => v.won)))}</b></td></tr>${inner(x.k)}`).join('')}
+        <tr style="background:#FAFBFC"><td><b>합계</b></td>${ms.map(m => cell(add(list.map(x => x.m[m]?.won || 0)), d ? rate(d.total(m)) : '')).join('')}<td class="r"><b>${won(add(rows.map(x => x.won)))}</b></td></tr></tbody></table></div>`;
     };
     /* 운영 수량 (12-31 사용자): 대수는 열두 달을 더하면 뜻이 없어 적은 달의 월평균. 한 구분에 업체가 여럿이면 구분 합계를 먼저 */
     const counts = () => {
       const cats = new Map();
       r.qty.forEach(x => { if (!cats.has(x.category)) cats.set(x.category, new Map()); const c = cats.get(x.category); if (!c.has(x.k)) c.set(x.k, { name: x.firm, m: {} }); c.get(x.k).m[x.ym] = x; });
       const row = (label, m, top) => { const v = Object.values(m); return `<tr${top ? ' style="background:#FAFBFC"' : ''}>${label}${ms.map(k => `<td class="r">${m[k] ? `<span${m[k].open ? ' style="color:var(--orange)" title="확정 전"' : ''}>${comma(m[k].n)}</span>` : '<span class="sub">—</span>'}</td>`).join('')}<td class="r"><b>${comma(Math.round(v.reduce((a, x) => a + x.n, 0) / v.length * 10) / 10)}</b></td></tr>`; };
-      return `<div class="scroll-x"><table class="t tight"><thead><tr><th>구분</th><th>업체</th>${ms.map(m => `<th class="r">${Number(m.slice(5))}월</th>`).join('')}<th class="r">월평균</th></tr></thead><tbody>${[...cats].map(([c, firms]) => {
+      return `<div class="scroll-x"><table class="t tight fy">${cols([76, 114])}<thead><tr><th>구분</th><th>업체</th>${ms.map(m => `<th class="r">${Number(m.slice(5))}월</th>`).join('')}<th class="r">월평균</th></tr></thead><tbody>${[...cats].map(([c, firms]) => {
         const list = [...firms.values()], all = {};
         list.forEach(f => Object.values(f.m).forEach(x => { const a = all[x.ym] ||= { n: 0, open: 0 }; a.n = Math.round((a.n + x.n) * 100) / 100; a.open ||= x.open; }));
         return (list.length > 1 ? row(`<td><b>${esc(c)}</b></td><td><b>합계</b></td>`, all, true) : '') + list.map(f => row(`<td>${list.length > 1 ? '' : `<b>${esc(c)}</b>`}</td><td>${esc(f.name)}</td>`, f.m)).join('');
       }).join('')}</tbody></table></div>`;
     };
-    page.innerHTML = `<section class="card"><div class="card-h">${seg()}<div class="spacer"></div><span class="sub">공급가 기준 · 주황색은 확정 전</span></div>${r.partners.length ? table('구분', r.categories, r.fees) : `<div class="empty">${esc(year)}년에 적은 고정비가 없습니다.</div>`}</section>
-      ${r.partners.length ? `<section class="card"><div class="card-h"><h2>업체별</h2></div>${table('업체', r.partners, r.firm_fees)}</section>` : ''}
-      ${r.qty.length ? `<section class="card"><div class="card-h"><h2>운영 수량</h2><div class="spacer"></div><span class="sub">정산서 품목의 수량 합계 · 정산서를 맞춰 본 파레트는 월말 재고 · 월평균은 정산서를 적은 달만</span></div>${counts()}</section>` : ''}`;
+    /* 순서 (12-31 사용자): 운영 수량 → 구분별(전월 대비) → 업체별 */
+    const parts = [
+      r.qty.length && ['운영 수량', '정산서 품목의 수량 합계 · 정산서를 맞춰 본 파레트는 월말 재고 · 월평균은 정산서를 적은 달만', counts()],
+      r.partners.length && ['구분별 금액', '공급가 기준 · 금액 아래는 전월 대비 · 두 달의 업체와 구분이 같을 때만 비교', table('구분', r.categories, r.fees, diff)],
+      r.partners.length && ['업체별 금액', '공급가 기준', table('업체', r.partners, r.firm_fees)],
+    ].filter(Boolean);
+    page.innerHTML = `<section class="card"><div class="card-h"${parts.length ? ' style="border-bottom:0"' : ''}>${seg()}<div class="spacer"></div><span class="sub">주황색은 확정 전</span></div>${parts.length ? '' : `<div class="empty">${esc(year)}년에 적은 고정비가 없습니다.</div>`}</section>
+      ${parts.map(([h, note, body]) => `<section class="card"><div class="card-h"><h2>${h}</h2><div class="spacer"></div><span class="sub">${note}</span></div>${body}</section>`).join('')}`;
     tabs();
   }
 

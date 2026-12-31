@@ -93,19 +93,25 @@ class FixedController
             throw new HttpException(422, '연도를 확인해 주세요.');
         }
         $between = ["$year-01", "$year-12"];
+        /* 1월의 전월 대비 증감률에 쓰는 지난해 12월. 표와 합계에는 들어가지 않게 따로 줌 (12-31) */
+        $last = array_fill(0, 2, ((int)$year - 1) . '-12');
         $num = fn(array $rows) => array_map(fn($r) => ['won' => (int)$r['won'], 'open' => (int)$r['open']] + $r, $rows);
+        $categories = fn(array $range) => $num(Db::all('SELECT l.category AS k, l.category AS name, b.ym, SUM(l.supply) AS won, MAX(b.confirmed_at IS NULL) AS open
+                FROM fixed_cost_lines l JOIN fixed_cost_bills b ON b.id = l.bill_id WHERE b.ym BETWEEN ? AND ? GROUP BY l.category, b.ym ORDER BY l.category', $range));
+        $fees = fn(array $range) => $num(Db::all('SELECT l.category AS k, l.fee, b.ym, SUM(l.supply) AS won, MAX(b.confirmed_at IS NULL) AS open
+                FROM fixed_cost_lines l JOIN fixed_cost_bills b ON b.id = l.bill_id WHERE b.ym BETWEEN ? AND ? AND l.fee IS NOT NULL GROUP BY l.category, l.fee, b.ym', $range));
+        $qty = fn(array $range) => array_map(fn($r) => ['n' => (float)$r['n'], 'won' => (int)$r['won'], 'open' => (int)$r['open']] + $r, Db::all('SELECT l.category, b.partner_id AS k, MAX(COALESCE(' . self::NAME . ', b.partner_name)) AS firm, b.ym, IF(l.category = \'파레트\' AND MAX(b.stock_close) IS NOT NULL, MAX(b.stock_close), SUM(l.qty)) AS n, SUM(l.supply) AS won, MAX(b.confirmed_at IS NULL) AS open
+                FROM fixed_cost_lines l JOIN fixed_cost_bills b ON b.id = l.bill_id LEFT JOIN partners p ON p.id = b.partner_id
+                WHERE b.ym BETWEEN ? AND ? AND COALESCE(l.price, 0) >= 0 GROUP BY l.category, b.partner_id, b.ym ORDER BY l.category, firm, b.partner_id', $range));
         return ['year' => $year,
             'partners' => $num(Db::all('SELECT b.partner_id AS k, COALESCE(' . self::NAME . ', b.partner_name) AS name, b.ym, b.supply AS won, b.confirmed_at IS NULL AS open
                 FROM fixed_cost_bills b LEFT JOIN partners p ON p.id = b.partner_id WHERE b.ym BETWEEN ? AND ? ORDER BY name, b.partner_id', $between)),
-            'categories' => $num(Db::all('SELECT l.category AS k, l.category AS name, b.ym, SUM(l.supply) AS won, MAX(b.confirmed_at IS NULL) AS open
-                FROM fixed_cost_lines l JOIN fixed_cost_bills b ON b.id = l.bill_id WHERE b.ym BETWEEN ? AND ? GROUP BY l.category, b.ym ORDER BY l.category', $between)),
-            'fees' => $num(Db::all('SELECT l.category AS k, l.fee, b.ym, SUM(l.supply) AS won, MAX(b.confirmed_at IS NULL) AS open
-                FROM fixed_cost_lines l JOIN fixed_cost_bills b ON b.id = l.bill_id WHERE b.ym BETWEEN ? AND ? AND l.fee IS NOT NULL GROUP BY l.category, l.fee, b.ym', $between)),
+            'categories' => $categories($between),
+            'fees' => $fees($between),
             'firm_fees' => $num(Db::all('SELECT b.partner_id AS k, l.fee, b.ym, SUM(l.supply) AS won, MAX(b.confirmed_at IS NULL) AS open
                 FROM fixed_cost_lines l JOIN fixed_cost_bills b ON b.id = l.bill_id WHERE b.ym BETWEEN ? AND ? AND l.fee IS NOT NULL GROUP BY b.partner_id, l.fee, b.ym', $between)),
-            'qty' => array_map(fn($r) => ['n' => (float)$r['n'], 'open' => (int)$r['open']] + $r, Db::all('SELECT l.category, b.partner_id AS k, MAX(COALESCE(' . self::NAME . ', b.partner_name)) AS firm, b.ym, IF(l.category = \'파레트\' AND MAX(b.stock_close) IS NOT NULL, MAX(b.stock_close), SUM(l.qty)) AS n, MAX(b.confirmed_at IS NULL) AS open
-                FROM fixed_cost_lines l JOIN fixed_cost_bills b ON b.id = l.bill_id LEFT JOIN partners p ON p.id = b.partner_id
-                WHERE b.ym BETWEEN ? AND ? AND COALESCE(l.price, 0) >= 0 GROUP BY l.category, b.partner_id, b.ym ORDER BY l.category, firm, b.partner_id', $between))];
+            'qty' => $qty($between),
+            'prev' => ['categories' => $categories($last), 'fees' => $fees($last), 'qty' => $qty($last)]];
     }
 
     /** 한 업체의 한 달. 아직 없으면 지난번 품목·단가를 가져와 보여 줌(저장은 안 함) */
