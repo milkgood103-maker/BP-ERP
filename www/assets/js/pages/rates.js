@@ -1,6 +1,7 @@
 // 수송 단가: 노선(상차지·경유지·하차지) 하나에 수송협력사 단가·목표단가가 공통, 그 안에 고객사·1차 협력사 단가를 더함 (12-21, 12-31 사용자 요청)
 // 예전 한 줄 단가(엑셀 일괄 등록)는 아래 "개별 단가"에 그대로 보임
 import { api, can, state, esc, fail, formData, icon, lookups, modal, nameOptions, options, showErrors, toast, today, won } from '../core.js';
+import { combo } from '../combo.js';
 import { arrange, DEFAULTS, firstOf, saleOf, targetOf } from '../rate-rules.js';
 import { addrField, addressRow, bindAddr, bindPlace, placeList, regionLabel, searchAddress } from '../address.js';
 
@@ -39,7 +40,11 @@ export async function render(page, actions) {
   <section class="card scroll-x" data-list></section>
   </div>`;
   const sfBox = page.querySelector('[data-sf]');
-  sfBox.addEventListener('change', e => { if (e.target.type === 'checkbox') return; sf[e.target.name] = e.target.name === 'customer_id' ? e.target.value : e.target.value.trim(); loadSets(); });
+  // 고객사는 센터처럼 이름을 적어 찾음 (12-31 사용자). 상호명으로 적어도 찾고, 비우면 전체·공통
+  const custFull = o => (L.partners || []).find(p => String(p.customer_id) === o.value)?.full_name || '';
+  const custCombo = sel => combo(sel, { extra: custFull });
+  custCombo(sfBox.querySelector('[name=customer_id]'));
+  sfBox.addEventListener('change', e => { if (e.target.type === 'checkbox' || !e.target.name) return; sf[e.target.name] = e.target.name === 'customer_id' ? e.target.value : e.target.value.trim(); loadSets(); });
   let sqt; ['q', 'from', 'to'].forEach(n => sfBox.querySelector(`[name=${n}]`).addEventListener('input', e => { sf[n] = e.target.value.trim(); clearTimeout(sqt); sqt = setTimeout(loadSets, 300); }));
   sfBox.querySelector('[name=both]').addEventListener('change', e => { sf.both = e.target.checked ? 1 : ''; loadSets(); });
   const rf = page.querySelectorAll('.filters')[1];
@@ -331,6 +336,7 @@ export async function render(page, actions) {
     </form>`, { wide: true, footer: `${r.id && canBuy ? '<button type="button" class="btn warn" data-del style="margin-right:auto">노선 삭제</button>' : ''}<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>저장</button>` });
     m.el.classList.add('xwide');
     const form = m.el.querySelector('[data-f]');
+    custCombo(form.customer_id);
     // 고객사 줄 (탭 하나 = 고객사 + 1차 협력사). 표의 계약단가·1차 칸은 지금 보는 줄 것
     const FIELDS = ['customer_id', 'contract_partner_id', 'first_carrier_id', 'valid_from', 'valid_to', 'memo'];
     const line = () => lines[cur];
@@ -348,7 +354,7 @@ export async function render(page, actions) {
     form.querySelector('[data-tabs]').addEventListener('click', e => {
       const t = e.target.closest('[data-tab]');
       if (t) { if (+t.dataset.tab === cur) return; readTable(); readLine(); cur = +t.dataset.tab; showLine(); return; }
-      if (e.target.closest('[data-tab-add]')) { readTable(); readLine(); lines.push(freshLine()); cur = lines.length - 1; showLine(); form.customer_id.focus(); return; }
+      if (e.target.closest('[data-tab-add]')) { readTable(); readLine(); lines.push(freshLine()); cur = lines.length - 1; showLine(); form.customer_id.previousElementSibling.querySelector('input').focus(); return; }
       if (e.target.closest('[data-tab-rm]')) {
         if (line().id && !confirm(`${custName(line())} 단가를 뺄까요? 저장을 누르면 지워지고, 배차에 쓰인 단가는 기록으로 남습니다.`)) return;
         readTable(); readLine();
