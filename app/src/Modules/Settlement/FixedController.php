@@ -51,6 +51,13 @@ class FixedController
             WHERE b.ym IN (?, ?) AND COALESCE(l.price, 0) >= 0 GROUP BY b.ym, b.partner_id, l.category ORDER BY MIN(l.sort)', [$ym, $before]) as $q) {
             $qty[$q['ym']][(int)$q['partner_id']][$q['category']] = (float)$q['n'];
         }
+        foreach ([$ym => $bills, $before => $last] as $m => $list) { // 정산서를 맞춰 본 파레트는 품목이 월 합계 금액이라 월말 재고를 씀 (172)
+            foreach ($list as $id => $b) {
+                if ($b['stock_close'] !== null) {
+                    $qty[$m][$id] = ['파레트' => (int)$b['stock_close']] + ($qty[$m][$id] ?? []);
+                }
+            }
+        }
         $rows = [];
         $ids = array_keys($bills) ?: [0];
         $in = implode(',', $ids);
@@ -64,7 +71,7 @@ class FixedController
         foreach ($seen as $id => $name) {
             $b = $bills[$id] ?? null;
             $l = $last[$id] ?? null;
-            $rows[] = ['partner_id' => $id, 'name' => $name, 'qty' => (object)($qty[$ym][$id] ?? []), 'last_qty' => (object)($qty[$before][$id] ?? []), 'last' => $l ? (int)$l['supply'] : null, 'categories' => self::names(($b ?? $l)['categories'] ?? '')]
+            $rows[] = ['partner_id' => $id, 'name' => $name, 'qty' => (object)($qty[$ym][$id] ?? []), 'stock' => ($b['stock_close'] ?? null) !== null, 'last_qty' => (object)($qty[$before][$id] ?? []), 'last' => $l ? (int)$l['supply'] : null, 'categories' => self::names(($b ?? $l)['categories'] ?? '')]
                 + ($b ? self::head($b) + ['files' => (int)$b['files'], 'blanks' => (int)$b['blanks']] : ['id' => null, 'status' => 'none']);
         }
         return ['ym' => $ym, 'items' => $rows, 'last_total' => array_sum(array_map(fn($b) => (int)$b['supply'], $last)), 'can_edit' => Auth::can('fixed.edit')];
@@ -85,7 +92,7 @@ class FixedController
                 FROM fixed_cost_bills b LEFT JOIN partners p ON p.id = b.partner_id WHERE b.ym BETWEEN ? AND ? ORDER BY name, b.partner_id', $between)),
             'categories' => $num(Db::all('SELECT l.category AS k, l.category AS name, b.ym, SUM(l.supply) AS won, MAX(b.confirmed_at IS NULL) AS open
                 FROM fixed_cost_lines l JOIN fixed_cost_bills b ON b.id = l.bill_id WHERE b.ym BETWEEN ? AND ? GROUP BY l.category, b.ym ORDER BY l.category', $between)),
-            'qty' => array_map(fn($r) => ['n' => (float)$r['n'], 'open' => (int)$r['open']] + $r, Db::all('SELECT l.category, b.partner_id AS k, MAX(COALESCE(' . self::NAME . ', b.partner_name)) AS firm, b.ym, SUM(l.qty) AS n, MAX(b.confirmed_at IS NULL) AS open
+            'qty' => array_map(fn($r) => ['n' => (float)$r['n'], 'open' => (int)$r['open']] + $r, Db::all('SELECT l.category, b.partner_id AS k, MAX(COALESCE(' . self::NAME . ', b.partner_name)) AS firm, b.ym, IF(l.category = \'파레트\' AND MAX(b.stock_close) IS NOT NULL, MAX(b.stock_close), SUM(l.qty)) AS n, MAX(b.confirmed_at IS NULL) AS open
                 FROM fixed_cost_lines l JOIN fixed_cost_bills b ON b.id = l.bill_id LEFT JOIN partners p ON p.id = b.partner_id
                 WHERE b.ym BETWEEN ? AND ? AND COALESCE(l.price, 0) >= 0 GROUP BY l.category, b.partner_id, b.ym ORDER BY l.category, firm, b.partner_id', $between))];
     }
@@ -102,7 +109,7 @@ class FixedController
         $old = $prev ? self::lines((int)$prev['id']) : [];
         $used = fn(string $col) => array_column(Db::all("SELECT DISTINCT $col AS x FROM fixed_cost_lines WHERE $col IS NOT NULL ORDER BY 1 LIMIT 300"), 'x');
         return ['ym' => $ym, 'partner_id' => $pid, 'name' => $name, 'layout' => json_decode((string)Db::value('SELECT layout FROM fixed_cost_layouts WHERE partner_id = ?', [$pid]), true), 'prev' => $prev ? ['ym' => $prev['ym'], 'lines' => $old] : null,
-            'months' => self::months($pid, $ym), 'can_edit' => Auth::can('fixed.edit'), 'centers' => ProfitController::centers(), 'items' => $used('item'),
+            'months' => self::months($pid, $ym), 'pallet_prev' => self::palletPrev($pid, $ym), 'pallet' => $b ? json_decode((string)$b['pallet'], true) : null, 'can_edit' => Auth::can('fixed.edit'), 'centers' => ProfitController::centers(), 'items' => $used('item'),
             'categories' => array_values(array_unique([...self::CATEGORIES, ...$used('category')]))]
             + ($b ? self::head($b) + ['lines' => self::lines((int)$b['id']), 'files' => self::files((int)$b['id'])] : ['id' => null, 'status' => 'none', 'version' => 0, 'vat_manual' => 0, 'vat' => 0, 'memo' => null, 'lines' => $old, 'files' => []]);
     }
@@ -140,7 +147,7 @@ class FixedController
             if ($b && $b['confirmed_at']) {
                 throw new HttpException(409, '확정한 고정비입니다. 확정을 풀고 고쳐 주세요.');
             }
-            $data = ['partner_name' => $p['name'] ?? $b['partner_name'], 'vat_manual' => $manual, 'memo' => Input::str($in, 'memo', 500)] + $sum
+            $data = ['partner_name' => $p['name'] ?? $b['partner_name'], 'vat_manual' => $manual, 'memo' => Input::str($in, 'memo', 500)] + self::pallet($in['pallet'] ?? null, $ym) + $sum
                 + ($confirm ? ['confirmed_at' => date('Y-m-d H:i:s'), 'confirmed_by' => Auth::id()] : []);
             $before = [];
             if ($b) {
@@ -396,6 +403,69 @@ class FixedController
             Db::all('SELECT category, item, serial, start_on, end_on, center, qty, unit, price, tax, note, extra FROM fixed_cost_lines WHERE bill_id = ? ORDER BY sort, id', [$id]));
     }
 
+    /** 파레트 맞춰 보기의 자료: 화면(fixed-pallet.js)이 읽은 것에서 아는 모양의 숫자와 유형 이름만 남김 */
+    private static function pallet($in, string $ym): array
+    {
+        $none = ['pallet' => null, 'stock_open' => null, 'stock_close' => null];
+        if (!is_array($in)) {
+            return $none;
+        }
+        $int = fn($v) => is_int($v) || (is_float($v) && floor($v) === $v) ? max(-999999999, min(999999999, (int)$v)) : null;
+        $day = fn($d) => ctype_digit((string)$d) && checkdate((int)substr($ym, 5), (int)$d, (int)substr($ym, 0, 4));
+        $types = function ($list) use ($int) {
+            $out = [];
+            foreach (is_array($list) ? array_slice($list, 0, 50, true) : [] as $t => $q) {
+                if (preg_match('/^[\p{L}\p{N}._\-]{1,20}$/u', (string)$t)) {
+                    $out[$t] = $q === null ? null : $int($q);
+                }
+            }
+            return (object)$out;
+        };
+        $ins = $out = $stmt = null;
+        foreach (is_array($in['out'] ?? null) ? $in['out'] : [] as $d => $x) {
+            $day($d) && $out[(int)$d] = $types($x);
+        }
+        foreach (is_array($in['ins'] ?? null) ? $in['ins'] : [] as $d => $x) {
+            $day($d) && $ins[(int)$d] = array_map($types, array_intersect_key(is_array($x) ? $x : [], ['in' => 1, 'ret' => 1]));
+        }
+        $s = is_array($in['stmt'] ?? null) ? $in['stmt'] : null;
+        if ($s && is_array($s['days'] ?? null) && $s['days']) {
+            $keys = ['in', 'out', 'ret', 'stock', 'trans', 'yard', 'freight', 'center', 'total'];
+            $days = [];
+            foreach ($s['days'] as $d => $x) {
+                if ($day($d)) {
+                    foreach ($keys as $k) {
+                        $days[(int)$d][$k] = $int($x[$k] ?? null) ?? throw new HttpException(422, '파레트 정산서의 날짜별 표를 다시 읽어 주세요.');
+                    }
+                }
+            }
+            if (!$days || (int)($s['month'] ?? 0) !== (int)substr($ym, 5)) {
+                throw new HttpException(422, '파레트 정산서의 달이 이 창과 다릅니다.');
+            }
+            ksort($days);
+            $totals = is_array($s['totals'] ?? null) ? array_map($int, array_intersect_key($s['totals'], array_flip($keys))) : null;
+            $stmt = ['year' => $int($s['year'] ?? null), 'month' => (int)$s['month'], 'open' => $int($s['open'] ?? null), 'days' => (object)$days, 'totals' => $totals, 'supply' => $int($s['supply'] ?? null)];
+        }
+        $prev = $int($in['prev'] ?? null);
+        if (!$stmt && !$out && !$ins && $prev === null) {
+            return $none;
+        }
+        $obj = fn($v) => $v === null ? null : (object)$v;
+        return ['pallet' => json_encode(['stmt' => $stmt, 'out' => $obj($out), 'ins' => $obj($ins), 'prev' => $prev], JSON_UNESCAPED_UNICODE),
+            'stock_open' => $stmt['open'] ?? null, 'stock_close' => $stmt ? end($days)['stock'] : null];
+    }
+
+    /** 바로 전달 정산서의 월말 재고와 마지막 날 구내용 */
+    private static function palletPrev(int $pid, string $ym): ?array
+    {
+        $b = Db::one('SELECT stock_close, pallet FROM fixed_cost_bills WHERE partner_id = ? AND ym = ? AND stock_close IS NOT NULL', [$pid, date('Y-m', strtotime("$ym-01 -1 month"))]);
+        if (!$b) {
+            return null;
+        }
+        $days = json_decode((string)$b['pallet'], true)['stmt']['days'] ?? [];
+        return ['stock' => (int)$b['stock_close'], 'yard' => $days ? (int)$days[max(array_keys($days))]['yard'] : null];
+    }
+
     /** 품목을 불러올 수 있는 이 업체의 다른 달 (12-31 사용자) */
     private static function months(int $pid, string $ym): array
     {
@@ -430,8 +500,8 @@ class FixedController
         if (!Auth::isInternal()) {
             throw new HttpException(403, '권한이 없습니다.');
         }
-        try { // 업로드 뒤 setup.php(169) 전
-            Db::value('SELECT serial FROM fixed_cost_lines LIMIT 1');
+        try { // 업로드 뒤 setup.php(172) 전
+            Db::value('SELECT stock_close FROM fixed_cost_bills LIMIT 1');
         } catch (\PDOException $e) {
             throw in_array($e->getCode(), ['42S02', '42S22'], true) ? new HttpException(409, '프로그램 업데이트(setup.php)를 마친 뒤 쓸 수 있습니다.') : $e;
         }
