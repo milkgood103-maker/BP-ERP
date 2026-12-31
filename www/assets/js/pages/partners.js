@@ -152,6 +152,18 @@ function bindAccount(form, p, editable) {
   draw();
 }
 
+/** 연락처를 적으면 카톡·문자 수신, 이메일을 적으면 이메일 수신을 저절로 체크 (12-31 사용자). 빈칸에서 처음 적을 때만 켜고 비우면 끔: 저장된 담당자를 열거나 번호만 고칠 때는 그대로, 직접 끈 것은 다시 켜지 않음 */
+function autoRecv(tr, key, recv) {
+  const input = tr.querySelector(`[data-k=${key}]`), box = tr.querySelector(`[data-k=${recv}]`);
+  let had = input.value.trim() !== '', off = false;
+  box.addEventListener('change', () => { off = !box.checked; });
+  input.addEventListener('input', () => {
+    const has = input.value.trim() !== '';
+    if (has !== had) box.checked = has && !off;
+    had = has;
+  });
+}
+
 /** 거래처 등록·수정 팝업. 배차 등록 팝업에서도 바로 띄움 (onSaved: 저장 뒤 할 일, onPhotos: 있으면 새 거래처에 [등록하고 사진 넣기]가 나오고 저장한 뒤 그 번호로 부름) */
 export function editPartner(p = newPartner(), { editable = can('master.edit'), onSaved, onPhotos } = {}) {
   const dis = editable ? '' : 'disabled';
@@ -212,6 +224,7 @@ export function editPartner(p = newPartner(), { editable = can('master.edit'), o
       <td style="text-align:center"><input type="checkbox" data-k="recv_kakao" ${c.recv_kakao == 1 ? 'checked' : ''} ${dis} aria-label="카톡·문자 수신"></td>
       <td>${editable ? `<button type="button" class="btn sm" data-del="${i}" aria-label="담당자 삭제">삭제</button>` : ''}</td></tr>`).join('');
     if (editable) tbody.querySelectorAll('[data-k=phone]').forEach(bindPhone);
+    if (editable) tbody.querySelectorAll('tr').forEach(tr => { autoRecv(tr, 'phone', 'recv_kakao'); autoRecv(tr, 'email', 'recv_email'); });
     tbody.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { readRows(); contacts.splice(Number(b.dataset.del), 1); if (!contacts.length) contacts.push({ is_primary: 1 }); drawRows(); });
   };
   drawRows();
