@@ -159,6 +159,9 @@ class Calc
     {
         $return = $section === 'return' ? '반품' : ''; // 반품비는 같은 품목이어도 택배비와 다른 계약 줄일 수 있음
         $section = self::base($section);
+        if ($section === 'parcel' && isset($row['shop'])) { // 구글 시트에서 온 줄: 품목명마다 정산등급 하나 (반품도 같은 단가)
+            return $row['shop'] . ' | ' . ($row['item'] ?? '');
+        }
         if (!$asIs && $section === 'parcel' && !empty($row['by_type']) && ($type = self::rowType($row)) !== null) { // 운임타입으로 매칭하는 고객사는 품목번호·택배사로 나누지 않음 (12-24 사용자 "운임타입만 가져와")
             return ($return !== '' ? "$return | " : '') . $type;
         }

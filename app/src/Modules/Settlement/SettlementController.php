@@ -238,16 +238,23 @@ class SettlementController
     public static function create(array $head, array $rows): int
     {
         $id = Db::insert('partner_settlements', $head + ['created_by' => Auth::id()]);
+        self::addRows($id, $rows);
+        Audit::log('settlement', 'partner_settlement', $id, 'create', ['ym' => $head['ym'], 'customer' => $head['customer_list'], 'category' => $head['category'], 'source' => $head['partner_name'], 'rows' => count($rows)]);
+        return $id;
+    }
+
+    /** 정산에 줄 넣기. @param array $rows create 와 같고, 일곱째는 구글 시트의 줄 열쇠(없으면 생략) */
+    public static function addRows(int $id, array $rows): void
+    {
+        $sheet = (bool)array_filter($rows, fn($r) => isset($r[6])); // 178 을 실행하기 전에도 다른 정산은 만들 수 있게
         foreach (array_chunk($rows, 200) as $part) {
             $p = [];
             foreach ($part as $r) {
                 [$sort, $section, $customer, $data, $billRow] = $r;
-                array_push($p, $id, $sort, $section, $customer, $data['order_no'] ?? null, $billRow, $r[5] ?? null, json_encode((object)$data, JSON_UNESCAPED_UNICODE));
+                array_push($p, $id, $sort, $section, $customer, $data['order_no'] ?? null, $billRow, $r[5] ?? null, json_encode((object)$data, JSON_UNESCAPED_UNICODE), ...($sheet ? [$r[6] ?? null] : []));
             }
-            Db::query('INSERT INTO partner_settlement_rows (settlement_id, sort, section, customer_name, order_no, bill_row_id, dispatch_id, data) VALUES ' . implode(',', array_fill(0, count($part), '(?,?,?,?,?,?,?,?)')), $p);
+            Db::query('INSERT INTO partner_settlement_rows (settlement_id, sort, section, customer_name, order_no, bill_row_id, dispatch_id, data' . ($sheet ? ', sheet_key' : '') . ') VALUES ' . implode(',', array_fill(0, count($part), $sheet ? '(?,?,?,?,?,?,?,?,?)' : '(?,?,?,?,?,?,?,?)')), $p);
         }
-        Audit::log('settlement', 'partner_settlement', $id, 'create', ['ym' => $head['ym'], 'customer' => $head['customer_list'], 'category' => $head['category'], 'source' => $head['partner_name'], 'rows' => count($rows)]);
-        return $id;
     }
 
     public function show(Request $req): array
@@ -260,6 +267,8 @@ class SettlementController
         } else {
             $r = self::evaluate($s);
             $r['choices'] = (object)$r['choices'];
+            $r['suggest'] = (object)$r['suggest'];
+            $r['sheet'] = SheetSource::gapCount($s, self::rows((int)$s['id']));
         }
         // 협력사 청구 단가와 정산 단가가 다른 주문 (12-24 사용자). 정산서 출력의 오차 창과 같은 계산
         $compare = [];
@@ -735,7 +744,7 @@ class SettlementController
     }
 
     /** 모든 줄을 지금 계약으로 계산 @return array{rows:array,summary:array,choices:array} */
-    private static function evaluate(array $s): array
+    public static function evaluate(array $s): array
     {
         $sender = $s['partner_name'];
         $rows = self::rows((int)$s['id']);
@@ -797,6 +806,13 @@ class SettlementController
                 $calc['dup'] = $dup;
             }
             $calc['contract_id'] = $contract['id'] ?? null;
+            if ($section === 'parcel') {
+                SheetSource::check($data, $raw, $calc, $contract['items']['parcel'] ?? []);
+                if (isset($data['shop']) && $contract && in_array('item', $calc['issues'], true)) {
+                    $unmapped[Calc::source($raw, $data)][] = $data;
+                    $lines[Calc::source($raw, $data)] = $contract['items']['parcel'] ?? [];
+                }
+            }
             if ($trip && !$trip['trip']) {
                 $calc['issues'] = ['tripgone'];
                 $calc['levels'] = array_map(fn($l) => ['amount' => null, 'known' => null] + $l, $calc['levels']);
@@ -847,7 +863,11 @@ class SettlementController
         }
         unset($grades);
         $out = self::orderNotes($out);
-        return ['rows' => $out, 'summary' => self::summary($out), 'vat' => ['on' => $vat, 'can' => $vatInfo['can']], 'by_type' => array_keys($byType ?? []), 'kinds' => (object)$kinds, 'choices' => array_map(fn($by) => array_values(array_unique(array_filter(array_merge(...array_values($by)), 'strlen'))), $choices)];
+        $suggest = [];
+        foreach ($unmapped ?? [] as $src => $list) { // 구글 시트로 만든 정산: 정산등급을 정하지 않은 품목의 추천
+            $suggest[$src] = SheetSource::suggest($list, $lines[$src]);
+        }
+        return ['rows' => $out, 'suggest' => $suggest, 'summary' => self::summary($out), 'vat' => ['on' => $vat, 'can' => $vatInfo['can']], 'by_type' => array_keys($byType ?? []), 'kinds' => (object)$kinds, 'choices' => array_map(fn($by) => array_values(array_unique(array_filter(array_merge(...array_values($by)), 'strlen'))), $choices)];
     }
 
     /** 계약 단가가 나오지 않는 까닭과 고칠 계약 (12-22 사용자 "계약단가도 안나오고"). 단가가 나왔으면 null @return array{0:string,1:?int}|null */
@@ -920,7 +940,7 @@ class SettlementController
             $raw = array_column(Db::all('SELECT r.id FROM carrier_bill_rows r JOIN carrier_bills b ON b.id = r.bill_id WHERE b.vat_included = 0 AND r.id IN (' . implode(',', array_map('intval', $ids)) . ')'), 'id', 'id');
             $net += array_diff_key(array_flip($ids), $raw);
         }
-        $mine = array_filter($parcel, fn($r) => $r['bill_row_id'] === null);
+        $mine = array_filter($parcel, fn($r) => $r['bill_row_id'] === null && ($r['sheet_key'] ?? null) === null); // 구글 시트의 줄에는 원자료 금액이 없음
         $masked = count(array_filter($mine, fn($r) => str_contains(self::json($r['data'])['recipient'] ?? '', '*')));
         $auto = $s['status'] !== 'confirmed' && $mine && (Calc::isCourier($s['partner_name']) || $masked * 2 > count($mine));
         $on = $s['vat_in'] === null ? $auto : (bool)$s['vat_in'];
@@ -1165,7 +1185,11 @@ class SettlementController
             }, 'subs' => self::json($r['subs'])];
         }
         $out = [];
+        $sheet = SheetSource::customer();
         foreach ($list as $c) {
+            if ($sheet !== null && $c['customer_name'] === $sheet && isset($c['items']['parcel'])) {
+                $c['items']['parcel'] = SheetSource::uniqueGrades($c['items']['parcel']);
+            }
             $out[$c['customer_name']][] = $c;
         }
         return $out;
@@ -1306,7 +1330,7 @@ class SettlementController
         return sha1(Calc::squash($src));
     }
 
-    private static function rows(int $id): array
+    public static function rows(int $id): array
     {
         return Db::all('SELECT * FROM partner_settlement_rows WHERE settlement_id = ? ORDER BY sort, id', [$id]);
     }
@@ -1324,6 +1348,9 @@ class SettlementController
             $cm = isset($data['cm']) ? (float)$data['cm'] : (is_numeric($size) && $size > 0 ? (float)$size : null);
             $type = Calc::parcelType($data['carrier'] ?? null, $size, $cm);
             $type = $type ? $type + ['need' => $type['type'] === null] : ['type' => $size === '' || is_numeric($size) ? null : $size, 'cm' => $cm, 'need' => $byType && ($size === '' || is_numeric($size))];
+            if (isset($data['shop'])) { // 구글 시트는 품목으로 단가를 찾으므로 타입이 없어도 됨
+                $type['need'] = false;
+            }
         }
         return ['id' => (int)$r['id'], 'no' => (int)$r['sort'] + 1, 'order' => self::orderKey($r, $data), 'section' => $r['section'], 'customer' => $r['customer_name'], 'data' => (object)$data,
             'src' => Calc::source($r['section'], $data + ['by_type' => $byType]), 'delivery_src' => Calc::deliverySource($data),
@@ -1355,12 +1382,12 @@ class SettlementController
         return $out;
     }
 
-    private static function touch(array $s): void
+    public static function touch(array $s): void
     {
         Db::update('partner_settlements', ['version' => (int)$s['version'] + 1], (int)$s['id']);
     }
 
-    private static function draft(int $id): array
+    public static function draft(int $id): array
     {
         $s = self::find($id, true);
         if ($s['status'] === 'confirmed') {

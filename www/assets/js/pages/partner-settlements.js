@@ -9,6 +9,7 @@ import { spent } from '../photo-box.js';
 import * as I from '../settle-import.js';
 import { editWords } from '../settle-words.js';
 import { bindSuggest, onePlace } from '../address.js';
+import { SHEET, settleSheetScript } from '../settle-sheet-script.js';
 
 /** 처리해야 확정할 수 있는 것 */
 const ISSUES = {
@@ -27,6 +28,7 @@ const ISSUES = {
   tripblank: ['배차 운임 없음', '수송 정산에 운임이 0원인 단계가 있습니다. 배차에 운임을 적으면 바로 반영됩니다. 계약 단가로 정산하려면 [계약대로]를 누르세요'],
   tripwho: ['협력사 확인', '배차의 협력사가 계약의 운송비 정산구조에 없어 지급 금액을 넣을 단계를 알 수 없습니다'],
   tripgone: ['배차 확인', '불러온 뒤 배차가 취소되거나 바뀌었습니다. 이 정산에서 뺄 운행이면 [제외]를 누르세요'],
+  noship: ['발송 확인', '구글 시트에 운송장번호가 없거나 비고에 취소가 적혀 있습니다. 실제로 보냈으면 [계약대로], 아니면 [제외]를 누르세요'],
   etc: ['금액 확인', '계약 단가가 없는 항목입니다. [실비로]나 [금액 입력]으로 정해 주세요'],
 };
 /** 원자료와 다른 점: 참고만 하고 정산 금액에는 영향 없음 */
@@ -41,6 +43,8 @@ const NOTES = {
   srcchanged: ['원자료 바뀜', '가져온 뒤 청구데이터에서 고객사, 반품 여부, 제외 여부가 바뀌었습니다. 정산에 넣을 주문인지 확인해 주세요'],
   tripchanged: ['수송 정산 바뀜', '확정한 뒤 배차의 금액이나 협력사, 고객사가 바뀌었습니다. 확정한 금액은 그대로입니다. 고치려면 확정을 해제하세요'],
   payterm: ['지불조건 확인', '신용인지 착불인지 정하지 않은 지불조건이라 청구율 100%로 계산했습니다'],
+  ask: ['시트 단가 다름', '구글 시트에 적힌 청구단가가 계약의 고객사 단가와 다릅니다. 정산은 계약 단가로 합니다'],
+  noask: ['시트 단가 미정', '구글 시트의 청구단가가 비어 있거나 "비용 확인필요"처럼 글자로 적혀 있습니다. 정산은 계약 단가로 합니다'],
   math: ['원자료 계산 오류', '원자료 안에서 단가 × 수량 × 청구율이 금액과 다릅니다'],
 };
 const infoOf = k => ISSUES[k] || NOTES[k];
@@ -175,6 +179,7 @@ async function upload(page, actions, [customer0, section0]) {
       <label class="field">고객사명 (필수)<select class="inp" data-customer aria-label="고객사명">${nameOptions(S.customers, st.customer, '고객사명 입력')}</select></label>
       <label class="field">청구 협력사명 (필수)<select class="inp" data-partner aria-label="청구 협력사명">${nameOptions(S.partners, '', '협력사명 입력')}</select><span class="sub" data-partner-note></span></label></div>
       <span class="sub">고객사와 카테고리마다 정산이 한 건씩 만들어집니다. 택배사가 여럿이면 파일마다 따로 올려 주세요. 먼저 만든 정산은 그대로 남고, 정산서 출력에서 합쳐집니다. 고객사 청구 금액과 1~4차 협력사 지급 금액은 등록한 계약으로 계산합니다.</span></div></section>
+    <div data-sheet-card></div>
     <div data-bills></div>
     <section class="card"><div class="card-h"><h2>2. 정산서 등록</h2><span class="sub" data-or></span></div><div class="card-b"><label class="drop-box"><b>정산서 엑셀 파일을 여기에 끌어다 놓으세요</b><span class="sub">눌러서 골라도 됩니다 · .xlsx, .csv</span><input type="file" data-file accept=".xlsx,.csv" aria-label="정산서 엑셀 파일"></label><span class="sub">${KEEP_NOTE} 정산에 쓰는 표에는 전화번호와 상세 주소를 저장하지 않고, 권역을 정하는 데 필요한 주소 앞부분만 남깁니다. 배송메세지와 기사메모에 적힌 전화번호, 현관 비밀번호, 동·호수는 가려서 저장합니다.</span></div></section>
     <div data-body class="stack-cards"></div>`;
@@ -183,9 +188,33 @@ async function upload(page, actions, [customer0, section0]) {
   const autoName = () => [st.customer, CATS.filter(([k]) => st.cats.has(k)).map(x => x[1]).join('·'), '양식'].filter(Boolean).join(' ');
   /** 청구데이터에서 가져오기. 고객사와 카테고리를 정하면 가져올 것이 있는지 바로 보여 줌 */
   const FROM_BILL = ['parcel', 'return', 'transport'];
-  let asked = 0;
+  let asked = 0, askedSheet = 0;
+  /** 구글 시트에서 가져오기 (12-31 사용자): 연결한 고객사의 택배비·반품비만 */
+  async function sheet() {
+    const box = $('[data-sheet-card]'), turn = ++askedSheet;
+    let r;
+    try { r = await api('/partner-settlements/sheet', { query: { ym: st.ym, customer: st.customer } }); } catch (e) { if (turn === askedSheet) toast(errText(e), true); return; }
+    if (turn !== askedSheet) return;
+    const link = actions.querySelector('[data-sheet-link]');
+    if (r.sheet.can && !link) { actions.insertAdjacentHTML('afterbegin', `<button type="button" class="btn" data-sheet-link>${icon.link}구글 시트 연결</button>`); actions.querySelector('[data-sheet-link]').onclick = () => sheetConnect(S.customers, sheet).catch(fail); }
+    const items = r.items.filter(x => st.cats.has(x.section));
+    box.innerHTML = '';
+    if (!items.length) return false;
+    const n = items.reduce((a, x) => a + x.cnt, 0), made = items.filter(x => x.made && x.cnt);
+    box.innerHTML = `<section class="card"><div class="card-h"><h2>2. 구글 시트에서 가져오기</h2><span class="sub">${esc(r.sheet.title || SHEET.name)} · ${ymText(st.ym)} · ${sheetTime(r.sheet)}</span></div>
+      <div class="scroll-x"><table class="t"><thead><tr><th>카테고리</th><th class="r">가져올 주문</th><th class="r">청구데이터와 운송장번호가 맞는 주문</th><th class="r">이미 정산에 넣은 주문</th></tr></thead><tbody>${items.map(x => `<tr><td><b>${esc(S.sections[x.section])}</b></td><td class="r">${won(x.cnt)}건</td><td class="r">${won(x.bills)}건</td><td class="r">${x.used ? `${won(x.used)}건` : '—'}</td></tr>`).join('')}</tbody></table></div>
+      <div class="card-b">${r.sheet.stale ? '<div class="notice">구글 시트에서 3시간 넘게 자료가 오지 않았습니다. 최근에 고친 내용이 빠져 있을 수 있습니다.</div>' : ''}${r.sheet.skipped ? `<div class="notice">시트에서 일자를 읽지 못한 줄이 ${won(r.sheet.skipped)}개 있어 빠졌습니다. 시트의 일자 칸을 확인해 주세요.</div>` : ''}${made.length ? `<div class="notice">${esc(made.map(x => S.sections[x.section]).join(', '))} 정산이 이미 있습니다. 시트에 늘어난 주문만 더하려면 그 정산을 열어 [시트와 맞추기]를 누르세요. 여기서 만들면 한 건이 추가됩니다.</div>` : ''}
+        <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><button type="button" class="btn primary" data-sheet-pull${n ? '' : ' disabled'}>${n ? `${won(n)}건 가져와 정산 만들기` : '새로 가져올 주문이 없습니다'}</button><span class="sub">정산은 계약 단가로 계산하고, 시트의 청구단가와 택배사 청구데이터는 대조에만 씁니다</span></div></div></section>`;
+    const btn = box.querySelector('[data-sheet-pull]');
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try { finish(await api('/partner-settlements/sheet', { method: 'POST', body: { ym: st.ym, customer: st.customer, sections: items.map(x => x.section) } })); }
+      catch (e) { toast(errText(e), true); sheet(); }
+    };
+    return true;
+  }
   async function bills() {
-    const box = $('[data-bills]'), sections = FROM_BILL.filter(k => st.cats.has(k)), turn = ++asked;
+    const linked = sheet(), box = $('[data-bills]'), sections = FROM_BILL.filter(k => st.cats.has(k)), turn = ++asked;
     box.innerHTML = ''; $('[data-or]').textContent = '';
     if (!sections.length || !st.customer || !st.ym || !can('transport.amount.sale') || !can('transport.amount.purchase')) return;
     // 택배비와 반품비는 따로 정산하므로, 하나만 골랐을 때 다른 쪽에 남은 건을 알려 줌
@@ -201,6 +230,7 @@ async function upload(page, actions, [customer0, section0]) {
       ${items.filter(x => x.extra_cnt).map(x => `<details class="ps-extra"><summary>고객사 정산서에만 있는 ${esc(S.sections[x.section])} ${won(x.extra_cnt)}건 확인</summary><span class="sub">협력사 정산서에서 짝을 찾지 못했습니다. 장소 표기만 다른 같은 운행이면 두 번 청구되니, 정말 빠진 것만 골라 주세요.${x.extra_cnt > x.extra.length ? ` ${won(x.extra.length)}건까지만 보입니다.` : ''}</span>
         <div class="scroll-x"><table class="t ps"><thead><tr><th></th><th>일자</th><th>번호</th><th>구간·품목</th><th>타입·톤수</th><th class="r">공급가</th></tr></thead><tbody>${x.extra.map(e => `<tr><td><input type="checkbox" data-extra="${e.id}" aria-label="${esc(e.date || '')} 함께 가져오기"></td><td>${esc(e.date?.slice(5) || '—')}</td><td>${esc(e.no || '—')}</td><td class="wrap">${esc([e.from, e.via, e.to].filter(Boolean).join(' → ') || e.item || '—')}</td><td>${esc(e.size || '—')}</td><td class="r">${won(e.supply)}</td></tr>`).join('')}</tbody></table></div></details>`).join('')}
       <div class="card-b">${left?.cnt ? `<div class="notice">${esc(S.sections[twin])}로 나눠 둔 ${won(left.cnt)}건(${won(left.supply)}원)이 있습니다. 함께 만들려면 위에서 [${esc(S.sections[twin])}]도 선택하세요.</div>` : ''}${made.length ? `<div class="notice">${esc(made.map(x => S.sections[x.section]).join(', '))} 정산이 이미 있습니다. 더 만들면 아직 넣지 않은 건으로 한 건이 추가됩니다.</div>` : ''}${trans?.hold ? `<div class="notice">비슷한 배차가 있어 같은 운행인지 정해야 하는 청구데이터 ${won(trans.hold)}건은 두 번 들어가지 않게 빼 두었습니다. <a href="#/carrier-bills/match/${st.ym}">배차와 맞추기</a>에서 정한 뒤 다시 여세요.</div>` : ''}${trans?.away ? `<div class="notice">청구데이터 ${won(trans.away)}건은 이은 배차가 다른 달이거나 당사 귀책이거나 청구처가 달라 넣지 않았습니다. <a href="#/carrier-bills/match/${st.ym}">배차와 맞추기</a>에서 볼 수 있습니다.</div>` : ''}<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><button type="button" class="btn primary" data-pull></button><span class="sub">${trans ? '배차는 수송 정산의 운임으로, 배차가 없는 운행은 계약 단가로 계산합니다' : '금액은 참고로만 쓰고, 정산은 계약 단가로 계산합니다'}</span></div></div></section>`;
+    linked.then(on => { if (on && turn === asked) box.querySelector('.card-b')?.insertAdjacentHTML('afterbegin', '<div class="notice">이 고객사는 위의 구글 시트에서 먼저 가져오세요. 같은 운송장번호는 시트 주문에 이어지고, 그 뒤 여기에 남는 건은 시트에 없는 운송장입니다.</div>'); });
     const btn = box.querySelector('[data-pull]'), label = () => { const n = count(); btn.disabled = !n; btn.textContent = n ? `${won(n)}건 가져와 정산 만들기` : '새로 가져올 건이 없습니다'; };
     box.querySelectorAll('[data-extra]').forEach(c => { c.onchange = label; });
     label();
@@ -379,6 +409,47 @@ async function upload(page, actions, [customer0, section0]) {
   }
 }
 
+const sheetTime = x => x.at ? `마지막으로 받은 시각 ${esc(x.at.slice(5, 16).replace('-', '/'))}` : '첫 전송을 기다리는 중';
+/** 구글 시트 연결: 코드를 한 번 붙여넣으면 30분마다 자동으로 받음 (대표·수석만) */
+async function sheetConnect(customers, done) {
+  const { sheet: c } = await api('/partner-settlements/sheet'), first = c.customer || (customers.includes('홈케어_택배') ? '홈케어_택배' : '');
+  const m = modal('구글 시트 연결', `
+    <div class="notice navy">${icon.link}<div>${c.connected ? `연결되어 있습니다. ${sheetTime(c)}` : `구글 시트 "${SHEET.name}"의 "${SHEET.tab}" 탭 주문을 정산 검증에서 씁니다. 시트를 공개하지 않아도 되고, 시트는 읽기만 합니다.`}</div></div>
+    <label class="field" style="max-width:280px">이 시트로 정산할 고객사<select class="inp" data-customer>${nameOptions(customers, first, '고객사 선택')}</select></label>
+    <section><b>연결 방법</b> <span class="sub">이 시트를 볼 수 있는 구글 계정으로 한 번만 합니다</span>
+      <ol style="margin:8px 0 0;padding-left:20px;line-height:1.9">
+        <li><button type="button" class="btn sm primary" data-key>${c.connected ? '새 코드 복사' : '코드 복사'}</button> ${c.connected ? '<span class="sub">새로 만들면 이전 코드는 멈춥니다</span>' : ''}</li>
+        <li><a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener">구글 Apps Script 새 프로젝트</a>를 엽니다.${c.connected ? ' 전에 만든 프로젝트가 있으면 새로 만들지 말고 <a href="https://script.google.com/home" target="_blank" rel="noopener">그 프로젝트</a>를 엽니다.' : ''}</li>
+        <li>적혀 있던 글을 모두 지우고 붙여넣은 뒤 저장합니다. 코드는 <b>const BP_ERP_URL</b>로 시작해야 합니다.</li>
+        <li>위쪽 함수 목록에서 <b>bpSheetConnect</b>를 고르고 <b>실행</b>을 누릅니다.</li>
+        <li>구글이 권한을 물으면 허용합니다. "확인하지 않은 앱"이 나오면 고급 › 이동을 누릅니다.</li>
+      </ol>
+      <textarea class="inp" data-code readonly rows="5" hidden style="margin-top:8px;font-family:monospace;font-size:12px" aria-label="연결 코드"></textarea>
+      <span class="sub">그 뒤로는 30분마다 지난달과 이번 달 주문을 자동으로 맞춥니다. 전화번호, 상세 주소, 고객 요청은 보내지 않습니다. 코드 안에 연결 키가 들어 있으니 카톡이나 메일로 보내거나 이 프로젝트를 공유하지 마세요.</span></section>`,
+  { wide: true, footer: `${c.connected ? '<button type="button" class="btn warn" data-drop>연결 끊기</button><span class="spacer"></span>' : ''}<button type="button" class="btn" data-close>닫기</button>` });
+  const q = k => m.el.querySelector(k);
+  q('[data-key]').onclick = async () => {
+    const code = q('[data-code]'), customer = q('[data-customer]');
+    if (!code.value) { // 이 창에서 이미 만들었으면 같은 코드를 다시 복사
+      if (!customer.value) { toast('이 시트로 정산할 고객사를 고르세요.', true); return; }
+      if (c.connected && !confirm('새 코드를 만들면 지금 쓰는 코드는 더 이상 보내지 못합니다. 계속할까요?')) return;
+      try {
+        const { key } = await api('/partner-settlements/sheet/key', { method: 'POST', body: { customer: customer.value } });
+        code.value = settleSheetScript(new URL('api/partner-settlements/sheet/push', location.href.split('#')[0]).href, key);
+      } catch (e) { return toast(errText(e), true); }
+      customer.disabled = true;
+      q('[data-key]').textContent = '코드 다시 복사';
+      done();
+    }
+    code.hidden = false; code.focus(); code.select();
+    try { await navigator.clipboard.writeText(code.value); toast('복사했습니다. Apps Script 프로젝트에 붙여넣으세요.'); } catch { toast('코드가 선택되어 있습니다. Ctrl+C로 복사하세요.'); }
+  };
+  q('[data-drop]')?.addEventListener('click', async () => {
+    if (!confirm('구글 시트에서 더 이상 주문을 받지 않습니다. 이미 받은 주문과 만든 정산은 남습니다. 연결을 끊을까요?')) return;
+    try { await api('/partner-settlements/sheet/key', { method: 'DELETE' }); m.close(); toast('연결을 끊었습니다.'); done(); } catch (e) { fail(e); }
+  });
+}
+
 /* ---------- 정산 한 건: 단계별 금액·주문 처리·확정 ---------- */
 async function detail(page, actions, id, from) {
   const NOFIND = { in: 'all', q: '', d1: '', d2: '', type: '' };
@@ -422,11 +493,24 @@ async function detail(page, actions, id, from) {
     </section>
     ${stageCard()}
     ${['srcgone', 'srcchanged', 'tripchanged'].filter(withIssue).map(k => `<div class="notice">${NOTES[k][0]} ${won(withIssue(k))}건: ${NOTES[k][1]}. <button type="button" class="ct-link" data-src="${k}">주문 보기</button></div>`).join('')}
+    ${edit ? sheetBar() : ''}
     ${done ? '' : guide(edit)}
     ${tabs()}
     ${tab === 'rows' ? rowsCard(edit) : tab === 'pallet' ? palletCard(edit) : tab === 'extra' ? extraCard(edit) : matchCard(tab, edit)}`;
     bind(); putSlot();
   }
+
+  /** 정산을 만든 뒤 구글 시트나 택배사 청구데이터가 달라졌을 때 */
+  const fromSheet = () => s.rows.some(r => r.data.shop);
+  const sheetGap = () => Object.entries({ new: '새 주문', changed: '바뀐 주문', gone: '시트에서 없어진 주문', bills: '택배사 청구데이터가 올라온 주문' }).filter(([k]) => s.sheet?.[k]).map(([k, l]) => `${l} ${won(s.sheet[k])}건`).join(', ');
+  const sheetBar = () => sheetGap() ? `<div class="notice">정산을 만든 뒤 달라진 것이 있습니다. ${sheetGap()}. <button type="button" class="btn sm" data-sheet-sync>시트와 맞추기</button></div>` : '';
+  /** 정산등급을 정하지 않은 품목의 추천: 시트의 고객사 이름과 청구단가로 */
+  const suggestOf = g => s.suggest?.[g.r.src];
+  function suggestBar(list, edit) {
+    const ready = list.filter(g => g.issues.item && suggestOf(g)?.target);
+    return edit && ready.length ? `<div class="notice" style="margin:0 16px 12px">시트의 고객사 이름과 청구단가가 계약과 똑같은 품목이 ${won(ready.length)}개 있습니다. 아래 추천을 확인한 뒤 한 번에 매칭할 수 있습니다. <button type="button" class="btn sm primary" data-suggest>추천대로 ${won(ready.length)}개 매칭</button></div>` : '';
+  }
+  const suggestText = g => { const x = g.issues.item && suggestOf(g); return !x ? '' : `<div class="sub" style="margin-top:4px">${x.target ? `추천 <b>${esc(shortName(x.target))}</b>` : `추천 없음: ${esc(x.why)}`}</div>`; };
 
   const tagOf = (i, more = '') => `<span class="tag ${ISSUES[i] ? 'o' : 'ps-note'}" title="${esc(infoOf(i)?.[1] || '')}">${infoOf(i)?.[0] || esc(i)}${more}</span>`;
   const itemKey = r => [r.customer, r.section, r.data.base ? `직접 고름: ${r.data.base}` : r.src].join('\n'), rateKey = r => [r.customer, r.delivery_src].join('\n');
@@ -500,7 +584,7 @@ async function detail(page, actions, id, from) {
   function matchCard(kind, edit) {
     const rate = kind === 'rate', list = groups(kind), many = new Set(s.rows.map(r => r.customer)).size > 1;
     if (!list.length) return `<section class="card"><div class="empty">${rate ? '청구율을 쓰는 설치비 주문이 없습니다.' : '계약 단가를 쓰는 주문이 없습니다.'}</div></section>`;
-    return `<section class="card"><div class="card-h"><h2>${rate ? '청구율 매칭' : '품목 단가 매칭'}</h2><span class="sub">${rate ? '주문유형과 주문상태로 계약의 청구율을 찾습니다.' : '품목으로 계약의 단가 항목을, 주소로 권역을 찾습니다.'}${edit ? ' 한 번 매칭하면 다음 달 정산에도 그대로 적용됩니다' : ''}</span></div>${rate || !s.by_type ? '' : [...new Set(s.rows.filter(isParcel).map(r => r.customer))].map(c => `<label style="display:flex;gap:8px;align-items:center;padding:12px 20px"><input type="checkbox" data-bytype="${esc(c)}"${s.by_type.includes(c) ? ' checked' : ''}${edit ? '' : ' disabled'}>${esc(c)} 택배비는 운임타입이 같은 정산등급으로 자동 매칭 (택배사와 상관없이)</label>`).join('')}<div class="scroll-x"><table class="t ps"><thead><tr>${many ? '<th>고객사</th>' : ''}${rate ? '<th>원자료의 주문유형 · 주문상태</th><th>등록구분 · 배송구분</th>' : '<th>원자료의 품목</th>'}<th>주문건수</th><th>${rate ? '계약의 청구율 항목' : '계약의 단가 항목'}</th><th>단계별 계약 ${rate ? '청구율' : '단가'} (계약사 → 협력사)</th><th>원자료 ${rate ? '청구율' : '단가'}</th><th>확인 내용</th><th></th></tr></thead><tbody>
+    return `<section class="card"><div class="card-h"><h2>${rate ? '청구율 매칭' : '품목 단가 매칭'}</h2><span class="sub">${rate ? '주문유형과 주문상태로 계약의 청구율을 찾습니다.' : '품목으로 계약의 단가 항목을, 주소로 권역을 찾습니다.'}${edit ? ' 한 번 매칭하면 다음 달 정산에도 그대로 적용됩니다' : ''}</span></div>${rate || !s.by_type || fromSheet() ? '' : [...new Set(s.rows.filter(isParcel).map(r => r.customer))].map(c => `<label style="display:flex;gap:8px;align-items:center;padding:12px 20px"><input type="checkbox" data-bytype="${esc(c)}"${s.by_type.includes(c) ? ' checked' : ''}${edit ? '' : ' disabled'}>${esc(c)} 택배비는 운임타입이 같은 정산등급으로 자동 매칭 (택배사와 상관없이)</label>`).join('')}${rate ? '' : suggestBar(list, edit)}<div class="scroll-x"><table class="t ps"><thead><tr>${many ? '<th>고객사</th>' : ''}${rate ? '<th>원자료의 주문유형 · 주문상태</th><th>등록구분 · 배송구분</th>' : '<th>원자료의 품목</th>'}<th>주문건수</th><th>${rate ? '계약의 청구율 항목' : '계약의 단가 항목'}</th><th>단계별 계약 ${rate ? '청구율' : '단가'} (계약사 → 협력사)</th><th>원자료 ${rate ? '청구율' : '단가'}</th><th>확인 내용</th><th></th></tr></thead><tbody>
       ${list.map(g => {
         const r = g.r, c = r.calc, d = r.data, sec = rate ? 'delivery' : r.section, src = rate ? r.delivery_src : r.src, choices = s.choices[`${r.customer}|${sec}`] || [], now = (rate ? c.rate_name : c.base ?? c.grade) || '';
         const what = rate ? `${esc(d.order_type || '(빈칸)')} · ${esc(d.status || '(빈칸)')}` : r.section === 'install' && d.item ? `<span class="stack"><span>${esc(d.item)}</span><span class="sub">${esc([d.item_code, d.type].filter(Boolean).join(' · '))}</span></span>` : `<span class="tag">${esc(s.sections[r.section])}</span> ${esc(src || '(품목 없음)')}`;
@@ -508,7 +592,7 @@ async function detail(page, actions, id, from) {
           : !rate && d.base ? `${esc(shortName(now) || '—')} <span class="sub">주문에서 직접 고름</span>` : esc(shortName(now)) || `<span class="sub">${!edit || !src ? '—' : rate && c.rate === 1 ? '계약에 청구율이 없어 100%' : '계약에 이 항목이 없습니다. 계약 조회에서 추가하세요'}</span>`;
         const cu = rate ? steps(g.rows, 'rate', pct) : byRegion(g, x => steps(x, 'unit', won)), qu = rate ? uniq(g.rows.map(x => x.calc.claim_rate), pct) : byRegion(g, x => uniq(x.map(y => y.calc.claim_unit), won));
         const none = '<span class="sub">없음</span>', cell = v => rate ? v || none : v ? `<span class="stack">${v}</span>` : none;
-        return `<tr>${many ? `<td>${esc(r.customer)}</td>` : ''}<td class="wrap" style="min-width:200px">${what}</td>${rate ? `<td>${stdText(r)}</td>` : ''}<td>${countText(g)}</td><td class="wrap">${link}${rate ? '' : splitCount(g, edit)}</td><td class="wrap">${cell(cu)}</td><td>${cell(qu)}</td>
+        return `<tr>${many ? `<td>${esc(r.customer)}</td>` : ''}<td class="wrap" style="min-width:200px">${what}</td>${rate ? `<td>${stdText(r)}</td>` : ''}<td>${countText(g)}</td><td class="wrap">${link}${rate ? '' : suggestText(g) + splitCount(g, edit)}</td><td class="wrap">${cell(cu)}</td><td>${cell(qu)}</td>
           <td class="wrap">${Object.entries(g.issues).map(([i, hit]) => tagOf(i, ` ${countOrders(hit)}건`)).join(' ') || '<span class="pill green">매칭됨</span>'}</td><td><button type="button" class="btn sm" data-only="${esc(g.k)}">주문 보기</button></td></tr>`;
       }).join('')}</tbody></table></div></section>`;
   }
@@ -537,9 +621,9 @@ async function detail(page, actions, id, from) {
   const hasCm = () => s.rows.some(r => r.ptype?.cm != null), hasType = () => s.rows.some(r => r.ptype && (r.ptype.type || r.ptype.need));
   const typeText = p => !p ? '' : p.type ? `<b>${esc(p.type)}</b>` : p.need ? '<span class="tag o">타입 확인</span>' : '<span class="sub">—</span>';
   /** 택배사 파일의 지불조건과 청구율 (12-26 사용자: 한진·롯데 신용 100%, 착불 0%). 택배사마다의 규칙은 서버 Calc::PAY */
-  const hasPay = () => s.rows.some(isParcel);
+  const hasPay = () => s.rows.some(r => isParcel(r) && (!r.data.shop || r.calc.pay || r.data.pay));
   /** 지불조건이 없는 자료(v291 전에 올렸거나 파일에 열이 없음)는 신용으로 짐작하지 않고 그렇게 적음 */
-  const noPay = r => isParcel(r) && !r.calc.pay && !r.data.pay;
+  const noPay = r => isParcel(r) && !r.data.shop && !r.calc.pay && !r.data.pay;
   const payText = r => {
     const p = r.calc.pay, raw = p?.raw ?? r.data.pay;
     if (!isParcel(r)) return '<span class="sub">—</span>';
@@ -676,7 +760,7 @@ async function detail(page, actions, id, from) {
   }
   // 값이 하나도 없어도 칸은 보여 줌 (12-24 사용자: 배송메세지·기사메모·착불이 보였으면)
   const wrote = () => s.rows.some(r => r.data.msg || r.data.memo), hasCod = () => s.rows.some(r => r.section === 'install');
-  const hasMemo = () => s.rows.some(r => MEMO_SECTIONS.includes(r.section)) || wrote();
+  const hasMemo = () => s.rows.some(r => MEMO_SECTIONS.includes(r.section)) && !fromSheet() || wrote();
   const codText = d => d.cod ? `<b>${won(d.cod)}</b>` : d.cod_text ? esc(d.cod_text) : '<span class="sub">—</span>';
   /** 택배비 표의 합계: 단가와 기타비용을 나누고, 더한 값이 단계별 정산 금액. 지금 보이는 조건의 주문 전체(펼치지 않은 줄도) */
   function parcelFoot(rows, before, levels) {
@@ -696,7 +780,7 @@ async function detail(page, actions, id, from) {
     const d = r.data, c = r.calc, trip = r.section === 'transport';
     // 품목명 칸: 설치·택배는 품목, 운송은 구간, 나머지는 품목·구분과 규격 (12-22 사용자: 고객명·품목명·수량·주문번호를 나눔)
     const name = trip ? [d.from, d.via, d.to].filter(Boolean).join(' → ') : ['install', 'parcel', 'return'].includes(r.section) ? d.item || d.type : [d.item, d.kind].filter(Boolean).join(' · ') || s.sections[r.section];
-    const more = (trip ? [d.ton, d.carrier, d.note] : ['install', 'parcel', 'return'].includes(r.section) ? [d.carrier] : [d.load, d.size, d.note]).filter(Boolean).join(' · ');
+    const more = (trip ? [d.ton, d.carrier, d.note] : ['install', 'parcel', 'return'].includes(r.section) ? [d.shop, d.carrier, d.shop && (d.ask != null ? `시트 단가 ${won(d.ask)}` : d.ask_text && `시트 단가 ${d.ask_text}`), d.shop && d.note] : [d.load, d.size, d.note]).filter(Boolean).join(' · ');
     const qty = d.stock != null ? `<span class="stack"><span>${won(d.stock)}</span><span class="sub">재고${c.pallet?.plt != null && c.qty_unit !== '개' ? ` · ${dec(c.pallet.plt)}파렛트` : ''}</span></span>` : d.qty != null ? won(d.qty) : ['install', 'parcel', 'return', 'handling'].includes(r.section) ? '1' : '—';
     const linkBtn = (kind, src, sec) => edit && src && (s.choices[`${r.customer}|${sec}`] || []).length ? ` <button type="button" class="ct-link" data-relink="${r.id}" data-kind="${kind}">매칭</button>` : '';
     const amount = l => {
@@ -815,6 +899,8 @@ async function detail(page, actions, id, from) {
     each('[data-extra-kind]', el => { el.onchange = () => { extraKind = el.value; draw(); }; });
     each('[data-order]', b => { b.onclick = () => orderInfo(s.rows.find(r => r.id === Number(b.dataset.order))); });
     each('[data-relink]', b => { b.onclick = () => relink(s.rows.find(r => r.id === Number(b.dataset.relink)), b.dataset.kind); });
+    each('[data-suggest]', b => { b.onclick = () => { const srcs = [...new Set(groups('item').filter(g => g.issues.item && suggestOf(g)?.target).map(g => g.r.src))]; b.disabled = true; act(async () => { const r = await api(`/partner-settlements/${id}/suggest`, { method: 'POST', body: { srcs } }); toast(`품목 ${won(r.saved)}개를 매칭했습니다.`); }); }; });
+    each('[data-sheet-sync]', b => { b.onclick = () => { if (s.sheet.gone && !confirm(`시트에서 없어진 주문 ${won(s.sheet.gone)}건은 이 정산에서도 빠집니다. 맞출까요?`)) return; b.disabled = true; act(async () => { await api(`/partner-settlements/${id}/sheet`, { method: 'POST' }); toast('구글 시트와 맞췄습니다.'); }); }; });
     each('[data-link]', el => { el.onchange = () => { const [kind, customer, section, src] = JSON.parse(el.dataset.link); act(() => api(`/partner-settlements/${id}/map`, { method: 'POST', body: { kind, customer, section, src, target: el.value } })); }; });
     count();
     actions.querySelector('[data-xlsx]').onclick = () => exportRows();

@@ -12,6 +12,7 @@ use App\Modules\Settlement\MapController;
 use App\Modules\Settlement\OriginalController;
 use App\Modules\Settlement\ProgressController;
 use App\Modules\Settlement\SettlementController;
+use App\Modules\Settlement\SheetSource;
 use App\Modules\Settlement\TripMatch;
 
 /** @var App\Core\Router $router */
@@ -24,10 +25,17 @@ $router->add('GET', $s, [SettlementController::class, 'index'], 'settle.view');
 $router->add('GET', "$s/search", [SettlementController::class, 'search'], 'settle.view');
 $router->add('GET', "$s/bills", [BillSource::class, 'preview'], 'settle.edit');
 $router->add('POST', "$s/bills", [BillSource::class, 'store'], 'settle.edit');
+$router->add('GET', "$s/sheet", [SheetSource::class, 'preview'], 'settle.edit');
+$router->add('POST', "$s/sheet", [SheetSource::class, 'make'], 'settle.edit');
+$router->add('POST', "$s/sheet/key", [SheetSource::class, 'newKey'], 'settle.edit'); // 연결은 대표·수석 (컨트롤러에서 확인)
+$router->add('DELETE', "$s/sheet/key", [SheetSource::class, 'dropKey'], 'settle.edit');
+$router->add('POST', "$s/sheet/push", [SheetSource::class, 'push'], 'public'); // 구글의 Apps Script 가 보냄: 로그인 대신 연결 키로 확인
 $router->add('POST', $s, [SettlementController::class, 'store'], 'settle.edit');
 $router->add('GET', "$s/{id}", [SettlementController::class, 'show'], 'settle.view');
 $router->add('PUT', "$s/{id}/rows", [SettlementController::class, 'updateRows'], 'settle.edit');
 $router->add('POST', "$s/{id}/map", [SettlementController::class, 'map'], 'settle.edit');
+$router->add('POST', "$s/{id}/sheet", [SheetSource::class, 'refresh'], 'settle.edit');
+$router->add('POST', "$s/{id}/suggest", [SheetSource::class, 'applySuggest'], 'settle.edit');
 $router->add('POST', "$s/{id}/vat", [SettlementController::class, 'vat'], 'settle.edit');
 $router->add('POST', "$s/{id}/by-type", [SettlementController::class, 'byType'], 'settle.edit');
 $router->add('POST', "$s/{id}/storage-items", [SettlementController::class, 'storageItems'], 'settle.edit');

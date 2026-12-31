@@ -306,7 +306,7 @@ class BillSource
     }
 
     /** 정산서 줄 → 정산 원자료 칸. 추가비는 계약의 추가비와 따로 맞춰야 하므로 운임에서 나눔 */
-    private static function data(string $section, array $r): array
+    public static function data(string $section, array $r): array
     {
         $extra = round((float)$r['extra_supply'], 2);
         $data = ['date' => $r['work_date'], 'order_no' => self::number($section, $r), 'order_no2' => $r['order_no'], 'recipient' => $r['recipient'], 'address' => $r['address'], 'item' => $r['item'],
