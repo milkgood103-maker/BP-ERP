@@ -1,0 +1,52 @@
+// 고정비의 한 행이 협력사 견적의 어느 단가와 맞는지 정함 (12-31 사용자). 화면 없이 계산만, tests/fixed-quotes.test.mjs 로 시험
+const flat = s => String(s ?? '').replace(/\s+/g, '').toLowerCase();
+/** 직원이 고른 견적을 기억하는 이름. 센터는 넣지 않음(같은 품목이면 센터가 달라도 견적은 하나) */
+export const lineKey = l => [l.category, l.item, l.unit].map(flat).join('|');
+
+const NOISE = new Set(['임대', '임대료', '렌탈', '렌탈료', '대여', '월']);
+/** "전동 1.5톤 리치" 와 품목 "전동리치"가 아닌 "리치 전동" + 규격 "1.5t" 를 같게: 낱말의 순서와 톤 표기는 보지 않음 */
+export function words(text, category = '') {
+  const cat = flat(category);
+  return [...new Set(String(text ?? '').toLowerCase().replace(/(\d+(?:\.\d+)?)\s*(?:톤|ton|t)(?![a-z])/g, ' $1톤 ').split(/[\s,·/()[\]_+-]+/).filter(w => w && !NOISE.has(w) && w !== cat))];
+}
+const cat = s => flat(s).replace(/임대|렌탈/g, '');
+export const sameCategory = (a, b) => { const x = cat(a), y = cat(b); return !!x && !!y && (x.includes(y) || y.includes(x)); };
+/** 대·개·장은 세는 말만 다르고 월 단가. 일·시간·명처럼 기준이 다르면 저절로 맞추지 않음 */
+const unit = u => { const x = flat(u).replace(/\/월$|^월\//, ''); return ['', '대', '개', '장', '매', '파레트', '월', '식'].includes(x) ? 'each' : x; };
+
+/** 견적 줄들을 같은 협력사·품목(ref)끼리 묶고, 그 달에 맞는 견적 하나를 고름: 그 달 말까지 받은 것 가운데 가장 최근, 없으면 그 뒤 가장 이른 것 */
+export function groupQuotes(items, ym) {
+  const by = new Map();
+  for (const x of items) by.has(x.ref) ? by.get(x.ref).push(x) : by.set(x.ref, [x]);
+  return [...by.values()].map(list => {
+    const past = list.filter(x => x.quote_date <= `${ym}-31`), pool = past.length ? past : list;
+    const date = pool.reduce((a, x) => past.length ? (x.quote_date > a ? x.quote_date : a) : (x.quote_date < a ? x.quote_date : a), pool[0].quote_date);
+    const quote = pool.find(x => x.quote_date === date).quote_id, rows = pool.filter(x => x.quote_id === quote);
+    return { ...rows[0], rows, expired: !!rows[0].valid_until && rows[0].valid_until < `${ym}-01`, later: !past.length };
+  });
+}
+
+const price = l => { const n = Number(String(l.price ?? '').replace(/,/g, '')); return String(l.price ?? '').trim() === '' || Number.isNaN(n) ? null : l.tax === 'in' ? Math.round(n / 1.1) : n; };
+/** 얼마나 비슷한지. 고르는 창의 순서에만 씀 */
+export function score(l, g) {
+  const a = words(l.item, l.category), b = words(`${g.item} ${g.spec ?? ''}`, g.category), hit = a.filter(w => b.includes(w)).length;
+  return (g.mine ? 100 : 0) + (sameCategory(l.category, g.category) ? 50 : 0) + (a.length ? hit / Math.max(a.length, b.length) * 40 : 0);
+}
+/** 저절로 맞출 것: 이 업체의 견적 가운데 구분·낱말·단위가 같은 것이 꼭 하나일 때만 */
+function auto(l, groups) {
+  const a = words(l.item, l.category).sort().join('|');
+  const list = groups.filter(g => g.mine && sameCategory(l.category, g.category) && unit(l.unit) === unit(g.unit) && words(`${g.item} ${g.spec ?? ''}`, g.category).sort().join('|') === a);
+  return a && list.length === 1 ? list[0] : null;
+}
+/**
+ * @returns {{state: 'match'|'off'|'pick'|'none', quote?, price?, diff?, picked?: boolean}} diff = 정산서 단가 − 견적 단가 (모두 부가세 별도), 단가를 안 적었으면 null.
+ * 한 견적에 조건이 다른 단가가 여럿이면 정산서와 같은 것, 없으면 가장 낮은 것
+ */
+export function compare(l, groups, links) {
+  const ref = links[lineKey(l)];
+  if (ref === '') return { state: 'off' };
+  const linked = ref && groups.find(g => g.ref === ref), g = linked || auto(l, groups);
+  if (!g) return { state: groups.some(x => x.mine || sameCategory(l.category, x.category)) ? 'pick' : 'none' };
+  const now = price(l), best = g.rows.find(x => x.price === now) || g.rows.reduce((a, x) => x.price < a.price ? x : a);
+  return { state: 'match', quote: g, price: best.price, diff: now == null ? null : Math.round((now - best.price) * 100) / 100, picked: !!linked };
+}

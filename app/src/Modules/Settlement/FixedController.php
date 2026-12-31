@@ -28,6 +28,9 @@ class FixedController
     private const EXTS = ['pdf', 'jpg', 'jpeg', 'png', 'webp', 'heic', 'xlsx', 'xls', 'xlsb', 'xlsm', 'docx', 'doc', 'hwp', 'hwpx'];
     /** 브라우저에서 바로 여는 형식. 나머지는 내려받기만 */
     private const INLINE = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
+    /** fixed-layout.js BASE 와 같게 */
+    private const COLUMNS = ['category', 'item', 'center', 'qty', 'unit', 'price', 'tax', 'amt', 'vat', 'sum', 'note'];
+    private const EXTRA = '/^x([1-9]|1[0-2])$/D';
     private const NAME = "COALESCE(NULLIF(p.short_name, ''), p.name)";
 
     /** 그 달의 업체 목록: 고정비 협력사(거래중) + 그 달에 적은 곳 */
@@ -90,7 +93,7 @@ class FixedController
         $prev = Db::one('SELECT id, ym FROM fixed_cost_bills b WHERE partner_id = ? AND ym < ? AND EXISTS (SELECT 1 FROM fixed_cost_lines l WHERE l.bill_id = b.id) ORDER BY ym DESC LIMIT 1', [$pid, $ym]);
         $old = $prev ? self::lines((int)$prev['id']) : [];
         $used = fn(string $col) => array_column(Db::all("SELECT DISTINCT $col AS x FROM fixed_cost_lines WHERE $col IS NOT NULL ORDER BY 1 LIMIT 300"), 'x');
-        return ['ym' => $ym, 'partner_id' => $pid, 'name' => $name, 'prev' => $prev ? ['ym' => $prev['ym'], 'lines' => $old] : null,
+        return ['ym' => $ym, 'partner_id' => $pid, 'name' => $name, 'layout' => json_decode((string)Db::value('SELECT layout FROM fixed_cost_layouts WHERE partner_id = ?', [$pid]), true), 'prev' => $prev ? ['ym' => $prev['ym'], 'lines' => $old] : null,
             'can_edit' => Auth::can('fixed.edit'), 'centers' => ProfitController::centers(), 'items' => $used('item'),
             'categories' => array_values(array_unique([...self::CATEGORIES, ...$used('category')])), 'units' => array_values(array_unique([...self::UNITS, ...$used('unit')]))]
             + ($b ? self::head($b) + ['lines' => self::lines((int)$b['id']), 'files' => self::files((int)$b['id'])] : ['id' => null, 'status' => 'none', 'version' => 0, 'vat_manual' => 0, 'vat' => 0, 'memo' => null, 'lines' => $old, 'files' => []]);
@@ -147,6 +150,34 @@ class FixedController
             return $id;
         });
         return ['id' => $id, 'version' => (int)Db::value('SELECT version FROM fixed_cost_bills WHERE id = ?', [$id])];
+    }
+
+    /** 업체의 정산서 양식에 맞춘 머리글 {partner_id, layout: {category, columns: [{k, name, on}]}}. 보여 주는 방식일 뿐이라 확정한 달이 있어도 바꿀 수 있음 (12-31 사용자, 167) */
+    public function layout(Request $req): array
+    {
+        self::guard();
+        $in = $req->input();
+        $pid = (int)($in['partner_id'] ?? 0);
+        $l = is_array($in['layout'] ?? null) ? $in['layout'] : [];
+        if (!Db::value('SELECT 1 FROM partners WHERE id = ?', [$pid])) {
+            throw new HttpException(404, '거래처가 없습니다.');
+        }
+        $cols = [];
+        foreach (is_array($l['columns'] ?? null) ? $l['columns'] : [] as $c) {
+            $k = is_array($c) && is_string($c['k'] ?? null) ? $c['k'] : '';
+            if (!in_array($k, self::COLUMNS, true) && !preg_match(self::EXTRA, $k)) {
+                throw new HttpException(422, '모르는 칸이 있습니다. 새로고침한 뒤 다시 해 주세요.');
+            }
+            $name = Input::str($c, 'name', 30) ?? throw HttpException::validation(['columns' => '칸 이름을 적어 주세요.']);
+            $cols[$k] = ['k' => $k, 'name' => $name, 'on' => empty($c['on']) ? 0 : 1];
+        }
+        if (!$cols) {
+            throw HttpException::validation(['columns' => '칸을 하나 이상 두어 주세요.']);
+        }
+        $data = ['category' => Input::str($l, 'category', 30) ?? '', 'columns' => array_values($cols)];
+        Db::query('INSERT INTO fixed_cost_layouts (partner_id, layout, updated_by) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE layout = VALUES(layout), updated_by = VALUES(updated_by)', [$pid, json_encode($data, JSON_UNESCAPED_UNICODE), Auth::id()]);
+        Audit::log('settlement', 'fixed_layout', $pid, 'update', $data);
+        return ['layout' => $data];
     }
 
     /** {on: 1 확정 / 0 풀기} */
@@ -284,11 +315,17 @@ class FixedController
         $out = [];
         $clean = fn($v) => str_replace([',', ' ', '원'], '', (string)$v);
         foreach ($list as $i => $r) {
+            $extra = [];
+            foreach (is_array($r) && is_array($r['extra'] ?? null) ? array_filter($r['extra'], 'is_scalar') : [] as $k => $v) {
+                if (preg_match(self::EXTRA, (string)$k) && ($v = Input::str(['v' => $v], 'v', 100)) !== null) {
+                    $extra[$k] = $v;
+                }
+            }
             $r = is_array($r) ? array_filter($r, 'is_scalar') : [];
             $l = ['category' => Input::str($r, 'category', 30), 'item' => Input::str($r, 'item', 100), 'center' => Input::str($r, 'center', 100), 'unit' => Input::str($r, 'unit', 20), 'note' => Input::str($r, 'note', 200),
                 'tax' => isset(FixedMath::TAX[$r['tax'] ?? '']) ? $r['tax'] : 'add'];
             [$price, $qty] = [$clean($r['price'] ?? ''), $clean($r['qty'] ?? '')];
-            if ($price === '' && $l['item'] === null && $l['note'] === null && $l['category'] === null) {
+            if ($price === '' && $l['item'] === null && $l['note'] === null && $l['category'] === null && !$extra) {
                 continue; // 빈 행
             }
             $at = ($i + 1) . '번째 행: ';
@@ -306,6 +343,7 @@ class FixedController
             if (abs((float)$l['price'] * $l['qty']) >= 1e12) {
                 throw HttpException::validation(['lines' => $at . '금액이 너무 큽니다. 단가와 수량을 확인해 주세요.']);
             }
+            $l['extra'] = $extra ? json_encode($extra, JSON_UNESCAPED_UNICODE) : null;
             $out[] = $l;
         }
         return $out;
@@ -337,8 +375,8 @@ class FixedController
 
     private static function lines(int $id): array
     {
-        return array_map(fn($l) => ['qty' => (float)$l['qty'], 'price' => $l['price'] === null ? null : (float)$l['price']] + $l,
-            Db::all('SELECT category, item, center, qty, unit, price, tax, note FROM fixed_cost_lines WHERE bill_id = ? ORDER BY sort, id', [$id]));
+        return array_map(fn($l) => ['qty' => (float)$l['qty'], 'price' => $l['price'] === null ? null : (float)$l['price'], 'extra' => (object)(json_decode((string)$l['extra'], true) ?: [])] + $l,
+            Db::all('SELECT category, item, center, qty, unit, price, tax, note, extra FROM fixed_cost_lines WHERE bill_id = ? ORDER BY sort, id', [$id]));
     }
 
     private static function files(int $id): array
@@ -367,8 +405,8 @@ class FixedController
         if (!Auth::isInternal()) {
             throw new HttpException(403, '권한이 없습니다.');
         }
-        try { // 업로드 뒤 setup.php(165) 전
-            Db::value('SELECT 1 FROM fixed_cost_bills LIMIT 1');
+        try { // 업로드 뒤 setup.php(167) 전
+            Db::value('SELECT 1 FROM fixed_cost_layouts LIMIT 1');
         } catch (\PDOException $e) {
             throw $e->getCode() === '42S02' ? new HttpException(409, '프로그램 업데이트(setup.php)를 마친 뒤 쓸 수 있습니다.') : $e;
         }
