@@ -42,6 +42,7 @@ import * as backup from './pages/backup.js';
 import * as settlementOriginals from './pages/settlement-originals.js';
 import * as quotePresets from './pages/quote-presets.js';
 import { initDateInput } from './date-input.js';
+import { initCombos } from './combo.js';
 import { initDropFile } from './drop-file.js';
 import { LIMITED, mustChangeView, passwordModal, signupForm } from './account.js';
 import { deviceId } from './geo.js';
@@ -391,5 +392,6 @@ document.addEventListener('visibilitychange', () => {
 });
 onModeChange(route);
 initDateInput();
+initCombos();
 initDropFile();
 route();
