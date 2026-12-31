@@ -8,7 +8,7 @@ use PDO;
 /**
  * DB 자동 백업 (12-29 종합 점검): 카페24 웹호스팅은 예약 실행이 없어, 직원 화면이 하루에 한 번 부르면 만듦.
  *  - erp_ 표를 통째로 storage/backups 에 SQL(gz)로. phpMyAdmin 이나 mysql 로 그대로 되돌릴 수 있음
- *  - 로그인 표시(api_tokens 등)는 표 모양만. 사진과 암호 키(private_key.php)·config.php 는 들어가지 않음
+ *  - 로그인 표시(api_tokens 등)는 표 모양만. 사진·정산서 원본 파일과 암호 키(private_key.php)·config.php 는 들어가지 않음
  *  - 같은 서버에 있으므로 대표가 가끔 내려받아 회사 PC에도 둘 것 (화면에서 7일마다 알림)
  */
 class Backup

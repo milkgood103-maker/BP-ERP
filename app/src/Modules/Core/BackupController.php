@@ -26,7 +26,7 @@ class BackupController
     {
         self::ceo();
         $s = Backup::state();
-        return ['items' => Backup::files(), 'keep' => Backup::KEEP, 'error' => $s['error'] ?? null, 'error_at' => $s['error_at'] ?? null, 'downloaded' => $s['downloaded'] ?? null, 'pc_due' => self::pcDue()];
+        return ['items' => Backup::files(), 'keep' => Backup::KEEP, 'error' => $s['error'] ?? null, 'error_at' => $s['error_at'] ?? null, 'downloaded' => $s['downloaded'] ?? null, 'pc_due' => self::pcDue(), 'originals' => \App\Modules\Settlement\OriginalController::summary()];
     }
 
     /** 회사 PC에 둘 때가 됐는지 */

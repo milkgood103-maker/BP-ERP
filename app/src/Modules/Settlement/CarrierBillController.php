@@ -621,7 +621,7 @@ class CarrierBillController
 
     private static function head(array $b): array
     {
-        return ['id' => (int)$b['id'], 'ym' => $b['ym'], 'carrier' => $b['carrier_name'], 'kind' => $b['kind'], 'side' => $b['side'], 'file_name' => $b['file_name'], 'vat_included' => (int)$b['vat_included'], 'created_name' => $b['created_name'], 'created_at' => $b['created_at'],
+        return ['id' => (int)$b['id'], 'original' => (int)($b['original_id'] ?? 0), 'ym' => $b['ym'], 'carrier' => $b['carrier_name'], 'kind' => $b['kind'], 'side' => $b['side'], 'file_name' => $b['file_name'], 'vat_included' => (int)$b['vat_included'], 'created_name' => $b['created_name'], 'created_at' => $b['created_at'],
             'cnt' => (int)$b['cnt'], 'excluded' => (int)$b['excluded_cnt'], 'unlinked' => (int)$b['unlinked'], 'customers' => (int)$b['customer_cnt'], 'supply' => (float)$b['supply'], 'ret_cnt' => (int)$b['ret_cnt'], 'ret' => (float)$b['ret']];
     }
 

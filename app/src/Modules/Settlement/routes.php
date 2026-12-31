@@ -9,6 +9,7 @@ use App\Modules\Settlement\FixedMoves;
 use App\Modules\Settlement\FixedPlaces;
 use App\Modules\Settlement\FixedQuotes;
 use App\Modules\Settlement\MapController;
+use App\Modules\Settlement\OriginalController;
 use App\Modules\Settlement\ProgressController;
 use App\Modules\Settlement\SettlementController;
 use App\Modules\Settlement\TripMatch;
@@ -56,6 +57,12 @@ $router->add('POST', "$c/{id}/finish", [CarrierBillController::class, 'finish'],
 $router->add('POST', "$c/{id}/map", [CarrierBillController::class, 'map'], 'settle.edit');
 $router->add('PUT', "$c/{id}/rows", [CarrierBillController::class, 'updateRows'], 'settle.edit');
 $router->add('DELETE', "$c/{id}", [CarrierBillController::class, 'destroy'], 'settle.edit');
+
+// 올린 정산서의 원본 파일: 보관은 올리는 사람, 목록·내려받기·삭제는 대표·수석매니저
+$router->add('GET', '/settlement-originals', [OriginalController::class, 'index'], 'settle.original');
+$router->add('POST', '/settlement-originals', [OriginalController::class, 'store'], 'settle.edit');
+$router->add('POST', '/settlement-originals/download', [OriginalController::class, 'download'], 'settle.original');
+$router->add('POST', '/settlement-originals/delete', [OriginalController::class, 'destroy'], 'settle.original');
 
 // 거래명세서·정산서
 $d = '/settlement-docs';

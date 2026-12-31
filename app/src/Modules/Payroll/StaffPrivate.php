@@ -227,16 +227,72 @@ class StaffPrivate
         return $p;
     }
 
-    /** 이 키로 암호화해 둔 값이 있는지 (직원 정보, 비품 쇼핑몰 패스워드 110, 배송 조회 인증키 112, 설치팀 계좌 147·주민번호 152, 계약서 카톡 설정·받을 번호 161, 거래처 계좌 166) */
+    private const CHUNK = 1048576;
+
+    /** 파일을 1MB씩 암호화해 씀 (정산서 원본 177). 조각 순서와 마지막인지도 묶어, 잘리거나 순서가 바뀌면 풀리지 않음 */
+    public static function sealFile(string $from, string $to, string $for): void
+    {
+        $key = self::key(true);
+        $in = fopen($from, 'rb');
+        $out = fopen("$to.part", 'xb');
+        $size = (int)filesize($from);
+        $ok = $in && $out;
+        for ($i = 0, $done = 0; $ok && ($i === 0 || $done < $size); $i++) {
+            $plain = (string)stream_get_contents($in, self::CHUNK);
+            $done += strlen($plain);
+            $iv = random_bytes(12);
+            $c = openssl_encrypt($plain, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $iv, $tag, "$for:$i:" . (int)($done >= $size));
+            $ok = $c !== false && ($plain !== '' || $size === 0) && fwrite($out, $iv . $tag . $c) === strlen($c) + 28;
+        }
+        $ok = $out && fclose($out) && $ok && @chmod("$to.part", 0600) && rename("$to.part", $to);
+        if (!$ok) {
+            @unlink("$to.part");
+            throw new HttpException(500, '파일을 저장하지 못했습니다. 서버 저장 공간이 부족한지 확인해 주세요.');
+        }
+    }
+
+    /** sealFile 로 쓴 파일을 조각마다 풀어 돌려줌 @return \Generator<string> */
+    public static function readFile(string $path, string $for): \Generator
+    {
+        $key = self::key(false);
+        $in = @fopen($path, 'rb') ?: throw new HttpException(404, '보관한 파일이 없습니다.');
+        $size = (int)filesize($path);
+        for ($i = 0, $done = 0; $i === 0 || $done < $size; $i++) {
+            $b = (string)stream_get_contents($in, self::CHUNK + 28);
+            $done += strlen($b);
+            $p = strlen($b) >= 28 ? openssl_decrypt(substr($b, 28), 'aes-256-gcm', $key, OPENSSL_RAW_DATA, substr($b, 0, 12), substr($b, 12, 16), "$for:$i:" . (int)($done >= $size)) : false;
+            if ($p === false) {
+                throw new HttpException(500, '보관한 파일을 풀지 못했습니다. 암호화 키 파일(private_key.php)이 바뀌었거나 파일이 손상되었는지 확인해 주세요.');
+            }
+            yield $p;
+        }
+        fclose($in);
+    }
+
+    /** 푼 내용을 바로 내보냄 */
+    public static function openFile(string $path, string $for): void
+    {
+        foreach (self::readFile($path, $for) as $p) {
+            echo $p;
+        }
+    }
+
+    /** 키 파일이 있는지 먼저 확인 */
+    public static function ready(): void
+    {
+        self::key(false);
+    }
+
+    /** 이 키로 암호화해 둔 값이 있는지 (직원 정보, 비품 쇼핑몰 패스워드 110, 배송 조회 인증키 112, 설치팀 계좌 147·주민번호 152, 계약서 카톡 설정·받을 번호 161, 거래처 계좌 166, 정산서 원본 177) */
     private static function used(): bool
     {
-        foreach (['SELECT 1 FROM staff_private WHERE rrn IS NOT NULL OR address IS NOT NULL LIMIT 1', 'SELECT 1 FROM staff_private WHERE account IS NOT NULL LIMIT 1', 'SELECT 1 FROM supply_options WHERE login_pw IS NOT NULL LIMIT 1', 'SELECT 1 FROM supply_tracker WHERE api_key IS NOT NULL LIMIT 1', 'SELECT 1 FROM crew_teams WHERE account IS NOT NULL LIMIT 1', 'SELECT 1 FROM partner_accounts WHERE account IS NOT NULL LIMIT 1', 'SELECT 1 FROM crew_teams WHERE rrn IS NOT NULL LIMIT 1', 'SELECT 1 FROM crew_talk_settings LIMIT 1', 'SELECT 1 FROM crew_contracts WHERE phone IS NOT NULL LIMIT 1'] as $sql) {
+        foreach (['SELECT 1 FROM staff_private WHERE rrn IS NOT NULL OR address IS NOT NULL LIMIT 1', 'SELECT 1 FROM staff_private WHERE account IS NOT NULL LIMIT 1', 'SELECT 1 FROM supply_options WHERE login_pw IS NOT NULL LIMIT 1', 'SELECT 1 FROM supply_tracker WHERE api_key IS NOT NULL LIMIT 1', 'SELECT 1 FROM crew_teams WHERE account IS NOT NULL LIMIT 1', 'SELECT 1 FROM partner_accounts WHERE account IS NOT NULL LIMIT 1', 'SELECT 1 FROM crew_teams WHERE rrn IS NOT NULL LIMIT 1', 'SELECT 1 FROM crew_talk_settings LIMIT 1', 'SELECT 1 FROM crew_contracts WHERE phone IS NOT NULL LIMIT 1', 'SELECT 1 FROM settlement_originals LIMIT 1'] as $sql) {
             try {
                 if (Db::value($sql)) {
                     return true;
                 }
             } catch (\PDOException $e) {
-                // 092·110·112·130·147·161·166 전
+                // 092·110·112·130·147·161·166·177 전
             }
         }
         return false;

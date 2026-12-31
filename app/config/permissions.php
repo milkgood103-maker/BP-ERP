@@ -14,6 +14,7 @@
  *  contract.edit 계약 등록·수정 (contract.cost 도 있어야 함)    contract.delete  계약 삭제
  *  settle.view / edit / confirm  협력사 정산본 조회 / 올리기·오차 처리 / 확정 (모두 contract.cost 도 있어야 함)
  *  settle.unconfirm  협력사 정산 확정 해제 (수송 정산과 같게 대표·수석만)
+ *  settle.original   올린 정산서 원본 파일 목록·내려받기·삭제 (대표·수석만, 12-31). 받는 분 이름·전화번호·주소가 그대로 들어 있음
  *  fault.view / edit  귀책 관리 조회 / 등록·수정 (정산으로 넘기기는 settle.edit + contract.cost). 추가 정산 관리는 settle.view / edit 를 같이 씀
  *  fixed.view / edit  고정비 관리 보기 / 정산서·단가 입력·확정·지급 완료 (12-31)
  *  attendance.view 근태현황 보기 (직원 개인정보)    attendance.edit  시트 연결·파일 올리기·판정 기준

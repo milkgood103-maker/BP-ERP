@@ -106,7 +106,7 @@ class Auth
         'transport.settlement.view', 'transport.settlement.confirm', 'transport.settlement.unconfirm', 'transport.settlement.close',
         'quote.view', 'quote.edit', 'quote.cost', 'quote.delete', 'quote.unconfirm',
         'contract.view', 'contract.edit', 'contract.cost', 'contract.delete',
-        'settle.view', 'settle.edit', 'settle.confirm', 'settle.unconfirm', 'fault.view', 'fault.edit', 'fixed.view', 'fixed.edit',
+        'settle.view', 'settle.edit', 'settle.confirm', 'settle.unconfirm', 'settle.original', 'fault.view', 'fault.edit', 'fixed.view', 'fixed.edit',
         'attendance.view', 'attendance.edit', 'payroll.manage', 'payslip.view', 'crew.view', 'crew.edit', 'crew.account', 'crew.settle.view', 'crew.settle.edit', 'crew.settle.confirm', 'supply.request', 'supply.manage', 'supply.login', 'supply.force', 'inout.view', 'inout.edit', 'inout.amount',
         'expense.view', 'expense.edit', 'profit.view', 'profit.edit', 'master.view', 'master.edit', 'master.account', 'users.manage',
     ];

@@ -10,7 +10,7 @@ const PHOTO = ['image/jpeg', 'image/png', 'image/webp'], DOCS = ['pdf', 'xlsx', 
 const size = n => n < 1048576 ? `${Math.max(1, Math.round(n / 1024))}KB` : `${(n / 1048576).toFixed(1)}MB`;
 /** 카페24가 한 사무실에서 1분 80회 넘게 접속하면 막으므로, 올리는 접속은 최근 1분에 40회까지만. 창을 닫았다 열어도 이어서 셈 */
 const sentAt = [];
-async function turn(live, wait) {
+export async function turn(live, wait) {
   for (;;) {
     if (!live()) throw new Error('그만둠');
     const now = Date.now();
@@ -20,6 +20,8 @@ async function turn(live, wait) {
     await new Promise(ok => setTimeout(ok, 500));
   }
 }
+/** 기다리지 않고 보낸 접속도 함께 셈 (정산 줄 올리기). 뒤이어 보내는 원본 파일이 그만큼 천천히 감 */
+export const spent = () => { sentAt.push(Date.now()); };
 /** 사진을 긴 변 max 로 줄인 JPG 로 */
 async function toJpg(file, max, quality) {
   const img = await createImageBitmap(file).catch(() => null);

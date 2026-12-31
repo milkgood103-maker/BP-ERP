@@ -232,21 +232,22 @@ class Photos extends Files
 
     /**
      * 압축 파일 하나로 보냄. 사진은 이미 압축되어 있어 그대로 담고(서버에 zip 기능이 없어도 됨),
-     * 한 장씩 읽어 바로 내보내므로 장수가 많아도 메모리를 쓰지 않음
+     * 한 장씩 읽어 바로 내보내므로 장수가 많아도 메모리를 쓰지 않음.
+     * 암호화한 파일(정산서 원본)은 path 대신 size·crc·write(내보내는 함수)를 줌
      */
-    private static function zip(array $files): void
+    public static function zip(array $files): void
     {
-        if (array_sum(array_map(fn($f) => filesize($f['path']), $files)) > self::ZIP_MB * 1024 * 1024) {
+        if (array_sum(array_map(fn($f) => $f['size'] ?? filesize($f['path']), $files)) > self::ZIP_MB * 1024 * 1024) {
             throw new HttpException(422, '한 번에 받기에는 너무 큽니다(' . self::ZIP_MB . 'MB까지). 소속사를 고르거나 팀마다 나누어 받아 주세요.');
         }
         @set_time_limit(300);
         $list = '';
         $at = 0;
         foreach ($files as &$f) {
-            $len = filesize($f['path']);
+            $len = $f['size'] ?? filesize($f['path']);
             $day = getdate($f['at']);
             // 0x800 = 파일 이름이 UTF-8, 압축 방식 0 = 그대로 담음
-            $info = pack('vvvvvVVVvv', 20, 0x800, 0, $day['hours'] << 11 | $day['minutes'] << 5 | $day['seconds'] >> 1, ($day['year'] - 1980) << 9 | $day['mon'] << 5 | $day['mday'], hexdec(hash_file('crc32b', $f['path'])), $len, $len, strlen($f['name']), 0);
+            $info = pack('vvvvvVVVvv', 20, 0x800, 0, $day['hours'] << 11 | $day['minutes'] << 5 | $day['seconds'] >> 1, ($day['year'] - 1980) << 9 | $day['mon'] << 5 | $day['mday'], $f['crc'] ?? hexdec(hash_file('crc32b', $f['path'])), $len, $len, strlen($f['name']), 0);
             $f['head'] = "PK\x03\x04" . $info . $f['name'];
             $list .= "PK\x01\x02" . pack('v', 20) . $info . pack('vvvVV', 0, 0, 0, 0, $at) . $f['name'];
             $at += strlen($f['head']) + $len;
@@ -262,7 +263,7 @@ class Photos extends Files
         header('X-Content-Type-Options: nosniff');
         foreach ($files as $f) {
             echo $f['head'];
-            readfile($f['path']);
+            isset($f['write']) ? $f['write']() : readfile($f['path']);
         }
         echo $list, $end;
     }

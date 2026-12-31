@@ -21,7 +21,7 @@ const PERM_MENUS = [
   [['contract-new'], [['contract.edit', '계약 등록·수정 (하불 단가 보기도 켜야 함)']]],
   [['contracts'], [['contract.view', '계약 조회 (고객사 단가·계약 구조)'], ['contract.cost', '계약 하불 단가·손익 보기'], ['contract.delete', '계약 삭제']]],
   [['vendor-quotes'], [['quote.cost', '견적 원가·손익, 협력사 견적 보기']]],
-  [['settlement-progress', 'partner-settlements', 'settlement-maps', 'settlement-docs', 'carrier-bills'], [['settle.view', '정산 검증 조회 (하불 단가 보기도 켜야 함)'], ['settle.edit', '정산 원자료 올리기·주문 처리'], ['settle.confirm', '정산 확정'], ['settle.unconfirm', '정산 확정 해제']]],
+  [['settlement-progress', 'partner-settlements', 'settlement-maps', 'settlement-docs', 'carrier-bills', 'settlement-originals'], [['settle.view', '정산 검증 조회 (하불 단가 보기도 켜야 함)'], ['settle.edit', '정산 원자료 올리기·주문 처리'], ['settle.confirm', '정산 확정'], ['settle.unconfirm', '정산 확정 해제'], ['settle.original', '정산서 원본 내려받기·삭제 (받는 분 이름·전화번호·주소가 들어 있음)']]],
   [['settlement'], [['transport.settlement.view', '정산 조회'], ['transport.settlement.confirm', '정산 확정'], ['transport.settlement.unconfirm', '정산 확정 해제·확정 후 금액 수정'], ['transport.settlement.close', '월 마감']]],
   [['crew'], [['crew.settle.view', '월 정산·연도별 누계 보기 (팀별 지급액)'], ['crew.settle.edit', '월 정산 입력·저장'], ['crew.settle.confirm', '월 정산 확정·풀기, 지급 완료 처리 (이체 엑셀은 지급 계좌도 켜야 함)']], '', '설치팀 정산'],
   [['crew'], [['crew.view', '설치팀 현황 보기 (계약·차량·연락처·사진, 계좌는 뒤 4자리만)'], ['crew.edit', '설치팀 등록·수정, 전자계약 보내기·서명본 보기 (새 등록은 기준정보 등록·수정도 켜야 함)'], ['crew.account', '지급 계좌 전체 번호 보기·넣기·고치기 (정보·정산·이체 엑셀 포함)']], '', '설치팀 정보'],

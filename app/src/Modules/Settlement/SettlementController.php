@@ -1333,7 +1333,7 @@ class SettlementController
 
     private static function head(array $s): array
     {
-        return ['id' => (int)$s['id'], 'version' => (int)$s['version'], 'sheet_supply' => $s['sheet_supply'] === null ? null : (float)$s['sheet_supply']]
+        return ['id' => (int)$s['id'], 'original' => (int)($s['original_id'] ?? 0), 'version' => (int)$s['version'], 'sheet_supply' => $s['sheet_supply'] === null ? null : (float)$s['sheet_supply']]
             + array_intersect_key($s, array_flip(['ym', 'category', 'partner_name', 'customer_list', 'file_name', 'status', 'memo', 'created_at', 'confirmed_at', 'created_name', 'confirmed_name']));
     }
 

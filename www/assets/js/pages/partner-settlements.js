@@ -4,6 +4,8 @@
 import { combo } from '../combo.js';
 import { api, can, esc, fail, icon, modal, nameOptions, options, pad, toast, won } from '../core.js';
 import { colName, makeStyledXlsx, readBook } from '../xlsx.js';
+import { KEEP_NOTE, bindOriginal, keep, originalSlot, watchOriginal } from '../original-keep.js';
+import { spent } from '../photo-box.js';
 import * as I from '../settle-import.js';
 import { editWords } from '../settle-words.js';
 import { bindSuggest, onePlace } from '../address.js';
@@ -146,7 +148,7 @@ async function list(page, actions) {
     page.querySelectorAll('[data-del]').forEach(b => { b.onclick = async e => {
       e.stopPropagation();
       const s = r.items.find(x => x.id === Number(b.dataset.del));
-      if (!confirm(`${s.customer_list} ${ymText(s.ym)} ${catText(s)} 정산(주문 ${won(s.summary.orders)}건)을 삭제할까요? 처리한 내용도 함께 지워지며 되돌릴 수 없습니다.`)) return;
+      if (!confirm(`${s.customer_list} ${ymText(s.ym)} ${catText(s)} 정산(주문 ${won(s.summary.orders)}건)을 삭제할까요? 처리한 내용도 함께 지워지며 되돌릴 수 없습니다.${s.original ? ' 보관한 원본 파일은 남습니다.' : ''}`)) return;
       b.disabled = true;
       try { await api(`/partner-settlements/${s.id}`, { method: 'DELETE' }); toast('삭제했습니다.'); } catch (err) { fail(err); }
       try { r = await api('/partner-settlements', { query: { ym } }); draw(); } catch (err) { fail(err); }
@@ -174,7 +176,7 @@ async function upload(page, actions, [customer0, section0]) {
       <label class="field">청구 협력사명 (필수)<select class="inp" data-partner aria-label="청구 협력사명">${nameOptions(S.partners, '', '협력사명 입력')}</select><span class="sub" data-partner-note></span></label></div>
       <span class="sub">고객사와 카테고리마다 정산이 한 건씩 만들어집니다. 택배사가 여럿이면 파일마다 따로 올려 주세요. 먼저 만든 정산은 그대로 남고, 정산서 출력에서 합쳐집니다. 고객사 청구 금액과 1~4차 협력사 지급 금액은 등록한 계약으로 계산합니다.</span></div></section>
     <div data-bills></div>
-    <section class="card"><div class="card-h"><h2>2. 정산서 등록</h2><span class="sub" data-or></span></div><div class="card-b"><label class="drop-box"><b>정산서 엑셀 파일을 여기에 끌어다 놓으세요</b><span class="sub">눌러서 골라도 됩니다 · .xlsx, .csv</span><input type="file" data-file accept=".xlsx,.csv" aria-label="정산서 엑셀 파일"></label><span class="sub">원본 파일은 저장하지 않습니다. 전화번호와 상세 주소도 저장하지 않고, 권역을 정하는 데 필요한 주소 앞부분만 남깁니다. 배송메세지와 기사메모에 적힌 전화번호, 현관 비밀번호, 동·호수는 가려서 저장합니다.</span></div></section>
+    <section class="card"><div class="card-h"><h2>2. 정산서 등록</h2><span class="sub" data-or></span></div><div class="card-b"><label class="drop-box"><b>정산서 엑셀 파일을 여기에 끌어다 놓으세요</b><span class="sub">눌러서 골라도 됩니다 · .xlsx, .csv</span><input type="file" data-file accept=".xlsx,.csv" aria-label="정산서 엑셀 파일"></label><span class="sub">${KEEP_NOTE} 정산에 쓰는 표에는 전화번호와 상세 주소를 저장하지 않고, 권역을 정하는 데 필요한 주소 앞부분만 남깁니다. 배송메세지와 기사메모에 적힌 전화번호, 현관 비밀번호, 동·호수는 가려서 저장합니다.</span></div></section>
     <div data-body class="stack-cards"></div>`;
   const $ = q => page.querySelector(q), body = $('[data-body]');
   /** 양식 이름: 카테고리마다 따로 저장되게 */
@@ -238,7 +240,7 @@ async function upload(page, actions, [customer0, section0]) {
     try {
       if (!/\.(xlsx|csv)$/i.test(f.name)) throw new Error('엑셀 통합 문서(.xlsx)로 저장한 파일만 올릴 수 있습니다. 엑셀에서 [다른 이름으로 저장] 후 다시 골라 주세요.');
       st.book = (await readBook(f)).filter(s => s.rows.some(r => r.some(c => String(c).trim())));
-      st.file = f.name; st.touched = false;
+      st.file = f.name; st.raw = f; st.touched = false;
       // 파일의 머리글, 이름과 명세표에서 청구 협력사명·고객사명·정산월 짐작
       const texts = [f.name, ...I.guessBook(st.book).filter(s => s.section === 'statement').flatMap(s => s.rows.flat())];
       st.courier = I.courierByHeads(st.book.flatMap(s => s.rows.slice(0, 30).flat()));
@@ -365,11 +367,12 @@ async function upload(page, actions, [customer0, section0]) {
       btn.disabled = true;
       try {
         let r;
-        try { r = await api('/partner-settlements', { method: 'POST', body: send }); }
+        try { r = await api('/partner-settlements', { method: 'POST', body: send, pace: spent }); }
         catch (e) {
           if (e.status !== 409 || !confirm(`${e.message} 그래도 하나 더 올릴까요?`)) throw e;
-          r = await api('/partner-settlements', { method: 'POST', body: { ...send, force: 1 } });
+          r = await api('/partner-settlements', { method: 'POST', body: { ...send, force: 1 }, pace: spent });
         }
+        keep(st.raw, { settlements: r.ids });
         finish(r);
       } catch (e) { btn.disabled = false; toast(errText(e), true); }
     };
@@ -390,6 +393,9 @@ async function detail(page, actions, id, from) {
 
   const has = (r, k) => r.calc.issues.includes(k) || r.calc.notes.includes(k) || r.source === k;
   const withIssue = k => countOrders(s.rows.filter(r => has(r, k)));
+  const AT = `partner-settlements/${id}`, slot = () => originalSlot(s, AT, { see: can('settle.original'), edit: can('settle.edit') });
+  const putSlot = () => { const el = page.querySelector('[data-orig]'); if (el) { el.innerHTML = slot(); bindOriginal(el, s, { settlements: [id] }, putSlot); } };
+  watchOriginal(page, AT, async () => { try { s.original = (await api(`/partner-settlements/${id}`)).original; } catch { /* 다음에 열 때 보임 */ } putSlot(); });
   const catName = () => s.category ? s.sections[s.category] : [...new Set(s.rows.map(r => s.sections[r.section]))].join(', ');
 
   /** 적재 기준을 적는 중에 앞 칸이 저장되어 다시 그려도 적던 글자와 커서를 지킴 */
@@ -407,7 +413,7 @@ async function detail(page, actions, id, from) {
       ${done ? `<a class="btn primary" href="#/settlement-docs/${s.ym}" style="text-decoration:none;color:#fff">정산서 출력</a>` : ''}
       ${done ? (can('settle.unconfirm') ? '<button type="button" class="btn warn" data-confirm="0">확정 해제</button>' : '') : can('settle.confirm') ? `<button type="button" class="btn primary" data-confirm="1"${m.pending ? ' disabled title="확인할 주문을 모두 처리하면 확정할 수 있습니다"' : ''}>정산 확정</button>` : ''}`;
     const top = m.stages.filter(x => x.level === 0), gain = top.reduce((a, x) => a + (x.gain ?? x.supply), 0), bill = m.settled_total.supply, wait = m.pending && !done ? `확인할 주문 ${won(m.pending_orders)}건 제외` : '';
-    page.innerHTML = `<section class="card"><div class="card-h" style="border-bottom:0"><h2>${esc(s.customer_list)} · ${ymText(s.ym)} ${esc(catName())}</h2>${statusPill(s)}${done ? `<span class="sub">${esc(s.confirmed_name || '')} ${esc((s.confirmed_at || '').slice(0, 16))}</span>` : ''}<span class="sub">원자료 ${esc(s.file_name || '이름 없음')}${s.partner_name ? ` · 청구데이터 작성 ${esc(s.partner_name)}` : ''}</span></div></section>
+    page.innerHTML = `<section class="card"><div class="card-h" style="border-bottom:0"><h2>${esc(s.customer_list)} · ${ymText(s.ym)} ${esc(catName())}</h2>${statusPill(s)}${done ? `<span class="sub">${esc(s.confirmed_name || '')} ${esc((s.confirmed_at || '').slice(0, 16))}</span>` : ''}<span class="sub">원자료 ${esc(s.file_name || '이름 없음')}${s.partner_name ? ` · 청구데이터 작성 ${esc(s.partner_name)}` : ''}</span><span data-orig>${slot()}</span></div></section>
     <section class="kpis" aria-label="정산 요약">
       ${moneyKpi('고객사 청구 금액', [m.settled_total], '', [wait, m.cod ? `현금수금 ${won(m.cod)}원 뺌` : ''].filter(Boolean).join(' · '))}
       <div class="kpi"><span class="l">계약사 손익</span><span class="v">${won(gain)}<small> 원</small></span><span class="sub">고객사 청구에서 바로 아래 협력사 지급액을 뺀 금액${bill ? ` · ${(gain / bill * 100).toFixed(1)}%` : ''}</span></div>
@@ -419,7 +425,7 @@ async function detail(page, actions, id, from) {
     ${done ? '' : guide(edit)}
     ${tabs()}
     ${tab === 'rows' ? rowsCard(edit) : tab === 'pallet' ? palletCard(edit) : tab === 'extra' ? extraCard(edit) : matchCard(tab, edit)}`;
-    bind();
+    bind(); putSlot();
   }
 
   const tagOf = (i, more = '') => `<span class="tag ${ISSUES[i] ? 'o' : 'ps-note'}" title="${esc(infoOf(i)?.[1] || '')}">${infoOf(i)?.[0] || esc(i)}${more}</span>`;

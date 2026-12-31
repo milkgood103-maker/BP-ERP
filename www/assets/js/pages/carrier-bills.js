@@ -3,6 +3,8 @@
 // 고객사 정산과는 따로 보관하고, 나중에 고객사 정산에서 배차번호·운송장번호·주문번호·상차일로 찾아 맞춤. 금액이 모두 매입이라 contract.cost 권한도 필요
 import { api, can, esc, fail, icon, modal, pad, toast, won } from '../core.js';
 import { colName, download, readBook } from '../xlsx.js';
+import { KEEP_NOTE, bindOriginal, keep, originalSlot, watchOriginal } from '../original-keep.js';
+import { spent } from '../photo-box.js';
 import * as C from '../carrier-import.js';
 import { combo } from '../combo.js';
 import { payName, plain, settleMonth } from '../settle-import.js';
@@ -104,7 +106,7 @@ const kindPill = k => `<span class="pill ${k === 'parcel' ? 'violet' : 'teal'}">
 const sidePill = k => `<span class="pill ${k === 'sell' ? 'navy' : 'orange'}">${C.SIDES[k][0]}</span>`;
 const linkPill = b => b.unlinked ? `<span class="pill orange">미지정 ${won(b.unlinked)}건</span>` : '<span class="pill green">고객사 모두 지정</span>';
 async function remove(b, done) {
-  if (!confirm(`${b.carrier} ${ymText(b.ym)} 정산서(${won(b.cnt + b.excluded)}줄)를 삭제할까요? 되돌릴 수 없고, 다시 쓰려면 파일을 다시 올려야 합니다.`)) return;
+  if (!confirm(`${b.carrier} ${ymText(b.ym)} 정산서(${won(b.cnt + b.excluded)}줄)를 삭제할까요? 되돌릴 수 없고, 다시 쓰려면 파일을 다시 올려야 합니다.${b.original ? ' 보관한 원본 파일은 남습니다.' : ''}`)) return;
   try { await api(`/carrier-bills/${b.id}`, { method: 'DELETE' }); toast('삭제했습니다.'); await done(); } catch (e) { fail(e); }
 }
 
@@ -342,7 +344,10 @@ async function detail(page, actions, id) {
   let loadRows = () => {}, saving = Promise.resolve(), left = 0;
   const rows = () => rowsCard(page.querySelector('[data-rows]'), { bill: id }, { title: '내역', file: `${b.carrier}_${b.ym}`, transport: b.kind === 'transport', edit, names: b.customer_names, payers: b.payer_names, full: b.full_names, changed: () => reload().catch(fail) });
 
-  const top = () => `<section class="card"><div class="card-h" style="border-bottom:0"><h2>${esc(b.carrier)} · ${ymText(b.ym)}</h2>${sidePill(b.side)}${kindPill(b.kind)}<span class="sub">${esc(b.file_name || '')}</span>${linkPill(b)}${b.dispatch.cnt ? `<span class="pill ${b.dispatch.issues ? 'orange' : 'green'}">${b.dispatch.issues ? `배차 확인 필요 ${won(b.dispatch.issues)}건` : `배차 ${won(b.dispatch.cnt)}건 모두 맞음`}</span>` : ''}</div></section>
+  const AT = `carrier-bills/${id}`, slot = () => originalSlot(b, AT, { see: can('settle.original'), edit });
+  const putSlot = () => { const el = head.querySelector('[data-orig]'); if (el) { el.innerHTML = slot(); bindOriginal(el, b, { bill: id }, putSlot); } };
+  watchOriginal(page, AT, async () => { try { b.original = (await api(`/carrier-bills/${id}`)).original; } catch { /* 다음에 열 때 보임 */ } putSlot(); });
+  const top = () => `<section class="card"><div class="card-h" style="border-bottom:0"><h2>${esc(b.carrier)} · ${ymText(b.ym)}</h2>${sidePill(b.side)}${kindPill(b.kind)}<span class="sub">${esc(b.file_name || '')}</span><span data-orig>${slot()}</span>${linkPill(b)}${b.dispatch.cnt ? `<span class="pill ${b.dispatch.issues ? 'orange' : 'green'}">${b.dispatch.issues ? `배차 확인 필요 ${won(b.dispatch.issues)}건` : `배차 ${won(b.dispatch.cnt)}건 모두 맞음`}</span>` : ''}</div></section>
     <section class="kpis" aria-label="정산서 요약">
       <div class="kpi"><span class="l">정산에 넣은 줄</span><span class="v">${won(b.cnt)}<small> 건</small></span><span class="sub">고객사 ${won(b.customers)}곳</span></div>
       <div class="kpi${b.excluded ? ' warn' : ''}"><span class="l">뺀 줄</span><span class="v">${won(b.excluded)}<small> 건</small></span><span class="sub">${b.excluded ? '다른 정산서와 중복 등. 아래 내역의 [뺀 줄]에서 확인' : '없음'}</span></div>
@@ -357,6 +362,7 @@ async function detail(page, actions, id) {
       <div class="scroll-x"><table class="t"><thead><tr><th>정산서의 이름</th><th class="r">건수</th>${b.kind === 'parcel' ? '<th class="r">택배비</th><th class="r">반품비</th>' : ''}<th class="r">공급가</th><th>ERP 고객사</th><th></th></tr></thead><tbody>
       ${groups.map(g => `<tr><td><b>${esc(g.raw || '(이름 없음)')}</b></td><td class="r">${won(g.cnt)}</td>${b.kind === 'parcel' ? ['parcel', 'return'].map(k => partCell(partOf({ ...g, kind: 'parcel' }, k))).join('') : ''}<td class="r">${won(g.supply)}</td>
         <td>${edit ? customerSelect(b.customer_names, g.customer, g.own, `data-map="${esc(g.raw)}" aria-label="${esc(g.raw || '이름 없음')} 고객사"`) : esc(g.customer || (g.own ? '당사 부담' : '미지정'))}</td><td data-state>${stateCell(g)}</td></tr>`).join('')}</tbody></table></div></section>`;
+    putSlot();
     const maps = [...head.querySelectorAll('[data-map]')];
     maps.forEach((el, i) => {
       let saved = el.value, missed = false;
@@ -378,7 +384,7 @@ async function detail(page, actions, id) {
           try {
             b = await api(`/carrier-bills/${id}`);
             if (left || !el.isConnected) return;
-            head.querySelector('[data-top]').innerHTML = top();
+            head.querySelector('[data-top]').innerHTML = top(); putSlot();
             maps.forEach(x => { const g = b.groups.find(y => (y.raw ?? '') === x.dataset.map); if (g) x.closest('tr').querySelector('[data-state]').innerHTML = stateCell(g); });
             await loadRows();
           } catch (e) { fail(e); }
@@ -406,7 +412,7 @@ async function upload(page, actions) {
   page.innerHTML = `<section class="card"><div class="card-h"><h2>1. 정산서 고르기</h2></div><div class="card-b"><label class="drop-box"><b>정산서 엑셀 파일을 여기에 끌어다 놓으세요</b><span class="sub">눌러서 골라도 됩니다 · .xlsx, .csv</span><input type="file" data-file accept=".xlsx,.csv" aria-label="정산서 엑셀 파일"></label><div class="grid">
       <label class="field">정산월<input class="inp" type="month" data-ym value="${st.ym}"></label>
       <label class="field"><span data-who></span><input class="inp" data-carrier list="cb-carriers" maxlength="100"><datalist id="cb-carriers"></datalist><span class="sub" data-auto></span></label>
-    </div><div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div class="seg" role="group" aria-label="정산서 종류">${Object.entries(C.SIDES).filter(([k]) => S.sides.includes(k)).map(([k, [, l]]) => `<button type="button" data-side="${k}">${l}</button>`).join('')}</div><span class="sub" data-sidehint></span></div><span class="sub">여러 고객사가 섞인 파일을 그대로 올리면 됩니다. 원본 파일, 전화번호, 배송 메시지는 저장하지 않고 주소는 앞부분만 남깁니다.</span></div></section><div data-body class="stack-cards"></div>`;
+    </div><div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><div class="seg" role="group" aria-label="정산서 종류">${Object.entries(C.SIDES).filter(([k]) => S.sides.includes(k)).map(([k, [, l]]) => `<button type="button" data-side="${k}">${l}</button>`).join('')}</div><span class="sub" data-sidehint></span></div><span class="sub">여러 고객사가 섞인 파일을 그대로 올리면 됩니다. ${KEEP_NOTE} 정산에 쓰는 표에는 전화번호와 배송 메시지를 저장하지 않고 주소는 앞부분만 남깁니다.</span></div></section><div data-body class="stack-cards"></div>`;
   const $ = q => page.querySelector(q), body = $('[data-body]');
   const setCarrier = (v, auto) => { st.carrier = v; st.auto = auto; $('[data-carrier]').value = v; };
   function setSide(side) {
@@ -433,7 +439,7 @@ async function upload(page, actions) {
     try {
       if (!/\.(xlsx|csv)$/i.test(f.name)) throw new Error('엑셀 통합 문서(.xlsx)로 저장한 파일만 올릴 수 있습니다. 엑셀에서 [다른 이름으로 저장] 후 다시 골라 주세요.');
       st.book = (await readBook(f)).filter(s => s.rows.some(r => r.some(c => String(c).trim())));
-      st.file = f.name; st.touched = false;
+      st.file = f.name; st.raw = f; st.touched = false;
       const g = C.guessBook(st.book), found = C.guessCarrier(st.book, g.sheets, f.name, S.carriers);
       const sell = C.guessSell(C.extract(g.sheets, g.kind).rows, g.kind, found);
       if (!st.sidePicked) {
@@ -514,10 +520,12 @@ async function upload(page, actions) {
         try { ({ id } = await start(false)); } catch (e) { if (e.status !== 409 || !confirm(`${e.message} 그래도 하나 더 올릴까요? 이미 있는 운송장이나 같은 운행은 자동으로 뺍니다.`)) throw e; ({ id } = await start(true)); }
         for (const [from, part] of C.batches(rows)) {
           btn.textContent = `올리는 중 ${won(from + part.length)} / ${won(rows.length)}줄`;
+          spent();
           await api(`/carrier-bills/${id}/rows`, { method: 'POST', body: { start: from, rows: part } });
         }
         const r = await api(`/carrier-bills/${id}/finish`, { method: 'POST', body: { count: rows.length } });
         toast(r.duplicates ? `올렸습니다. 이미 올라와 있는 ${won(r.duplicates)}줄은 중복이라 뺐습니다.` : '올렸습니다.');
+        keep(st.raw, { bill: id });
         ym = st.ym;
         location.hash = `#/carrier-bills/${id}`;
       } catch (e) {

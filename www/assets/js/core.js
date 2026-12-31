@@ -24,7 +24,7 @@ export async function api(path, { method = 'GET', body, query, raw, pace } = {})
   if (typeof payload === 'string') {
     headers['Content-Type'] = 'application/json';
     const bytes = payload.length * 3 > PART ? new TextEncoder().encode(payload) : [];
-    if (bytes.length > PART) { headers['X-Parts'] = await sendParts(new Blob([bytes])); payload = null; }
+    if (bytes.length > PART) { headers['X-Parts'] = await sendParts(new Blob([bytes]), pace); payload = null; }
   }
   const res = await fetch(url, { method, headers, body: payload });
   if (raw && res.ok) return res;

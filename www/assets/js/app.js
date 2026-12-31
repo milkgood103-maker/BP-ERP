@@ -39,6 +39,7 @@ import * as profit from './pages/profit.js';
 import * as myPayslips from './pages/my-payslips.js';
 import * as vendorQuotes from './pages/vendor-quotes.js';
 import * as backup from './pages/backup.js';
+import * as settlementOriginals from './pages/settlement-originals.js';
 import * as quotePresets from './pages/quote-presets.js';
 import { initDateInput } from './date-input.js';
 import { initDropFile } from './drop-file.js';
@@ -68,6 +69,7 @@ export const ROUTES = {
   'settlement-progress': { page: settlementProgress, title: '정산 진행', crumb: '정산관리', perm: 'settle.view' },
   'settlement-maps': { page: settlementMaps, title: '매칭 관리', crumb: '정산관리', perm: 'settle.view' },
   'carrier-bills': { page: carrierBills, title: '청구데이터', crumb: '정산관리', perm: 'settle.view' },
+  'settlement-originals': { page: settlementOriginals, title: '정산서 원본', crumb: '정산관리', perm: 'settle.original' },
   'settlement-docs': { page: settlementDocs, title: '정산서 출력', crumb: '정산관리', perm: 'settle.view' },
   crew: { page: crew, title: '설치팀 정산', crumb: '설치팀관리', when: u => u.internal && (can('crew.settle.view') || can('crew.view')) },
   attendance: { page: attendance, title: '근태 관리', crumb: '인사관리', perm: 'attendance.view' },
@@ -129,7 +131,7 @@ function layout(current) {
       ${navLink('quote-prices', '계약 단가', icon.chart, current)}
       ${navLink('vendor-quotes', '협력사 견적', icon.box, current)}
       ${navLink('quote-presets', '견적 기준', icon.wallet, current)}</div>
-    ${canSee('partner-settlements') || canSee('settlement') ? `<div class="nav nav-group"><div class="nav-title">정산관리</div>${navLink('settlement-progress', '정산 진행', icon.dash, current)}${navLink('partner-settlements', '정산 검증', icon.wallet, current)}${navLink('settlement-maps', '매칭 관리', icon.shield, current)}${navLink('settlement-docs', '정산서 출력', icon.doc, current)}${navLink('settlement', '수송 정산', icon.chart, current)}${navLink('carrier-bills', '청구데이터', icon.truck, current)}</div>` : ''}` : ''}
+    ${canSee('partner-settlements') || canSee('settlement') ? `<div class="nav nav-group"><div class="nav-title">정산관리</div>${navLink('settlement-progress', '정산 진행', icon.dash, current)}${navLink('partner-settlements', '정산 검증', icon.wallet, current)}${navLink('settlement-maps', '매칭 관리', icon.shield, current)}${navLink('settlement-docs', '정산서 출력', icon.doc, current)}${navLink('settlement', '수송 정산', icon.chart, current)}${navLink('carrier-bills', '청구데이터', icon.truck, current)}${navLink('settlement-originals', '정산서 원본', icon.box, current)}</div>` : ''}` : ''}
     ${u.internal && canSee('crew') ? `<div class="nav nav-group"><div class="nav-title">설치팀관리</div>${navLink('crew', '설치팀 정산', icon.wallet, current)}</div>` : ''}
     <div class="nav nav-group"><div class="nav-title">인사관리</div>${navLink('staff', '직원 등록', icon.plus, current)}${navLink('attendance', '근태 관리', icon.clock, current)}${navLink('overtime', '추가 근무', icon.clock, current, '<span class="badge" data-ot-badge hidden></span>')}${navLink('leave', '연차·휴가', icon.doc, current, '<span class="badge" data-lv-badge hidden></span>')}${navLink('payroll', '급여 관리', icon.wallet, current)}${navLink('outsource', '도급 관리', icon.bldg, current)}${navLink('labor', '임시직 관리', icon.wallet, current)}${isMobile() ? '' : navLink('my-payslips', '급여명세서', icon.doc, current)}</div>
     ${canSee('supplies') ? `<div class="nav nav-group"><div class="nav-title">비품관리</div>${navLink('supplies', '비품 구매', icon.box, current, '<span class="badge" data-supply-badge hidden></span>')}${isMobile() ? navLink('supply-arrive', '비품 도착 등록', icon.box, current) : ''}${navLink('supply-stock', '비품 관리', icon.shield, current)}${navLink('supply-stats', '비품 현황', icon.chart, current)}</div>` : ''}
