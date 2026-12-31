@@ -1,6 +1,6 @@
 // 비품 구매(pages/supplies.js)와 휴대폰 비품 도착 등록(pages/supply-arrive.js)이 같이 쓰는 것: 배송 상태, 도착 사진, 구매 사진, 도착 등록 창 (12-24 사용자)
 import { readCapture } from './drop-file.js';
-import { api, esc, fail, formData, icon, md, mdhm, modal, num, showErrors, toast, today } from './core.js';
+import { api, can, esc, fail, formData, icon, md, mdhm, modal, num, showErrors, toast, today } from './core.js';
 
 export const MAX_PHOTOS = 4;
 /** 품목 카테고리 (12-28 사용자). goods 만 재고 관리. 서버의 SupplyController::CATEGORIES 와 같음 */
@@ -70,7 +70,7 @@ export function stagePhotos(box, { saved, label, onChange, capture }) {
     list.innerHTML = files.map((p, i) => `<div class="file"><img src="${p.src}" alt="올릴 사진 ${i + 1}"><button type="button" class="x" data-i="${i}" aria-label="사진 빼기">×</button></div>`).join('');
     list.hidden = !files.length;
     list.querySelectorAll('img').forEach(img => { img.onclick = () => zoom(img.src); });
-    list.querySelectorAll('[data-i]').forEach(b => { b.onclick = () => { URL.revokeObjectURL(files.splice(Number(b.dataset.i), 1)[0].src); draw(); }; });
+    list.querySelectorAll('[data-i]').forEach(b => { b.onclick = () => { URL.revokeObjectURL(files.splice(Number(b.dataset.i), 1)[0].src); onChange(); draw(); }; });
     (box.querySelector('[data-cap]') || pick).hidden = room() <= 0;
     pick.querySelector('span').textContent = `${label} (${MAX_PHOTOS - room()}/${MAX_PHOTOS})`;
   };
@@ -125,7 +125,7 @@ export function photoGrid(box, x, { manage, add, key = 'photos', onChange }) {
 // ───────── 도착 등록 ─────────
 /** 도착일·받은 수량·사진. 이미 도착한 줄이면 고치기 */
 export function arriveModal(x, { carriers, manage, onDone }) {
-  const edit = x.status === 'arrived';
+  const edit = x.status === 'arrived', force = !edit && can('supply.force');
   let dirty = false;
   const m = modal(edit ? `${x.item} 도착 내용 고치기` : `${x.item} 도착 등록`, `<form style="display:contents">
       <span class="sub">${esc(x.center)} · 신청 ${esc(x.asked_by)}${x.bought_on ? ` · ${day(x.bought_on)} 구매` : ''} ${esc(x.shop || '')}${x.note ? ` · ${esc(x.note)}` : ''}${x.carrier ? `<br>${trackLink(x, carriers)}` : ''}</span>
@@ -133,25 +133,30 @@ export function arriveModal(x, { carriers, manage, onDone }) {
         <label class="field">받은 수량 (낱개)<input class="inp num" name="arrived_qty" inputmode="numeric" value="${esc(x.arrived_qty ?? x.buy_qty ?? '')}"></label></div>
       <span class="sub" data-diff></span>
       <label class="field">도착 비고<input class="inp" name="arrive_note" maxlength="500" placeholder="예: 1박스 파손, 나머지는 내일 도착" value="${esc(x.arrive_note || '')}"></label>
-      <div class="field"><span>사진 (${MAX_PHOTOS}장까지)</span><div data-old style="display:flex;flex-direction:column"></div><div data-stage style="display:flex;flex-direction:column;gap:8px"></div></div></form>`,
+      <div class="field"><span>사진 (${edit ? '' : '꼭 필요, '}${MAX_PHOTOS}장까지)</span>${edit ? '' : `<span class="sub">사진이 한 장 이상 있어야 완료됩니다.${force ? ' [강제 완료]는 사진 없이 끝내고 이름이 남습니다.' : ''}</span>`}<div data-old style="display:flex;flex-direction:column"></div><div data-stage style="display:flex;flex-direction:column;gap:8px"></div></div></form>`,
   { canClose: () => !dirty || confirm('적은 내용을 저장하지 않고 닫을까요?'), onClose: () => shots.done(),
-    footer: `<button type="button" class="btn" data-close>닫기</button><button type="button" class="btn primary" data-ok>${edit ? '저장' : '도착 등록'}</button>` });
-  const form = m.el.querySelector('form'), qty = form.elements.arrived_qty, ok = m.el.querySelector('[data-ok]');
-  const shots = stagePhotos(m.el.querySelector('[data-stage]'), { saved: () => x.photos.length, label: '사진 찍기 · 고르기', onChange: () => { dirty = true; } }), { files } = shots;
+    footer: `<button type="button" class="btn" data-close>닫기</button>${force ? '<button type="button" class="btn" data-force>강제 완료</button>' : ''}<button type="button" class="btn primary" data-ok>${edit ? '저장' : '도착 등록'}</button>` });
+  const form = m.el.querySelector('form'), qty = form.elements.arrived_qty, ok = m.el.querySelector('[data-ok]'), forced = m.el.querySelector('[data-force]');
+  // 사진이 있으면 강제로 끝낼 까닭이 없음
+  const gate = () => { if (forced) forced.hidden = x.photos.length + files.length > 0; };
+  const shots = stagePhotos(m.el.querySelector('[data-stage]'), { saved: () => x.photos.length, label: '사진 찍기 · 고르기', onChange: () => { dirty = true; gate(); } }), { files } = shots;
   const diff = () => {
     const el = m.el.querySelector('[data-diff]'), n = qty.value === '' || x.buy_qty == null ? 0 : Number(qty.value.replace(/\D/g, '')) - x.buy_qty;
     el.classList.toggle('o', !!n);
     el.textContent = x.buy_qty == null ? '' : n ? `구매 수량 ${num(x.buy_qty)}개보다 ${num(Math.abs(n))}개 ${n < 0 ? '적습니다' : '많습니다'}.` : `구매 수량 ${num(x.buy_qty)}개`;
   };
-  if (x.photos.length) photoGrid(m.el.querySelector('[data-old]'), x, { manage, onChange: shots.draw });
+  if (x.photos.length) photoGrid(m.el.querySelector('[data-old]'), x, { manage, onChange: () => { shots.draw(); gate(); } });
+  gate();
   form.addEventListener('input', e => { if (e.target.type !== 'file') dirty = true; });
   qty.addEventListener('input', diff);
   diff();
-  const send = async () => {
+  const send = async (skip = false) => {
     if (ok.disabled) return;
+    if (!edit && !skip && !x.photos.length && !files.length) return toast('사진이 있어야 완료할 수 있습니다. 받은 비품의 사진을 한 장 이상 올려 주세요.', true);
     const body = new FormData(), label = ok.textContent;
     for (const [k, v] of Object.entries(formData(form))) if (k) body.append(k, v);
     files.forEach(p => body.append('files[]', p.file, p.file.name));
+    if (skip) body.append('force', '1');
     ok.disabled = true; ok.textContent = files.length ? '사진 올리는 중…' : label;
     try {
       await api(`/supplies/${x.id}/arrive`, { method: 'POST', body });
@@ -159,6 +164,7 @@ export function arriveModal(x, { carriers, manage, onDone }) {
     } catch (e) { ok.disabled = false; ok.textContent = label; showErrors(form, e); return; }
     await onDone(edit ? '도착 내용을 고쳤습니다.' : `${x.item} 도착을 등록했습니다.`);
   };
-  ok.onclick = send;
+  ok.onclick = () => send();
+  if (forced) forced.onclick = () => { if (confirm('사진 없이 도착 완료로 처리할까요? 강제 완료한 사람으로 이름이 남습니다.')) send(true); };
   form.onsubmit = e => { e.preventDefault(); send(); };
 }

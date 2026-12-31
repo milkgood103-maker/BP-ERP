@@ -21,6 +21,7 @@ use App\Modules\Settlement\SettlementController;
  *  - 신청자는 로그인한 사람 (12-24 사용자). 상품 주소를 비우면 고른 쇼핑몰의 주소, 쇼핑몰도 안 고르면 네이버 쇼핑
  *  - 쇼핑몰 아이디·패스워드는 supply.login 이 있어야 보임. 패스워드는 암호문만 저장하고 [보기]를 누를 때만 보내며 이력에 남김
  *  - 배송 조회는 Tracking(스마트택배), 도착 사진은 Photos. 같은 센터·품목의 이전 구매일부터 이번 구매일까지를 줄마다 보냄 (12-24 사용자)
+ *  - 도착 완료에는 도착 사진이 한 장 이상 있어야 함. 사진 없이 끝내는 강제 완료는 supply.force (12-31 사용자: 대표·수석매니저만)
  *  - 금액은 supply.manage 가 있어야 보임. 요청만 하는 직원에게는 서버가 빼고 보냄
  */
 class SupplyController
@@ -188,6 +189,13 @@ class SupplyController
         $in = $req->input();
         $qty = $this->whole($in, 'arrived_qty') ?? throw HttpException::validation(['arrived_qty' => '받은 수량 입력이 필요합니다.']);
         $data = ['status' => 'arrived', 'arrived_on' => $on, 'arrived_qty' => $qty, 'arrive_note' => Input::str($in, 'arrive_note', 500)];
+        if ($r['status'] !== 'arrived') {
+            $force = !empty($in['force']);
+            if ($force) {
+                Auth::require('supply.force');
+            }
+            $data['arrived_forced'] = $force ? Auth::user()['name'] : null;
+        }
         // 나중에 고쳐도 처음 받은 사람 그대로
         $this->savePhotos($r, $data + ($r['status'] === 'arrived' && $r['arrived_by'] ? [] : ['arrived_by' => Auth::user()['name']]), 'arrive', $req->files('files'));
         return ['ok' => true];
@@ -219,7 +227,13 @@ class SupplyController
         if (!Auth::can('supply.manage') && (int)$p['uploaded_by'] !== Auth::id()) {
             throw new HttpException(403, '본인이 올린 사진만 지울 수 있습니다.');
         }
-        Db::query('DELETE FROM supply_photos WHERE id = ?', [$p['id']]);
+        Db::transaction(function () use ($p) {
+            $status = Db::value('SELECT status FROM supply_requests WHERE id = ? FOR UPDATE', [$p['request_id']]);
+            if ($p['kind'] === 'arrive' && $status === 'arrived' && self::arrivePhotos((int)$p['request_id']) <= 1) {
+                throw new HttpException(409, '도착 완료에는 사진이 한 장 이상 있어야 합니다. 새 사진을 먼저 추가한 뒤 지워 주세요.');
+            }
+            Db::query('DELETE FROM supply_photos WHERE id = ?', [$p['id']]);
+        });
         Photos::drop([$p]);
         Audit::log('supply', 'request', (int)$p['request_id'], 'photo_delete', ['photo' => (int)$p['id']]);
         return ['photos' => Photos::of([(int)$p['request_id']], $p['kind'])[(int)$p['request_id']] ?? []];
@@ -416,7 +430,7 @@ class SupplyController
     {
         $r = $this->find($req);
         $this->must($r, ['bought', 'arrived', 'rejected']);
-        $away = ['arrived_on' => null, 'arrived_qty' => null, 'arrived_by' => null, 'arrive_note' => null];
+        $away = ['arrived_on' => null, 'arrived_qty' => null, 'arrived_by' => null, 'arrive_note' => null, 'arrived_forced' => null];
         $clear = ['status' => 'wait', 'bought_on' => null, 'buy_qty' => null, 'price' => null, 'shipping' => 0, 'buy_note' => null, 'order_no' => null, 'stock' => null] + $away + Tracking::none();
         // 구매 내역 없이 들어온 줄(시트)은 구매확정으로 가면 살 때 적을 칸이 비므로 바로 구매대기로
         $back = $r['status'] === 'arrived' && $r['bought_on'];
@@ -593,7 +607,7 @@ class SupplyController
     private function view(array $r, bool $money): array
     {
         $out = ['id' => (int)$r['id'], 'own_bill' => $r['customer_id'] === null && $r['bill_name'] === null, 'mine' => (int)$r['user_id'] === Auth::id() || (int)$r['created_by'] === Auth::id()];
-        foreach (['asked_on', 'center', 'asked_by', 'bill', 'bill_name', 'item', 'note', 'url', 'status', 'bought_on', 'shop', 'buy_note', 'arrived_on', 'arrived_by', 'arrive_note', 'order_no', 'carrier', 'tracking_no', 'mail_at', 'mail_by'] as $k) {
+        foreach (['asked_on', 'center', 'asked_by', 'bill', 'bill_name', 'item', 'note', 'url', 'status', 'bought_on', 'shop', 'buy_note', 'arrived_on', 'arrived_by', 'arrived_forced', 'arrive_note', 'order_no', 'carrier', 'tracking_no', 'mail_at', 'mail_by'] as $k) {
             $out[$k] = $r[$k];
         }
         foreach (['user_id', 'customer_id', 'qty', 'buy_qty', 'arrived_qty'] as $k) {
@@ -834,7 +848,16 @@ class SupplyController
         $this->must($now ?? ['status' => ''], [$r['status']]);
         Db::update('supply_requests', $data + ['updated_by' => Auth::id(), 'updated_at' => date('Y-m-d H:i:s')], (int)$r['id']);
         Photos::add((int)$r['id'], $photos, $kind);
+        // 새로 완료할 때만 봄: 전에 사진 없이 완료한 줄은 그대로 고칠 수 있음
+        if (($data['status'] ?? '') === 'arrived' && $now['status'] !== 'arrived' && empty($data['arrived_forced']) && !self::arrivePhotos((int)$r['id'])) {
+            throw HttpException::validation(['files' => '사진이 있어야 완료할 수 있습니다. 받은 비품의 사진을 한 장 이상 올려 주세요.']);
+        }
         Audit::log('supply', 'request', (int)$r['id'], $action, Audit::diff($now, $data) + ($photos ? ['photos' => count($photos)] : []));
+    }
+
+    private static function arrivePhotos(int $id): int
+    {
+        return (int)Db::value("SELECT COUNT(*) FROM supply_photos WHERE request_id = ? AND kind = 'arrive'", [$id]);
     }
 
     /** 사진과 내용을 함께 저장. 저장하지 못하면 올린 파일도 지움 */

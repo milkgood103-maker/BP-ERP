@@ -30,7 +30,7 @@ const PERM_MENUS = [
   [['overtime', 'leave'], [], '신청은 직원 본인이, 승인은 대표·수석매니저가 합니다 (따로 켜는 권한 없음)'],
   [['payroll', 'outsource', 'labor'], [['payroll.manage', '급여 관리·도급 관리 (전 직원 급여 보기·설정·확정)']]],
   [['my-payslips'], [['payslip.view', '급여명세서 전 직원 보기 (공개한 명세서만, 본인 것은 누구나 봄)']]],
-  [['supplies', 'supply-stock'], [['supply.request', '비품 요청·도착 확인 (금액은 안 보임)'], ['supply.login', '비품 쇼핑몰 아이디·패스워드 보기']]],
+  [['supplies', 'supply-stock'], [['supply.request', '비품 요청·도착 확인 (금액은 안 보임)'], ['supply.force', '비품을 사진 없이 강제 완료'], ['supply.login', '비품 쇼핑몰 아이디·패스워드 보기']]],
   [['supply-stats'], [['supply.manage', '비품 구매 입력·비용 보기·품목 관리']]],
   [['partners', 'places', 'options'], [['master.view', '기준정보 조회'], ['master.edit', '기준정보 등록·수정'], ['master.account', '거래처 계좌 전체 번호 보기·넣기·고치기 (직영설치팀 계좌는 설치팀 지급 계좌로)']]],
   [['profit'], [['profit.view', '손익 관리 보기 (센터별 급여 합계 포함)'], ['profit.edit', '손익 나누는 기준 정하기']]],
