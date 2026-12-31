@@ -15,7 +15,7 @@ use App\Modules\Transport\AttachmentController;
 
 /**
  * 정산운영 > 고정비 관리 (12-31 사용자): 지게차·파레트·복합기·식대처럼 달마다 나가는 비용.
- * 업체는 거래처 관리에서 협력사 종류 "물류기기"(fixed)로 등록하고, 여기서는 달마다 정산서를 붙이고 단가를 적음.
+ * 업체는 거래처 관리에서 협력사 종류 "물류기기"(fixed)나 "기타고정비"(cost)로 등록하고, 여기서는 달마다 정산서를 붙이고 단가를 적음.
  * 확정한 것만 손익 관리로 감(ProfitController). 지출 관리(expenses)와는 다른 표라 같은 비용을 두 곳에 적으면 두 번 셈
  */
 class FixedController
@@ -69,7 +69,7 @@ class FixedController
         $ids = array_keys($bills) ?: [0];
         $in = implode(',', $ids);
         $seen = [];
-        foreach (Db::all('SELECT p.id, ' . self::NAME . " AS name FROM partners p WHERE (p.status = 'active' AND p.is_carrier = 1 AND FIND_IN_SET('fixed', p.carrier_roles)) OR p.id IN ($in) ORDER BY 2, p.id") as $p) {
+        foreach (Db::all('SELECT p.id, ' . self::NAME . " AS name FROM partners p WHERE (p.status = 'active' AND " . \App\Modules\Transport\PartnerController::FIXED . ") OR p.id IN ($in) ORDER BY 2, p.id") as $p) {
             $seen[(int)$p['id']] = $p['name'];
         }
         foreach ($bills as $id => $b) {

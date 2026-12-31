@@ -1,4 +1,4 @@
-// 정산운영 > 고정비 관리 (12-31 사용자). 거래처 관리에서 "물류기기"로 등록한 업체마다 달마다 정산서를 붙이고 단가를 적음
+// 정산운영 > 고정비 관리 (12-31 사용자). 거래처 관리에서 "물류기기"나 "기타고정비"로 등록한 업체마다 달마다 정산서를 붙이고 단가를 적음
 import { api, can, esc, fail, icon, modal, toast, today, won } from '../core.js';
 import { line, total } from '../fixed-calc.js';
 import { BASE, canSplit, isExtra, layoutOf, nextExtra, splitRows, term, visible, withSpec } from '../fixed-layout.js';
@@ -66,7 +66,7 @@ export async function render(page, actions) {
           <td class="r">${qtyCell(x)}</td>
           ${x.id ? `<td class="r"><b>${won(x.supply)}</b>${x.blanks ? '<div class="sub o">단가 빈 행 있음</div>' : ''}</td><td class="r">${won(x.vat)}</td><td class="r">${won(x.supply + x.vat)}</td><td class="r">${x.last == null ? '<span class="sub">지난달 없음</span>' : diff(x.supply - x.last)}</td><td>${x.files ? `${x.files}개` : '<span class="sub o">없음</span>'}</td>`
           : `<td class="r"><span class="sub">—</span></td><td></td><td></td><td class="r">${x.last == null ? '' : `<span class="sub">지난달 ${won(x.last)}</span>`}</td><td><span class="sub">—</span></td>`}<td>${pill(x.status)}${x.paid_on ? `<div class="sub">${esc(x.paid_on)}</div>` : ''}</td></tr>${feeRows(x, i)}`).join('')}</tbody></table></div>`
-      : `<div class="empty">고정비 거래처가 없습니다. ${can('master.edit') ? '[고정비 거래처 등록]을 누르거나, 이미 있는 거래처면 거래처 관리에서 협력사 종류의 "물류기기"를 체크하세요. 복합기·식대 업체도 같습니다.' : '거래처 관리에서 협력사 종류를 "물류기기"로 등록하면 여기에 나옵니다.'}</div>`}</section>`;
+      : `<div class="empty">고정비 거래처가 없습니다. ${can('master.edit') ? '[고정비 거래처 등록]을 누르거나, 이미 있는 거래처면 거래처 관리에서 협력사 종류의 "물류기기"나 "기타고정비"(식대·복합기 등)를 체크하세요.' : '거래처 관리에서 협력사 종류를 "물류기기"나 "기타고정비"로 등록하면 여기에 나옵니다.'}</div>`}</section>`;
     tabs();
     page.querySelectorAll('[data-i]').forEach(tr => { const go = () => open(r.items[tr.dataset.i].partner_id); tr.onclick = go; tr.onkeydown = e => { if (e.key === 'Enter') go(); }; });
   }

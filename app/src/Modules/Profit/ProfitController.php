@@ -183,7 +183,7 @@ class ProfitController
             }
             // 적었지만 확정 전인 곳 + 지난달에는 있었는데 이 달에 아직 안 적은 곳(거래중인 고정비 협력사만)
             $n = (int)Db::value('SELECT COUNT(*) FROM fixed_cost_bills WHERE ym = ? AND confirmed_at IS NULL', [$ym])
-                + (int)Db::value("SELECT COUNT(*) FROM fixed_cost_bills b JOIN partners p ON p.id = b.partner_id WHERE b.ym = ? AND p.status = 'active' AND p.is_carrier = 1 AND FIND_IN_SET('fixed', p.carrier_roles)
+                + (int)Db::value("SELECT COUNT(*) FROM fixed_cost_bills b JOIN partners p ON p.id = b.partner_id WHERE b.ym = ? AND p.status = 'active' AND " . \App\Modules\Transport\PartnerController::FIXED . "
                     AND NOT EXISTS (SELECT 1 FROM fixed_cost_bills c WHERE c.partner_id = b.partner_id AND c.ym = ?)", [date('Y-m', strtotime("$ym-01 -1 month")), $ym]);
             if ($n) {
                 $gaps[] = ['to' => 'fixed-costs', 'text' => "확정하지 않은 고정비 {$n}곳"];
