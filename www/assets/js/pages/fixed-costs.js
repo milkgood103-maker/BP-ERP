@@ -123,12 +123,12 @@ function bill(b, quotes, reload, reopen) {
   const versus = (d, base) => d == null ? '' : d ? `<b class="vq-${d > 0 ? 'o' : 'g'}">${signed(d)}${byRate(d, base)}</b>` : '<span class="vq-g">견적과 같음</span>';
   const against = l => compare(withSpec(l, layout), groups, quotes.links);
   function quoteCell(l, y) {
-    if (!l.category && !l.item) return '<span class="sub">—</span>';
+    if (!l.category && !l.item) return '';
     const c = against(l), pick = text => b.can_edit ? `<button type="button" class="btn sm" data-pick="${y}">${text}</button>` : `<span class="sub">${text === '견적 고르기' ? '맞는 견적 없음' : '—'}</span>`;
     if (c.state === 'none') return '<span class="sub">견적 없음</span>';
     if (c.state !== 'match') return pick(c.state === 'off' ? '비교 안 함' : '견적 고르기');
     const g = c.quote, tip = `${g.vendor} · ${g.item}${g.spec ? ` ${g.spec}` : ''}${g.unit ? ` · ${g.unit}` : ''} · ${g.quote_date} 견적${g.note ? ` · ${g.note}` : ''}`;
-    return `<button type="button" class="btn link" data-pick="${y}" title="${esc(tip)}" style="height:auto;padding:0;display:inline-flex;flex-direction:column;align-items:flex-end;gap:1px;line-height:1.35"><span>${comma(c.price)}</span><span style="font-size:12px">${versus(c.diff, c.price)}</span>${g.mine ? '' : `<span class="sub">${esc(g.vendor)}</span>`}${g.expired ? '<span class="sub o">견적 기한 지남</span>' : g.later ? '<span class="sub o">나중에 받은 견적</span>' : ''}</button>`;
+    return `<button type="button" class="btn link" data-pick="${y}" title="${esc(tip)}" style="height:auto;padding:0;display:inline-flex;flex-direction:column;align-items:flex-end;gap:1px;line-height:1.35;font-size:12px"><span>견적 ${comma(c.price)}</span><span>${versus(c.diff, c.price)}</span>${g.mine ? '' : `<span class="sub">${esc(g.vendor)}</span>`}${g.expired ? '<span class="sub o">견적 기한 지남</span>' : g.later ? '<span class="sub o">나중에 받은 견적</span>' : ''}</button>`;
   }
   /** 견적과 맞춰 본 행들: over 는 견적보다 비싼 행, won 은 수량까지 곱한 차이 */
   function checked() {
@@ -178,7 +178,7 @@ function bill(b, quotes, reload, reopen) {
   }
   function draw() {
     cols = visible(layout, rows);
-    thead.innerHTML = `<tr><th></th>${cols.map(c => `<th style="min-width:${c.w}px">${esc(c.name)}</th>`).join('')}<th style="min-width:110px">지난번 단가</th>${quotes ? '<th style="min-width:140px;position:sticky;right:0;z-index:1;background:#F7F8FA">견적 단가</th>' : ''}<th></th></tr>`;
+    thead.innerHTML = `<tr><th></th>${cols.map(c => `<th style="min-width:${c.k === 'price' && quotes ? 124 : c.w}px">${esc(c.name)}</th>`).join('')}<th style="min-width:84px">지난번 단가</th><th></th></tr>`;
     const LIST = { category: 'fx-cat', item: 'fx-item', unit: 'fx-unit' }, MAX = { category: 30, item: 100, unit: 20, note: 200 };
     const cell = (l, c) => {
       const num = ['qty', 'price'].includes(c.k), label = `aria-label="${esc(c.name)}"`;
@@ -186,9 +186,9 @@ function bill(b, quotes, reload, reopen) {
       if (c.k === 'center') return `<td><select class="inp sm" data-k="center" ${label} ${dis}><option value="">회사 공통</option>${[...new Set([...b.centers, ...(l.center ? [l.center] : [])])].map(x => `<option${x === l.center ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select></td>`;
       if (c.k === 'tax') return `<td><select class="inp sm" data-k="tax" ${label} ${dis}>${TAX.map(([k, n]) => `<option value="${k}"${k === (l.tax || 'add') ? ' selected' : ''}>${n}</option>`).join('')}</select></td>`;
       const v = isExtra(c.k) ? l.extra[c.k] : l[c.k];
-      return `<td><input class="inp sm${num ? ' num' : ''}" data-k="${c.k}" value="${esc((num ? comma(v) : v) ?? '')}" autocomplete="off" ${label} ${num ? 'inputmode="decimal"' : `maxlength="${MAX[c.k] || 100}"`} ${LIST[c.k] ? `list="${LIST[c.k]}"` : ''} ${dis}></td>`;
+      return `<td><input class="inp sm${num ? ' num' : ''}" data-k="${c.k}" value="${esc((num ? comma(v) : v) ?? '')}" autocomplete="off" ${label} ${num ? 'inputmode="decimal"' : `maxlength="${MAX[c.k] || 100}"`} ${LIST[c.k] ? `list="${LIST[c.k]}"` : ''} ${dis}>${c.k === 'price' && quotes ? '<div data-quote style="text-align:right;font-size:12px;padding:3px 2px 0"></div>' : ''}</td>`;
     };
-    tbody.innerHTML = rows.map((l, y) => `<tr><td class="sub r">${y + 1}</td>${cols.map(c => cell(l, c)).join('')}<td class="r" data-last></td>${quotes ? '<td class="r" data-quote style="position:sticky;right:0;z-index:1;background:#fff"></td>' : ''}
+    tbody.innerHTML = rows.map((l, y) => `<tr><td class="sub r">${y + 1}</td>${cols.map(c => cell(l, c)).join('')}<td class="r" data-last></td>
       <td class="act">${edit ? `<button type="button" class="btn sm" data-rm="${y}" aria-label="${y + 1}번째 행 삭제">×</button>` : ''}</td></tr>`).join('');
     sums();
   }

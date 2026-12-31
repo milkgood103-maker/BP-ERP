@@ -1,8 +1,8 @@
 // 고정비 표의 머리글: 업체가 보내는 정산서 양식에 맞춰 칸 이름과 순서를 업체마다 다르게 둠 (12-31 사용자). tests/fixed-layout.test.mjs
 /** 기본 칸. amt·vat·sum 은 계산해서 보여 주기만 함. lock 은 숨길 수 없음 */
 export const BASE = [
-  { k: 'category', name: '구분', w: 110 }, { k: 'item', name: '품목·규격', w: 170, lock: true }, { k: 'center', name: '센터', w: 130 }, { k: 'qty', name: '수량', w: 80 }, { k: 'unit', name: '단위', w: 64 },
-  { k: 'price', name: '단가', w: 110, lock: true }, { k: 'tax', name: '부가세', w: 84 }, { k: 'amt', name: '공급가', w: 110 }, { k: 'vat', name: '세액', w: 96, off: true }, { k: 'sum', name: '합계', w: 110, off: true }, { k: 'note', name: '비고', w: 130 },
+  { k: 'category', name: '구분', w: 84 }, { k: 'item', name: '품목·규격', w: 136, lock: true }, { k: 'center', name: '센터', w: 110 }, { k: 'qty', name: '수량', w: 60 }, { k: 'unit', name: '단위', w: 52 },
+  { k: 'price', name: '단가', w: 100, lock: true }, { k: 'tax', name: '부가세', w: 76 }, { k: 'amt', name: '공급가', w: 88 }, { k: 'vat', name: '세액', w: 80, off: true }, { k: 'sum', name: '합계', w: 92, off: true }, { k: 'note', name: '비고', w: 78 },
 ];
 const base = new Map(BASE.map(c => [c.k, c]));
 export const isExtra = k => /^x([1-9]|1[0-2])$/.test(k);
@@ -26,7 +26,7 @@ export function layoutOf(saved, category = '') {
 export function visible(layout, rows) {
   const kinds = new Set(rows.map(l => l.category || layout.category).filter(Boolean));
   const must = { qty: rows.some(l => !['', '1'].includes(String(l.qty ?? '').replace(/,/g, '').replace(/\.0+$/, ''))), tax: rows.some(l => (l.tax || 'add') !== 'add'), center: rows.some(l => l.center), category: kinds.size > 1 || !layout.category };
-  return layout.columns.filter(c => c.on || must[c.k]).map(c => ({ w: 110, ...base.get(c.k), ...c }));
+  return layout.columns.filter(c => c.on || must[c.k]).map(c => ({ w: 96, ...base.get(c.k), ...c }));
 }
 export const nextExtra = columns => Array.from({ length: 12 }, (_, i) => `x${i + 1}`).find(k => !columns.some(c => c.k === k));
 /** 규격·모델 칸을 따로 둔 양식이면 견적과 견줄 때 품목 뒤에 붙임 */
