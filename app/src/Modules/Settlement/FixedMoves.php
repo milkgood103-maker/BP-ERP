@@ -19,6 +19,7 @@ use App\Core\Request;
 class FixedMoves
 {
     private const OWN = '-';
+    private const EACH = '?'; // 비고 하나에 고객사가 여럿이라 줄마다 고름
     private const MAX_ROWS = 2000;
     private const TYPE = '/^[\p{L}\p{N}._\-]{1,20}$/u';
 
@@ -51,7 +52,7 @@ class FixedMoves
             'quotes' => $price ? self::quotes($b['ym']) : [], 'sent' => $price ? self::sent((int)$b['id']) : null];
     }
 
-    /** {version, moves, prices, parties} */
+    /** {version, moves, prices, parties, notes: {비고: 고객사 / - 당사 부담 / ? 줄마다 고르기}} */
     public function save(Request $req): array
     {
         self::guard();
@@ -87,7 +88,19 @@ class FixedMoves
                 }
                 Db::query('INSERT INTO fixed_cost_moves (bill_id, sort, kind, day, from_name, to_name, note, qty, customer_name) VALUES ' . implode(', ', array_fill(0, count($part), '(?, ?, ?, ?, ?, ?, ?, ?, ?)')), $args);
             }
+            foreach (Db::all('SELECT match_key FROM fixed_cost_move_customers WHERE partner_id = ? AND customer_name = ?', [$b['partner_id'], self::EACH]) as $x) {
+                unset($memory[$x['match_key']]); // 줄마다 고르기로 정한 비고는 이 달에 고른 것으로 바꾸지 않음
+            }
+            foreach (is_array($in['notes'] ?? null) ? array_slice($in['notes'], 0, 500, true) : [] as $note => $name) { // 비고별 고객사로 직접 정한 것
+                if (!is_string($name) || ($name !== self::EACH && !in_array($name, $known, true))) {
+                    throw HttpException::validation(['notes' => $note . ': 비고별 고객사를 목록에서 골라 주세요.']);
+                }
+                $memory[self::key(['to_name' => '', 'note' => (string)$note])] = [$name => true];
+            }
             foreach ($memory as $k => $names) { // 같은 하차지를 이 달에 여러 고객사로 골랐으면 다음 달에 짐작하지 않음
+                if (count($names) > 1 && str_starts_with((string)$k, '*|')) {
+                    continue; // 비고별로 정해 둔 것은 예외 줄이 있어도 그대로
+                }
                 if (count($names) === 1) {
                     Db::query('INSERT INTO fixed_cost_move_customers (partner_id, match_key, customer_name, updated_by) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE customer_name = VALUES(customer_name), updated_by = VALUES(updated_by)', [$b['partner_id'], $k, (string)array_key_first($names), Auth::id()]);
                 } else {
@@ -230,7 +243,7 @@ class FixedMoves
     private static function key(array $m): string
     {
         $f = fn($s) => preg_replace('/\s+/u', '', (string)$s);
-        return mb_substr($f($m['to_name']) . '|' . $f($m['note']), 0, 191);
+        return mb_substr(((string)$m['note'] === '' ? $f($m['to_name']) : '*') . '|' . $f($m['note']), 0, 191); // 비고가 있으면 하차지와 상관없이 비고로
     }
 
     private static function moves($list): array

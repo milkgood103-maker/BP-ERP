@@ -1,5 +1,5 @@
 // node tests/fixed-moves.test.mjs  (이름·수량·단가는 지어낸 값)
-import { bill, dayTotals, groupMoves, keyOf, mergeMoves, OWN, prefill, readNote, splitRow } from '../www/assets/js/fixed-moves.js';
+import { bill, dayTotals, EACH, groupMoves, keyOf, mergeMoves, noteKey, noteList, OWN, prefill, readNote, splitRow } from '../www/assets/js/fixed-moves.js';
 import { parseMoves } from '../www/assets/js/fixed-pallet.js';
 let bad = 0;
 const check = (name, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) bad++; console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : ' → ' + JSON.stringify(got)}`); };
@@ -16,6 +16,10 @@ check('두 곳이면 추천만', readNote('하늘상사&바다', C), { pick: '',
 check('모르는 이름', readNote('구름', C), { pick: '', hints: [] });
 prefill(rows, { [keyOf(rows[1])]: OWN }, C);
 check('처음 값: 전에 고른 것, 비고 이름, 두 곳은 빈칸', rows.map(x => x.customer), ['', OWN, '하늘상사']);
+const again = mem => prefill(out(), mem, C).map(x => x.customer);
+check('비고별 설정이 하차지·비고 이름보다 먼저', again({ [noteKey('하늘 상사')]: '바다', [keyOf(rows[2])]: OWN, [noteKey('하늘(바다)')]: '하늘상사' }), ['하늘상사', '', '바다']);
+check('비고별 "줄마다 고르기"는 비워 둠', again({ [noteKey('하늘상사')]: EACH, [keyOf(rows[2])]: '바다' }), ['', '', '']);
+check('비고 목록', noteList(rows).map(x => [x.note, x.rows, x.qty, x.to, x.customers]), [['하늘(바다)', 1, 5, ['나 센터'], ['']], ['하늘상사', 1, 1, ['가 센터'], ['하늘상사']]]);
 const two = splitRow(rows[1], { A: 2 }, '바다');
 check('나누기', two.map(x => [x.customer, x.qty]), [[OWN, { A: 5, B: 2 }], ['바다', { A: 2 }]]);
 check('나누기: 전부·초과·0은 안 됨', [splitRow(rows[1], { A: 7, B: 2 }, '바다'), splitRow(rows[1], { A: 8 }, '바다'), splitRow(rows[1], {}, '바다')], [null, null, null]);

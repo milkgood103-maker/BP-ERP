@@ -4,6 +4,9 @@ const flat = s => String(s ?? '').replace(/\s+/g, '');
 /** 이름 비교용: 띄어쓰기·(주)·대소문자 무시 (서버 Calc::plain 과 같게) */
 export const plain = s => String(s ?? '').toLowerCase().replace(/\(주\)|㈜|주식회사|\s+/g, '');
 export const keyOf = r => `${flat(r.to)}|${flat(r.note)}`.slice(0, 191);
+/** 비고별 고객사 설정을 기억하는 이름 (12-31 사용자). 하차지와 상관없이 같은 비고면 하나 */
+export const noteKey = note => `*|${flat(note)}`.slice(0, 191);
+export const EACH = '?'; // 비고 하나에 여러 고객사: 줄마다 고르거나 나눔
 const same = r => [r.kind, r.day, flat(r.from), flat(r.to), flat(r.note)].join('|');
 export const total = r => Object.values(r.qty).reduce((a, v) => a + (v || 0), 0);
 
@@ -34,10 +37,24 @@ export function readNote(note, customers) {
   }
   return { pick, hints };
 }
-/** 안 고른 줄의 처음 값: 같은 하차지·비고에서 전에 고른 것 → 비고 이름. 비고가 있는데 모르는 이름이면 비워 둠 */
+/** 안 고른 줄의 처음 값. 비고가 있으면 비고별 설정 → 전에 고른 것 → 비고 이름, 비고가 없으면 같은 하차지에서 전에 고른 것 */
 export function prefill(rows, memory, customers) {
-  for (const r of rows) if (r.kind === 'out' && !r.customer) r.customer = memory[keyOf(r)] || readNote(r.note, customers).pick;
+  for (const r of rows) if (r.kind === 'out' && !r.customer) {
+    const set = (r.note && memory[noteKey(r.note)]) || memory[keyOf(r)] || readNote(r.note, customers).pick;
+    r.customer = set === EACH ? '' : set;
+  }
   return rows;
+}
+/** 비고 이름마다: {note, rows, qty, to: [하차지], customers: [고른 고객사, 안 고른 줄은 '']} */
+export function noteList(rows) {
+  const by = new Map();
+  for (const r of rows) if (r.kind === 'out' && r.note) {
+    const k = noteKey(r.note), x = by.get(k) || by.set(k, { key: k, note: r.note, rows: 0, qty: 0, to: [], customers: [] }).get(k);
+    x.rows++; x.qty += total(r);
+    if (!x.to.includes(r.to)) x.to.push(r.to);
+    if (!x.customers.includes(r.customer)) x.customers.push(r.customer);
+  }
+  return [...by.values()].sort((a, b) => a.note.localeCompare(b.note, 'ko'));
 }
 /** 파일을 다시 읽어도 골라 둔 고객사와 나눈 줄은 수량이 같으면 그대로 */
 export function mergeMoves(old, fresh, kinds) {
