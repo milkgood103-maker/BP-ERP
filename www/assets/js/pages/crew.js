@@ -30,9 +30,9 @@ const coTable = list => `<table class="t crew"><thead><tr><th>소속사</th><th 
 const teamsIn = l => new Set(l.filter(x => INPUT.some(k => x[k])).map(x => x.id)).size;
 const coSheet = list => companies(list).map(c => { const l = list.filter(x => coOf(x) === c); return [{ v: c, s: 'cell' }, { v: teamsIn(l), s: 'num' }, ...COLS.map(k => ({ v: sum(l, k.k) || 0, s: 'num' }))]; });
 // 상단 요약 여섯 칸과 순서 (12-30 사용자). 전체 매입 = 표의 합계(수수료 빼기 전). 다른 뜻이면 k 만 바꾸면 됨
-const SUMMARY = [{ k: 'gross', l: '전체 매입', sub: () => '수수료를 빼기 전 합계' }, { k: 'cod', l: '착불비' }, { k: 'pay', l: '실지급액', main: 1 }, { k: 'fee', l: '수수료' }, { k: 'supply', l: '공급가액' }, { k: 'vat', l: '부가세', sub: v => v('income') ? `소득세(3.3%) ${won(v('income'))} 별도` : '' }];
-/** v = 칸 → 금액, note = 실지급액 아래 글 */
-const summary = (v, note) => `<div class="kpis crew-kpis" data-kpis>${SUMMARY.map(c => { const sub = c.main ? note : c.sub?.(v); return `<div class="kpi${c.main ? ' dark' : ''}"><span class="l">${c.l}</span><span class="v">${won(v(c.k))}<small> 원</small></span>${sub ? `<span class="sub">${sub}</span>` : ''}</div>`; }).join('')}</div>`;
+const SUMMARY = [{ k: 'gross', l: '전체 매입' }, { k: 'cod', l: '착불비' }, { k: 'pay', l: '실지급액', main: 1 }, { k: 'fee', l: '수수료' }, { k: 'supply', l: '공급가액' }, { k: 'vat', l: '부가세' }];
+/** v = 칸 → 금액, note = 칸 → 금액 아래 글. 식 설명은 넣지 않음 (12-31 사용자) */
+const summary = (v, note) => `<div class="kpis crew-kpis" data-kpis>${SUMMARY.map(c => { const sub = note(c); return `<div class="kpi${c.main ? ' dark' : ''}"><span class="l">${c.l}</span><span class="v">${won(v(c.k))}<small> 원</small></span>${sub ? `<span class="sub">${sub}</span>` : ''}</div>`; }).join('')}</div>`;
 // 계약 종료일이 지난 팀: 서버가 맨 아래로 내려 줌. 흐리게, 이름 아래 표시 (12-30 사용자)
 const ENDED = '<div><span class="pill" data-ended>계약 종료</span></div>';
 // 저장하지 않은 달은 다른 메뉴에 다녀와도 남김 (로그인한 사람마다)
@@ -239,7 +239,7 @@ async function monthly(box, actions, ym, go) {
     payBar();
     const list = rows(), n = Object.keys(draft).length, t = Object.fromEntries(COLS.map(c => [c.k, sum(list, c.k)]));
     box.querySelectorAll('[data-s]').forEach(td => { td.innerHTML = amount(t[td.dataset.s]); });
-    box.querySelector('[data-kpis]').outerHTML = summary(k => t[k], `${list.filter(x => INPUT.some(k => x[k])).length}팀${list.some(x => x.tax === 'income' && x.pay) ? ` · 급여 관리에서 지급 ${won(sum(list.filter(x => x.tax === 'income'), 'pay'))}원 포함` : ''}`);
+    box.querySelector('[data-kpis]').outerHTML = summary(k => t[k], c => !c.main ? '' : `${list.filter(x => INPUT.some(k => x[k])).length}팀${list.some(x => x.tax === 'income' && x.pay) ? ` · 급여 관리에서 지급 ${won(sum(list.filter(x => x.tax === 'income'), 'pay'))}원 포함` : ''}`);
     const cos = box.querySelector('[data-cos]');
     if (cos) cos.innerHTML = coTable(list);
     const d = box.querySelector('[data-dirty]');
@@ -506,7 +506,7 @@ async function yearly(box, actions, at, go, data) {
   if (!cos.includes(co)) co = '';
   const r = { ...whole, items: whole.items.filter(x => !co || coOf(x) === co) };
   const teams = [...new Map(r.items.map(x => [x.id, x.name]))].map(([id, name]) => { const list = r.items.filter(x => x.id === id); return { id, name, list, company: list.at(-1).company, team_name: list.at(-1).team_name, ...Object.fromEntries(COLS.map(c => [c.k, sum(list, c.k)])) }; });
-  const all = r.years, months = [...Array(12)].map((_, i) => i + 1), open = [...new Set(r.items.map(x => x.month))].filter(m => !r.confirmed.includes(m)).sort((a, b) => a - b);
+  const all = r.years, months = [...Array(12)].map((_, i) => i + 1), had = new Set(r.items.filter(x => INPUT.some(k => x[k])).map(x => x.month)).size; // 월평균은 금액이 있는 달로 나눔
   const label = k => head(COLS.find(c => c.k === k)), T = k => sum(r.items, k);
   const byMonth = (list, m, k) => sum(list.filter(x => x.month === m), k);
   if (r.items.length) {
@@ -514,10 +514,11 @@ async function yearly(box, actions, at, go, data) {
     actions.querySelector('[data-xlsx]').onclick = excel;
   }
   const yearsCard = all.length ? `<section class="card"><div class="card-h"><h2>연도별 합계</h2>${co ? '<span class="sub">소속사 전체</span>' : ''}</div><div class="scroll-x"><table class="t crew"><thead><tr><th>연도</th><th class="r">팀</th><th class="r">정산한 달</th>${COLS.map(c => `<th class="r">${head(c)}</th>`).join('')}</tr></thead><tbody>${all.map(x => `<tr class="click" data-year="${x.year}" tabindex="0"><td><b>${x.year}년</b></td><td class="r">${x.teams}</td><td class="r">${x.months}</td>${COLS.map(c => `<td class="r">${amount(x[c.k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div></section>` : '';
-  box.innerHTML = r.items.length ? `${summary(T, `${teams.length}팀 · ${new Set(r.items.map(x => x.month)).size}개월${open.length ? ` · 확정 전 ${open.join('·')}월 포함` : ''}`)}
-    <section class="card"><div class="card-h"><h2>${y}년 월별</h2>${coSelect(cos, co)}<select class="inp sm" data-item aria-label="볼 항목" style="width:170px">${COLS.map(c => `<option value="${c.k}"${c.k === item ? ' selected' : ''}>${head(c)}</option>`).join('')}</select><span class="sub">팀을 누르면 그 팀의 달마다 모든 항목이 나옵니다</span></div><div class="scroll-x" data-months></div></section>
+  box.innerHTML = r.items.length ? `${summary(T, c => had ? `월평균 ${won(Math.round(T(c.k) / had))}원` : '')}${yearsCard}
+    <section class="card"><div class="card-h"><h2>${y}년 소속사별 월별 합계</h2>${coSelect(cos, co)}<select class="inp sm" data-item aria-label="볼 항목" style="width:170px">${COLS.map(c => `<option value="${c.k}"${c.k === item ? ' selected' : ''}>${head(c)}</option>`).join('')}</select></div><div class="scroll-x" data-co-months></div></section>
+    <section class="card"><div class="card-h"><h2>${y}년 설치팀별 월별 합계</h2><span class="sub" data-item-name></span><span class="sub">팀을 누르면 그 팀의 달마다 모든 항목이 나옵니다</span></div><div class="scroll-x" data-months></div></section>
     <section class="card"><div class="card-h"><h2>${y}년 항목별 누계</h2></div><div class="scroll-x"><table class="t crew"><thead><tr><th>설치팀</th>${COLS.map(c => `<th class="r">${head(c)}</th>`).join('')}</tr></thead><tbody>${teams.map(t => `<tr class="click" data-team="${t.id}" tabindex="0"><td><b>${esc(t.name)}</b>${belong(t)}</td>${COLS.map(c => `<td class="r">${amount(t[c.k])}</td>`).join('')}</tr>`).join('')}</tbody>
-      <tfoot><tr><td>합계 ${teams.length}팀</td>${COLS.map(c => `<td class="r">${amount(T(c.k))}</td>`).join('')}</tr></tfoot></table></div></section>${r.items.some(x => x.company) ? `<section class="card"><div class="card-h"><h2>${y}년 소속사별 누계</h2></div><div class="scroll-x">${coTable(r.items)}</div></section>` : ''}${yearsCard}`
+      <tfoot><tr><td>합계 ${teams.length}팀</td>${COLS.map(c => `<td class="r">${amount(T(c.k))}</td>`).join('')}</tr></tfoot></table></div></section>${r.items.some(x => x.company) ? `<section class="card"><div class="card-h"><h2>${y}년 소속사별 누계</h2></div><div class="scroll-x">${coTable(r.items)}</div></section>` : ''}`
     : `<section class="card"><div class="empty">${y}년에 저장한 설치팀 정산이 없습니다.</div></section>${yearsCard}`;
   const press = (el, fn) => { el.onclick = fn; el.onkeydown = e => { if (e.key === 'Enter') fn(); }; };
   const bind = root => root.querySelectorAll('[data-team]').forEach(tr => press(tr, () => detail(teams.find(t => t.id === Number(tr.dataset.team)))));
@@ -526,6 +527,10 @@ async function yearly(box, actions, at, go, data) {
     b.innerHTML = `<table class="t crew"><thead><tr><th>설치팀</th>${months.map(m => `<th class="r"><a href="#/crew/month/${y}-${String(m).padStart(2, '0')}">${m}월</a></th>`).join('')}<th class="r">${label(item)} 누계</th></tr></thead><tbody>${teams.map(t => `<tr class="click" data-team="${t.id}" tabindex="0"><td><b>${esc(t.name)}</b>${belong(t)}</td>${months.map(m => `<td class="r">${t.list.some(x => x.month === m) ? amount(byMonth(t.list, m, item)) : '<span class="sub">—</span>'}</td>`).join('')}<td class="r"><b>${amount(t[item])}</b></td></tr>`).join('')}</tbody>
       <tfoot><tr><td>합계</td>${months.map(m => `<td class="r">${amount(byMonth(r.items, m, item))}</td>`).join('')}<td class="r">${amount(T(item))}</td></tr></tfoot></table>`;
     bind(b);
+    box.querySelector('[data-item-name]').textContent = label(item);
+    // 소속사별 월별 합계 (12-31 사용자)
+    box.querySelector('[data-co-months]').innerHTML = `<table class="t crew"><thead><tr><th>소속사</th>${months.map(m => `<th class="r">${m}월</th>`).join('')}<th class="r">${label(item)} 누계</th></tr></thead><tbody>${companies(r.items).map(c => { const l = r.items.filter(x => coOf(x) === c); return `<tr><td><b>${esc(c)}</b></td>${months.map(m => `<td class="r">${l.some(x => x.month === m) ? amount(byMonth(l, m, item)) : '<span class="sub">—</span>'}</td>`).join('')}<td class="r"><b>${amount(sum(l, item))}</b></td></tr>`; }).join('')}</tbody>
+      <tfoot><tr><td>합계</td>${months.map(m => `<td class="r">${amount(byMonth(r.items, m, item))}</td>`).join('')}<td class="r">${amount(T(item))}</td></tr></tfoot></table>`;
   };
   bind(box);
   box.querySelector('[data-co]')?.addEventListener('change', e => { co = e.target.value; yearly(box, actions, at, go, whole).catch(fail); });
@@ -539,11 +544,13 @@ async function yearly(box, actions, at, go, data) {
   function excel() {
     const H = v => ({ v, s: 'head' }), C = v => ({ v, s: 'cell' }), N = v => ({ v: v || 0, s: 'num' }), title = v => [[{ v, s: 'title' }], []];
     const wide = n => [16, ...Array(n).fill(13)];
+    const tabs = [...new Set(['pay', item])], safe = k => label(k).replace(/[\\/?*[\]:]/g, '');
     download(makeStyledBook([
+      { sheet: '연도별 합계', rows: [...title('설치팀 정산 연도별 합계'), ['연도', ...COLS.map(head)].map(H), ...all.map(x => [C(`${x.year}년`), ...COLS.map(c => N(x[c.k]))])], widths: wide(14), merges: ['A1:O1'], heights: { 1: 34 }, landscape: true },
+      ...tabs.map(k => ({ sheet: `소속사 월별 ${safe(k)}`, rows: [...title(`${y}년 소속사별 월별 ${label(k)}${co ? ` · ${co}` : ''}`), ['소속사', ...months.map(m => `${m}월`), '누계'].map(H), ...companies(r.items).map(c => { const l = r.items.filter(x => coOf(x) === c); return [C(c), ...months.map(m => N(byMonth(l, m, k))), N(sum(l, k))]; }), [H('합계'), ...months.map(m => N(byMonth(r.items, m, k))), N(T(k))]], widths: wide(13), merges: ['A1:N1'], heights: { 1: 34 }, landscape: true })),
+      ...tabs.map(k => ({ sheet: `설치팀 월별 ${safe(k)}`, rows: [...title(`${y}년 월별 ${label(k)}${co ? ` · ${co}` : ''}`), ['소속사', '팀명', '설치팀', ...months.map(m => `${m}월`), '누계'].map(H), ...teams.map(t => [C(t.company || ''), C(t.team_name || ''), C(t.name), ...months.map(m => N(byMonth(t.list, m, k))), N(t[k])]), [H('합계'), H(''), H(''), ...months.map(m => N(byMonth(r.items, m, k))), N(T(k))]], widths: [16, 14, ...wide(13)], merges: ['A1:P1'], heights: { 1: 34 }, landscape: true })),
       { sheet: '항목별 누계', rows: [...title(`${y}년 설치팀 정산 누계${co ? ` · ${co}` : ''}`), ['소속사', '팀명', '설치팀', ...COLS.map(head)].map(H), ...teams.map(t => [C(t.company || ''), C(t.team_name || ''), C(t.name), ...COLS.map(c => N(t[c.k]))]), [H('합계'), H(''), H(''), ...COLS.map(c => N(T(c.k)))]], widths: [16, 14, ...wide(14)], merges: ['A1:Q1'], heights: { 1: 34 }, landscape: true },
       ...(r.items.some(x => x.company) ? [{ sheet: '소속사별 누계', rows: [...title(`${y}년 소속사별 누계`), ['소속사', '팀', ...COLS.map(head)].map(H), ...coSheet(r.items)], widths: wide(15), merges: ['A1:P1'], heights: { 1: 34 }, landscape: true }] : []),
-      ...[...new Set(['pay', item])].map(k => ({ sheet: `월별 ${label(k).replace(/[\\/?*[\]:]/g, '')}`, rows: [...title(`${y}년 월별 ${label(k)}${co ? ` · ${co}` : ''}`), ['소속사', '팀명', '설치팀', ...months.map(m => `${m}월`), '누계'].map(H), ...teams.map(t => [C(t.company || ''), C(t.team_name || ''), C(t.name), ...months.map(m => N(byMonth(t.list, m, k))), N(t[k])]), [H('합계'), H(''), H(''), ...months.map(m => N(byMonth(r.items, m, k))), N(T(k))]], widths: [16, 14, ...wide(13)], merges: ['A1:P1'], heights: { 1: 34 }, landscape: true })),
-      { sheet: '연도별 합계', rows: [...title('설치팀 정산 연도별 합계'), ['연도', ...COLS.map(head)].map(H), ...all.map(x => [C(`${x.year}년`), ...COLS.map(c => N(x[c.k]))])], widths: wide(14), merges: ['A1:O1'], heights: { 1: 34 }, landscape: true },
     ]), `설치팀정산_${y}년_누계.xlsx`);
   }
 }
