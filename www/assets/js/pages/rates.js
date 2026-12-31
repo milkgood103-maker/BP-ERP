@@ -43,6 +43,7 @@ export async function render(page, actions) {
   // 고객사는 센터처럼 이름을 적어 찾음 (12-31 사용자). 상호명으로 적어도 찾고, 비우면 전체·공통
   const custFull = o => (L.partners || []).find(p => String(p.customer_id) === o.value)?.full_name || '';
   const custCombo = sel => combo(sel, { extra: custFull });
+  const carrCombo = (sel, placeholder) => combo(sel, { placeholder, extra: o => (L.partners || []).find(p => String(p.carrier_id) === o.value)?.full_name || '' });
   custCombo(sfBox.querySelector('[name=customer_id]'));
   sfBox.addEventListener('change', e => { if (e.target.type === 'checkbox' || !e.target.name) return; sf[e.target.name] = e.target.name === 'customer_id' ? e.target.value : e.target.value.trim(); loadSets(); });
   let sqt; ['q', 'from', 'to'].forEach(n => sfBox.querySelector(`[name=${n}]`).addEventListener('input', e => { sf[n] = e.target.value.trim(); clearTimeout(sqt); sqt = setTimeout(loadSets, 300); }));
@@ -128,6 +129,7 @@ export async function render(page, actions) {
     </form>`, { wide: true, footer: `${r.id ? '<button type="button" class="btn warn" data-del style="margin-right:auto">삭제</button>' : ''}<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>저장</button>` });
     const form = m.el.querySelector('[data-f]');
     const sync = () => { const sale = form.rate_type.value === 'sale'; m.el.querySelector('[data-cust]').hidden = !sale; m.el.querySelector('[data-carr]').hidden = sale; };
+    custCombo(form.customer_id); carrCombo(form.carrier_id);
     form.rate_type.onchange = sync; sync();
     form.amount.oninput = () => { const n = form.amount.value.replace(/[^\d]/g, ''); form.amount.value = n ? Number(n).toLocaleString('ko-KR') : ''; };
     m.el.querySelectorAll('[data-search]').forEach(b => b.onclick = async () => {
@@ -319,7 +321,7 @@ export async function render(page, actions) {
       <button type="button" class="btn link" data-add-via style="height:30px;margin-top:4px">+ 경유지 추가</button>
       <p class="sub" style="margin:4px 0 0">상차지와 하차지를 바꾼 역방향 배차에도 같은 단가가 들어갑니다. 경유지가 있으면 경유지가 같은 배차에만 적용됩니다.</p>
       ${canBuy ? `<div class="field" style="margin-top:12px"><span>수송협력사 <span class="sub">실제 운송 (1차 협력사가 지급). 이 노선의 모든 고객사에 공통</span></span>
-        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><select class="inp" data-haul-pick style="width:260px">${carrierOpts('')}</select><button type="button" class="btn sm" data-haul-add style="height:40px">추가</button>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><select class="inp" data-haul-pick style="width:260px">${carrierOpts('')}</select>
           <span data-hauls style="display:flex;gap:6px;flex-wrap:wrap"></span></div></div>` : ''}
       <div class="rt-lines"><div data-tabs class="rt-tabs"></div>
         <div class="grid" style="grid-template-columns:repeat(auto-fit, minmax(170px, 1fr));margin-top:10px">
@@ -337,6 +339,9 @@ export async function render(page, actions) {
     m.el.classList.add('xwide');
     const form = m.el.querySelector('[data-f]');
     custCombo(form.customer_id);
+    combo(form.contract_partner_id, { extra: o => (L.partners || []).find(p => String(p.id) === o.value)?.full_name || '' });
+    carrCombo(form.first_carrier_id);
+    carrCombo(form.querySelector('[data-haul-pick]'), '이름을 적어 추가');
     // 고객사 줄 (탭 하나 = 고객사 + 1차 협력사). 표의 계약단가·1차 칸은 지금 보는 줄 것
     const FIELDS = ['customer_id', 'contract_partner_id', 'first_carrier_id', 'valid_from', 'valid_to', 'memo'];
     const line = () => lines[cur];
@@ -540,9 +545,11 @@ export async function render(page, actions) {
     }
     let autoContract = null;
     drawHauls(); showLine(); loadKnown(!r.id); // 저장된 단가는 열기만 해서 새 금액이 생기지 않게 (구간·수송협력사를 바꿀 때만 채움)
-    form.querySelector('[data-haul-add]')?.addEventListener('click', () => {
-      const v = form.querySelector('[data-haul-pick]').value;
+    // 이름을 고르면 바로 추가하고 칸을 비워 다음 업체를 이어 적게 함
+    form.querySelector('[data-haul-pick]')?.addEventListener('change', e => {
+      const v = e.target.value;
       if (!v) return;
+      e.target.value = '';
       if (!hauls.includes(v)) { readTable(); hauls.push(v); drawHauls(); drawTable(); loadKnown(); }
     });
     form.querySelector('[data-hauls]')?.addEventListener('click', e => {

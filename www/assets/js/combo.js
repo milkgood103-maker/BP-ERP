@@ -1,4 +1,4 @@
-import { esc } from './core.js';
+import { esc, toast } from './core.js';
 
 /**
  * 목록(select)을 글자를 적어 찾는 칸으로 (12-23 사용자: 배차의 고객사·청구처·협력사).
@@ -9,9 +9,22 @@ import { esc } from './core.js';
  * - free: 목록에 없는 이름도 적은 그대로 씀 (12-24 사용자: 정산의 청구 협력사)
  * - 옆으로 미는 표(.scroll-x) 안에서는 목록이 표에 잘리지 않게 화면에 띄우고, 아래가 좁으면 위로 폄
  * - none: 맞는 이름이 없을 때 목록 자리에 보일 글 (적은 글자를 받음)
- * - miss: 목록에 없는 이름이라 되돌릴 때 그 글자로 부름
+ * - 목록에 없는 이름이면 알리고, 적은 글자를 주황색으로 남겨 고치거나 비울 때까지 저장(.btn.primary)을 막음 (12-31 사용자: 고르기보다 적기).
+ *   조회 줄(.filters·.ps-find)은 저장할 것이 없으므로 알리고 고른 값으로 되돌림
+ * - miss: 위 대신 부를 함수 (적은 글자를 받음). 이때는 전처럼 고른 값으로 되돌림
  */
-export function combo(sel, { extra = () => '', placeholder = '이름을 적어 찾기', free = false, miss = () => {}, none = () => '맞는 이름이 없습니다' } = {}) {
+let told = 0;
+const tell = name => { if (Date.now() - told < 600) return; told = Date.now(); toast(`"${name}"은(는) 등록된 이름이 아닙니다. 목록에서 고르거나 칸을 비워 주세요.`, true); };
+document.addEventListener('click', e => {
+  const b = e.target.closest?.('.btn.primary');
+  if (!b) return;
+  const box = b.closest('.modal') || document, bad = [...box.querySelectorAll('input[data-miss]')].find(x => x.offsetParent && (box !== document || !x.closest('.modal')));
+  if (!bad) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  tell(bad.value.trim()); bad.focus();
+}, true);
+
+export function combo(sel, { extra = () => '', placeholder = '이름을 적어 찾기', free = false, miss, none = () => '맞는 이름이 없습니다' } = {}) {
   if (!sel || sel.dataset.combo) return;
   sel.dataset.combo = '1';
   const text = document.createElement('input');
@@ -39,9 +52,10 @@ export function combo(sel, { extra = () => '', placeholder = '이름을 적어 �
   const key = s => String(s ?? '').replace(/\s+/g, '').toLowerCase();
   const opts = () => [...sel.options].map(o => ({ o, value: o.value, label: o.textContent.trim(), group: o.parentElement?.tagName === 'OPTGROUP' ? o.parentElement.label : '', ...words(o) }));
   const words = o => { const w = o.value ? [extra(o)].flat().map(x => String(x ?? '')) : ['']; return { more: w[0], hay: w.join('|') }; };
+  const clean = () => { delete text.dataset.miss; text.style.borderColor = text.style.color = ''; text.removeAttribute('aria-invalid'); };
   const current = () => sel.options[sel.selectedIndex];
-  const show = () => { const o = current(); text.value = o && o.value ? o.textContent.trim() : ''; const e = o && !o.value ? o.textContent.trim() : ''; text.placeholder = e && (sel.disabled || e !== '선택') ? e : sel.disabled ? '' : placeholder; };
-  const sync = () => { text.disabled = sel.disabled; if (document.activeElement !== text) show(); };
+  const show = () => { clean(); const o = current(); text.value = o && o.value ? o.textContent.trim() : ''; const e = o && !o.value ? o.textContent.trim() : ''; text.placeholder = e && (sel.disabled || e !== '선택') ? e : sel.disabled ? '' : placeholder; };
+  const sync = () => { text.disabled = sel.disabled; if (document.activeElement !== text && !text.dataset.miss) show(); };
 
   // 코드에서 sel.value = ... 로 바꿔도 칸 글자가 따라오게
   const native = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
@@ -81,6 +95,7 @@ export function combo(sel, { extra = () => '', placeholder = '이름을 적어 �
     const was = native.get.call(sel);
     native.set.call(sel, x.value);
     show();
+    if (document.activeElement === text) text.select(); // 바로 다시 적으면 새 이름으로 바뀌게
     if (was !== x.value) { sel.dispatchEvent(new Event('input', { bubbles: true })); sel.dispatchEvent(new Event('change', { bubbles: true })); }
   };
   // 칸을 떠날 때: 빈칸이면 "선택/없음", 이름과 꼭 같은 것이 하나면 그것, 아니면 고른 값으로 되돌림
@@ -92,10 +107,13 @@ export function combo(sel, { extra = () => '', placeholder = '이름을 적어 �
     const same = all.filter(x => x.value && (key(x.label) === q || x.hay.split('|').some(w => key(w) === q)));
     if (same.length === 1) return pick(same[0]);
     if (free) return pick({ value: text.value.trim(), add: true });
-    miss(text.value.trim());
-    pick(null);
+    if (miss) { miss(text.value.trim()); return pick(null); }
+    tell(text.value.trim());
+    if (holder.closest('.filters, .ps-find')) return pick(null);
+    close();
+    text.dataset.miss = '1'; text.style.borderColor = text.style.color = 'var(--orange)'; text.setAttribute('aria-invalid', 'true');
   };
-  text.addEventListener('input', open);
+  text.addEventListener('input', () => { clean(); open(); });
   text.addEventListener('focus', () => { text.select(); open(); });
   text.addEventListener('click', () => { if (list.hidden) open(); });
   text.addEventListener('blur', () => { if (!list.hidden || text.value !== (current()?.value ? current().textContent.trim() : '')) settle(); close(); });
