@@ -102,9 +102,9 @@ function bill(b, quotes, reload, reopen) {
     <div class="card-h" style="padding:0;border:0"><h2>정산서 품목</h2>${b.can_edit ? '<span class="sub">머리글을 이 업체의 정산서 양식에 맞출 수 있습니다</span><div class="spacer"></div><button type="button" class="btn sm" data-layout>머리글 맞추기</button>' : ''}</div>
     <div class="scroll-x"><table class="t q-grid"><thead></thead><tbody></tbody></table></div>
     ${quotes ? '<div data-vs hidden></div>' : ''}
-    <div style="display:flex;flex-wrap:wrap;gap:12px 20px;align-items:flex-start">${edit ? '<button type="button" class="btn sm" data-row>+ 행 추가</button>' : ''}<label class="field" style="flex:1 1 260px">메모<input class="inp" data-memo maxlength="500" value="${esc(b.memo || '')}" ${dis}></label>
+    <div style="display:flex;flex-wrap:wrap;gap:12px 20px;align-items:flex-start">${edit ? '<button type="button" class="btn sm" data-row>+ 행 추가</button>' : ''}<label class="field" style="flex:1 1 260px">이 달 메모<input class="inp" data-memo maxlength="500" value="${esc(b.memo || '')}" ${dis}></label>
       <div style="display:grid;grid-template-columns:auto 150px;gap:6px 14px;align-items:center;margin-left:auto;font-variant-numeric:tabular-nums"><span class="sub">공급가</span><b data-supply style="text-align:right"></b><span class="sub">부가세</span><input class="inp sm num" data-vat inputmode="numeric" aria-label="부가세" title="정산서와 원 단위가 다르면 고쳐 적으세요. 비우면 다시 자동으로 계산합니다" ${dis}><span class="sub">합계</span><b data-total style="text-align:right;font-size:17px"></b></div></div>
-    ${dl('fx-cat', b.categories)}${dl('fx-item', b.items)}${dl('fx-unit', b.units)}`, {
+    ${dl('fx-cat', b.categories)}${dl('fx-item', b.items)}`, {
     footer: `${edit && b.id ? '<button type="button" class="btn" data-do="del" style="margin-right:auto">삭제</button>' : ''}<button type="button" class="btn" data-close>닫기</button>
       ${edit ? btn('save', '저장') + btn('confirm', '저장하고 확정', 'primary') : ''}
       ${b.can_edit && b.status === 'done' ? btn('release', '확정 풀기') + `<input type="date" class="inp" data-paid value="${today()}" aria-label="지급한 날" style="width:150px">` + btn('paid', '지급 완료', 'primary') : ''}${b.can_edit && b.status === 'paid' ? `<span class="sub" style="align-self:center">${esc(b.paid_on)} 지급</span>` + btn('unpaid', '지급 완료 취소') : ''}`,
@@ -113,7 +113,7 @@ function bill(b, quotes, reload, reopen) {
   });
   m.el.classList.add('xwide');
   const $ = s => m.el.querySelector(s), tbody = $('.q-grid tbody'), thead = $('.q-grid thead'), vat = $('[data-vat]');
-  const key = l => [l.category, l.item, l.center, l.unit].map(v => (v || '').replace(/\s/g, '')).join('|');
+  const key = l => [l.category, l.item, l.center].map(v => (v || '').replace(/\s/g, '')).join('|');
   /* 이름이 같은 행이 여럿이면(같은 지게차 여러 대) 나온 순서대로 지난번 행과 맞춤 */
   const prev = Map.groupBy ? Map.groupBy(b.prev?.lines || [], key) : (b.prev?.lines || []).reduce((a, l) => a.set(key(l), [...(a.get(key(l)) || []), l]), new Map());
   const nums = () => rows.map(l => ({ ...l, price: Number(String(l.price ?? '').replace(/,/g, '')) || 0, qty: String(l.qty ?? '') === '' ? 1 : Number(String(l.qty).replace(/,/g, '')) || 0 }));
@@ -203,7 +203,7 @@ function bill(b, quotes, reload, reopen) {
   function draw() {
     cols = visible(layout, rows);
     thead.innerHTML = `<tr><th></th>${cols.map(c => `<th style="min-width:${c.k === 'price' && quotes ? 124 : c.w}px">${esc(c.name)}</th>`).join('')}<th style="min-width:84px">지난번 단가</th><th></th></tr>`;
-    const LIST = { category: 'fx-cat', item: 'fx-item', unit: 'fx-unit' }, MAX = { category: 30, item: 100, unit: 20, note: 200 };
+    const LIST = { category: 'fx-cat', item: 'fx-item' }, MAX = { category: 30, item: 100, unit: 100, note: 200 };
     const cell = (l, c) => {
       const num = ['qty', 'price'].includes(c.k), label = `aria-label="${esc(c.name)}"`;
       if (['amt', 'vat', 'sum'].includes(c.k)) return `<td class="r" data-calc="${c.k}"></td>`;
@@ -221,7 +221,7 @@ function bill(b, quotes, reload, reopen) {
   const onEdit = e => { const k = e.target.dataset.k; if (!k) return; if (['qty', 'price'].includes(k)) liveComma(e.target); const row = rows[e.target.closest('tr').rowIndex - 1]; if (isExtra(k)) row.extra[k] = e.target.value; else row[k] = e.target.value; dirty = true; sums(); };
   tbody.oninput = onEdit;
   tbody.onclick = e => { const pk = e.target.closest('[data-pick]'); if (pk) { if (b.can_edit) pickQuote(rows[pk.dataset.pick]); return; } const x = e.target.closest('[data-rm]'); if (!x) return; rows.splice(Number(x.dataset.rm), 1); if (!rows.length) rows.push({ qty: 1, tax: 'add', category: layout.category, extra: {} }); dirty = true; draw(); };
-  $('[data-row]')?.addEventListener('click', () => { const l = rows.at(-1); rows.push({ extra: {}, category: l?.category || layout.category, center: l?.center || '', unit: l?.unit || '', tax: l?.tax || 'add', qty: 1 }); dirty = true; draw(); tbody.rows[rows.length - 1].querySelector('[data-k=item]').focus(); });
+  $('[data-row]')?.addEventListener('click', () => { const l = rows.at(-1); rows.push({ extra: {}, category: l?.category || layout.category, center: l?.center || '', tax: l?.tax || 'add', qty: 1 }); dirty = true; draw(); tbody.rows[rows.length - 1].querySelector('[data-k=item]').focus(); });
   $('[data-layout]')?.addEventListener('click', () => editLayout(b, layout, kinds[0] || '', got => { layout = got; rows.forEach(l => { l.category ||= layout.category; }); draw(); }));
   $('[data-memo]').oninput = () => { dirty = true; };
   vat.oninput = () => { liveComma(vat); manual = true; dirty = true; sums(); };

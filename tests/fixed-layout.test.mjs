@@ -5,7 +5,7 @@ let bad = 0;
 const check = (name, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) bad++; console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : ' → ' + JSON.stringify(got)}`); };
 const names = (lay, rows = [{ qty: 1 }]) => visible(lay, rows).map(c => c.name);
 const mine = { category: '지게차', columns: [{ k: 'item', name: '장비명', on: 1 }, { k: 'x1', name: '모델', on: 1 }, { k: 'price', name: '월 임대료', on: 0 }, { k: 'zz', name: '모르는 칸', on: 1 }, { k: 'item', name: '두 번', on: 1 }] };
-check('저장한 것이 없으면 기본', names(layoutOf(null)), ['구분', '품목·규격', '센터', '수량', '단위', '단가', '부가세', '공급가', '비고']);
+check('저장한 것이 없으면 기본', names(layoutOf(null)), ['센터명', '구분', '품목명', '수량', '메모', '단가', '부가세', '공급가', '비고']);
 check('순서·이름, 단가는 못 숨김, 모르는 칸·겹친 칸은 버림', names(layoutOf(mine)), ['장비명', '모델', '월 임대료']);
 check('빠진 기본 칸은 숨긴 채 남음', layoutOf(mine).columns.length, BASE.length + 1);
 check('수량이 1이 아니면 숨겨도 보임', names(layoutOf(mine), [{ qty: '2' }]).includes('수량'), true);
@@ -13,4 +13,5 @@ check('부가세 포함이면 숨겨도 보임', names(layoutOf(mine), [{ qty: 1
 check('구분이 다르면 숨겨도 보임', names(layoutOf(mine), [{ qty: 1 }, { qty: 1, category: '파레트' }]).includes('구분'), true);
 check('다음 더할 칸', nextExtra(layoutOf(mine).columns), 'x2');
 check('모델은 품목 뒤에', withSpec({ item: '리치', extra: { x1: '1.5톤' } }, layoutOf(mine)).item, '리치 1.5톤');
+check('전에 저장한 "단위"는 메모로', layoutOf({ columns: [{ k: 'unit', name: '단위', on: 1 }] }).columns[0].name, '메모');
 process.exit(bad ? 1 : 0);

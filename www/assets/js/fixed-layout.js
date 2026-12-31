@@ -1,8 +1,8 @@
 // 고정비 표의 머리글: 업체가 보내는 정산서 양식에 맞춰 칸 이름과 순서를 업체마다 다르게 둠 (12-31 사용자). tests/fixed-layout.test.mjs
 /** 기본 칸. amt·vat·sum 은 계산해서 보여 주기만 함. lock 은 숨길 수 없음 */
-export const BASE = [
-  { k: 'category', name: '구분', w: 84 }, { k: 'item', name: '품목·규격', w: 136, lock: true }, { k: 'center', name: '센터', w: 110 }, { k: 'qty', name: '수량', w: 60 }, { k: 'unit', name: '단위', w: 52 },
-  { k: 'price', name: '단가', w: 100, lock: true }, { k: 'tax', name: '부가세', w: 76 }, { k: 'amt', name: '공급가', w: 88 }, { k: 'vat', name: '세액', w: 80, off: true }, { k: 'sum', name: '합계', w: 92, off: true }, { k: 'note', name: '비고', w: 78 },
+export const BASE = [ // 순서와 이름은 12-31 사용자. 메모(unit)는 전에 "단위"였음
+  { k: 'center', name: '센터명', w: 104 }, { k: 'category', name: '구분', w: 76 }, { k: 'item', name: '품목명', w: 130, lock: true }, { k: 'qty', name: '수량', w: 56 }, { k: 'unit', name: '메모', w: 84 },
+  { k: 'price', name: '단가', w: 100, lock: true }, { k: 'tax', name: '부가세', w: 74 }, { k: 'amt', name: '공급가', w: 80 }, { k: 'vat', name: '세액', w: 80, off: true }, { k: 'sum', name: '합계', w: 92, off: true }, { k: 'note', name: '비고', w: 78 },
 ];
 const base = new Map(BASE.map(c => [c.k, c]));
 export const isExtra = k => /^x([1-9]|1[0-2])$/.test(k);
@@ -17,7 +17,7 @@ export function layoutOf(saved, category = '') {
     const b = base.get(c.k);
     if (seen.has(c.k) || !(b || isExtra(c.k))) continue;
     seen.add(c.k);
-    columns.push({ k: c.k, name: String(c.name || b?.name || '').trim() || '칸', on: b?.lock || c.on ? 1 : 0 });
+    columns.push({ k: c.k, name: c.k === 'unit' && c.name === '단위' ? '메모' : String(c.name || b?.name || '').trim() || '칸', on: b?.lock || c.on ? 1 : 0 });
   }
   BASE.forEach(b => { if (!seen.has(b.k)) columns.push({ k: b.k, name: b.name, on: b.lock ? 1 : 0 }); });
   return { category: from.category || '', columns };

@@ -1,7 +1,7 @@
 // 고정비의 한 행이 협력사 견적의 어느 단가와 맞는지 정함 (12-31 사용자). 화면 없이 계산만, tests/fixed-quotes.test.mjs 로 시험
 const flat = s => String(s ?? '').replace(/\s+/g, '').toLowerCase();
-/** 직원이 고른 견적을 기억하는 이름. 센터는 넣지 않음(같은 품목이면 센터가 달라도 견적은 하나) */
-export const lineKey = l => [l.category, l.item, l.unit].map(flat).join('|');
+/** 직원이 고른 견적을 기억하는 이름. 센터는 넣지 않음(같은 품목이면 센터가 달라도 견적은 하나), 자유롭게 적는 메모도 넣지 않음 */
+export const lineKey = l => [l.category, l.item].map(x => flat(x).replace(/\|/g, '/')).join('|');
 
 const NOISE = new Set(['임대', '임대료', '렌탈', '렌탈료', '대여', '월']);
 /** "전동 1.5톤 리치" 와 품목 "전동리치"가 아닌 "리치 전동" + 규격 "1.5t" 를 같게: 낱말의 순서와 톤 표기는 보지 않음 */
@@ -11,8 +11,6 @@ export function words(text, category = '') {
 }
 const cat = s => flat(s).replace(/임대|렌탈/g, '');
 export const sameCategory = (a, b) => { const x = cat(a), y = cat(b); return !!x && !!y && (x.includes(y) || y.includes(x)); };
-/** 대·개·장은 세는 말만 다르고 월 단가. 일·시간·명처럼 기준이 다르면 저절로 맞추지 않음 */
-const unit = u => { const x = flat(u).replace(/\/월$|^월\//, ''); return ['', '대', '개', '장', '매', '파레트', '월', '식'].includes(x) ? 'each' : x; };
 
 /** 견적 줄들을 같은 협력사·품목(ref)끼리 묶고, 그 달에 맞는 견적 하나를 고름: 그 달 말까지 받은 것 가운데 가장 최근, 없으면 그 뒤 가장 이른 것 */
 export function groupQuotes(items, ym) {
@@ -32,10 +30,10 @@ export function score(l, g) {
   const a = words(l.item, l.category), b = words(`${g.item} ${g.spec ?? ''}`, g.category), hit = a.filter(w => b.includes(w)).length;
   return (g.mine ? 100 : 0) + (sameCategory(l.category, g.category) ? 50 : 0) + (a.length ? hit / Math.max(a.length, b.length) * 40 : 0);
 }
-/** 저절로 맞출 것: 이 업체의 견적 가운데 구분·낱말·단위가 같은 것이 꼭 하나일 때만 */
+/** 저절로 맞출 것: 이 업체의 견적 가운데 구분·낱말이 같은 것이 꼭 하나일 때만. 정산서에는 단위 칸이 없어(메모, 12-31) 단위는 보지 않음 */
 function auto(l, groups) {
   const a = words(l.item, l.category).sort().join('|');
-  const list = groups.filter(g => g.mine && sameCategory(l.category, g.category) && unit(l.unit) === unit(g.unit) && words(`${g.item} ${g.spec ?? ''}`, g.category).sort().join('|') === a);
+  const list = groups.filter(g => g.mine && sameCategory(l.category, g.category) && words(`${g.item} ${g.spec ?? ''}`, g.category).sort().join('|') === a);
   return a && list.length === 1 ? list[0] : null;
 }
 /**

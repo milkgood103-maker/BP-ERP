@@ -10,7 +10,9 @@ const run = (line, items, links = {}, ym = '2026-12') => { const r = compare(lin
 check('낱말: 순서·톤 표기·임대', words('리치 임대 1.5T 전동').sort(), ['1.5톤', '리치', '전동']);
 check('이름 순서와 단위 표기가 달라도 맞음', run(l(), [q('a', 350000)]), ['match', 350000, 10000]);
 check('톤수가 다르면 안 맞음', run(l(), [q('a', 350000, { spec: '2.5톤' })]), ['pick', undefined, undefined]);
-check('일 단가와는 저절로 안 맞음', run(l(), [q('a', 20000, { unit: '대/일' })]), ['pick', undefined, undefined]);
+check('메모가 무엇이든 맞음', run(l({ unit: '11월 신규 투입' }), [q('a', 350000)]), ['match', 350000, 10000]);
+check('메모를 바꿔도 고른 견적은 그대로', run(l({ unit: '교체' }), [q('b', 340000, { mine: false })], { [lineKey(l())]: 'b' }), ['match', 340000, 20000]);
+check('월·일 견적이 둘 다 있으면 직원이 고름', run(l(), [q('a', 350000), q('b', 20000, { unit: '대/일' })]), ['pick', undefined, undefined]);
 check('다른 업체 견적은 저절로 안 맞음', run(l(), [q('a', 350000, { mine: false })]), ['pick', undefined, undefined]);
 check('맞는 것이 둘이면 직원이 고름', run(l(), [q('a', 1), q('b', 2)]), ['pick', undefined, undefined]);
 check('견적이 없음', run(l(), [q('a', 1, { mine: false, category: '택배비' })]), ['none', undefined, undefined]);

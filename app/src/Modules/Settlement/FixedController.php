@@ -21,7 +21,6 @@ use App\Modules\Transport\AttachmentController;
 class FixedController
 {
     private const CATEGORIES = ['지게차', '파레트', '복합기', '식대', '정수기', '통신·인터넷', '보안·경비', '청소·폐기물', '소프트웨어', '기타'];
-    private const UNITS = ['대', '개', '장', '식', '명', '월', '일'];
     private const MAX_ROWS = 100;
     private const MAX_FILES = 10;
     private const MAX_BYTES = 15 * 1024 * 1024;
@@ -95,7 +94,7 @@ class FixedController
         $used = fn(string $col) => array_column(Db::all("SELECT DISTINCT $col AS x FROM fixed_cost_lines WHERE $col IS NOT NULL ORDER BY 1 LIMIT 300"), 'x');
         return ['ym' => $ym, 'partner_id' => $pid, 'name' => $name, 'layout' => json_decode((string)Db::value('SELECT layout FROM fixed_cost_layouts WHERE partner_id = ?', [$pid]), true), 'prev' => $prev ? ['ym' => $prev['ym'], 'lines' => $old] : null,
             'can_edit' => Auth::can('fixed.edit'), 'centers' => ProfitController::centers(), 'items' => $used('item'),
-            'categories' => array_values(array_unique([...self::CATEGORIES, ...$used('category')])), 'units' => array_values(array_unique([...self::UNITS, ...$used('unit')]))]
+            'categories' => array_values(array_unique([...self::CATEGORIES, ...$used('category')]))]
             + ($b ? self::head($b) + ['lines' => self::lines((int)$b['id']), 'files' => self::files((int)$b['id'])] : ['id' => null, 'status' => 'none', 'version' => 0, 'vat_manual' => 0, 'vat' => 0, 'memo' => null, 'lines' => $old, 'files' => []]);
     }
 
@@ -322,7 +321,7 @@ class FixedController
                 }
             }
             $r = is_array($r) ? array_filter($r, 'is_scalar') : [];
-            $l = ['category' => Input::str($r, 'category', 30), 'item' => Input::str($r, 'item', 100), 'center' => Input::str($r, 'center', 100), 'unit' => Input::str($r, 'unit', 20), 'note' => Input::str($r, 'note', 200),
+            $l = ['category' => Input::str($r, 'category', 30), 'item' => Input::str($r, 'item', 100), 'center' => Input::str($r, 'center', 100), 'unit' => Input::str($r, 'unit', 100), 'note' => Input::str($r, 'note', 200),
                 'tax' => isset(FixedMath::TAX[$r['tax'] ?? '']) ? $r['tax'] : 'add'];
             [$price, $qty] = [$clean($r['price'] ?? ''), $clean($r['qty'] ?? '')];
             if ($price === '' && $l['item'] === null && $l['note'] === null && $l['category'] === null && !$extra) {
