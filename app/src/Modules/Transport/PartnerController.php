@@ -127,10 +127,10 @@ class PartnerController
             foreach (Db::all('SELECT DISTINCT carrier_name, kind FROM carrier_bills') as $r) {
                 $add($byName[self::squash($r['carrier_name'])] ?? [], $r['kind'] === 'transport' ? 'haul' : 'parcel');
             }
-            foreach (Db::all('SELECT section, tier1_name, tier2_name, tier3_name, tier4_name FROM contract_sections') as $r) {
+            foreach (Db::all('SELECT section, tier1_name, tier2_name, tier3_name, tier4_name, tier5_name FROM contract_sections') as $r) {
                 $role = self::SECTION_ROLE[$r['section']] ?? null;
                 if ($role) {
-                    foreach ([$r['tier1_name'], $r['tier2_name'], $r['tier3_name'], $r['tier4_name']] as $n) {
+                    foreach (\App\Modules\Contract\ContractController::tierNames($r) as $n) {
                         if ($n !== null && $n !== '') {
                             $add($byName[self::squash($n)] ?? [], $role);
                         }

@@ -1,4 +1,4 @@
-// 계약관리 (12-22 사용자, 엑셀 "고객사별 정산 운영 관리 리스트" 참조): 확정 견적 → 계약 구조(정산구조, 1~4차 협력사) → 하불 단가, 직원 조회
+// 계약관리 (12-22 사용자, 엑셀 "고객사별 정산 운영 관리 리스트" 참조): 확정 견적 → 계약 구조(정산구조, 1~5차 협력사) → 하불 단가, 직원 조회
 // 하불 단가·손익은 contract.cost 권한만 서버가 내려줌. 등록·수정은 contract.edit + contract.cost
 import { api, can, esc, fail, icon, modal, toast } from '../core.js';
 import { comma, liveComma } from './quotes.js';
@@ -7,7 +7,7 @@ import { bindSuggest, onePlace } from '../address.js';
 // extended = 종료일이 지나 정한 년수만큼 연장된 계약. 그 연장도 끝나면 다시 expired 가 되어 연장할지 물음 (12-24 사용자)
 // expired = 종료일이 지났지만 아직 [계약 종료]를 누르지 않은 계약. 저절로 종료되지 않고 [진행중]에도 함께 보임 (12-22 사용자: 갱신 협의 중인 계약이 있음)
 const STATE = { active: ['진행중', 'green'], extended: ['자동연장', 'green'], expired: ['연장 확인', 'orange'], planned: ['시작 전', 'navy'], ended: ['종료', ''] };
-const TIERS = 4;
+const TIERS = 5; // ContractController::TIERS 와 같아야 함
 const canEdit = () => can('contract.edit') && can('contract.cost');
 const period = c => `${c.start_date} ~ ${c.last_end || c.end_date || '계속'}`; // last_end: 계약 한 건 화면에서 연장까지 더한 마지막 날
 const EXPIRED_TEXT = '이 계약을 종료할까요? 갱신 협의 중이면 그대로 두세요. 종료한 계약은 목록의 [종료]에서 계속 볼 수 있습니다.';
@@ -535,7 +535,7 @@ function detail(page, actions, c) {
     const open1 = edit && (free || list.some(own));
     const grades = c.grade_keys[cur] || [];
     // 설치비(엑셀 계약단가 모양, 12-22 사용자): 지역마다 1~5단계 단가 뒤에 손익 1~4. 수정 중에는 협력사가 없는 단계도 잠근 칸으로 보여 줌
-    const wide = cur === 'install', slots = wide && edit && cost ? TIERS : tiers.length;
+    const wide = cur === 'install', slots = wide && edit && cost ? Math.max(4, tiers.length) : tiers.length; // 5차 칸은 5차가 있는 계약만: 4차까지의 엑셀 표를 그대로 붙여 넣을 수 있게
     const used = col => (wide && edit ? grades.includes(col.key) || (open1 && !['item', 'spec'].includes(col.key)) : open1 || (edit && grades.includes(col.key))) || list.some(r => !empty(r.data[col.key === SUPPLY ? 'claim' : col.key])); // 공급가액은 저장하지 않으므로 부가합계로 봄
     // 협력사마다 따로 적는 칸 (반영평수, 12-24 사용자). 비우면 고객사와 같음
     const tierKeys = c.tier_keys[cur] || [], perTier = def(cur).cols.filter(x => tierKeys.includes(x.key) && (used(x) || (cost && list.some(r => r.subs?.[x.key]?.some(v => !empty(v))))));
@@ -549,7 +549,7 @@ function detail(page, actions, c) {
     const steps = (from, make) => Array.from({ length: slots + 1 - from }, (_, i) => make(i + from));
     const crewAt = t => wide && t > 0 && isCrew(tiers[t - 1]), nets = tiers.filter((_, i) => crewAt(i + 1)).length; // 설치팀 단계 (단가 옆에 실지급 칸)
     const split = list => list.flatMap(p => [...steps(0, t => crewAt(t) ? [{ p, t }, { p, t, net: true }] : [{ p, t }]).flat(), ...(wide ? steps(1, t => ({ p, t, m: true })) : [])]);
-    // 표의 칸 전체. t: -1 품목 등 설명 칸 / 0 계약사(고객사) 단가 / 1~4 하불 단가. m: 그 단계의 손익 칸
+    // 표의 칸 전체. t: -1 품목 등 설명 칸 / 0 계약사(고객사) 단가 / 1~5 하불 단가. m: 그 단계의 손익 칸
     const layout = list => [...info.map(p => ({ p, t: -1 })), ...split(perTier), ...split(list), ...note.map(p => ({ p, t: -1 }))];
     const pcols = [...split(perTier), ...split(prices)], cols = layout(prices);
     const canType = ({ p, t, m, net }, r) => edit && !m && !net && p.key !== 'total' && p.key !== SUPPLY && (t > 0 ? t <= tiers.length : own(r) || grades.includes(p.key));
@@ -628,7 +628,7 @@ function detail(page, actions, c) {
           if (t > tiers.length) return `<td class="off" data-c="${x}"></td>`;
           return `<td class="${tierKeys.includes(p.key) ? 'tk ' : ''}${t > 0 ? 'cost' : t === 0 ? 'g' : p.type === 'text' ? `tx${stick(p)}` : ''}" data-c="${x}">${p.key === 'center' ? centerCell(r, x, y, canType(col, r)) : canType(col, r) ? `<input class="inp sm${p.type === 'text' ? '' : ' num'}" data-x="${x}"${grades.includes(p.key) ? ` list="ct-g-${p.key}" maxlength="300"${cur === 'parcel' && p.key === 'settle' ? ' style="min-width:136px"' : ''}` : ''} value="${esc(v)}"${t > 0 && tierKeys.includes(p.key) ? ` placeholder="${esc(fmt(p, r.data[p.key]))}"` : ''} aria-label="${y + 1}번째 행 ${esc(head(cur, p))}${t >= 0 ? ` ${esc(names[t])}` : ''}" autocomplete="off">` : t < 0 ? esc(v) : t > 0 && tierKeys.includes(p.key) && !v ? `<span class="sub">${esc(fmt(p, r.data[p.key])) || '—'}</span>` : `<b>${esc(v) || '—'}</b>`}${t > 0 && !wide ? `<span data-m>${marginHtml(r, p, t)}</span>` : ''}</td>`;
         }).join('')}${open1 ? `<td>${own(r) ? `<button type="button" class="btn sm" data-rm="${y}" aria-label="${y + 1}번째 행 삭제" title="행 삭제">×</button>` : ''}</td>` : ''}</tr>`).join('')}</tbody></table></div>` : '<div class="empty">이 항목에는 단가 행이 없습니다.</div>'}
-      <div class="card-b">${edit && USUAL[cur] && tiers.length ? `<div><button type="button" class="btn sm" data-usual>빈 칸을 기본값으로 채우기</button></div><span class="sub">${cur === 'delivery' ? '기본값: 1차는 고객사 청구율과 같고, 2차부터 출발 후 취소와 교환회수는 50%, 설치 후 회수는 150%까지입니다. 이동 설치는 직접 적어 주세요.' : '기본값: 양중비(계단배송비), 사다리차, 내림서비스는 모든 단계가 고객사 단가와 같습니다. 통행료 등 나머지는 직접 적어 주세요.'}</span>` : ''}${edit && cur === 'transport' ? '<span class="sub">하차지와 톤수가 같은데 단가가 다르면 상차지명을 적어 나눠 주세요. 정산 파일의 상차지와 같은 이름이어야 하고, 비우면 모든 상차지에 씁니다.</span>' : ''}${edit && cur === 'storage' ? '<span class="sub">반영평수는 파렛트 1개를 몇 평으로 청구할지 정한 값입니다 (예: 0.8). 보관비 정산에서 파렛트 수 × 반영평수 × 단가로 계산합니다. 정산 검증이나 매칭 관리에서 품목에 따로 적은 평수가 있으면 고객사 평수 대신 그 값을 씁니다. 협력사 칸은 고객사와 다를 때만 적으세요. 비우면 고객사와 같은 평수로 계산합니다. 평수가 다르면 손익률도 평수를 곱한 금액으로 계산합니다.</span>' : ''}${edit ? `<div><button type="button" class="btn sm" data-row${list.length >= 300 ? ' disabled' : ''}>+ 행 추가</button></div>${cur === FEE ? '<span class="sub">기타비용(부가합계)에는 택배사가 청구하는 추가 운임을 부가세까지 넣어 적습니다. 공급가액은 부가합계 ÷ 1.1로 저절로 나옵니다. 정산 검증은 부가합계가 같은 행의 정산등급을 가져와 계약사와 1~4차 단가를 넣습니다. 협력사는 택배비의 계약 구조를 따릅니다.</span>' : ''}` : ''}${wide && edit && tiers.length < TIERS ? '<span class="sub">회색 칸은 협력사가 없는 단계입니다. 위 계약 구조에 협력사를 적으면 열립니다.</span>' : ''}${group ? `<span class="sub">${wide ? '손익의 금액은 한 건에 남는 돈,' : '금액 아래'} %는 손익률입니다. (주는 업체가 받는 단가 − 주는 단가) ÷ 받는 단가${nets ? '. 설치팀은 수수료를 뺀 실지급액으로 계산합니다' : ''}${edit ? ' · 엑셀에서 복사한 금액을 칸에 붙여 넣으면 여러 행이 한 번에 들어갑니다' : ''}</span>` : edit ? `<span class="sub">위 계약 구조에 협력사를 적으면 하불 단가 칸이 생깁니다.${free ? ' 엑셀에서 복사한 표를 붙여 넣으면 여러 행이 한 번에 들어갑니다.' : ''}</span>` : ''}</div>`;
+      <div class="card-b">${edit && USUAL[cur] && tiers.length ? `<div><button type="button" class="btn sm" data-usual>빈 칸을 기본값으로 채우기</button></div><span class="sub">${cur === 'delivery' ? '기본값: 1차는 고객사 청구율과 같고, 2차부터 출발 후 취소와 교환회수는 50%, 설치 후 회수는 150%까지입니다. 이동 설치는 직접 적어 주세요.' : '기본값: 양중비(계단배송비), 사다리차, 내림서비스는 모든 단계가 고객사 단가와 같습니다. 통행료 등 나머지는 직접 적어 주세요.'}</span>` : ''}${edit && cur === 'transport' ? '<span class="sub">하차지와 톤수가 같은데 단가가 다르면 상차지명을 적어 나눠 주세요. 정산 파일의 상차지와 같은 이름이어야 하고, 비우면 모든 상차지에 씁니다.</span>' : ''}${edit && cur === 'storage' ? '<span class="sub">반영평수는 파렛트 1개를 몇 평으로 청구할지 정한 값입니다 (예: 0.8). 보관비 정산에서 파렛트 수 × 반영평수 × 단가로 계산합니다. 정산 검증이나 매칭 관리에서 품목에 따로 적은 평수가 있으면 고객사 평수 대신 그 값을 씁니다. 협력사 칸은 고객사와 다를 때만 적으세요. 비우면 고객사와 같은 평수로 계산합니다. 평수가 다르면 손익률도 평수를 곱한 금액으로 계산합니다.</span>' : ''}${edit ? `<div><button type="button" class="btn sm" data-row${list.length >= 300 ? ' disabled' : ''}>+ 행 추가</button></div>${cur === FEE ? '<span class="sub">기타비용(부가합계)에는 택배사가 청구하는 추가 운임을 부가세까지 넣어 적습니다. 공급가액은 부가합계 ÷ 1.1로 저절로 나옵니다. 정산 검증은 부가합계가 같은 행의 정산등급을 가져와 계약사와 1~5차 단가를 넣습니다. 협력사는 택배비의 계약 구조를 따릅니다.</span>' : ''}` : ''}${wide && edit && tiers.length < TIERS ? '<span class="sub">회색 칸은 협력사가 없는 단계입니다. 위 계약 구조에 협력사를 적으면 열립니다.</span>' : ''}${group ? `<span class="sub">${wide ? '손익의 금액은 한 건에 남는 돈,' : '금액 아래'} %는 손익률입니다. (주는 업체가 받는 단가 − 주는 단가) ÷ 받는 단가${nets ? '. 설치팀은 수수료를 뺀 실지급액으로 계산합니다' : ''}${edit ? ' · 엑셀에서 복사한 금액을 칸에 붙여 넣으면 여러 행이 한 번에 들어갑니다' : ''}</span>` : edit ? `<span class="sub">위 계약 구조에 협력사를 적으면 하불 단가 칸이 생깁니다.${free ? ' 엑셀에서 복사한 표를 붙여 넣으면 여러 행이 한 번에 들어갑니다.' : ''}</span>` : ''}</div>`;
     box.querySelectorAll('[data-region]').forEach(b => b.onclick = () => { region = b.dataset.region; drawPrices(); });
     box.querySelector('[data-haul]')?.addEventListener('click', () => haulPrices(chosen()).catch(fail));
     box.querySelector('[data-parcel]')?.addEventListener('click', () => parcelPrices().catch(fail));
@@ -773,7 +773,7 @@ function detail(page, actions, c) {
     box.querySelector('[data-row]')?.addEventListener('click', () => { list.push(newRow()); touch(); drawPrices(); page.querySelector('[data-prices] tbody tr:last-child [data-x]').focus(); });
   }
 
-  /** 운송비 2~4차 단가를 수송 단가의 수송협력사 운임에서 가져오기 (12-24 사용자). 하차지·톤수·업체 이름으로 찾음.
+  /** 운송비 2~5차 단가를 수송 단가의 수송협력사 운임에서 가져오기 (12-24 사용자). 하차지·톤수·업체 이름으로 찾음.
    *  상차지가 여럿이면 고르게 하고, 계약 줄에 상차지가 적혀 있으면 그 상차지의 줄에만 넣음 */
   async function haulPrices(rows) {
     const k = 'transport', tiers = tiersOf(k);
@@ -799,7 +799,7 @@ function detail(page, actions, c) {
       }));
       return out;
     };
-    const m = modal('수송 단가에서 가져오기', `<p style="margin:0">수송 단가에 적힌 수송협력사 운임을 하차지, 톤수, 업체 이름으로 찾아 2~4차 단가에 넣습니다. 1차 단가는 바뀌지 않습니다.</p>
+    const m = modal('수송 단가에서 가져오기', `<p style="margin:0">수송 단가에 적힌 수송협력사 운임을 하차지, 톤수, 업체 이름으로 찾아 2~5차 단가에 넣습니다. 1차 단가는 바뀌지 않습니다.</p>
       <label class="field">상차지<select class="inp" name="origin">${first ? '' : '<option value="">상차지를 선택하세요</option>'}${origins.map(o => `<option value="${esc(o)}"${o === first ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></label>
       <div data-r></div>`, { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>넣기</button>' });
     const sel = m.el.querySelector('[name=origin]'), box = m.el.querySelector('[data-r]'), ok = m.el.querySelector('[data-ok]');
@@ -910,7 +910,7 @@ function detail(page, actions, c) {
         <td><select class="inp sm" name="base" aria-label="${stage(t)} 기준"><option value="">규칙 없음 (직접 적기)</option><option value="supply"${r?.base === 'supply' ? ' selected' : ''}>기타비용(공급가액)</option>${names.slice(0, t).map((x, b) => `<option value="${b}"${r?.base === b ? ' selected' : ''}>${stage(b)} ${esc(x || '')}</option>`).join('')}</select></td>
         <td><span class="unit-wrap" style="width:96px"><input class="inp sm num" name="rate" value="${r?.rate ?? ''}" placeholder="0" aria-label="${stage(t)} 더하거나 뺄 비율"${r ? '' : ' disabled'}><i>%</i></span></td>
         <td><select class="inp sm" name="round" aria-label="${stage(t)} 끝수"${r ? '' : ' disabled'}>${Object.entries(ROUND).map(([v, [l]]) => `<option value="${v}"${Number(v) === (r?.round ?? 1) ? ' selected' : ''}>${l}</option>`).join('')}</select></td></tr>`; }).join('')}</tbody></table></div>
-      <p class="sub" style="margin:0">이 계약의 택배비 추가비용에만 씁니다. 빈 칸과 규칙대로 들어 있던 칸만 바뀌고, 직접 고친 칸은 그대로입니다.${tiers.length ? '' : ' 1~4차는 계약 구조에 협력사를 적으면 나옵니다.'}</p>`,
+      <p class="sub" style="margin:0">이 계약의 택배비 추가비용에만 씁니다. 빈 칸과 규칙대로 들어 있던 칸만 바뀌고, 직접 고친 칸은 그대로입니다.${tiers.length ? '' : ' 1~5차는 계약 구조에 협력사를 적으면 나옵니다.'}</p>`,
       { wide: true, footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>적용</button>' });
     const trs = [...m.el.querySelectorAll('tbody tr')], at = (tr, name) => tr.querySelector(`[name=${name}]`);
     trs.forEach(tr => { at(tr, 'base').onchange = e => { ['rate', 'round'].forEach(x => { at(tr, x).disabled = !e.target.value; }); }; });

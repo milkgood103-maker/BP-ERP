@@ -1,5 +1,5 @@
 // 정산관리 > 정산 검증 (12-22 사용자, 엑셀 "정산관리·정산검증·정산데이터" 시트 참조)
-// 정산월·고객사·정산 카테고리를 정하고 원자료를 올림 → 고객사 청구와 1~4차 협력사 지급 금액을 계약대로 계산 → 주문건 확인 → 확정.
+// 정산월·고객사·정산 카테고리를 정하고 원자료를 올림 → 고객사 청구와 1~5차 협력사 지급 금액을 계약대로 계산 → 주문건 확인 → 확정.
 // 협력사가 준 파일은 원자료일 뿐이라 파일에 적힌 금액은 참고로만 보여 줌. 하불 단가가 보이므로 contract.cost 권한도 필요
 import { combo } from '../combo.js';
 import { api, can, esc, fail, icon, modal, nameOptions, options, pad, toast, won } from '../core.js';
@@ -52,7 +52,7 @@ const infoOf = k => ISSUES[k] || NOTES[k];
 const SPLITS = { set: '세트구분', ship: '배송구분', grade: '등급구분' };
 const RESOLVE = { contract: '계약대로', real: '실비로', manual: '금액 입력', exclude: '제외' };
 const RESOLVE_HINT = { contract: '중복 등 확인만 필요한 주문을 계약 금액 그대로 정산합니다', real: '계약에 없는 추가비나 기타 항목을 모든 단계에 원자료 금액 그대로 넣습니다', manual: '단계마다 금액을 직접 적습니다', exclude: '이 주문을 정산에서 뺍니다' };
-const STAGES = ['계약사', '1차 협력사', '2차 협력사', '3차 협력사', '4차 협력사'];
+const STAGES = ['계약사', '1차 협력사', '2차 협력사', '3차 협력사', '4차 협력사', '5차 협력사'];
 const REGIONS = { metro: '수도권', local: '지방권', jeju: '제주권' };
 const PAGE = 200;
 const thisMonth = () => { const x = new Date(); return `${x.getFullYear()}-${pad(x.getMonth() + 1)}`; };
@@ -133,6 +133,7 @@ async function list(page, actions) {
     const cats = Object.keys(r.sections).filter(k => r.items.some(s => catsOf(s).includes(k)));
     if (!cats.includes(cat)) cat = '';
     const items = r.items.filter(s => !cat || catsOf(s).includes(cat)), sum = f => items.reduce((a, s) => a + f(s.summary), 0), open = items.filter(s => s.status !== 'confirmed').length;
+    const shown = STAGES.filter((_, l) => l < 5 || items.some(x => x.summary.stages.some(g => g.level === l))); // 5차 열은 5차가 있는 정산이 있을 때만
     const top = m => m.stages.filter(x => x.level === 0), gain = sum(m => top(m).reduce((a, x) => a + (x.gain ?? x.supply), 0)), bill = sum(m => m.settled_total.supply);
     page.innerHTML = searchCard() + planCard() + (r.items.length ? `${cats.length > 1 ? `<div class="seg" role="group" aria-label="정산 카테고리" style="align-self:flex-start">${['', ...cats].map(k => `<button type="button" data-cat="${k}" aria-pressed="${cat === k}">${k ? esc(r.sections[k]) : '전체'}</button>`).join('')}</div>` : ''}
       <section class="kpis" aria-label="정산 요약">
@@ -141,9 +142,9 @@ async function list(page, actions) {
         <div class="kpi${open ? ' warn' : ''}"><span class="l">확정 전</span><span class="v">${open}<small> 건</small></span><span class="sub">확인할 주문 ${won(sum(m => m.pending_orders))}건</span></div>
         ${moneyKpi('확정한 고객사 청구', items.filter(s => s.status === 'confirmed').map(s => s.summary.settled_total), '확정한 정산이 없습니다')}
       </section>
-      <section class="card"><div class="scroll-x"><table class="t ps ps-list"><thead><tr><th>순번</th><th>고객사</th><th>카테고리</th><th class="r">주문건수</th>${STAGES.map(x => `<th class="r">${x}</th>`).join('')}<th class="r">고객사 청구</th><th>상태</th>${can('settle.edit') ? '<th></th>' : ''}</tr></thead><tbody>
+      <section class="card"><div class="scroll-x"><table class="t ps ps-list"><thead><tr><th>순번</th><th>고객사</th><th>카테고리</th><th class="r">주문건수</th>${shown.map(x => `<th class="r">${x}</th>`).join('')}<th class="r">고객사 청구</th><th>상태</th>${can('settle.edit') ? '<th></th>' : ''}</tr></thead><tbody>
       ${items.map((s, i) => `<tr class="click" data-id="${s.id}" tabindex="0"><td>${i + 1}</td><td class="wrap" style="min-width:90px" title="${esc([s.file_name, s.partner_name].filter(Boolean).join(' · '))}"><b>${esc(s.customer_list)}</b></td><td class="wrap">${esc(catText(s))}${fromText(s) && items.some(x => x !== s && x.customer_list === s.customer_list && catText(x) === catText(s)) ? `<div class="sub">${esc(fromText(s))}</div>` : ''}</td><td class="r">${won(s.summary.orders)}건</td>
-        ${STAGES.map((_, level) => stageCell(s.summary.stages.filter(x => x.level === level))).join('')}
+        ${shown.map((_, level) => stageCell(s.summary.stages.filter(x => x.level === level))).join('')}
         <td class="r"><b>${won(s.summary.settled_total.supply)}</b><div class="sub">부가세 ${won(s.summary.settled_total.vat)}<br>합계 ${won(s.summary.settled_total.total)}</div></td><td>${statusPill(s)}<div class="sub">${esc(s.created_name || '')} ${esc(s.created_at.slice(5, 10))}</div></td>
         ${can('settle.edit') ? `<td>${s.status === 'confirmed' ? '<span class="sub" title="확정을 해제한 뒤 삭제할 수 있습니다">확정됨</span>' : `<button type="button" class="btn sm warn" data-del="${s.id}" aria-label="${esc(s.customer_list)} ${esc(catText(s))} 정산 삭제">삭제</button>`}</td>` : ''}</tr>`).join('')}</tbody></table></div>
         <div class="sub" style="padding:12px 16px;border-top:1px solid var(--line)">단계마다 받는 금액(공급가)과, 다음 단계에 주고 남는 손익입니다. "—"는 계약에 없거나 동급이라 일하지 않은 단계입니다. 확인할 주문과 제외한 주문은 금액에 들어 있지 않습니다.</div></section>`
@@ -179,7 +180,7 @@ async function upload(page, actions, [customer0, section0]) {
       <div class="grid g3"><label class="field">정산월<input class="inp" type="month" data-ym value="${st.ym}"></label>
       <label class="field">고객사명 (필수)<select class="inp" data-customer aria-label="고객사명">${nameOptions(S.customers, st.customer, '고객사명 입력')}</select></label>
       <label class="field">청구 협력사명 (필수)<select class="inp" data-partner aria-label="청구 협력사명">${nameOptions(S.partners, '', '협력사명 입력')}</select><span class="sub" data-partner-note></span></label></div>
-      <span class="sub">고객사와 카테고리마다 정산이 한 건씩 만들어집니다. 택배사가 여럿이면 파일마다 따로 올려 주세요. 먼저 만든 정산은 그대로 남고, 정산서 출력에서 합쳐집니다. 고객사 청구 금액과 1~4차 협력사 지급 금액은 등록한 계약으로 계산합니다.</span></div></section>
+      <span class="sub">고객사와 카테고리마다 정산이 한 건씩 만들어집니다. 택배사가 여럿이면 파일마다 따로 올려 주세요. 먼저 만든 정산은 그대로 남고, 정산서 출력에서 합쳐집니다. 고객사 청구 금액과 1~5차 협력사 지급 금액은 등록한 계약으로 계산합니다.</span></div></section>
     <div data-sheet-card></div>
     <div data-bills></div>
     <section class="card"><div class="card-h"><h2>2. 정산서 등록</h2><span class="sub" data-or></span></div><div class="card-b"><label class="drop-box"><b>정산서 엑셀 파일을 여기에 끌어다 놓으세요</b><span class="sub">눌러서 골라도 됩니다 · .xlsx, .csv</span><input type="file" data-file accept=".xlsx,.csv" aria-label="정산서 엑셀 파일"></label><span class="sub">${KEEP_NOTE} 정산에 쓰는 표에는 전화번호와 상세 주소를 저장하지 않고, 권역을 정하는 데 필요한 주소 앞부분만 남깁니다. 배송메세지와 기사메모에 적힌 전화번호, 현관 비밀번호, 동·호수는 가려서 저장합니다.</span></div></section>
@@ -516,7 +517,7 @@ async function detail(page, actions, id, from) {
   const tagOf = (i, more = '') => `<span class="tag ${ISSUES[i] ? 'o' : 'ps-note'}" title="${esc(infoOf(i)?.[1] || '')}">${infoOf(i)?.[0] || esc(i)}${more}</span>`;
   const itemKey = r => [r.customer, r.section, r.data.base ? `직접 고름: ${r.data.base}` : r.src].join('\n'), rateKey = r => [r.customer, r.delivery_src].join('\n');
   const LOST = ['item', 'rate', 'contract'], NOPRICE = ['etc', 'labor'];
-  /** 단계별 정산 금액: 누가 누구에게 얼마를 받는지 (엑셀 "대시보드"의 계약사와 1~4차 매출·손익) */
+  /** 단계별 정산 금액: 누가 누구에게 얼마를 받는지 (엑셀 "대시보드"의 계약사와 1~5차 매출·손익) */
   function stageCard() {
     const list = s.summary.stages;
     if (!list.length) return '';

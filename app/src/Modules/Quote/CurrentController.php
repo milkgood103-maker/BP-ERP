@@ -150,7 +150,7 @@ class CurrentController
     {
         $today = date('Y-m-d');
         // 시작했고 종료하지 않은 계약. 새 계약으로 바뀐 것은 종료일까지
-        $rows = Db::all("SELECT c.customer_name, c.contract_name, c.title, i.section, i.data, i.subs, s.tier1_name, s.tier2_name, s.tier3_name, s.tier4_name
+        $rows = Db::all("SELECT c.customer_name, c.contract_name, c.title, i.section, i.data, i.subs, s.tier1_name, s.tier2_name, s.tier3_name, s.tier4_name, s.tier5_name
             FROM contracts c JOIN contract_items i ON i.contract_id = c.id JOIN contract_sections s ON s.contract_id = c.id AND s.section = i.section
             WHERE c.status = 'active' AND c.start_date <= ? AND i.subs IS NOT NULL
               AND NOT (c.end_date IS NOT NULL AND c.end_date < ? AND EXISTS (SELECT 1 FROM contracts n WHERE n.prev_contract_id = c.id))

@@ -20,15 +20,15 @@ use App\Modules\Transport\RateSetController;
  * 계약관리 (12-22 사용자, 엑셀 참조). 내부 직원만.
  *  - 견적 없이 직접 적은 계약(quote_id 없음)은 고객사 단가까지 계약에서 고침
  *  - 확정 견적 1건 = 계약 1건. 고객사 단가(= 계약사 단가)는 견적에서 복사해 고정, 단가가 바뀌면 새 차수 견적 → 새 계약
- *  - 항목마다 정산구조 + 1~4차 협력사, 줄마다 하불 단가 1~4차
+ *  - 항목마다 정산구조 + 1~5차 협력사(12-31 사용자: 5차까지), 줄마다 하불 단가 1~5차
  *  - 하불 단가·손익은 contract.cost 권한이 없으면 내려주지 않음. 등록·수정은 contract.edit 와 contract.cost 둘 다 필요
  */
 class ContractController
 {
     /** 정산구조 (엑셀 "정산구조"). 동급 = 같은 단계라 모두 바로 위 업체에게 받음 */
     public const STRUCTURES = [
-        'seq' => '순차하불', '1-2' => '1-2차 동급', '1-3' => '1-3차 동급', '1-4' => '1-4차 동급',
-        '2-3' => '2-3차 동급', '2-4' => '2-4차 동급', '3-4' => '3-4차 동급',
+        'seq' => '순차하불', '1-2' => '1-2차 동급', '1-3' => '1-3차 동급', '1-4' => '1-4차 동급', '1-5' => '1-5차 동급',
+        '2-3' => '2-3차 동급', '2-4' => '2-4차 동급', '2-5' => '2-5차 동급', '3-4' => '3-4차 동급', '3-5' => '3-5차 동급', '4-5' => '4-5차 동급',
     ];
     /** 계약에만 있는 칸 (엑셀 계약단가 "정산 항목", 12-22 사용자). 견적에는 없고 계약에서 적음 */
     private const GRADE_COLS = [
@@ -66,7 +66,8 @@ class ContractController
     private const BIZ = [
         '설치운영' => ['install', 'delivery', 'extra', 'as'], '택배운영' => ['parcel'], '보관운영' => ['handling', 'storage'], '수송운영' => ['transport'], '도급운영' => [],
     ];
-    private const TIERS = 4;
+    /** 협력사 단계 수. contract_sections 의 tierN_name 칸과 화면 contracts.js 의 TIERS, 정산 검증 STAGES 와 같아야 함 */
+    public const TIERS = 5;
     /** 새 계약으로 바뀐 계약인지 (contracts c) */
     private const REPLACED = '(EXISTS (SELECT 1 FROM contracts n WHERE n.prev_contract_id = c.id))';
     /** 규칙의 끝수: 양수 올림, 음수 내림, 1 = 원 단위 반올림 */
@@ -80,7 +81,7 @@ class ContractController
         if ($q = trim((string)$req->query('q', ''))) {
             $like = '%' . addcslashes($q, '%_\\') . '%';
             $where .= " AND (CONCAT_WS(' ', c.customer_name, c.contract_name, c.title) LIKE ?
-                        OR EXISTS (SELECT 1 FROM contract_sections s WHERE s.contract_id = c.id AND CONCAT_WS(' ', s.tier1_name, s.tier2_name, s.tier3_name, s.tier4_name) LIKE ?))";
+                        OR EXISTS (SELECT 1 FROM contract_sections s WHERE s.contract_id = c.id AND CONCAT_WS(' ', s.tier1_name, s.tier2_name, s.tier3_name, s.tier4_name, s.tier5_name) LIKE ?))";
             $p = [$like, $like];
         }
         if (isset(Sections::SECTIONS[$section = (string)$req->query('section', '')])) {
@@ -685,6 +686,9 @@ class ContractController
             try {
                 Db::insert('contract_sections', $row);
             } catch (\PDOException $e) {
+                if ($e->getCode() === '42S22' && isset($row['tier5_name'])) { // setup.php(182) 전
+                    throw HttpException::validation(['chains' => '5차 협력사는 프로그램 업데이트(setup.php)를 마친 뒤 저장할 수 있습니다.']);
+                }
                 if ($e->getCode() === '42S22' && isset($row['crew_rates'])) { // setup.php(179) 전
                     throw HttpException::validation(['chains' => '설치팀 수수료율은 프로그램 업데이트(setup.php)를 마친 뒤 저장할 수 있습니다.']);
                 }
@@ -1023,10 +1027,16 @@ class ContractController
     /** 하불 단가를 못 보는 직원에게 내려주지 않는 계약 구조의 칸 */
     private const COST_ONLY = ['fee_rules' => 1, 'crew_rates' => 1];
 
+    /** contract_sections 한 줄의 협력사 이름, 1차부터 @return string[] */
+    public static function tierNames(array $s): array
+    {
+        return array_values(array_filter(array_map(fn($n) => $s["tier{$n}_name"] ?? null, range(1, self::TIERS)), fn($x) => $x !== null));
+    }
+
     /** @return array{structure:string,tiers:string[],fee_rules?:array,crew_rates?:array} */
     private static function chain(array $s): array
     {
-        return ['structure' => $s['structure'] ?? 'seq', 'tiers' => array_values(array_filter([$s['tier1_name'] ?? null, $s['tier2_name'] ?? null, $s['tier3_name'] ?? null, $s['tier4_name'] ?? null], fn($x) => $x !== null))]
+        return ['structure' => $s['structure'] ?? 'seq', 'tiers' => self::tierNames($s)]
             + (self::json($s['fee_rules'] ?? null) ? ['fee_rules' => self::json($s['fee_rules'])] : [])
             + (self::json($s['crew_rates'] ?? null) ? ['crew_rates' => self::json($s['crew_rates'])] : []); // 택배비 추가비용 단가 규칙. 하불 단가를 못 보는 직원에게는 내려주지 않음
     }

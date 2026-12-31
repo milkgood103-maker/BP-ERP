@@ -44,6 +44,13 @@ check('순차하불은 원자료를 누가 줬는지와 상관없이 모든 단�
 check('동급은 일한 한 곳만: 원자료를 준 업체, 사람이 고른 업체가 먼저, 모르면 정해야 함', [Calc::route($c, 'install', null, '다라물류'), Calc::route($c, 'install', '설치팀', '다라물류'), Calc::route($c, 'install', null, '모름')] === [[0, 1, 3], [0, 1, 2], null]);
 $low = $with('1-2', ['설치팀', '나', '다']);
 check('1-2차 동급 아래의 3차는 2차가 일할 때만', [Calc::route($low, 'install', null, '다'), Calc::route($low, 'install', '설치팀', '다'), Calc::route($low, 'install', null, '설치팀')] === [[0, 2, 3], [0, 1], [0, 1]]);
+$five = ['가', '나', '다', '라', '마'];
+check('5차 협력사: 순차하불은 5차까지, 2-5차 동급은 일한 한 곳만', [Calc::route($with('seq', $five), 'install', null, null), Calc::route($with('2-5', $five), 'install', '마', null), Calc::route($with('2-5', $five), 'install', '다', '마'), Calc::route($with('4-5', $five), 'install', null, '마'), Calc::peers(['structure' => '1-5', 'tiers' => $five])]
+    === [[0, 1, 2, 3, 4, 5], [0, 1, 5], [0, 1, 3], [0, 1, 2, 3, 5], [1, 2, 3, 4, 5]]);
+$haul = ['structure' => 'seq', 'tiers' => $five];
+$c5 = ['chains' => ['transport' => $haul], 'items' => ['transport' => [['data' => ['dest' => '부산센터', 'ton' => '5톤', 'price' => 400000], 'subs' => ['price' => [390000, 380000, 370000, 360000, 350000]]]]]] + $c;
+$r5 = Calc::row('transport', ['from' => '용인', 'to' => '부산센터', 'ton' => '5톤', 'qty' => 1, 'amount' => 350000], '마', $c5, $none);
+check('5차까지 단가가 단계마다 계산되고 고객사 청구는 그대로', !$r5['issues'] && $amounts($r5) === [0 => 400000.0, 1 => 390000.0, 2 => 380000.0, 3 => 370000.0, 4 => 360000.0, 5 => 350000.0] && Calc::settle($r5, null, [])['settled'] === 400000.0);
 check('협력사가 없는 계약 항목은 계약사만', Calc::route($with('seq', []), 'install', null, '다라물류') === [0]);
 
 $p = ['type' => '피아노', 'address' => '인천 서구', 'qty' => 1, 'amount' => 60000, 'status' => '배송완료', 'order_type' => '익일(설치)'];

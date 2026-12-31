@@ -155,11 +155,11 @@ class ExtraController
 
     // ───────── 도우미 (귀책 관리도 씀) ─────────
 
-    /** 협력사 이름: 계약의 1~4차와 거래처의 협력사·운영사 */
+    /** 협력사 이름: 계약의 1~5차와 거래처의 협력사·운영사 */
     public static function partners(): array
     {
         $tiers = [];
-        for ($i = 1; $i <= 4; $i++) {
+        for ($i = 1; $i <= \App\Modules\Contract\ContractController::TIERS; $i++) {
             $tiers = array_merge($tiers, array_column(Db::all("SELECT DISTINCT tier{$i}_name AS n FROM contract_sections WHERE tier{$i}_name IS NOT NULL"), 'n'));
         }
         return SettlementController::names(array_merge($tiers, array_column(Db::all("SELECT DISTINCT COALESCE(NULLIF(short_name, ''), name) AS n FROM partners WHERE status = 'active' AND " . \App\Modules\Transport\PartnerController::WORKS), 'n')));
@@ -225,11 +225,11 @@ class ExtraController
     private static function contracts(): array
     {
         $out = [];
-        foreach (Db::all('SELECT c.id, c.customer_name, c.contract_name, s.tier1_name, s.tier2_name, s.tier3_name, s.tier4_name FROM contracts c LEFT JOIN contract_sections s ON s.contract_id = c.id ORDER BY c.start_date DESC, c.id DESC') as $r) {
+        foreach (Db::all('SELECT c.id, c.customer_name, c.contract_name, s.tier1_name, s.tier2_name, s.tier3_name, s.tier4_name, s.tier5_name FROM contracts c LEFT JOIN contract_sections s ON s.contract_id = c.id ORDER BY c.start_date DESC, c.id DESC') as $r) {
             $o = &$out[$r['customer_name']];
             $o ??= ['id' => $r['id'], 'contractor' => $r['contract_name'], 'partners' => []];
             if ($o['id'] === $r['id']) {
-                foreach ([1, 2, 3, 4] as $i) {
+                foreach (range(1, \App\Modules\Contract\ContractController::TIERS) as $i) {
                     if ($r["tier{$i}_name"] !== null && !in_array($r["tier{$i}_name"], $o['partners'], true)) {
                         $o['partners'][] = $r["tier{$i}_name"];
                     }

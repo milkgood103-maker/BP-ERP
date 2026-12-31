@@ -244,12 +244,12 @@ async function detail(page, actions, key) {
     };
   }
 
-  /** 정산비고 (12-26 사용자): 정산서 비고에 들어갈 문구를 적고, 고객사·1~4차 협력사 가운데 넣을 문서를 고름 */
+  /** 정산비고 (12-26 사용자): 정산서 비고에 들어갈 문구를 적고, 고객사·1~5차 협력사 가운데 넣을 문서를 고름 */
   function memo() {
     const own = d.memos.find(x => x.open), at = l => d.memos.map((x, i) => ({ x, i })).filter(({ x }) => l === 0 ? x.role === 'customer' : x.role === 'partner' && (x.levels[0] ?? 9) === l);
     const row = (label, { x, i }) => `<div class="memo-to"><label class="ck"><input type="checkbox" data-to="${i}"${x.open ? ' checked' : ''}> <b>${label}</b> ${esc(x.role === 'customer' ? d.customer : x.party)}${x.role === 'customer' && at(0).length > 1 ? ` <span class="sub">공급자 ${esc(x.party)}</span>` : ''}${x.open ? ' <span class="pill navy">지금 연 문서</span>' : ''}</label>
         ${x.memo && !x.open ? `<div class="sub"><span class="was">${esc(x.memo)}</span> <button type="button" class="btn sm" data-load="${i}">이 문구 불러오기</button></div>` : ''}</div>`;
-    const rows = [0, 1, 2, 3, 4].map(l => at(l).map(t => row(l ? t.x.levels.map(LEVEL).join(', ') : '고객사', t)).join('') || `<div class="memo-to"><label class="ck sub"><input type="checkbox" disabled> ${l ? LEVEL(l) : '고객사'} (이 정산에 없음)</label></div>`).join('') + at(9).map(t => row('직접 만든 협력사 정산서', t)).join('');
+    const rows = [0, 1, 2, 3, 4, 5].filter(l => l < 5 || at(l).length).map(l => at(l).map(t => row(l ? t.x.levels.map(LEVEL).join(', ') : '고객사', t)).join('') || `<div class="memo-to"><label class="ck sub"><input type="checkbox" disabled> ${l ? LEVEL(l) : '고객사'} (이 정산에 없음)</label></div>`).join('') + at(9).map(t => row('직접 만든 협력사 정산서', t)).join('');
     const m = modal('정산비고', `<div style="display:grid;gap:12px"><label class="field">정산서 비고에 넣을 문구<textarea class="inp" data-text rows="6" maxlength="500">${esc(own.memo)}</textarea></label>
       <span class="sub">적은 대로 정산서의 비고 칸에 나갑니다. 비고 칸은 여섯 줄이고, 보관 센터와 추가한 항목의 비고가 먼저 들어갑니다. 비우고 저장하면 지워집니다.</span>
       <div><b>넣을 문서</b> <span class="sub">여러 곳을 고르면 같은 문구가 들어갑니다. 다르게 넣으려면 한 곳씩 저장하세요</span>${rows}</div><div class="notice" data-warn hidden></div></div>`,

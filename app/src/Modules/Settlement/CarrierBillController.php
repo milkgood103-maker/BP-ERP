@@ -611,7 +611,7 @@ class CarrierBillController
         return ['name' => $own ? null : $name, 'own' => (int)$own, 'from' => $from, 'dispatch' => $differs, 'settle' => !$own && !$differs && $to !== null && Calc::plain($to) !== Calc::plain($name) ? $to : null, 'to' => $to];
     }
 
-    /** 운송비 줄에 고객사·1~4차 협력사 단가를 붙임 (볼 수 있는 쪽만) */
+    /** 운송비 줄에 고객사·1~5차 협력사 단가를 붙임 (볼 수 있는 쪽만) */
     private static function withPrices(array $rows): array
     {
         $trips = array_filter($rows, fn($r) => $r['kind'] === 'transport');

@@ -446,7 +446,7 @@ class ProfitController
         return ['ours' => json_decode($s['ours'] ?? '[]', true) ?: [], 'common' => ($s['common'] ?? '1') === '1'];
     }
 
-    /** 계약에 나오는 계약사와 1~4차 이름 */
+    /** 계약에 나오는 계약사와 1~5차 이름 */
     private function levelNames(): array
     {
         $out = array_column(Db::all('SELECT DISTINCT contract_name AS n FROM contracts WHERE contract_name IS NOT NULL'), 'n');

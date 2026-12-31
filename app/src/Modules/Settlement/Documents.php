@@ -6,7 +6,7 @@ namespace App\Modules\Settlement;
 /**
  * 거래명세서·정산서 금액 (DB 를 쓰지 않는 계산만). 양식은 사용자 엑셀의 "거래명세서"·"정산서" 시트.
  * 문서 하나 = 정산월 + 고객사 + 공급자(party). 공급자가 계약 구조에서 받는 금액만 담고, 다른 단계의 금액은 넣지 않음.
- *   role customer: 계약사(0단계)가 고객사에게 청구하는 문서,  role partner: 협력사(1~4차)의 정산서
+ *   role customer: 계약사(0단계)가 고객사에게 청구하는 문서,  role partner: 협력사(1~5차)의 정산서
  */
 class Documents
 {

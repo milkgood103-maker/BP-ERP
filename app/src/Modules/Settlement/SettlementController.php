@@ -15,7 +15,7 @@ use App\Modules\Quote\QuoteController;
 
 /**
  * 정산관리 (12-22 사용자): 정산월·고객사·정산 카테고리를 정하고 원자료(협력사가 준 파일 등)를 올리면,
- * 고객사 청구 금액과 1~4차 협력사 지급 금액을 계약대로 계산하고, 확인할 주문을 처리한 뒤 확정.
+ * 고객사 청구 금액과 1~5차 협력사 지급 금액을 계약대로 계산하고, 확인할 주문을 처리한 뒤 확정.
  *  - 원자료를 준 협력사는 계약에 없어도 됨. 파일에 적힌 금액은 참고로만 대조함
  *  - 엑셀은 브라우저가 읽어 줄만 보냄. 원본 파일·전화번호·상세 주소는 저장하지 않음
  *  - 금액이 모두 하불 단가라 settle.* 와 함께 contract.cost 권한이 있어야 볼 수 있음
@@ -117,7 +117,7 @@ class SettlementController
         self::guard();
         $short = "COALESCE(NULLIF(short_name, ''), name)";
         $tiers = [];
-        for ($i = 1; $i <= 4; $i++) {
+        for ($i = 1; $i <= \App\Modules\Contract\ContractController::TIERS; $i++) {
             $tiers = array_merge($tiers, array_column(Db::all("SELECT DISTINCT tier{$i}_name AS n FROM contract_sections WHERE tier{$i}_name IS NOT NULL"), 'n'));
         }
         return [
@@ -429,7 +429,7 @@ class SettlementController
         $manual = [];
         foreach ($resolve === 'manual' && is_array($in['manual'] ?? null) ? $in['manual'] : [] as $k => $v) {
             $v = is_scalar($v) ? str_replace([',', ' '], '', (string)$v) : '';
-            if (!preg_match('/^[0-4]$/', (string)$k) || !is_numeric($v) || abs((float)$v) > 1e11) {
+            if (!preg_match('/^[0-5]$/', (string)$k) || !is_numeric($v) || abs((float)$v) > 1e11) {
                 throw HttpException::validation(['manual' => '단계마다 금액을 숫자로 적어 주세요. 주지 않는 단계는 0을 적습니다.']);
             }
             $manual[(int)$k] = round((float)$v, 2);
@@ -566,7 +566,7 @@ class SettlementController
         $out = ['key' => $key, 'as' => $as, 'levels' => [], 'none' => !empty($x['none']), 'undo' => !empty($x['undo'])];
         foreach (!$out['none'] && !$out['undo'] && is_array($x['levels'] ?? null) ? $x['levels'] : [] as $k => $v) {
             $v = is_scalar($v) ? str_replace([',', ' '], '', (string)$v) : '';
-            if (!preg_match('/^[0-4]$/', (string)$k) || !is_numeric($v) || abs((float)$v) > 1e9) {
+            if (!preg_match('/^[0-5]$/', (string)$k) || !is_numeric($v) || abs((float)$v) > 1e9) {
                 throw HttpException::validation(['extra' => '단계마다 추가비를 숫자로 적어 주세요. 없는 단계는 0을 적습니다.']);
             }
             $out['levels'][(int)$k] = round((float)$v, 2);
@@ -596,7 +596,7 @@ class SettlementController
                     throw HttpException::validation(['extra' => "순번 $no: 이 주문에는 " . (Calc::cats($r['section'])[$as] ?? Calc::EXTRAS[$as]) . ' 금액이 이미 있습니다. 다른 종류를 골라 주세요.']);
                 }
             }
-            $fix[$key] = ['as' => $as, 'levels' => (object)($extra['none'] ? array_fill(0, 5, 0) : $extra['levels']), 'none' => $extra['none']] + $stamp;
+            $fix[$key] = ['as' => $as, 'levels' => (object)($extra['none'] ? array_fill(0, \App\Modules\Contract\ContractController::TIERS + 1, 0) : $extra['levels']), 'none' => $extra['none']] + $stamp;
         }
         if ($fix) {
             $data['fix'] = $fix;
@@ -1067,7 +1067,7 @@ class SettlementController
     }
 
     /**
-     * 단계별 합계: 계약사(0)는 고객사에게, 1~4차는 위 단계에게 받는 금액. 현금수금은 부가세를 뺀 금액만큼 모든 단계에서 뺌 (거래명세서·정산서와 같음)
+     * 단계별 합계: 계약사(0)는 고객사에게, 1~5차는 위 단계에게 받는 금액. 현금수금은 부가세를 뺀 금액만큼 모든 단계에서 뺌 (거래명세서·정산서와 같음)
      * @return array<array{level:int,name:string,orders:int,supply:float,vat:float,total:float,gain:?float}>
      */
     private static function stages(array $rows): array
@@ -1193,7 +1193,7 @@ class SettlementController
         $ids = implode(',', array_keys($list));
         foreach (Db::all("SELECT * FROM contract_sections WHERE contract_id IN ($ids)") as $s) {
             $list[(int)$s['contract_id']]['chains'][$s['section']] = ['structure' => $s['structure'],
-                'tiers' => $tiers = array_values(array_filter([$s['tier1_name'], $s['tier2_name'], $s['tier3_name'], $s['tier4_name']], fn($x) => $x !== null))];
+                'tiers' => $tiers = \App\Modules\Contract\ContractController::tierNames($s)];
             if ($s['section'] === 'install') { // 설치팀 단계는 권역별 수수료율을 뺀 금액이 매입
                 $crew ??= Fees::names();
                 $list[(int)$s['contract_id']]['chains']['install'] += ['crew' => array_keys(array_filter(['', ...$tiers], fn($t) => $t !== '' && Fees::isCrew($t, $crew))), 'crew_rates' => self::json($s['crew_rates'] ?? null) ?: null];
