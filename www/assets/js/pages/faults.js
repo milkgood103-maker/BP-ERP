@@ -127,9 +127,9 @@ export async function render(page, actions) {
     const fm = m.el.querySelector('form'), el = fm.elements, $ = q => m.el.querySelector(q);
     fm.addEventListener('input', () => { dirty = true; });
     combo(el.customer_id, { placeholder: '고객사 이름을 적어 찾기' });
-    combo(el.center, { placeholder: '센터 이름을 적어 찾기', free: true });
+    combo(el.center, { placeholder: '센터 이름을 적어 찾기' });
     combo(el.reason, { placeholder: '고르거나 직접 적기', free: true });
-    combo(el.party_name, { placeholder: '협력사 이름을 적어 찾기', free: true });
+    combo(el.party_name, { placeholder: '협력사 이름을 적어 찾기' });
     const sum = () => {
       const cost = linked && !x.dispatch_changed ? x.dispatch_cost : 0, out = cost == null ? null : digits(el.comp_amount) + digits(el.cost_amount) + cost - digits(el.recover_amount);
       $('[data-sum]').innerHTML = `당사 부담 <b>${out == null ? '—' : `${won(out)}원`}</b>${cost ? ` <span class="sub">배차 운송비 ${won(cost)}원 포함</span>` : ''}`;
@@ -172,7 +172,7 @@ export async function render(page, actions) {
       <label class="field">비고<input class="inp" name="note" maxlength="200" value="${esc([x.reason, x.ref_no].filter(Boolean).join(' '))}"><span class="sub">정산서에 그대로 나갑니다. 고객사와 협력사가 모두 볼 수 있습니다.</span></label></form>`,
     { footer: '<button type="button" class="btn" data-close>닫기</button><button type="button" class="btn primary" data-ok>넘기기</button>' });
     const c = m.el.querySelector('[name=contractor]');
-    if (c) combo(c, { placeholder: '계약사 이름을 적어 찾기', free: true });
+    if (c) combo(c, { placeholder: '계약사 이름을 적어 찾기' });
     submit(m, async fm => { await api(`/settlement-extras/fault/${x.id}`, { method: 'POST', body: formData(fm) }); m.close(); await again('추가 정산에 넘겼습니다. 추가 정산 관리에서 정산서에 넣어 주세요.'); });
   }
 

@@ -6,7 +6,7 @@ import { esc, toast } from './core.js';
  * - 약칭·상호명 어느 쪽으로 적어도 찾음 (extra: 옵션 → 함께 찾을 글자. 배열이면 첫째만 목록에 작게 보이고 나머지는 찾기에만 씀)
  * - 화살표·Enter 로 고르고 Esc 로 닫음. 목록에 없는 글자는 칸을 떠나면 고른 값으로 되돌림
  * - 코드가 select.value 를 바꾸거나 옵션을 새로 채우면 칸 글자도 따라감
- * - free: 목록에 없는 이름도 적은 그대로 씀 (12-24 사용자: 정산의 청구 협력사)
+ * - free: 목록에 없는 글자도 적은 그대로 씀. 업체·센터 이름에는 쓰지 않음 (12-31 사용자: 매칭이 안 되면 등록이 안 되게). 귀책 사유처럼 이름이 아닌 칸만
  * - 옆으로 미는 표(.scroll-x) 안에서는 목록이 표에 잘리지 않게 화면에 띄우고, 아래가 좁으면 위로 폄
  * - none: 맞는 이름이 없을 때 목록 자리에 보일 글 (적은 글자를 받음)
  * - 목록에 없는 이름이면 알리고, 적은 글자를 주황색으로 남겨 고치거나 비울 때까지 저장(.btn.primary)을 막음 (12-31 사용자: 고르기보다 적기).
@@ -22,22 +22,131 @@ const FIND = [...NAMES.map(n => `select[name="${n}"]`), ...['customer', 'custome
   ...['f=customer', 'only=center', 'only=supplier', 'op', 'cust', 'customer', 'center', 'worker', 'map', 'party', 'sender', 'payer', 'co', 'firm-id', 'c', 'link', 'grade'].map(k => `select[data-${k}]`),
   '[data-w] select[data-s]', '.filters select[data-all]', 'select[data-k=""]'].join(',');
 export function initCombos() {
-  const scan = n => { if (n.nodeType !== 1) return; if (n.matches(FIND)) auto(n); n.querySelectorAll(FIND).forEach(auto); };
+  const old = x => { if (!x.matches?.('input[data-known]')) return; if (x.hasAttribute('list')) { x.dataset.list = x.getAttribute('list'); x.removeAttribute('list'); x.autocomplete = 'off'; } if (known(x) && x.value.trim()) check(x); };
+  const scan = n => { if (n.nodeType !== 1) return; if (n.matches(FIND)) auto(n); n.querySelectorAll(FIND).forEach(auto); old(n); n.querySelectorAll('input[data-known]').forEach(old); };
   const auto = sel => { if (!sel.multiple && !('plain' in sel.dataset)) combo(sel); };
   new MutationObserver(list => list.forEach(m => m.addedNodes.forEach(scan))).observe(document.documentElement, { childList: true, subtree: true });
   scan(document.documentElement);
 }
 const made = new WeakMap();
+const live = new WeakMap(); // 적는 칸 → { settle, sel }
 let told = 0;
-const tell = name => { if (Date.now() - told < 600) return; told = Date.now(); toast(`"${name}"은(는) 등록된 이름이 아닙니다. 목록에서 고르거나 칸을 비워 주세요.`, true); };
-document.addEventListener('click', e => {
-  const b = e.target.closest?.('.btn.primary');
-  if (!b) return;
-  const box = b.closest('.modal') || document, bad = [...box.querySelectorAll('input[data-miss]')].find(x => x.offsetParent && (box !== document || !x.closest('.modal')));
+const tell = (name, where = '') => { if (Date.now() - told < 600) return; told = Date.now(); toast(`${where ? where + ': ' : ''}"${name}"은(는) 등록된 ${/고객사/.test(where) ? '고객사가' : '이름이'} 아닙니다. 목록에서 고르거나 칸을 비워 주세요.`, true); };
+const plain = s => String(s ?? '').replace(/\(주\)|㈜|주식회사|\s+/g, '').toLowerCase();
+
+/* ---------- 맞지 않는 이름 표시와 [거래처 등록] ---------- */
+let register = null;
+/** app.js 가 거래처 등록 창을 이어 줌: fn(이름, 구분, 등록한 거래처를 받는 함수). 등록할 권한이 없으면 null 을 돌려줌 */
+export const setRegister = fn => { register = fn; };
+const noteOf = x => (live.has(x) ? x.parentElement : x)?.nextElementSibling?.matches?.('[data-nm]') ? (live.has(x) ? x.parentElement : x).nextElementSibling : null;
+/** 어떤 이름을 적는 칸인지: customer·carrier 는 거래처로 등록할 수 있음 */
+const kindOf = x => {
+  if (x.dataset.known) return x.dataset.known;
+  const s = live.get(x)?.sel, k = `${s?.name || ''} ${s?.dataset.k || ''} ${Object.keys(s?.dataset || {}).join(' ')}`;
+  return /customer|cust\b/i.test(k) ? 'customer' : /carrier|party|partner|contractor|supplier|operator/i.test(k) ? 'carrier' : '';
+};
+const clear = x => { delete x.dataset.miss; x.style.borderColor = x.style.color = ''; x.removeAttribute('aria-invalid'); noteOf(x)?.remove(); };
+const paint = (x, miss) => {
+  clear(x);
+  if (miss) x.dataset.miss = '1';
+  x.style.borderColor = x.style.color = 'var(--orange)'; x.setAttribute('aria-invalid', 'true');
+  const n = document.createElement('span'), kind = kindOf(x);
+  n.dataset.nm = ''; n.className = 'sub o'; n.style.cssText = 'display:block;margin-top:2px;white-space:normal'; n.textContent = '등록되지 않은 이름 ';
+  if (/customer|carrier/.test(kind) && register?.can()) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'btn sm'; b.textContent = '거래처 등록'; b.style.cssText = 'height:24px;padding:0 8px;font-size:12px';
+    b.onclick = e => { e.preventDefault(); e.stopPropagation(); register.open(x.value.trim(), kind, p => took(x, p)); };
+    n.append(b);
+  }
+  (live.has(x) ? x.parentElement : x).after(n);
+};
+/** 새로 등록한 거래처를 그 칸에 넣음 */
+function took(x, p) {
+  if (!x.isConnected) return;
+  const name = p.short_name || p.name, s = live.get(x)?.sel;
+  if (!s) {
+    document.querySelectorAll('input[data-known]:not([data-known=center])').forEach(k => { const l = listOf(k); if (l && ![...l.options].some(o => o.value === name)) l.append(new Option(name, name)); });
+    x.value = name; clear(x); x.dispatchEvent(new Event('input', { bubbles: true })); x.dispatchEvent(new Event('change', { bubbles: true }));
+    return;
+  }
+  const key = `${s.name} ${s.dataset.k || ''}`, byName = [...s.options].filter(o => o.value), id = byName.length && byName.every(o => o.value === o.textContent.trim()) ? name : /customer/.test(key) ? p.customer_id : /contract_partner|partner_id|operator|company/.test(key) ? p.id : p.carrier_id;
+  if (!id) { toast(`${name}의 구분이 이 칸과 맞지 않습니다. 거래처 관리에서 구분을 확인해 주세요.`, true); return; }
+  if (![...s.options].some(o => o.value === String(id))) s.add(new Option(name, id));
+  s.value = id; s.dispatchEvent(new Event('input', { bubbles: true })); s.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+/* ---------- 목록이 달린 입력 칸 (표 안의 칸): <input list="…" data-known="customer|carrier|center"> ----------
+ * 브라우저 기본 목록 대신 combo 와 같은 모양의 목록을 띄우고, 목록에 있는 이름만 받음. data-was = 이미 저장된 이름(여럿이면 줄바꿈): 주황색으로 알리기만 하고 저장은 막지 않음 */
+const known = x => x.matches?.('input[data-known]') && !x.disabled && !x.readOnly;
+const listOf = x => document.getElementById(x.dataset.list || x.getAttribute('list') || '-');
+const names = x => [...(listOf(x)?.options || [])].map(o => o.value);
+const check = x => {
+  const v = x.value.trim();
+  if (!v) { clear(x); return true; }
+  const all = names(x), hit = all.includes(v) ? v : all.find(n => plain(n) === plain(v)), old = (x.dataset.was || '').split('\n').includes(v);
+  if (hit) { if (x.value !== hit) x.value = hit; clear(x); return true; }
+  paint(x, !old);
+  return old;
+};
+document.addEventListener('change', e => { if (known(e.target)) check(e.target); }, true); // 화면이 값을 읽기 전에 등록된 이름으로 맞춤
+document.addEventListener('input', e => { if (known(e.target) && e.target.dataset.miss) clear(e.target); }, true);
+document.addEventListener('focusout', e => { if (!known(e.target)) return; shut(); if (!check(e.target)) tell(e.target.value.trim()); }, true);
+let pop = null; // 지금 띄운 목록 { x, el, items, on }
+const shut = () => { pop?.el.remove(); pop = null; };
+const put = () => {
+  if (!pop?.x.isConnected) return shut();
+  const r = pop.x.getBoundingClientRect(), below = innerHeight - r.bottom - 12, up = below < 200 && r.top > below;
+  pop.el.style.cssText = `position:fixed;z-index:200;left:${r.left}px;right:auto;width:${Math.max(r.width, 220)}px;max-height:${Math.min(300, up ? r.top - 12 : below)}px;${up ? `top:auto;bottom:${innerHeight - r.top + 4}px` : `top:${r.bottom + 4}px`}`;
+};
+const light = i => { pop.on = i; [...pop.el.children].forEach((c, k) => c.classList.toggle('on', k === i)); pop.el.children[i]?.scrollIntoView({ block: 'nearest' }); };
+function show(x) {
+  const v = plain(x.value), all = [...new Set(names(x))], q = all.some(n => plain(n) === v) ? '' : v, items = all.filter(n => plain(n).includes(q));
+  if (q) items.sort((a, b) => plain(b).startsWith(q) - plain(a).startsWith(q));
+  if (pop?.x !== x) { shut(); const el = document.createElement('div'); el.className = 'pl-suggest'; (x.closest('.modal-bg') || document.body).append(el); pop = { x, el }; el.addEventListener('mousedown', e => e.preventDefault()); el.addEventListener('click', e => { const o = e.target.closest('[data-i]'); if (o) take(pop.items[+o.dataset.i]); }); }
+  pop.items = items;
+  pop.el.innerHTML = items.length ? items.map((n, i) => `<div class="pl-opt" data-i="${i}"><b>${esc(n)}</b></div>`).join('') : '<div class="pl-opt" style="cursor:default"><span class="pl-ad" style="white-space:normal">맞는 이름이 없습니다</span></div>';
+  put(); light(q ? (items.length ? 0 : -1) : items.findIndex(n => plain(n) === v));
+}
+const take = n => { const x = pop.x; shut(); x.value = n; clear(x); x.dispatchEvent(new Event('input', { bubbles: true })); shut(); x.dispatchEvent(new Event('change', { bubbles: true })); };
+document.addEventListener('focusin', e => { if (known(e.target)) { e.target.select(); show(e.target); } });
+document.addEventListener('input', e => { if (known(e.target) && document.activeElement === e.target) show(e.target); });
+document.addEventListener('click', e => { if (known(e.target) && !pop) show(e.target); });
+document.addEventListener('scroll', e => { if (pop && !pop.el.contains(e.target)) put(); }, true);
+addEventListener('resize', () => pop && put());
+document.addEventListener('keydown', e => {
+  if (!pop || e.target !== pop.x || e.isComposing) return;
+  const eat = () => { e.preventDefault(); e.stopImmediatePropagation(); };
+  if (e.key === 'ArrowDown') { eat(); light(Math.min(pop.on + 1, pop.items.length - 1)); }
+  else if (e.key === 'ArrowUp') { eat(); light(Math.max(pop.on - 1, 0)); }
+  else if (e.key === 'Escape') { eat(); shut(); }
+  else if (e.key === 'Enter') { eat(); if (pop.on >= 0) take(pop.items[pop.on]); else if (!check(e.target)) tell(e.target.value.trim()); }
+  else if (e.key === 'Tab' && pop.on >= 0 && e.target.value.trim()) take(pop.items[pop.on]);
+}, true);
+
+/* ---------- 저장 막기 ---------- */
+const seen = x => !!x.offsetParent;
+const where = x => x.getAttribute('aria-label') || [...(x.closest('.field')?.childNodes || [])].map(n => n.nodeType === 3 || n.matches?.('span:not([data-nm]):not(.sub)') && !n.querySelector('input') ? n.textContent.trim() : '').find(Boolean)?.replace(/\s*\(?필수\)?$/, '') || '';
+/** 창(없으면 화면)에서 맞지 않는 이름이 남은 칸. 칸을 떠나지 않고 바로 저장을 눌러도 지금 적힌 글자로 봄 */
+function badIn(box) {
+  const mine = x => seen(x) && (box !== document || !x.closest('.modal'));
+  for (const x of box.querySelectorAll('input[role=combobox]')) if (mine(x)) live.get(x)?.settle();
+  for (const x of box.querySelectorAll('input[data-known]')) if (mine(x) && known(x)) check(x);
+  return [...box.querySelectorAll('input[data-miss]')].find(mine);
+}
+const stop = (e, box) => {
+  const bad = badIn(box);
   if (!bad) return;
   e.preventDefault(); e.stopImmediatePropagation();
-  tell(bad.value.trim()); bad.focus();
+  told = 0; tell(bad.value.trim(), where(bad)); bad.focus(); bad.scrollIntoView({ block: 'nearest' });
+};
+const SAVE = /저장|등록|확정|넘기기|만들기|올리기|적용|반영|바꾸기|완료|추가정산/;
+document.addEventListener('click', e => {
+  const b = e.target.closest?.('button, input[type=submit]');
+  if (!b || b.closest('[data-nm]') || b.matches('[data-close], .x-btn') || !(b.matches('.btn.primary, [data-ok], [data-save], [data-finish]') || (b.closest('.modal .mf') && SAVE.test(b.textContent)))) return;
+  stop(e, b.closest('.modal') || document);
 }, true);
+// 다른 칸에서 Enter 로 저장할 때
+document.addEventListener('submit', e => stop(e, e.target.closest('.modal') || e.target), true);
 
 export function combo(sel, opt = {}) {
   if (!sel) return;
@@ -71,10 +180,10 @@ export function combo(sel, opt = {}) {
   list.hidden = true;
   holder.append(list);
 
-  const key = s => String(s ?? '').replace(/\s+/g, '').toLowerCase();
+  const key = plain;
   const opts = () => [...sel.options].map(o => ({ o, value: o.value, label: o.textContent.trim(), group: o.parentElement?.tagName === 'OPTGROUP' ? o.parentElement.label : '', ...words(o) }));
   const words = el => { const w = el.value ? [o.extra(el)].flat().map(x => String(x ?? '')) : ['']; return { more: w[0], hay: w.join('|') }; };
-  const clean = () => { delete text.dataset.miss; text.style.borderColor = text.style.color = ''; text.removeAttribute('aria-invalid'); };
+  const clean = () => clear(text);
   const current = () => sel.options[sel.selectedIndex];
   const show = () => { clean(); const c = current(); text.value = c && c.value ? c.textContent.trim() : ''; const e = c && !c.value ? c.textContent.trim() : ''; text.placeholder = e && (sel.disabled || !/^(선택|고르기|골라 주세요|고르세요)$/.test(e)) ? e : sel.disabled ? '' : o.placeholder; };
   const sync = () => { text.disabled = sel.disabled; if (document.activeElement !== text && !text.dataset.miss) show(); };
@@ -137,8 +246,9 @@ export function combo(sel, opt = {}) {
     tell(text.value.trim());
     if (holder.closest('.filters, .ps-find') || /(전체|^모든.*)$/.test([...sel.options].find(x => !x.value)?.textContent.trim() || '')) return pick(null);
     close();
-    text.dataset.miss = '1'; text.style.borderColor = text.style.color = 'var(--orange)'; text.setAttribute('aria-invalid', 'true');
+    paint(text, true);
   };
+  live.set(text, { sel, settle: () => { if (!text.disabled && !text.dataset.miss && text.value.trim() !== (current()?.value ? current().textContent.trim() : '')) settle(); } });
   // 적는 중인 글자는 화면의 다른 동작(콤마 넣기, 다시 계산)에 알리지 않음. 고르면 select 의 input·change 로 알림
   text.addEventListener('change', e => e.stopPropagation());
   text.addEventListener('input', e => { e.stopPropagation(); clean(); open(); });

@@ -149,6 +149,8 @@ async function editor(page, actions, idText) {
   document.addEventListener('click', onLink, true);
   window.addEventListener('beforeunload', onUnload);
 
+  // 이미 저장된 이름은 등록되지 않았어도 표시만 하고 저장을 막지 않음
+  const firms = ['haul1', 'haul2', 'courier'], was = { customer_name: isNew ? '' : q.customer_name, contract_name: isNew ? '' : q.contract_name, firms: isNew ? '' : [...new Set(Object.values(q.items).flat().flatMap(r => firms.map(k => r[k])).filter(Boolean))].join('\n') };
   const dl = (id, list) => `<datalist id="${id}">${[...new Set(list.filter(Boolean))].map(v => `<option value="${esc(v)}">`).join('')}</datalist>`;
   const partner = name => meta.partners.find(p => p.name === name);
 
@@ -183,8 +185,8 @@ async function editor(page, actions, idText) {
         ${editable && can('master.edit') ? '<button type="button" class="btn sm" data-partner>+ 거래처 등록</button>' : ''}</div>
       <form class="card-b" data-head onsubmit="return false">
         <div class="grid g3">
-          <label class="field">고객사 (수신)<input class="inp" name="customer_name" list="q-cust" value="${esc(q.customer_name)}" ${dis} autocomplete="off" placeholder="거래처에서 고르거나 직접 입력"></label>
-          <label class="field">계약사 (발신)<input class="inp" name="contract_name" list="q-cont" value="${esc(q.contract_name)}" ${dis} autocomplete="off" placeholder="견적을 내는 회사"></label>
+          <label class="field">고객사 (수신)<input class="inp" name="customer_name" list="q-cust" data-known="customer" data-was="${esc(was.customer_name)}" value="${esc(q.customer_name)}" ${dis} autocomplete="off" placeholder="이름을 적어 찾기"></label>
+          <label class="field">계약사 (발신)<input class="inp" name="contract_name" list="q-cont" data-known="carrier" data-was="${esc(was.contract_name)}" value="${esc(q.contract_name)}" ${dis} autocomplete="off" placeholder="견적을 내는 회사"></label>
           <label class="field">견적일<input class="inp" type="date" name="quote_date" value="${esc(q.quote_date)}" ${dis}></label>
           <label class="field">제목<span data-title-box></span></label>
           <label class="field">견적서 발신 상호<input class="inp" name="sender_name" value="${esc(q.sender_name)}" ${dis} placeholder="계약사를 고르면 거래처의 상호명이 들어옵니다"></label>
@@ -262,6 +264,7 @@ async function editor(page, actions, idText) {
     const s = sec(cur), i = q.sections.indexOf(cur), list = rows(cur);
     const cols = s.cols.filter(c => !c.cost || showCost), margins = cost && showCost ? [...(cur === 'parcel' ? [['운임타입', r => parcelHit(meta, r)?.type || '', v => v || '—']] : []), ...(MARGINS[cur] || [])] : []; // 운임타입 = 원가를 가져온 견적 기준 줄의 타입 (12-24 사용자)
     const hasCost = s.cols.some(c => c.cost);
+    const firmNames = [...meta.partners].sort((a, b) => b.is_carrier - a.is_carrier).map(p => p.name); // 협력사 먼저
     const presets = FROM_PRESET[cur] ? meta.presets[cur] || [] : [];
     const remarkPresets = (meta.presets.remark || []).filter(r => r.section === cur).map(r => r.text);
     box.innerHTML = `<section class="card"><div class="card-h"><h2>${i + 1}. ${esc(s.label)}</h2>
@@ -280,14 +283,14 @@ async function editor(page, actions, idText) {
         <div class="card-b"><textarea class="inp" data-remark rows="${Math.max(3, (q.remarks[cur] || []).length + 1)}" ${dis} aria-label="운영 비고">${esc((q.remarks[cur] || []).join('\n'))}</textarea>
         ${editable ? `<div class="q-remarks">${remarkPresets.map((t, x) => `<label><input type="checkbox" data-rp="${x}" ${(q.remarks[cur] || []).includes(t) ? 'checked' : ''}>${esc(t)}</label>`).join('')}</div>
         <div><button type="button" class="btn sm" data-remark-save>새 비고를 기준으로 저장</button></div>` : ''}</div></section>
-      ${dl('q-ton', meta.tons)}${dl('q-center', meta.centers.map(c => c.name))}${dl('q-haul', meta.partners.filter(p => p.is_carrier == 1).map(p => p.name))}`;
+      ${dl('q-ton', meta.tons)}${dl('q-center', meta.centers.map(c => c.name))}${dl('q-haul', firmNames)}${dl('q-courier', [...new Set([...(meta.presets.parcel || []).map(p => p.courier), ...firmNames])].filter(Boolean))}`;
 
     if (vendors && showCost) vendors.draw(box.querySelector('[data-vendor]'), cur, editable ? row => { addRows([row]); toast('새 행의 원가 칸에 넣었습니다. 고객사 단가를 적어 주세요.'); } : null);
     const tbody = box.querySelector('.q-grid tbody');
-    const lists = { ton: 'q-ton', dest: 'q-center', haul1: 'q-haul', haul2: 'q-haul' };
+    const lists = { ton: 'q-ton', dest: 'q-center', haul1: 'q-haul', haul2: 'q-haul', courier: 'q-courier' };
     const shown = (c, v) => empty(v) ? '' : c.type !== 'text' && n(v) != null ? Number(v).toLocaleString('ko-KR', { maximumFractionDigits: 2 }) + (c.type === 'pct' ? '%' : '') : v;
     const drawRows = () => {
-      tbody.innerHTML = list.map((r, y) => `<tr data-y="${y}"><td class="sub r">${y + 1}</td>${cols.map((c, x) => `<td class="${c.cost ? 'cost' : ''}"><input class="inp sm${c.type === 'text' ? '' : ' num'}" data-x="${x}" value="${esc(shown(c, r[c.key]))}" ${dis} aria-label="${esc(head(q, cur, c))}" ${lists[c.key] ? `list="${lists[c.key]}"` : ''} ${c.type === 'num' || c.type === 'pct' ? 'inputmode="numeric"' : ''} title="${esc(shown(c, r[c.key]))}"></td>`).join('')}${margins.map(([, fn], m) => `<td class="r cost m" data-m="${m}">${pctText(fn(r))}</td>`).join('')}
+      tbody.innerHTML = list.map((r, y) => `<tr data-y="${y}"><td class="sub r">${y + 1}</td>${cols.map((c, x) => `<td class="${c.cost ? 'cost' : ''}"><input class="inp sm${c.type === 'text' ? '' : ' num'}" data-x="${x}" value="${esc(shown(c, r[c.key]))}" ${dis} aria-label="${esc(head(q, cur, c))}" ${lists[c.key] ? `list="${lists[c.key]}"${firms.includes(c.key) ? ` data-known="carrier" data-was="${esc(was.firms)}"` : ''}` : ''} ${c.type === 'num' || c.type === 'pct' ? 'inputmode="numeric"' : ''} title="${esc(shown(c, r[c.key]))}"></td>`).join('')}${margins.map(([, fn], m) => `<td class="r cost m" data-m="${m}">${pctText(fn(r))}</td>`).join('')}
         <td class="act">${editable ? `<button type="button" class="btn sm" data-dup="${y}" aria-label="${y + 1}번째 행 복사" title="행 복사">⧉</button> <button type="button" class="btn sm" data-rm="${y}" aria-label="${y + 1}번째 행 삭제" title="행 삭제">×</button>` : ''}</td></tr>`).join('');
       const chip = page.querySelector(`[data-open="${cur}"] small`);
       if (chip) chip.textContent = `${list.length}행`;

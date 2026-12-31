@@ -103,6 +103,7 @@ class CarrierBillController
         if (!$carrier) {
             throw HttpException::validation(['carrier_name' => $side === 'sell' ? '정산서를 받는 고객사를 적어 주세요.' : '정산서를 보낸 택배사나 수송사를 적어 주세요.']);
         }
+        $carrier = \App\Modules\Core\Names::partner($carrier, 'carrier_name', $side === 'sell' ? '정산서를 받는 고객사' : '정산서를 보낸 업체', null, $side === 'sell' ? SettlementController::customers() : ExtraController::partners());
         $kind = (string)($in['kind'] ?? '');
         if (!isset(self::KINDS[$kind])) {
             throw HttpException::validation(['kind' => '택배인지 수송인지 고르세요.']);

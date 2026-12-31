@@ -329,7 +329,7 @@ async function mailLedger(payOn) {
         || '<div class="notice" style="margin-top:6px"><div>담당자 이메일이 없습니다. <button type="button" class="btn sm" data-edit-firm>거래처에 이메일 넣기</button></div></div>'}`}`;
     const reload = async () => { r = { ...await load(), logs: r.logs }; drawTo(firm?.id); };
     const on = (q, f) => $(q)?.addEventListener('click', f);
-    on('[data-new-firm]', () => editPartner({ ...newPartner(), is_carrier: 1, roles: ['tax'] }, { onSaved: reload }));
+    on('[data-new-firm]', () => editPartner({ ...newPartner(), is_carrier: 1, roles: ['tax'] }, { onSaved: () => reload() }));
     on('[data-edit-firm]', async () => { try { editPartner(await api(`/transport/partners/${firm.id}`), { onSaved: reload }); } catch (e) { toast(e.message, true); } });
     $('[data-firm-id]')?.addEventListener('change', e => drawTo(Number(e.target.value)));
   }

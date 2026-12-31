@@ -231,6 +231,8 @@ class DocumentController
         self::guard();
         $in = $req->input();
         [$ym, $customer, $party, $role] = self::target($in);
+        \App\Modules\Core\Names::partner($customer, 'party', '고객사', null, SettlementController::customers()); // 문서는 이름 글자로 묶이므로 고치지 않고 확인만
+        \App\Modules\Core\Names::partner($party, 'party', '공급자', null, array_merge(ExtraController::partners(), array_column(Db::all('SELECT DISTINCT contract_name FROM contracts'), 'contract_name')));
         $section = (string)($in['section'] ?? '');
         $item = Input::str($in, 'item', 50);
         $amount = is_scalar($in['amount'] ?? null) ? str_replace([',', ' '], '', (string)$in['amount']) : '';

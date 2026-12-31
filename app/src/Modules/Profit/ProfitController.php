@@ -69,11 +69,14 @@ class ProfitController
         $in = $req->input();
         $ours = array_values(array_unique(array_filter(array_map(fn($v) => mb_substr(trim((string)$v), 0, 100), (array)($in['ours'] ?? [])))));
         $rows = [];
+        $was = Db::all('SELECT customer_name, center FROM profit_links');
         foreach ((array)($in['links'] ?? []) as $l) {
             [$who, $where] = [Input::str((array)$l, 'customer', 100), Input::str((array)$l, 'center', 100)];
             if ($who === null || $where === null) {
                 continue;
             }
+            $who = \App\Modules\Core\Names::partner($who, 'links', '고객사', array_column($was, 'customer_name'), SettlementController::customers());
+            $where = \App\Modules\Core\Names::center($where, 'links', '센터', array_column($was, 'center'));
             $r = ['customer_name' => $who, 'center' => $where];
             foreach (['sale_pct', 'cost_pct'] as $k) {
                 $v = trim((string)($l[$k] ?? ''));

@@ -11,6 +11,7 @@ use App\Core\Input;
 use App\Core\Request;
 use App\Modules\Quote\PresetController;
 use App\Modules\Core\CenterController;
+use App\Modules\Core\Names;
 use App\Modules\Quote\QuoteController;
 use App\Modules\Quote\Sections;
 use App\Modules\Settlement\Calc;
@@ -354,6 +355,10 @@ class ContractController
                 $labels = Sections::labels(self::json($q['labels']), false);
                 $own = array_intersect_key($q, array_flip(['customer_partner_id', 'customer_name', 'contract_partner_id', 'contract_name', 'title', 'remarks']))
                     + ['section_order' => implode(',', self::split($q['section_order'])), 'labels' => $labels ? json_encode($labels, JSON_UNESCAPED_UNICODE) : null];
+                foreach (['customer' => '고객사', 'contract' => '계약사'] as $k => $l) { // 견적의 이름 그대로 이어지므로 맞는지만 봄 (이름을 바꾸면 견적과 달라짐)
+                    Names::partner($own["{$k}_name"], "{$k}_name", "견적의 $l");
+                    $own["{$k}_partner_id"] ??= self::partnerId((string)$own["{$k}_name"]);
+                }
                 $rows = self::quoteRows($quoteId);
                 array_push($rows, ...self::addedRows($in, self::split($q['section_order']), array_count_values(array_column($rows, 1))));
             }
@@ -384,9 +389,9 @@ class ContractController
     }
 
     /** 직접 적은 계약의 고객사·계약사·제목·항목·단가. 검사는 견적과 같은 규칙 @return array{0:array,1:array} [계약 칸, 줄 목록(quoteRows 와 같은 모양)] */
-    private static function freeContent(array $in): array
+    private static function freeContent(array $in, array $was = []): array
     {
-        [$h, $sections] = (new QuoteController())->validate($in, self::defs());
+        [$h, $sections] = (new QuoteController())->validate($in, self::defs(), $was);
         $labels = Sections::labels(self::json($h['labels']), false);
         $rows = [];
         foreach ($sections as $section => $list) {
@@ -482,17 +487,17 @@ class ContractController
             $was = implode('·', self::bizOf($c));
             // 직접 등록한 계약의 제목은 사업 구분을 따름. 예전에 적은 제목은 그대로 둠
             $title = $c['title'] === $was ? implode('·', $biz) : $c['title'];
-            $free = $c['quote_id'] === null ? self::freeContent(['title' => $title] + $in) : null; // 견적 없는 계약은 고객사 단가까지 고칠 수 있음
+            $free = $c['quote_id'] === null ? self::freeContent(['title' => $title] + $in, $c) : null; // 견적 없는 계약은 고객사 단가까지 고칠 수 있음
             if (!array_key_exists('renewals', $in) && ($c['renewals'] ?? '') !== '') { // 업데이트 전에 열어 둔 화면: 그 화면의 종료일은 연장까지 더한 날
                 $head = array_merge($head, $head['end_date'] === $c['end_date'] ? array_intersect_key($c, array_flip(['first_end', 'renewals'])) : ['first_end' => null, 'renewals' => '']);
             }
             $head += ['biz' => implode(',', $biz)] + ($free[0] ?? []);
-            $chains = self::chains($in, self::split($head['section_order'] ?? $c['section_order']));
             $log = Audit::diff($c, $head);
             $before = [];
             foreach (Db::all('SELECT * FROM contract_sections WHERE contract_id = ?', [$id]) as $s) {
                 $before[$s['section']] = self::chain($s);
             }
+            $chains = self::chains($in, self::split($head['section_order'] ?? $c['section_order']), array_merge([], ...array_column($before, 'tiers')));
             if (isset($chains['parcel'], $before['parcel']['fee_rules']) && !array_key_exists('fee_rules', (array)($in['chains']['parcel'] ?? []))) { // 업데이트 전에 열어 둔 화면
                 $chains['parcel'] += self::feeRules($before['parcel']['fee_rules'], count($chains['parcel']['tiers']));
             }
@@ -680,8 +685,8 @@ class ContractController
         return $id;
     }
 
-    /** 입력한 계약 구조 검사 @return array<string, array{structure:string,tiers:array}> */
-    private static function chains(array $in, array $sections): array
+    /** 입력한 계약 구조 검사. $was = 이 계약에 이미 저장된 협력사 이름 @return array<string, array{structure:string,tiers:array}> */
+    private static function chains(array $in, array $sections, array $was = []): array
     {
         $out = [];
         foreach ($sections as $s) {
@@ -702,6 +707,9 @@ class ContractController
             if (in_array('', $names, true)) {
                 throw HttpException::validation(['chains' => "$label: " . (array_search('', $names, true) + 1) . '차 협력사가 비어 있습니다. 앞에서부터 채워 주세요.']);
             }
+            foreach ($names as $i => $n) {
+                $names[$i] = (string)Names::partner($n, 'chains', $label . ' ' . ($i + 1) . '차 협력사', $was);
+            }
             if ($structure !== 'seq' && count($names) < (int)substr($structure, 2)) {
                 throw HttpException::validation(['chains' => "$label: " . self::STRUCTURES[$structure] . '이면 ' . substr($structure, 2) . '차 협력사까지 적어야 합니다.']);
             }
@@ -709,6 +717,11 @@ class ContractController
                 + ($s === 'install' ? self::crewRates($row['crew_rates'] ?? null) : []);
         }
         return $out;
+    }
+
+    private static function partnerId(string $name): ?int
+    {
+        return ((int)Db::value("SELECT id FROM partners WHERE COALESCE(NULLIF(short_name, ''), name) = ? ORDER BY status = 'active' DESC, id LIMIT 1", [$name])) ?: null;
     }
 
     private static function saveChains(int $id, array $chains): void
@@ -724,7 +737,7 @@ class ContractController
             foreach ($ch['tiers'] as $i => $name) {
                 $n = $i + 1;
                 $row["tier{$n}_name"] = $name;
-                $row["tier{$n}_id"] = Db::value("SELECT id FROM partners WHERE COALESCE(NULLIF(short_name, ''), name) = ? ORDER BY status = 'active' DESC, id LIMIT 1", [$name]) ?: null;
+                $row["tier{$n}_id"] = self::partnerId($name);
             }
             try {
                 Db::insert('contract_sections', $row);
@@ -915,9 +928,10 @@ class ContractController
             throw HttpException::validation(['rules' => '규칙을 다시 확인해 주세요. 화면을 새로 고친 뒤 다시 저장하세요.']);
         }
         $labels = array_column(Sections::SECTIONS[$section]['cols'], 1, 0);
+        $was = array_merge([], ...array_map('array_values', Db::all('SELECT target, base FROM contract_rules WHERE section = ?', [$section])));
         $rows = [];
         foreach ($keys as $col) {
-            array_push($rows, ...self::cleanRules($section, $col, $kinds[$col][0], $in['rules'][$col]));
+            array_push($rows, ...self::cleanRules($section, $col, $kinds[$col][0], $in['rules'][$col], $was));
         }
         // 다른 지역을 기준으로 한 규칙이 돌고 돌아 자기 지역으로 오면 계산할 수 없음
         $from = [];
@@ -959,7 +973,7 @@ class ContractController
     }
 
     /** 한 지역(단가 칸)의 규칙 검사 @return array<int, array<string, mixed>> 저장할 줄 */
-    private static function cleanRules(string $section, string $col, string $label, $list): array
+    private static function cleanRules(string $section, string $col, string $label, $list, array $was): array
     {
         if (!is_array($list) || count($list) > 100) {
             throw HttpException::validation(['rules' => "$label: 규칙은 100개까지 적을 수 있습니다."]);
@@ -975,6 +989,8 @@ class ContractController
             if ($target === '' || $base === '') {
                 throw HttpException::validation(['rules' => $where . '받는 협력사와 기준 업체를 모두 적어 주세요.']);
             }
+            $target = (string)Names::partner($target, 'rules', $where . '받는 협력사', $was);
+            $base = (string)Names::partner($base, 'rules', $where . '기준 업체', $was);
             if (!$baseCol && mb_strtolower($target) === mb_strtolower($base)) {
                 throw HttpException::validation(['rules' => $where . '받는 협력사와 기준 업체가 같습니다.']);
             }

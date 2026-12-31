@@ -13,7 +13,7 @@ export async function editCurrent(x, done) {
       <span class="sub">받은 견적과 분류·품목·규격·카테고리·단위가 같아야 비교됩니다.</span>
       <div class="box"><div class="bh"><span style="flex:1">ERP에 있는 단가에서 고르기 <span class="sub">그 화면에서 단가를 고치면 여기도 따라 바뀝니다</span></span></div>
         <div style="padding:12px 14px;display:flex;flex-direction:column;gap:8px"><div data-picked></div><input class="inp sm" data-find placeholder="협력사, 고객사, 품목으로 찾기" aria-label="ERP 단가 찾기"><div data-found style="max-height:190px;overflow:auto"></div></div></div>
-      <div class="grid g2">${inp('vendor_name', '현재 협력사', 'vq-vendor', 'maxlength="100"')}<label class="field">현재 단가 (부가세 별도)<input class="inp num" name="price" inputmode="decimal" value="${esc(comma(x.price))}" autocomplete="off"></label>
+      <div class="grid g2">${inp('vendor_name', '현재 협력사', 'vq-vendor', `maxlength="100" data-known="carrier" placeholder="이름을 적어 찾기" data-was="${esc(x.id ? x.vendor_name ?? '' : '')}"`)}<label class="field">현재 단가 (부가세 별도)<input class="inp num" name="price" inputmode="decimal" value="${esc(comma(x.price))}" autocomplete="off"></label>
         <label class="field">월 사용량 (선택)<input class="inp num" name="qty" inputmode="decimal" value="${esc(comma(x.qty))}" autocomplete="off" placeholder="적으면 월 비용으로도 비교"></label>${inp('place', '적용처 (선택)', '', 'maxlength="100" placeholder="센터·고객사마다 다르면"')}</div>
       ${inp('note', '조건 (선택)', '', 'maxlength="300"')}
       <span class="sub" data-who></span></form>`,

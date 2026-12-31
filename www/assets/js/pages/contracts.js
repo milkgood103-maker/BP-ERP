@@ -193,6 +193,8 @@ function detail(page, actions, c) {
   c.renewals ||= [];
   c.last_end = c.end_date;
   if (c.first_end) c.end_date = c.first_end; // 이 화면의 종료일은 연장 전 원래 종료일
+  // 이미 저장된 이름은 등록되지 않았어도 표시만 하고 저장을 막지 않음 (12-31 사용자)
+  const was = c.id ? [...new Set([c.customer_name, c.contract_name, ...Object.values(c.chains).flatMap(x => x.tiers)].filter(Boolean))].join('\n') : '';
   const isNew = !c.id, cost = can('contract.cost'), free = !!c.free; // free = 견적 없이 직접 적은 계약: 고객사 단가도 여기서 고침
   let newId = Math.min(0, ...Object.values(c.items).flat().map(r => r.id));
   // added = 견적으로 만든 계약에 직접 추가한 줄 (12-22 사용자). 견적에서 온 줄과 달리 품목·고객사 단가도 적고 지울 수 있음
@@ -379,8 +381,8 @@ function detail(page, actions, c) {
     ${!isNew && c.state === 'expired' ? `<div class="notice"><span>${c.renewals.length ? `${c.renewals.length}차 연장이` : '계약 기간이'} ${esc(c.last_end)}에 끝났습니다. 계속하는 계약이면 위 [연장], 끝난 계약이면 [계약 종료]를 누르세요.</span></div>` : ''}
     <section class="card"><div class="card-h"><h2>계약 정보</h2>${isNew ? '' : pill(c)}</div>
       <form class="card-b" data-head onsubmit="return false"><div class="grid g3">
-        ${edit && free ? `<label class="field">고객사<input class="inp" name="customer_name" list="ct-cust" value="${esc(c.customer_name)}" maxlength="100" autocomplete="off" placeholder="거래처에서 고르거나 직접 입력"></label>
-        <label class="field">계약사<input class="inp" name="contract_name" list="ct-all" value="${esc(c.contract_name)}" maxlength="100" autocomplete="off" placeholder="고객사와 계약한 회사"></label>
+        ${edit && free ? `<label class="field">고객사<input class="inp" name="customer_name" list="ct-cust" data-known="customer" data-was="${esc(was)}" value="${esc(c.customer_name)}" maxlength="100" autocomplete="off" placeholder="이름을 적어 찾기"></label>
+        <label class="field">계약사<input class="inp" name="contract_name" list="ct-all" data-known="carrier" data-was="${esc(was)}" value="${esc(c.contract_name)}" maxlength="100" autocomplete="off" placeholder="고객사와 계약한 회사"></label>
         ` : `${text('고객사', `<b>${esc(c.customer_name)}</b>`)}${text('계약사', `<b>${esc(c.contract_name)}</b>`)}`}
         ${edit ? '<div class="field" style="grid-column:1/-1;order:-1">사업 구분 (여러 개 고를 수 있습니다)<div class="q-chips" data-biz></div></div>' : text('사업 구분', bizTags(c.biz))}
         ${edit ? `<label class="field">계약일<input class="inp" type="date" name="contract_date" value="${esc(c.contract_date || '')}"></label>
@@ -401,7 +403,7 @@ function detail(page, actions, c) {
     <section class="card"><div class="card-h"><h2>계약 단가</h2><span class="sub">VAT 별도 (단위 : 원)</span></div>
       <div class="card-b" style="padding-bottom:16px"><div class="ct-top"><div class="q-chips" data-chips></div>${edit ? `<button type="button" class="btn primary" data-save2>${isNew ? '계약 등록' : '저장'}</button>` : ''}</div></div><div data-prices></div></section>
     ${edit ? Object.entries(c.grade_words).map(([k, list]) => `<datalist id="ct-g-${k}">${opts(list)}</datalist>`).join('') : ''}
-    <datalist id="ct-partners">${opts(c.partners)}</datalist>
+    <datalist id="ct-partners">${opts([...new Set([...c.partners, ...(c.all_partners || [])])])}</datalist>
     ${edit && free ? `<datalist id="ct-cust">${opts(c.customers)}</datalist><datalist id="ct-all">${opts(c.all_partners)}</datalist>` : ''}`;
     const f = page.querySelector('[data-head]');
     // 년수를 고르면 종료일은 시작일을 따라가고, [직접 입력]일 때만 날짜를 적음
@@ -503,7 +505,7 @@ function detail(page, actions, c) {
       ${c.sections.map(k => `<tr${edit && follows(k) ? ' class="follow"' : ''}><td><b>${esc(def(k).label)}</b>${edit && FOLLOW.includes(k) && c.sections.includes('install') ? `<br><button type="button" class="ct-link" data-follow="${k}">${follows(k) ? '설치비와 같음 · 따로 정하기' : '설치비에 맞추기'}</button>` : ''}</td>
         <td>${edit ? `<select class="inp sm" data-st="${k}" aria-label="${esc(def(k).label)} 정산구조" style="min-width:116px"${follows(k) ? ' disabled' : ''}>${Object.entries(c.structures).map(([v, l]) => `<option value="${v}"${c.chains[k].structure === v ? ' selected' : ''}>${l}</option>`).join('')}</select>` : esc(c.structures[c.chains[k].structure])}</td>
         <td>${esc(c.contract_name)}</td>
-        ${Array.from({ length: most }, (_, i) => `<td>${edit ? `<input class="inp sm" list="ct-partners" data-t="${k}" data-i="${i}" value="${esc(c.chains[k].tiers[i] || '')}" maxlength="100" autocomplete="off" aria-label="${esc(def(k).label)} ${i + 1}차 협력사" style="min-width:112px"${follows(k) ? ' readonly tabindex="-1"' : ''}>` : esc(c.chains[k].tiers[i] || '')}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+        ${Array.from({ length: most }, (_, i) => `<td>${edit ? `<input class="inp sm" list="ct-partners" data-known="carrier" data-was="${esc(was)}" data-t="${k}" data-i="${i}" value="${esc(c.chains[k].tiers[i] || '')}" maxlength="100" autocomplete="off" aria-label="${esc(def(k).label)} ${i + 1}차 협력사" style="min-width:112px"${follows(k) ? ' readonly tabindex="-1"' : ''}>` : esc(c.chains[k].tiers[i] || '')}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
     box.querySelectorAll('[data-st]').forEach(s => s.onchange = () => { c.chains[s.dataset.st].structure = s.value; mirror(); touch(); drawPrices(); });
     box.querySelectorAll('[data-t]').forEach(i => i.onchange = () => { withRules(i.dataset.t, () => { c.chains[i.dataset.t].tiers[i.dataset.i] = i.value.trim(); }); mirror(); touch(); drawPrices(); });
     // 표를 다시 그리면 다음 칸으로 넘어가던 커서를 잃으므로 따라가는 줄의 값만 바꿈
@@ -931,8 +933,8 @@ function detail(page, actions, c) {
     const what = k === 'install' ? '지역' : '칸', group = split ? '구분' : what, pct = k === 'delivery';
     // 기준 지역: 다른 지역의 단가를 가져다 쓸 때만 고름 (12-22 사용자)
     const fromCell = (r, col) => cols.length < 2 ? '' : `<td><select class="inp sm" name="base_col" aria-label="기준 ${what}"><option value="">같은 ${what}</option>${cols.filter(x => x.key !== main(col)).map(x => `<option value="${x.key}"${x.key === r.base_col ? ' selected' : ''}>${esc(head(k, x))}</option>`).join('')}</select></td>`;
-    const row = (r, col) => `<tr><td><input class="inp sm" name="target" list="ct-partners" value="${esc(r.target || '')}" maxlength="100" autocomplete="off" aria-label="단가를 받는 협력사"></td>
-      <td><input class="inp sm" name="base" list="ct-rule-base" value="${esc(r.base || '')}" maxlength="100" autocomplete="off" aria-label="기준 업체"></td>${fromCell(r, col)}
+    const row = (r, col) => `<tr><td><input class="inp sm" name="target" list="ct-partners" data-known="carrier" data-was="${esc(r.target || '')}" value="${esc(r.target || '')}" maxlength="100" autocomplete="off" aria-label="단가를 받는 협력사"></td>
+      <td><input class="inp sm" name="base" list="ct-rule-base" data-known="carrier" data-was="${esc(r.base || '')}" value="${esc(r.base || '')}" maxlength="100" autocomplete="off" aria-label="기준 업체"></td>${fromCell(r, col)}
       <td><span class="unit-wrap" style="width:96px"><input class="inp sm num" name="rate" value="${r.rate ?? ''}" inputmode="decimal" aria-label="비율"><i>%</i></span></td>
       <td><select class="inp sm" name="round" aria-label="끝수">${(pct ? [[1, ['그대로']]] : Object.entries(ROUND)).map(([v, [l]]) => `<option value="${v}"${Number(v) === (r.round ?? 1) ? ' selected' : ''}>${l}</option>`).join('')}</select></td>
       <td><button type="button" class="btn sm" data-x aria-label="규칙 삭제">×</button></td></tr>`;

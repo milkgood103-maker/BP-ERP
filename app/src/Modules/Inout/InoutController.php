@@ -9,6 +9,7 @@ use App\Core\Db;
 use App\Core\HttpException;
 use App\Core\Input;
 use App\Core\Request;
+use App\Modules\Core\Names;
 use App\Modules\Profit\ProfitController;
 use App\Modules\Settlement\SettlementController;
 
@@ -235,6 +236,13 @@ class InoutController
         // 고객사는 꼭 고름(12-30 사용자). 구글에서 온 줄과 전부터 비어 있던 줄은 다른 칸을 고칠 때 막지 않음
         if ($d['customer_name'] === null && (!$old || ($old['source'] === null && $old['customer_name'] !== null))) {
             $err['customer_name'] = '고객사를 골라 주세요.';
+        }
+        foreach (['customer_name' => '고객사', 'center' => '센터'] as $k => $l) { // 등록된 이름만 (12-31 사용자)
+            try {
+                $d[$k] = $k === 'center' ? Names::center($d[$k], $k, $l, $old[$k] ?? null) : Names::partner($d[$k], $k, $l, $old[$k] ?? null, SettlementController::customers());
+            } catch (HttpException $e) {
+                $err += $e->fields;
+            }
         }
         if ($d['kind'] === null) {
             $err['kind'] = '입고인지 출고인지 골라 주세요.';

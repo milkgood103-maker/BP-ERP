@@ -249,11 +249,11 @@ async function upload(page, actions, [customer0, section0]) {
     location.hash = r.ids.length > 1 ? '#/partner-settlements' : `#/partner-settlements/${r.id}`;
   }
   $('[data-ym]').onchange = e => { st.ym = e.target.value; bills(); };
-  // 두 칸 모두 이름을 직접 적음 (12-24 사용자). 고객사명은 계약을 찾는 기준이라 등록된 이름만, 청구 협력사명은 없는 이름도 그대로. 둘 다 필수 (12-26 사용자)
+  // 두 칸 모두 이름을 직접 적음 (12-24 사용자). 둘 다 등록된 이름만 (12-31 사용자), 필수 (12-26 사용자)
   const full = o => S.full_names[o.value] || '';
-  const partnerNote = () => { $('[data-partner-note]').textContent = st.partner && !S.partners.includes(st.partner) ? '등록되지 않은 협력사입니다. 적은 이름 그대로 저장합니다' : '계약에 없는 업체도 적을 수 있습니다. 파일에 적힌 금액은 참고로만 대조합니다'; };
-  combo($('[data-customer]'), { extra: full, miss: t => toast(`"${t}"은(는) 등록된 고객사명이 아닙니다. 거래처 관리의 약칭으로 적어 주세요.`, true) });
-  combo($('[data-partner]'), { extra: full, free: true });
+  const partnerNote = () => { $('[data-partner-note]').textContent = '계약에 없는 업체도 거래처 관리에 등록되어 있으면 적을 수 있습니다. 파일에 적힌 금액은 참고로만 대조합니다'; };
+  combo($('[data-customer]'), { extra: full });
+  combo($('[data-partner]'), { extra: full });
   partnerNote();
   $('[data-partner]').onchange = e => { st.partner = e.target.value; partnerNote(); if (st.book && !st.touched) useBest(); draw(); };
   $('[data-customer]').onchange = e => { st.customer = e.target.value; if (st.book && !st.touched) useBest(); draw(); bills(); };

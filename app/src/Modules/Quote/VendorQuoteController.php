@@ -46,7 +46,7 @@ class VendorQuoteController
             'kinds' => $used('price_kind'),
             'vendors' => array_values(array_unique(array_merge(
                 array_column(array_filter($partners, fn($p) => $p['is_carrier'] || $p['is_operator'] || $p['is_labor']), 'name'),
-                array_column(Db::all('SELECT DISTINCT vendor_name FROM vendor_quotes WHERE vendor_partner_id IS NULL'), 'vendor_name')
+                array_column($partners, 'name') // 구분이 협력사가 아니어도 등록된 거래처면 뒤쪽에
             ))),
             'customers' => array_values(array_unique(array_column(array_filter($partners, fn($p) => $p['is_customer']), 'name'))),
         ];
@@ -119,7 +119,7 @@ class VendorQuoteController
         self::allow('quote.edit');
         $id = $req->id();
         $in = $req->input();
-        [$head, $rows] = self::validate($in);
+        [$head, $rows] = self::validate($in, self::find($id));
         Db::transaction(function () use ($id, $in, $head, $rows) {
             $v = self::find($id, true);
             if ((int)($in['version'] ?? 0) !== (int)$v['version']) {
@@ -235,7 +235,7 @@ class VendorQuoteController
     }
 
     /** @return array{0: array, 1: array<int, array>} */
-    private static function validate(array $in): array
+    private static function validate(array $in, array $was = []): array
     {
         $day = fn(string $k) => ($x = Input::datetime($in, $k)) ? substr($x, 0, 10) : null;
         $head = [
@@ -251,6 +251,9 @@ class VendorQuoteController
         Input::required($head, ['vendor_name' => '협력사', 'title' => '제목', 'quote_date' => '견적일']);
         if ($head['valid_until'] && $head['valid_until'] < $head['quote_date']) {
             throw HttpException::validation(['valid_until' => '유효기한이 견적일보다 빠릅니다.']);
+        }
+        foreach (['vendor_name' => '협력사', 'customer_name' => '관련 고객사'] as $k => $l) { // 등록된 거래처만 (12-31 사용자)
+            $head[$k] = \App\Modules\Core\Names::partner($head[$k], $k, $l, $was[$k] ?? null);
         }
         $head['vendor_partner_id'] = Db::value("SELECT id FROM partners WHERE COALESCE(NULLIF(short_name, ''), name) = ? ORDER BY status = 'active' DESC, id LIMIT 1", [$head['vendor_name']]) ?: null;
         $list = is_array($in['items'] ?? null) ? array_values($in['items']) : [];

@@ -205,7 +205,7 @@ export async function render(page, actions, loaded) {
     const body = $('[data-body]'), form = body.querySelector('[data-bulk]'), cks = [...body.querySelectorAll('[data-ck]')];
     body.querySelectorAll('tr[data-i]').forEach(t => { t.onclick = e => { if (!e.target.closest('[data-ck]')) edit(r.items[t.dataset.i]); }; });
     if (!form) return;
-    combo(form.elements.customer_name, { placeholder: '그대로', free: true });
+    combo(form.elements.customer_name, { placeholder: '그대로' });
     const count = () => { const n = cks.filter(c => c.checked).length; form.querySelector('[data-n]').textContent = `고른 줄 ${n}건`; form.querySelector('.primary').disabled = !n; };
     cks.forEach(c => { c.onchange = count; c.closest('td').onclick = e => { e.stopPropagation(); if (e.target !== c) { c.checked = !c.checked; count(); } }; });
     body.querySelector('[data-all]').onchange = e => { cks.forEach(c => { c.checked = e.target.checked; }); count(); };
@@ -270,7 +270,7 @@ export async function render(page, actions, loaded) {
       q('[data-from]').textContent = l ? `${l.work_date} 같은 고객사 ${KIND[val('kind')]}의 청구 방식${l.unit_price == null ? '' : '과 단가'}를 가져왔습니다.` : '';
       money();
     };
-    combo(f.elements.customer_name, { free: true, placeholder: '이름을 적어 찾기' });
+    combo(f.elements.customer_name, { placeholder: '이름을 적어 찾기' });
     drawSpec(); money(); if (!x) last();
     f.addEventListener('change', e => {
       const n = e.target.name;
@@ -315,7 +315,7 @@ export async function render(page, actions, loaded) {
         <span class="sub">코드 안에 연결 키가 들어 있습니다. 카톡이나 메일로 보내거나 이 프로젝트를 공유하지 마세요.</span></section>`,
     { wide: true, footer: `${c.connected ? '<button type="button" class="btn warn" data-drop>연결 끊기</button><span class="spacer"></span>' : ''}<button type="button" class="btn" data-close>닫기</button>${s.calendars.length ? '<button type="button" class="btn primary" data-save>캘린더 설정 저장</button>' : ''}` });
     const q = k => m.el.querySelector(k);
-    m.el.querySelectorAll('[data-c] [name^=customer], [data-c] [name=out_customer]').forEach(k => combo(k, { free: true, placeholder: '정하지 않음' }));
+    m.el.querySelectorAll('[data-c] [name^=customer], [data-c] [name=out_customer]').forEach(k => combo(k, { placeholder: '정하지 않음' }));
     q('[data-key]').onclick = async () => {
       const code = q('[data-code]');
       // 이 창에서 이미 만들었으면 같은 코드를 다시 복사 (새로 만들면 방금 붙여넣은 코드가 멈춤)

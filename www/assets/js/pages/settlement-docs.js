@@ -128,7 +128,7 @@ async function list(page, actions) {
       const S = await api('/partner-settlements/setup');
       const m = modal('직접 만들기', `<div class="grid" style="grid-template-columns:1fr"><label class="field">고객사<select class="inp" data-c>${nameOptions(S.customers, cust, '선택')}</select></label>
         <label class="field">문서<select class="inp" data-r><option value="customer">고객사에 보낼 거래명세서·정산서</option><option value="partner">협력사에 보낼 정산서</option></select></label>
-        <label class="field">공급자 (계약사 또는 협력사)<input class="inp" data-p list="sd-party" maxlength="100"><datalist id="sd-party">${[...new Set([...r.items.map(x => x.party), ...S.partners])].map(n => `<option value="${esc(n)}">`).join('')}</datalist></label></div>`,
+        <label class="field">공급자 (계약사 또는 협력사)<input class="inp" data-p list="sd-party" maxlength="100" data-known="carrier" placeholder="이름을 적어 찾기"><datalist id="sd-party">${[...new Set([...r.items.map(x => x.party), ...S.partners])].map(n => `<option value="${esc(n)}">`).join('')}</datalist></label></div>`,
       { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>만들기</button>' });
       m.el.querySelector('[data-ok]').onclick = () => {
         const d = { customer: m.el.querySelector('[data-c]').value, role: m.el.querySelector('[data-r]').value, party: m.el.querySelector('[data-p]').value.trim() };
