@@ -109,6 +109,7 @@ $router->add('POST', "$e/{id}/unapply", [ExtraController::class, 'unapply'], 'se
 $x = '/fixed-costs';
 $router->add('GET', $x, [FixedController::class, 'index'], 'fixed.view');
 $router->add('GET', '/fixed-cost-meals', [FixedMeals::class, 'people'], 'fixed.view'); // 식대 맞춰 보기
+$router->add('PUT', '/fixed-cost-meals/kind', [FixedMeals::class, 'pick'], 'fixed.edit');
 $router->add('GET', "$x/year", [FixedController::class, 'year'], 'fixed.view');
 $router->add('GET', "$x/bill", [FixedController::class, 'show'], 'fixed.view');
 $router->add('PUT', "$x/bill", [FixedController::class, 'save'], 'fixed.edit');

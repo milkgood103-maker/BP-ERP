@@ -17,16 +17,19 @@ assert.equal(parseMeals([{ rows: [['품목', '수량'], ['복합기', 1]] }], '2
 assert.match(parseMeals([{ rows: good }, { rows: good }], '2026-12').error, /여러 장/);
 assert.equal(parseMeals([{ rows: [['날짜', '식수', '단가'], ['12월 3일', '8명', '7000원'], ['4일(금)', 9, 7000]] }], '2026-12').ok.days[4].lunch, 9);
 
-const p = (d, group, n = 1) => Array.from({ length: n }, () => ({ d, group }));
-const att = { off: [5, 6], today: '2026-12-30', people: [...p(1, 'eat', 3), ...p(1, 'labor', 4), ...p(2, 'eat', 3), ...p(3, 'eat', 3), ...p(3, 'late'), ...p(5, 'eat'), ...p(31, 'eat', 9)] };
-const data = { stmt: r, rule: { center: '가', extra: 2, labor: 1 }, adj: {} };
+const p = (d, kind, n = 1, eat = true) => Array.from({ length: n }, () => ({ d, kind, eat }));
+const att = { off: [5, 6], today: '2026-12-30', people: [...p(1, 'regular', 2), ...p(1, 'temp'), ...p(1, 'foreign', 4, false), ...p(2, 'outsource', 3), ...p(3, 'regular', 3), ...p(3, 'night', 1, false), ...p(5, 'regular', 2), ...p(31, 'regular', 9)] };
+const data = { stmt: r, rule: { center: '가', extra: 2 }, adj: {} };
 let c = compareMeals(data, att, '2026-12');
-assert.deepEqual(c.days.slice(0, 5).map(d => [d.want, d.diff, d.state]), [[5, 0, 'ok'], [5, 1, 'over'], [5, -1, 'under'], [0, 0, 'none'], [1, -1, 'under']]);
+// 5일은 토요일: 출근한 사람이 있어도 식수 0
+assert.deepEqual(c.days.slice(0, 5).map(d => [d.want, d.diff, d.state]), [[5, 0, 'ok'], [5, 1, 'over'], [5, -1, 'under'], [0, 0, 'none'], [0, 0, 'none']]);
 assert.equal(c.days[30].state, 'wait');
-assert.deepEqual([c.sum.over, c.sum.overWon, c.sum.under, c.sum.underWon, c.sum.bad, c.sum.stmt, c.sum.want], [1, 7000, 2, 14000, 3, 15, 16]);
-c = compareMeals({ ...data, adj: { 3: 1 } }, att, '2026-12');
-assert.equal(c.days[2].state, 'ok');
-assert.equal(compareMeals({ ...data, rule: { ...data.rule, labor: 0 } }, att, '2026-12').days[0].want, 9);
+assert.deepEqual([c.sum.over, c.sum.overWon, c.sum.under, c.sum.underWon, c.sum.bad, c.sum.stmt, c.sum.want], [1, 7000, 1, 7000, 2, 15, 15]);
+c = compareMeals({ ...data, adj: { 3: 1, 5: 2 } }, att, '2026-12');
+assert.deepEqual([c.days[2].state, c.days[4].want], ['ok', 0]);
+// 쉬는 날에 청구되면 모두 차이
+c = compareMeals({ ...data, stmt: { days: { 5: { lunch: 4, price: 7000 } } } }, att, '2026-12');
+assert.deepEqual([c.days[4].state, c.days[4].diff], ['over', 4]);
 
 assert.deepEqual(mealLines(r, '가센터').map(l => [l.item, l.qty, l.price, l.tax, l.center]), [['중식', 18, 7000, 'add', '가센터'], ['석식', 2, 7000, 'add', '가센터']]);
 console.log('fixed-meals ok');

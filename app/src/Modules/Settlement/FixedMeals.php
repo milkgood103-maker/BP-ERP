@@ -3,30 +3,40 @@ declare(strict_types=1);
 
 namespace App\Modules\Settlement;
 
+use App\Core\Audit;
 use App\Core\Auth;
 use App\Core\Db;
 use App\Core\HttpException;
 use App\Core\Request;
 use App\Modules\Attendance\AttendanceController;
+use App\Modules\Attendance\Hours;
+use App\Modules\Attendance\LeaveController;
 use App\Modules\Attendance\Fixes;
 use App\Modules\Attendance\Judge;
 use App\Modules\Attendance\Overtime;
+use App\Modules\Attendance\PunchController;
 use App\Modules\Core\Affiliation;
 use App\Modules\Outsource\LaborController;
+use App\Modules\Outsource\OutsourceController;
+use App\Modules\Payroll\Groups;
 use App\Modules\Profit\ProfitController;
 
 /**
  * 고정비 관리 > 식대 맞춰 보기 (12-31 사용자): 식대 정산서의 날짜별 식수 ↔ 그 센터의 근태 출근 인원.
- *  - 외국인 임시직은 식사를 제공하지 않아 뺌. 누가 임시직인지는 임시직 관리와 같은 기준
+ *  - 구분은 정규직·도급사·내국인 임시직·외국인 임시직·야간 임시직. 외국인·야간 임시직은 식수 대상이 아님
+ *  - 토·일·공휴일은 식수를 신청하지 않음 (화면의 계산에서 0으로 봄)
  *  - 근태를 찍지 않는데 식사하는 사람은 화면에서 인원수로 더함
  */
 class FixedMeals
 {
     /** 점심을 먹은 것으로 보는 사람: 12시까지 출근했고 12시 30분 전에 퇴근하지 않음 */
     private const LUNCH = [720, 750];
+    public const KINDS = ['regular' => '정규직', 'outsource' => '도급사', 'temp' => '내국인 임시직', 'foreign' => '외국인 임시직', 'night' => '야간 임시직'];
+    /** 식수 대상이 아닌 구분 (12-31 사용자) */
+    private const NO_MEAL = ['foreign', 'night'];
     private const MEALS = ['breakfast', 'lunch', 'dinner', 'night'];
 
-    /** {centers, off: [쉬는 날], today, people: [{d, group: eat|labor|late|early, name, company, in, out}]}. 이름은 근태를 볼 수 있는 직원에게만 */
+    /** {centers, off: [쉬는 날], today, people: [{d, kind: KINDS|unknown, eat, why: ''|late|early, key, name, in, out, by: 구분을 정한 근거}]}. 이름은 근태를 볼 수 있는 직원에게만 */
     public function people(Request $req): array
     {
         if (!Auth::isInternal()) {
@@ -45,9 +55,8 @@ class FixedMeals
             $group[$s['work_date'] . '|' . $s['worker_key']][] = $s;
         }
         $grace = AttendanceController::graceSet();
-        $labor = (new LaborController())->isLabor(substr($from, 0, 7));
+        $kind = self::kinds($from, $to);
         $names = Auth::can('attendance.view');
-        $staff = $names ? Affiliation::byWorker() : [];
         $min = fn(?string $t): ?int => $t === null ? null : (int)substr($t, 0, -3) * 60 + (int)substr($t, -2);
         foreach ($group as $list) {
             $x = Judge::day($list, $grace, time());
@@ -55,9 +64,10 @@ class FixedMeals
                 continue;
             }
             [$in, $out] = [$min($x['in']), $min($x['out'])];
-            $g = $labor($x['key'], $x['date'], $x['company']) ? 'labor' : ($in !== null && $in > self::LUNCH[0] ? 'late' : ($out !== null && $out < self::LUNCH[1] ? 'early' : 'eat'));
-            $people[] = ['d' => (int)substr($x['date'], 8), 'group' => $g]
-                + ($names ? ['name' => $x['worker'], 'company' => array_key_exists($x['key'], $staff) ? $staff[$x['key']] : Affiliation::shown($x['company']), 'in' => $x['in'], 'out' => $x['out']] : []);
+            $why = $in !== null && $in > self::LUNCH[0] ? 'late' : ($out !== null && $out < self::LUNCH[1] ? 'early' : '');
+            [$k, $by] = $kind($x['key'], $x['date'], $x['company'], $x['shift'], $in);
+            $people[] = ['d' => (int)substr($x['date'], 8), 'kind' => $k, 'eat' => $why === '' && !in_array($k, self::NO_MEAL, true), 'why' => $why]
+                + ($names ? ['key' => $x['key'], 'name' => $x['worker'], 'in' => $x['in'], 'out' => $x['out'], 'by' => $by] : []);
         }
         $holidays = Overtime::holidays();
         $off = [];
@@ -66,7 +76,89 @@ class FixedMeals
         }
         $centers = array_values(array_unique(array_filter([...array_column($scans, 'center'), ...array_column(Db::all('SELECT name FROM attendance_sites WHERE active = 1'), 'name')])));
         sort($centers);
-        return ['ym' => $ym, 'center' => $center, 'centers' => $centers, 'off' => $off, 'today' => date('Y-m-d'), 'names' => $names, 'people' => $people];
+        return ['ym' => $ym, 'center' => $center, 'centers' => $centers, 'off' => $off, 'today' => date('Y-m-d'), 'names' => $names, 'can_pick' => $names && Auth::can('fixed.edit'), 'people' => $people];
+    }
+
+    /**
+     * 그날의 구분과 근거. 순서: 이 화면에서 고른 것 → 외국인 임시직(급여 관리의 직원 구분, 임시직 관리) → 직원 구분·급여 설정·도급 단가테이블·직급(연차와 같은 규칙) → 출퇴근 소속이 도급사 이름.
+     * 임시직이 저녁 근무이면 야간 임시직: 직원마다 정한 근무시간이 먼저, 없으면 오후에 시작하는 근무조이거나 12시 뒤에 출근한 날
+     */
+    private static function kinds(string $from, string $to): callable
+    {
+        $labor = (new LaborController())->isLabor(substr($from, 0, 7));
+        $pick = $users = $tables = $firms = [];
+        try {
+            $pick = array_column(Db::all('SELECT worker_key, kind FROM meal_kinds'), 'kind', 'worker_key');
+        } catch (\PDOException $e) { // 업데이트 190 전
+        }
+        try {
+            $tables = (new OutsourceController())->tables(substr($from, 0, 7));
+            foreach (Groups::firms() as $f) {
+                $firms[Affiliation::key($f['scan_name'] ?: $f['name'])] = true;
+            }
+        } catch (\PDOException $e) { // 도급 표가 없는 곳
+        }
+        foreach (Db::all("SELECT * FROM users WHERE role NOT IN ('carrier', 'customer') ORDER BY active, id") as $u) {
+            $users[PunchController::workerKey($u)] = $u;
+        }
+        $hours = Hours::all();
+        // 달의 첫날과 끝날의 구분이 같으면 그대로, 달 가운데 바뀐 사람만 날마다 봄
+        $of = fn(string $day) => LeaveController::kindsOf(array_values($users), $day);
+        [$first, $last] = $users ? [$of($from), $of($to)] : [[], []];
+        $days = [];
+        return function (string $key, string $date, ?string $company, ?string $shift, ?int $in) use ($labor, $pick, $users, $tables, $firms, $hours, $of, $first, $last, &$days): array {
+            $by = '';
+            if (isset($pick[$key])) {
+                [$k, $by] = [$pick[$key], '이 화면에서 고름'];
+            } elseif ($labor($key, $date, $company)) {
+                [$k, $by] = ['foreign', isset($users[$key]) ? '직원 구분·임시직 관리' : '직원 등록 없음, 출퇴근 소속 없음'];
+            } else {
+                $k = null;
+                if (isset($users[$key])) {
+                    $id = (int)$users[$key]['id'];
+                    $k = $first[$id] === $last[$id] ? $first[$id] : ($days[$date] ??= $of($date))[$id];
+                    $by = '직원 구분·급여 설정·직급';
+                }
+                if ($k === null && (isset($tables[$key]) || isset($firms[Affiliation::key((string)$company)]))) {
+                    [$k, $by] = ['outsource', isset($tables[$key]) ? '도급 단가테이블' : '출퇴근 소속'];
+                }
+            }
+            if ($k === 'temp') {
+                $h = Hours::on($hours[$key] ?? [], $date);
+                $start = $h ? $h[0] : (preg_match('/^(\d+):(\d+)~/', (string)$shift, $m) ? $m[1] * 60 + $m[2] : null);
+                if ($start !== null && $start >= self::LUNCH[0] || !$h && $in !== null && $in > self::LUNCH[0]) {
+                    $k = 'night';
+                }
+            }
+            return $k === null ? ['unknown', '직원 구분이 없음'] : [$k, $by];
+        };
+    }
+
+    /** {key, kind} 구분을 직접 고름. kind 가 비면 자동으로 되돌림. 모든 달에 같이 쓰임 */
+    public function pick(Request $req): array
+    {
+        if (!Auth::isInternal() || !Auth::can('attendance.view')) {
+            throw new HttpException(403, '직원 구분은 근태를 볼 수 있는 직원만 고칩니다.');
+        }
+        $in = $req->input();
+        $key = is_string($in['key'] ?? null) ? $in['key'] : '';
+        $kind = is_string($in['kind'] ?? null) ? $in['kind'] : '';
+        if ($key === '' || !Db::value('SELECT 1 FROM attendance_scans WHERE worker_key = ? LIMIT 1', [$key]) || ($kind !== '' && !isset(self::KINDS[$kind]))) {
+            throw new HttpException(422, '직원과 구분을 다시 골라 주세요.');
+        }
+        try {
+            $before = Db::value('SELECT kind FROM meal_kinds WHERE worker_key = ?', [$key]) ?: null;
+        } catch (\PDOException $e) {
+            throw new HttpException(409, '프로그램 업데이트(setup.php)를 마친 뒤 쓸 수 있습니다.');
+        }
+        Db::transaction(function () use ($key, $kind, $before) {
+            Db::query('DELETE FROM meal_kinds WHERE worker_key = ?', [$key]);
+            if ($kind !== '') {
+                Db::query('INSERT INTO meal_kinds (worker_key, kind, updated_by) VALUES (?, ?, ?)', [$key, $kind, Auth::id()]);
+            }
+            Audit::log('settlement', 'meal_kind', 0, 'update', ['worker' => $key, 'kind' => [$before, $kind ?: null]]);
+        });
+        return ['ok' => true];
     }
 
     /** 저장할 모양으로. 숫자와 센터 이름만 남김 */
@@ -94,7 +186,7 @@ class FixedMeals
             }
         }
         $r = is_array($in['rule'] ?? null) ? $in['rule'] : [];
-        $rule = ['center' => is_string($r['center'] ?? null) ? mb_substr(trim($r['center']), 0, 100) : '', 'extra' => $int($r['extra'] ?? 0, 999) ?? 0, 'labor' => empty($r['labor']) ? 0 : 1];
+        $rule = ['center' => is_string($r['center'] ?? null) ? mb_substr(trim($r['center']), 0, 100) : '', 'extra' => $int($r['extra'] ?? 0, 999) ?? 0];
         ksort($days);
         $stmt = $days ? ['days' => (object)$days] + array_map(fn($k) => $int($s[$k] ?? null, 999999999999), ['supply' => 'supply', 'vat' => 'vat', 'total' => 'total']) : null;
         return json_encode(['stmt' => $stmt, 'rule' => $rule, 'adj' => (object)$adj], JSON_UNESCAPED_UNICODE);

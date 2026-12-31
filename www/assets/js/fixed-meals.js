@@ -3,7 +3,10 @@ export const MEAL = { breakfast: '조식', lunch: '중식', dinner: '석식', ni
 const KEYS = Object.keys(MEAL);
 const flat = s => String(s ?? '').replace(/\s+/g, '');
 const num = s => { const t = String(s ?? '').replace(/[,\s원명식]/g, ''); return /^-?\d+(\.\d+)?$/.test(t) ? Number(t) : null; };
-export const blankRule = () => ({ center: '', extra: 0, labor: 1 });
+export const blankRule = () => ({ center: '', extra: 0 });
+/** 직원 구분 (12-31 사용자). 외국인·야간 임시직은 식수 대상이 아님. FixedMeals::KINDS 와 같게 */
+export const KIND = { regular: '정규직', outsource: '도급사', temp: '내국인 임시직', foreign: '외국인 임시직', night: '야간 임시직', unknown: '구분 확인 필요' };
+export const NO_MEAL = ['foreign', 'night'];
 
 /** 날짜 칸 → {ym(연도를 모르면 월만), d}. 엑셀 날짜 숫자, 2026-12-01, 12/1, 12월 1일, 1일 */
 function dateOf(c) {
@@ -52,18 +55,19 @@ export function amounts(stmt) {
 }
 /**
  * 날짜마다 정산서 중식과 있어야 할 인원.
- * @param data {stmt, rule: {center, extra, labor(1 = 외국인 임시직 빼기)}, adj: {일: 근태에 없는 인원}}
- * @param att {off: [일], today, people: [{d, group}]}
- * @returns {{days: {d, off, meal: {lunch..}, price, eat, labor, late, early, add, want, diff, state: ok|over|under|wait|none, people}[], sum: {stmt, want, over, under, won, overWon, underWon, bad}, seen}}
+ * @param data {stmt, rule: {center, extra}, adj: {일: 근태에 없는 인원}}
+ * 토·일·공휴일(off)은 식수를 신청하지 않아 출근한 사람이 있어도 0 (12-31 사용자)
+ * @param att {off: [일], today, people: [{d, kind, eat}]}
+ * @returns {{days: {d, off, meal: {lunch..}, price, eat, add, want, diff, state: ok|over|under|wait|none, people}[], sum: {stmt, want, over, under, won, overWon, underWon, bad}, seen}}
  */
 export function compareMeals(data, att, ym) {
   const last = new Date(Number(ym.slice(0, 4)), Number(ym.slice(5)), 0).getDate(), off = new Set(att.off), out = [], sum = { stmt: 0, want: 0, over: 0, under: 0, overWon: 0, underWon: 0, bad: 0 };
   const prices = Object.values(data.stmt.days).map(x => x.price).filter(Boolean), usual = prices.at(-1) || 0;
   for (let d = 1; d <= last; d++) {
-    const people = att.people.filter(p => p.d === d), n = g => people.filter(p => p.group === g).length, meal = data.stmt.days[d] || {}, lunch = meal.lunch || 0;
-    const labor = n('labor'), eat = n('eat') + (data.rule.labor ? 0 : labor), auto = !off.has(d) && eat ? data.rule.extra : 0, add = data.adj[d] ?? auto, want = eat + add, diff = lunch - want;
+    const people = att.people.filter(p => p.d === d), meal = data.stmt.days[d] || {}, lunch = meal.lunch || 0;
+    const rest = off.has(d), eat = rest ? 0 : people.filter(p => p.eat).length, auto = eat ? data.rule.extra : 0, add = rest ? 0 : data.adj[d] ?? auto, want = eat + add, diff = lunch - want;
     const later = `${ym}-${String(d).padStart(2, '0')}` > att.today, state = later ? 'wait' : !lunch && !want ? 'none' : diff > 0 ? 'over' : diff < 0 ? 'under' : 'ok', price = meal.price || usual;
-    out.push({ d, off: off.has(d), meal, price, eat, labor, late: n('late'), early: n('early'), auto, add, want, diff, state, people });
+    out.push({ d, off: rest, meal, price, eat, auto, add, want, diff, state, people });
     if (state === 'wait') continue;
     sum.stmt += lunch; sum.want += want;
     if (diff) { sum.bad++; sum[state] += Math.abs(diff); sum[`${state}Won`] += Math.abs(diff) * price; }
