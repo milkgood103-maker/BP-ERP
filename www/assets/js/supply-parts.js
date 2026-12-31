@@ -1,4 +1,5 @@
 // 비품 구매(pages/supplies.js)와 휴대폰 비품 도착 등록(pages/supply-arrive.js)이 같이 쓰는 것: 배송 상태, 도착 사진, 구매 사진, 도착 등록 창 (12-24 사용자)
+import { readCapture } from './drop-file.js';
 import { api, esc, fail, formData, icon, md, mdhm, modal, num, showErrors, toast, today } from './core.js';
 
 export const MAX_PHOTOS = 4;
@@ -89,18 +90,8 @@ export function stagePhotos(box, { saved, label, onChange, capture }) {
     input.files = data.files;
     input.dispatchEvent(new Event('change', { bubbles: true }));
   };
-  // 누르면 복사해 둔 캡처를 바로 읽음. 크롬은 처음 한 번 허용할지 물음
   const button = box.querySelector('[data-paste]');
-  if (button) button.onclick = async () => {
-    let items;
-    try { items = await navigator.clipboard.read(); } catch { toast('브라우저가 막아 바로 읽지 못했습니다. 이 창에서 Ctrl+V를 눌러 주세요.', true); return; }
-    const got = [];
-    for (const it of items) {
-      const type = it.types.find(t => t.startsWith('image/'));
-      if (type) got.push(new File([await it.getType(type)], '캡처.png', { type }));
-    }
-    if (got.length) put(got); else toast('복사된 캡처가 없습니다. 윈도우 키 + Shift + S로 캡처한 뒤 다시 눌러 주세요.', true);
-  };
+  if (button) button.onclick = async () => { const got = await readCapture(); if (got.length) put(got); };
   document.addEventListener('paste', paste);
   draw();
   return { files, draw, done: () => { document.removeEventListener('paste', paste); files.forEach(p => URL.revokeObjectURL(p.src)); } };

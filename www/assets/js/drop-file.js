@@ -1,5 +1,18 @@
 import { esc, toast } from './core.js';
 
+/** 복사해 둔 캡처를 바로 읽음([캡처 붙여 넣기] 단추). 크롬은 처음 한 번 허용할지 물음 */
+export async function readCapture() {
+  let items;
+  try { items = await navigator.clipboard.read(); } catch { toast('브라우저가 막아 바로 읽지 못했습니다. 이 창에서 Ctrl+V를 눌러 주세요.', true); return []; }
+  const got = [];
+  for (const it of items) {
+    const type = it.types.find(t => t.startsWith('image/'));
+    if (type) got.push(new File([await it.getType(type)], '캡처.png', { type }));
+  }
+  if (!got.length) toast('복사된 캡처가 없습니다. 윈도우 키 + Shift + S로 캡처한 뒤 다시 눌러 주세요.', true);
+  return got;
+}
+
 /**
  * 탐색기에서 파일을 끌어다 화면에 놓으면 그 화면의 파일 칸에 넣음 (12-24 사용자).
  * 고른 것과 똑같이 change 로 이어지므로 화면마다 따로 만들 것이 없음. 파일 칸이 하나일 때만 받고, 창이 떠 있으면 맨 위 창의 칸.

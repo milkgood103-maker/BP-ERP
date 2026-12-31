@@ -1,4 +1,5 @@
 // 협력사 견적 (12-29 사용자): 협력사에서 받은 견적을 등록·관리하고 협력사끼리 단가를 비교. 우리 원가라 quote.cost 권한만 봄
+import { readCapture } from '../drop-file.js';
 import { api, can, esc, fail, icon, options, toast, today } from '../core.js';
 import { compareTable, expired, groupLines, matches, monthlyTable, STATUS } from '../vendor-compare.js';
 import { editCurrent } from '../vendor-current.js';
@@ -116,7 +117,7 @@ async function editor(page, actions, idText, fromId) {
     <section class="card"><div class="card-h"><h2>받은 단가</h2><span class="sub">품목·규격·단위를 같은 이름으로 적어야 협력사끼리 비교됩니다. 적은 이름은 다음부터 목록에 나옵니다</span></div>
       <div class="scroll-x"><table class="t q-grid"><thead><tr><th></th>${COLS.map(([, l, w]) => `<th style="min-width:${w}px">${l}</th>`).join('')}<th></th></tr></thead><tbody></tbody></table></div>
       ${edit ? '<div class="card-b" style="flex-direction:row;align-items:center;flex-wrap:wrap;gap:12px"><button type="button" class="btn sm" data-row>+ 행 추가</button><span class="sub">엑셀에서 복사한 표를 칸에 붙여 넣으면 여러 행이 한 번에 들어갑니다. 금액이 정해지지 않았으면 단가를 비우고 조건에 적으세요.</span></div>' : ''}</section>
-    <section class="card"><div class="card-h"><h2>견적서 원본</h2><span class="sub">PDF, 엑셀, 워드, 한글, 사진 · 파일마다 15MB까지</span>${edit ? '<label class="btn sm">파일 붙이기<input type="file" multiple data-file hidden accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.xlsx,.xls,.xlsb,.xlsm,.docx,.doc,.pptx,.hwp,.hwpx"></label>' : ''}</div><div class="card-b" data-files></div></section>
+    <section class="card"><div class="card-h"><h2>견적서 원본</h2><span class="sub">PDF, 엑셀, 워드, 한글, 사진 · 파일마다 15MB까지</span>${edit ? '<label class="btn sm">파일 붙이기<input type="file" multiple data-file hidden accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.xlsx,.xls,.xlsb,.xlsm,.docx,.doc,.pptx,.hwp,.hwpx"></label>' : ''}</div><div class="card-b">${edit ? '<div class="drop vq-drop"><b>파일을 끌어다 놓거나, 캡처한 뒤 Ctrl+V를 누르세요</b><span>이 화면 어디서나 됩니다. 탐색기에서 복사한 파일도 Ctrl+V로 들어갑니다.</span><button type="button" class="btn sm" data-paste>캡처 붙여 넣기</button></div>' : ''}<div data-files class="vq-files"></div></div></section>
     ${dl('vq-vendor', meta.vendors)}${dl('vq-cust', meta.customers)}${dl('vq-category', meta.categories)}${dl('vq-item', meta.items)}${dl('vq-spec', meta.specs)}${dl('vq-unit', meta.units)}`;
 
   const f = page.querySelector('[data-head]');
@@ -169,23 +170,52 @@ async function editor(page, actions, idText, fromId) {
   /* 원본 파일: 새 견적은 등록할 때 함께, 등록한 견적은 고르는 즉시 올림 */
   const files = page.querySelector('[data-files]');
   const send = list => { const fd = new FormData(); list.forEach(x => fd.append('files[]', x)); return fd; };
+  const srcs = new Map(), src = x => srcs.get(x) || srcs.set(x, URL.createObjectURL(x)).get(x); // 올리기 전 사진의 작은 그림
   const drawFiles = () => {
     files.innerHTML = [...v.files.map(x => `<div class="vq-file"><button type="button" class="btn sm" data-open="${x.id}">${x.inline ? '열기' : '내려받기'}</button><span>${esc(x.name)}</span><span class="sub">${size(x.size)}</span>${edit ? `<button type="button" class="btn sm" data-off="${x.id}" aria-label="${esc(x.name)} 삭제">삭제</button>` : ''}</div>`),
-      ...pending.map((x, i) => `<div class="vq-file"><span class="pill orange">등록할 때 올라감</span><span>${esc(x.name)}</span><span class="sub">${size(x.size)}</span><button type="button" class="btn sm" data-cancel="${i}">빼기</button></div>`)].join('') || '<span class="sub">붙인 파일이 없습니다. 파일을 이 화면에 끌어다 놓아도 됩니다.</span>';
+      ...pending.map((x, i) => `<div class="vq-file"><span class="pill orange">등록할 때 올라감</span>${x.type.startsWith('image/') ? `<img class="vq-thumb" src="${src(x)}" alt="">` : ''}<span>${esc(x.name)}</span><span class="sub">${size(x.size)}</span><button type="button" class="btn sm" data-cancel="${i}">빼기</button></div>`)].join('') || '<span class="sub">붙인 파일이 없습니다.</span>';
   };
   const size = b => b >= 1048576 ? `${(b / 1048576).toFixed(1)}MB` : `${Math.max(1, Math.round(b / 1024))}KB`;
   drawFiles();
-  page.querySelector('[data-file]')?.addEventListener('change', async e => {
-    const list = [...e.target.files];
-    e.target.value = '';
+  /* 고르기·끌어 놓기(drop-file.js)·붙여 넣기가 모두 여기로 옴. 안 되는 파일은 등록하기 전에 알림 */
+  const picker = page.querySelector('[data-file]'), MAX = 10, MB = 15; // 서버 VendorQuoteController 와 같게
+  let sending = false;
+  const add = async list => {
     if (!list.length) return;
-    if (isNew) { pending.push(...list); touch(); drawFiles(); return; }
-    try { v.files = (await api(`/vendor-quotes/${v.id}/files`, { method: 'POST', body: send(list) })).files; toast('파일을 붙였습니다.'); drawFiles(); } catch (err) { toast(Object.values(err.fields || {}).join(' ') || err.message, true); }
-  });
+    if (sending || busy) { toast('저장하는 중입니다. 끝난 뒤 다시 붙여 주세요.', true); return; }
+    const exts = picker.accept.split(','), bad = list.find(f => !exts.some(x => f.name.toLowerCase().endsWith(x)));
+    if (bad) { toast(`${bad.name}: PDF, 엑셀, 워드, 한글, 사진만 붙일 수 있습니다.`, true); return; }
+    const big = list.find(f => !f.type.startsWith('image/') && f.size > MB * 1048576); // 사진은 줄여서 올라감
+    if (big) { toast(`${big.name}: ${size(big.size)}입니다. 파일마다 ${MB}MB까지 붙일 수 있습니다.`, true); return; }
+    if (v.files.length + pending.length + list.length > MAX) { toast(`한 견적에는 파일을 ${MAX}개까지 붙일 수 있습니다.`, true); return; }
+    if (isNew) { pending.push(...list); touch(); drawFiles(); toast(`파일 ${list.length}개를 넣었습니다. 견적을 등록할 때 함께 올라갑니다.`); return; }
+    sending = true;
+    toast('파일을 올리는 중입니다.');
+    try { v.files = (await api(`/vendor-quotes/${v.id}/files`, { method: 'POST', body: send(list) })).files; toast('파일을 붙였습니다.'); drawFiles(); } catch (err) { toast(Object.values(err.fields || {}).join(' ') || err.message, true); } finally { sending = false; }
+  };
+  if (picker) {
+    picker.onchange = () => { const list = [...picker.files]; picker.value = ''; add(list); };
+    /* 캡처는 이름이 모두 image.png 라서 붙인 때를 이름으로 */
+    const named = list => list.map((f, i) => {
+      if (!f.type.startsWith('image/') || !/^(image|캡처)\.\w+$/i.test(f.name)) return f;
+      const d = new Date(), two = n => String(n).padStart(2, '0');
+      return new File([f], `캡처_${two(d.getMonth() + 1)}${two(d.getDate())}_${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}${i ? `_${i + 1}` : ''}.${f.name.split('.').pop()}`, { type: f.type });
+    });
+    const paste = e => {
+      if (!files.isConnected) { document.removeEventListener('paste', paste); return; }
+      const got = [...(e.clipboardData?.files || [])];
+      // 엑셀 칸을 복사하면 글자와 그림이 같이 옴: 글자가 있으면 단가 칸 붙여 넣기로 둠. 창이 떠 있으면 그 창의 일
+      if (!got.length || e.clipboardData.getData('text/plain').trim() || document.querySelector('.modal-bg')) return;
+      e.preventDefault();
+      add(named(got));
+    };
+    document.addEventListener('paste', paste);
+    page.querySelector('[data-paste]').onclick = async () => add(named(await readCapture()));
+  }
   files.onclick = async e => {
     const b = e.target.closest('button');
     if (!b) return;
-    if (b.dataset.cancel) { pending.splice(Number(b.dataset.cancel), 1); drawFiles(); return; }
+    if (b.dataset.cancel) { const [x] = pending.splice(Number(b.dataset.cancel), 1); if (srcs.has(x)) { URL.revokeObjectURL(srcs.get(x)); srcs.delete(x); } drawFiles(); return; }
     const x = v.files.find(y => y.id === Number(b.dataset.open || b.dataset.off));
     if (b.dataset.off) {
       if (!confirm(`${x.name} 파일을 지울까요? 되돌릴 수 없습니다.`)) return;
