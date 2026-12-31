@@ -99,6 +99,9 @@ class CurrentController
             }
         }
         Input::required($d, ['category' => '분류', 'item' => '품목', 'vendor_name' => '현재 협력사', 'price' => '현재 단가']);
+        if (!$d['source']) { // ERP 단가에서 고른 것은 그 단가의 업체 이름 그대로
+            $d['vendor_name'] = \App\Modules\Core\Names::partner($d['vendor_name'], 'vendor_name', '현재 협력사', $old['vendor_name'] ?? null);
+        }
         $key = fn(array $x) => implode('|', array_map(fn($k) => mb_strtolower((string)preg_replace('/\s+/u', '', (string)$x[$k])), ['category', 'item', 'spec', 'price_kind', 'unit', 'place']));
         foreach (Db::all('SELECT id, category, item, spec, price_kind, unit, place FROM vendor_currents') as $r) {
             if ((int)$r['id'] !== (int)($old['id'] ?? 0) && $key($r) === $key($d)) {

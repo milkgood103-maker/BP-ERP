@@ -185,6 +185,15 @@ class PartnerController
         return $r ? implode(',', $r) : null;
     }
 
+    /** 저장된 이름 가운데 거래처와 맞지 않는 것 (12-31). 보여 주기만 하고 고치지 않음 */
+    public function unmatched(Request $req): array
+    {
+        if (!\App\Core\Auth::isInternal()) {
+            throw new HttpException(403, '권한이 없습니다.');
+        }
+        return ['items' => \App\Modules\Core\Names::unmatched()];
+    }
+
     public function show(Request $req): array
     {
         return self::load($req->id());

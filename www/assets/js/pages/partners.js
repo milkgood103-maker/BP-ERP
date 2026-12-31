@@ -30,6 +30,7 @@ export async function render(page, actions) {
         <input class="inp" data-q placeholder="상호, 약칭, 대표자, 사업자번호, 담당자 검색" aria-label="거래처 검색" value="${esc(filter.q)}" style="flex:1 1 260px;max-width:420px">
         <select class="inp" data-status aria-label="거래상태" style="width:auto"><option value="">모든 상태</option>${Object.entries(STATUS).map(([k, [l]]) => `<option value="${k}"${filter.status === k ? ' selected' : ''}>${l}</option>`).join('')}</select>
         <span class="sub" data-count style="margin-left:auto"></span>
+        <button type="button" class="btn sm" data-unmatched hidden></button>
       </div>
       <div class="scroll-x" data-list></div>
     </section>`;
@@ -75,7 +76,16 @@ export async function render(page, actions) {
     } catch (e) { fail(e); } finally { opening = false; }
   }
 
-  const edit = p => editPartner(p, { editable, onSaved: loadList });
+  // 전에 저장된 이름 가운데 등록된 거래처와 맞지 않는 것 (12-31 사용자). 저절로 고치지 않고 고칠 곳만 알려 줌
+  const countNames = async () => {
+    if (!state.user.internal) return;
+    const { items } = await api('/transport/partners-unmatched'), b = page.querySelector('[data-unmatched]');
+    if (!b) return;
+    b.hidden = !items.length; b.textContent = `맞지 않는 이름 ${items.length}건`; b.onclick = () => unmatched(items);
+  };
+  countNames().catch(() => {});
+
+  const edit = p => editPartner(p, { editable, onSaved: () => loadList() });
 
   page.querySelectorAll('[data-t]').forEach(b => b.onclick = () => {
     filter.type = b.dataset.t;
@@ -91,6 +101,13 @@ export async function render(page, actions) {
 }
 
 export const newPartner = () => ({ status: 'active', is_customer: 0, is_operator: 0, is_carrier: 0, is_labor: 0, roles: [], contacts: [], billed_for: [], centers: [] });
+
+function unmatched(items) {
+  const m = modal('맞지 않는 이름', `<p style="margin:0">등록된 거래처와 맞지 않는 이름이 ${items.length}건 저장되어 있습니다. 저절로 고치지 않으니 화면을 열어 이름을 고치거나, 맞는 이름이면 거래처로 등록해 주세요.</p>
+    <div class="scroll-x"><table class="t"><thead><tr><th>화면</th><th>칸</th><th>적힌 이름</th><th>어디에</th><th class="r">건수</th><th></th></tr></thead><tbody>${items.map(x => `<tr><td>${esc(x.place)}</td><td>${esc(x.label)}</td><td><b class="o">${esc(x.name)}</b></td><td class="wrap">${esc(x.of || '—')}</td><td class="r num">${x.cnt}</td><td><a class="btn sm" href="${esc(x.link)}" style="text-decoration:none">열기</a></td></tr>`).join('')}</tbody></table></div>`,
+  { wide: true, footer: '<button type="button" class="btn" data-close>닫기</button>' });
+  m.el.querySelectorAll('a[href]').forEach(a => a.addEventListener('click', () => m.close()));
+}
 
 /** 미분류 협력사의 종류를 한 화면에서 정함. 배차·단가·계약·택배사 이름으로 짐작한 종류는 제안으로만 보임 */
 async function pickRoles(onSaved) {
@@ -276,6 +293,6 @@ export function editPartner(p = newPartner(), { editable = can('master.edit'), o
     m.close();
     if (left) toast(`거래처는 등록했지만 사진·파일 ${left}개를 올리지 못했습니다. 거래처를 열어 다시 올려 주세요.`, true);
     else toast(p.id ? '저장했습니다.' : '거래처를 등록했습니다.');
-    try { await lookups(true); await onSaved?.(); } catch (err) { fail(err); }
+    try { await lookups(true); await onSaved?.(made); } catch (err) { fail(err); }
   };
 }

@@ -187,6 +187,8 @@ class FaultController
         if ($data['fault_by'] !== 'partner') {
             $data['party_name'] = null;
         }
+        $data['center'] = \App\Modules\Core\Names::center($data['center'], 'center', '센터', $old['center'] ?? null);
+        $data['party_name'] = \App\Modules\Core\Names::partner($data['party_name'], 'party_name', '귀책 협력사', $old['party_name'] ?? null, ExtraController::partners());
         foreach (['comp_amount', 'cost_amount', 'recover_amount'] as $k) {
             $data[$k] = ExtraController::whole($in, $k) ?? 0;
         }

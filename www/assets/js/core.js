@@ -228,7 +228,8 @@ export function nameOptions(names, selected, empty) {
 }
 
 export async function lookups(force = false) {
-  if (!state.lookups || force) state.lookups = await api('/transport/lookups');
+  // 열려 있는 화면이 들고 있는 목록도 함께 새로워지게 그 자리에 덮어씀
+  if (!state.lookups || force) state.lookups = Object.assign(state.lookups || {}, await api('/transport/lookups'));
   return state.lookups;
 }
 

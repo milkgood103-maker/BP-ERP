@@ -107,9 +107,9 @@ async function editor(page, actions, idText, fromId) {
         ${isNew ? '' : `<select class="inp sm" data-status style="width:auto" aria-label="상태" ${dis}>${options(Object.entries(meta.statuses).map(([id, name]) => ({ id, name })), v.status)}</select>`}
         ${edit && can('master.edit') ? '<button type="button" class="btn sm" data-partner>+ 거래처 등록</button>' : ''}</div>
       <form class="card-b" data-head onsubmit="return false"><div class="grid g3">
-        <label class="field">협력사<input class="inp" name="vendor_name" list="vq-vendor" maxlength="100" value="${esc(v.vendor_name)}" ${dis} autocomplete="off" placeholder="거래처에서 고르거나 직접 입력"></label>
+        <label class="field">협력사<input class="inp" name="vendor_name" list="vq-vendor" data-known="carrier" data-was="${esc(v.id ? v.vendor_name : '')}" maxlength="100" value="${esc(v.vendor_name)}" ${dis} autocomplete="off" placeholder="이름을 적어 찾기"></label>
         <label class="field">제목<input class="inp" name="title" maxlength="200" value="${esc(v.title)}" ${dis} autocomplete="off" placeholder="예: 원삼센터 지게차 임대 견적"></label>
-        <label class="field">관련 고객사 (선택)<input class="inp" name="customer_name" list="vq-cust" maxlength="100" value="${esc(v.customer_name)}" ${dis} autocomplete="off"></label>
+        <label class="field">관련 고객사 (선택)<input class="inp" name="customer_name" list="vq-cust" data-known="customer" data-was="${esc(v.id ? v.customer_name || '' : '')}" maxlength="100" value="${esc(v.customer_name)}" ${dis} autocomplete="off" placeholder="이름을 적어 찾기 (비워도 됨)"></label>
         <label class="field">견적일<input class="inp" type="date" name="quote_date" value="${esc(v.quote_date)}" ${dis}></label>
         <label class="field">유효기한 (선택)<input class="inp" type="date" name="valid_until" value="${esc(v.valid_until)}" ${dis}></label>
         <label class="field">부가세<select class="inp" name="vat_included" ${dis}><option value="0">별도 (단가에 부가세 없음)</option><option value="1"${v.vat_included ? ' selected' : ''}>포함 (비교할 때 1.1로 나눔)</option></select></label>
@@ -124,7 +124,7 @@ async function editor(page, actions, idText, fromId) {
 
   const f = page.querySelector('[data-head]');
   f.oninput = f.onchange = e => { v[e.target.name] = e.target.value; touch(); };
-  page.querySelector('[data-partner]')?.addEventListener('click', () => editPartner(undefined, { onSaved: async () => { meta = await api('/vendor-quotes/meta'); page.querySelector('#vq-vendor').outerHTML = dl('vq-vendor', meta.vendors); } }));
+  page.querySelector('[data-partner]')?.addEventListener('click', () => editPartner(undefined, { onSaved: async () => { meta = await api('/vendor-quotes/meta'); page.querySelector('#vq-vendor').outerHTML = dl('vq-vendor', meta.vendors); page.querySelector('#vq-cust').outerHTML = dl('vq-cust', meta.customers); } }));
 
   /* 단가 표 */
   const tbody = page.querySelector('.q-grid tbody'), thead = page.querySelector('.q-grid thead'), isPrice = k => k === 'price' || /^p\d+$/.test(k);

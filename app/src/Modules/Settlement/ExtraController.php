@@ -9,6 +9,7 @@ use App\Core\Db;
 use App\Core\HttpException;
 use App\Core\Input;
 use App\Core\Request;
+use App\Modules\Core\Names;
 use App\Modules\Quote\QuoteController;
 
 /**
@@ -243,7 +244,7 @@ class ExtraController
     /**
      * 어느 정산서에 들어갈지. 정산서는 이름 글자로 묶이므로 띄어쓰기만 다른 이름은 계약에 적힌 이름으로 맞춤
      */
-    private function target(array $in, string $partyField = 'party_name'): array
+    private function target(array $in, string $partyField = 'party_name', array $was = []): array
     {
         $role = (string)($in['party_role'] ?? '');
         $d = ['ym' => self::ym($in['ym'] ?? ''), 'customer_name' => Input::str($in, 'customer_name', 100), 'party_name' => Input::str($in, 'party_name', 100), 'party_role' => $role];
@@ -271,12 +272,15 @@ class ExtraController
         $d['customer_name'] = $same($d['customer_name'], SettlementController::customers());
         $c = self::contracts()[$d['customer_name']] ?? null;
         $d['party_name'] = $same($d['party_name'], $role === 'partner' ? array_merge($c['partners'] ?? [], self::partners()) : array_merge($c ? [$c['contractor']] : [], array_column(Db::all('SELECT DISTINCT contract_name FROM contracts'), 'contract_name')));
+        // 등록된 거래처나 계약에 적힌 업체만 (12-31 사용자)
+        $d['customer_name'] = Names::partner($d['customer_name'], 'customer_name', '고객사', $was['customer_name'] ?? null, SettlementController::customers());
+        $d['party_name'] = Names::partner($d['party_name'], $partyField, $role === 'partner' ? '협력사' : '계약사', $was['party_name'] ?? null, $role === 'partner' ? self::partners() : array_column(Db::all('SELECT DISTINCT contract_name FROM contracts'), 'contract_name'));
         return $d;
     }
 
     private function data(array $in, ?array $old = null): array
     {
-        $data = $this->target($old && $old['fault_id'] !== null ? ['customer_name' => $old['customer_name'], 'party_role' => $old['party_role']] + ($old['party_role'] === 'partner' ? ['party_name' => $old['party_name']] : []) + $in : $in);
+        $data = $this->target($old && $old['fault_id'] !== null ? ['customer_name' => $old['customer_name'], 'party_role' => $old['party_role']] + ($old['party_role'] === 'partner' ? ['party_name' => $old['party_name']] : []) + $in : $in, 'party_name', $old ?? []);
         $data += ['section' => (string)($in['section'] ?? ''), 'item' => Input::str($in, 'item', 50), 'note' => Input::str($in, 'note', 200), 'memo' => Input::str($in, 'memo', 500)];
         if (!isset(Documents::FORM[$data['section']])) {
             throw HttpException::validation(['section' => '구분을 골라 주세요.']);

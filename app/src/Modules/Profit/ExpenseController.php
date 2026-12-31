@@ -40,7 +40,7 @@ class ExpenseController
     {
         ProfitController::guard();
         $in = $req->input();
-        $data = $this->data($in);
+        $data = $this->data($in, Db::one('SELECT center, customer_name FROM expenses WHERE id = ?', [$req->id()]) ?? []);
         $since = Input::str($in, 'since', 7);
         Db::transaction(function () use ($req, $data, $since) {
             $old = $this->lock($req->id());
@@ -75,7 +75,7 @@ class ExpenseController
         return Db::one('SELECT * FROM expenses WHERE id = ? FOR UPDATE', [$id]) ?? throw new HttpException(404, '없는 지출입니다.');
     }
 
-    private function data(array $in): array
+    private function data(array $in, array $was = []): array
     {
         $err = [];
         $from = (string)Input::str($in, 'from_ym', 7);
@@ -100,6 +100,9 @@ class ExpenseController
         if ($err) {
             throw HttpException::validation($err);
         }
-        return ['from_ym' => $from, 'to_ym' => $to, 'category' => Input::str($in, 'category', 30) ?? '기타', 'item' => $item, 'amount' => (int)$won, 'center' => Input::str($in, 'center', 100), 'customer_name' => Input::str($in, 'customer_name', 100), 'memo' => Input::str($in, 'memo', 300)];
+        // 등록된 이름만 (12-31 사용자)
+        $center = \App\Modules\Core\Names::center(Input::str($in, 'center', 100), 'center', '센터', $was['center'] ?? null);
+        $customer = \App\Modules\Core\Names::partner(Input::str($in, 'customer_name', 100), 'customer_name', '고객사', $was['customer_name'] ?? null, SettlementController::customers());
+        return ['from_ym' => $from, 'to_ym' => $to, 'category' => Input::str($in, 'category', 30) ?? '기타', 'item' => $item, 'amount' => (int)$won, 'center' => $center, 'customer_name' => $customer, 'memo' => Input::str($in, 'memo', 300)];
     }
 }

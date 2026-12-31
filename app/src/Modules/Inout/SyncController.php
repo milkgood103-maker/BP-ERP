@@ -122,14 +122,15 @@ class SyncController
                     continue;
                 }
                 foreach (['customer' => 'customer_name', 'center' => 'center'] as $k => $col) {
-                    $v = $cals[$id][$k] = Input::str($in[$id], $k, 100);
+                    $v = Input::str($in[$id], $k, 100);
+                    $v = $cals[$id][$k] = $k === 'center' ? \App\Modules\Core\Names::center($v, $k, $c['name'] . ' 센터', $c[$k] ?? null) : \App\Modules\Core\Names::partner($v, $k, $c['name'] . ' 고객사', $c[$k] ?? null, SettlementController::customers());
                     if ($v !== null) {
                         $filled += Db::query("UPDATE inouts SET $col = ? WHERE source = ? AND $col IS NULL AND removed_at IS NULL", [$v, $id])->rowCount();
                     }
                 }
             }
             $id = Input::str((array)$req->get('out'), 'calendar', 191);
-            $name = Input::str((array)$req->get('out'), 'customer', 100);
+            $name = \App\Modules\Core\Names::partner(Input::str((array)$req->get('out'), 'customer', 100), 'out_customer', '구글로 보낼 고객사', self::all()['out_customer'] ?? null, SettlementController::customers());
             if ($id !== null && (($cals[$id]['kind'] ?? '') !== 'in' || $name === null)) {
                 throw new HttpException(422, $name === null ? '구글로 보낼 고객사를 골라 주세요.' : '받을 입고 캘린더를 목록에서 골라 주세요.');
             }

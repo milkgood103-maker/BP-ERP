@@ -9,6 +9,7 @@ use App\Core\Db;
 use App\Core\HttpException;
 use App\Core\Input;
 use App\Core\Request;
+use App\Modules\Core\Names;
 use App\Modules\Transport\OptionController;
 use App\Modules\Settlement\Calc;
 
@@ -254,7 +255,9 @@ class QuoteController
         self::internal();
         $id = $req->id();
         $in = $req->input();
-        [$head, $rows] = $this->validate($in);
+        $old = self::find($id);
+        $names = array_map(fn($r) => array_values(array_intersect_key(json_decode((string)$r['data'], true) ?: [], self::FIRMS)), Db::all('SELECT data FROM quote_items WHERE quote_id = ?', [$id]));
+        [$head, $rows] = $this->validate($in, Sections::SECTIONS, $old + ['names' => array_merge([], ...$names)]);
         Db::transaction(function () use ($id, $in, $head, $rows) {
             $q = self::find($id, true);
             if ($q['status'] === 'won') {
@@ -398,8 +401,11 @@ class QuoteController
         return ['ok' => true];
     }
 
-    /** @return array{0: array, 1: array<string, array<int, array{id:int,data:array}>>} */
-    public function validate(array $in, array $defs = Sections::SECTIONS): array
+    /** 줄의 업체 칸. 견적의 운송사 1·2와 택배사 */
+    private const FIRMS = ['haul1' => '운송사 1', 'haul2' => '운송사 2', 'courier' => '택배사'];
+
+    /** @param array $was 고치는 견적·계약 (이미 저장된 고객사·계약사 이름과 names = 줄에 있던 업체 이름) @return array{0: array, 1: array<string, array<int, array{id:int,data:array}>>} */
+    public function validate(array $in, array $defs = Sections::SECTIONS, array $was = []): array
     {
         $head = [
             'quote_date' => substr((string)(Input::datetime($in, 'quote_date') ?? date('Y-m-d')), 0, 10),
@@ -410,8 +416,9 @@ class QuoteController
             'sender_address' => Input::str($in, 'sender_address', 255),
         ];
         Input::required($head, ['customer_name' => '고객사', 'contract_name' => '계약사', 'title' => '제목']);
-        // 거래처 번호는 적힌 이름과 맞을 때만 연결 (거래처가 아닌 곳에도 견적을 낼 수 있음)
-        foreach (['customer', 'contract'] as $k) {
+        // 등록된 거래처만 (12-31 사용자). 전부터 저장된 이름은 그대로 둠
+        foreach (['customer' => '고객사', 'contract' => '계약사'] as $k => $l) {
+            $head["{$k}_name"] = Names::partner($head["{$k}_name"], "{$k}_name", $l, $was["{$k}_name"] ?? null);
             $head["{$k}_partner_id"] = Db::value("SELECT id FROM partners WHERE COALESCE(NULLIF(short_name, ''), name) = ? ORDER BY id = ? DESC, status = 'active' DESC, id LIMIT 1",
                 [$head["{$k}_name"], (int)($in["{$k}_partner_id"] ?? 0)]) ?: null;
         }
@@ -431,6 +438,10 @@ class QuoteController
             $rows[$s] = [];
             foreach ($list as $i => $row) {
                 $data = is_array($row) ? Sections::clean($def, $row, $def['label'] . ' ' . ($i + 1) . '번째 행') : [];
+                foreach (array_intersect_key(self::FIRMS, $data) as $k => $l) {
+                    $also = $k === 'courier' ? $couriers ??= array_column(PresetController::all(true)['parcel'] ?? [], 'courier') : [];
+                    $data[$k] = Names::partner($data[$k], 'items', $def['label'] . ' ' . ($i + 1) . "번째 행 $l", $was['names'] ?? [], $also);
+                }
                 if ($data) {
                     $rows[$s][] = ['id' => (int)($row['id'] ?? 0), 'data' => $data];
                 }

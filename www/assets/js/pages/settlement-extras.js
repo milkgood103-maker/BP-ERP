@@ -116,7 +116,7 @@ export async function render(page, actions) {
     const sum = () => { if (fault) return; const v = Math.round((Number(el.qty.value.replace(/,/g, '')) || 0) * digits(el.unit_price)); $('[data-sum]').innerHTML = `<b>${sign === 'minus' && v ? '-' : ''}${won(v)}원</b>`; };
     const press = () => { m.el.querySelectorAll('[data-role]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.role === role))); m.el.querySelectorAll('[data-sign]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.sign === sign))); sum(); };
     combo(el.customer_name, { placeholder: '고객사 이름을 적어 찾기' });
-    combo(el.party_name, { placeholder: '이름을 적어 찾기', free: true });
+    combo(el.party_name, { placeholder: '이름을 적어 찾기' });
     m.el.querySelectorAll('[data-role]').forEach(b => { b.onclick = () => { role = b.dataset.role; dirty = true; party(); press(); }; });
     m.el.querySelectorAll('[data-sign]').forEach(b => { b.onclick = () => { sign = b.dataset.sign; dirty = true; press(); }; });
     el.customer_name.addEventListener('change', () => party());

@@ -60,6 +60,7 @@ $router->add('POST', "$t/settlement/close", [SettlementController::class, 'close
 // 거래처 (고객사·운영사·협력사 통합). 고객사·협력사 자체 정보는 여기서 저장
 $router->add('GET', "$t/partners", [App\Modules\Transport\PartnerController::class, 'index'], 'master.view');
 $router->add('POST', "$t/partners", [App\Modules\Transport\PartnerController::class, 'store'], 'master.edit');
+$router->add('GET', "$t/partners-unmatched", [App\Modules\Transport\PartnerController::class, 'unmatched'], 'master.view');
 $router->add('GET', "$t/partners/{id}", [App\Modules\Transport\PartnerController::class, 'show'], 'master.view');
 $router->add('PUT', "$t/partners-roles", [App\Modules\Transport\PartnerController::class, 'saveRoles'], 'master.edit');
 $router->add('PUT', "$t/partners/{id}", [App\Modules\Transport\PartnerController::class, 'update'], 'master.edit');

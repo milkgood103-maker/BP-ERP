@@ -42,7 +42,7 @@ import * as backup from './pages/backup.js';
 import * as settlementOriginals from './pages/settlement-originals.js';
 import * as quotePresets from './pages/quote-presets.js';
 import { initDateInput } from './date-input.js';
-import { initCombos } from './combo.js';
+import { initCombos, setRegister } from './combo.js';
 import { initDropFile } from './drop-file.js';
 import { LIMITED, mustChangeView, passwordModal, signupForm } from './account.js';
 import { deviceId } from './geo.js';
@@ -392,6 +392,8 @@ document.addEventListener('visibilitychange', () => {
 });
 onModeChange(route);
 initDateInput();
+// 적은 이름이 없을 때 그 자리에서 거래처로 등록 (12-31)
+setRegister({ can: () => can('master.edit'), open: (name, kind, done) => partners.editPartner({ ...partners.newPartner(), name, [kind === 'customer' ? 'is_customer' : 'is_carrier']: 1 }, { onSaved: async made => { if (made?.id) done(await api(`/transport/partners/${made.id}`)); } }) });
 initCombos();
 initDropFile();
 route();
