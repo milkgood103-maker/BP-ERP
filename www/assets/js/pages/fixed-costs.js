@@ -1,8 +1,8 @@
 // 정산운영 > 고정비 관리 (12-31 사용자). 거래처 관리에서 "물류기기"로 등록한 업체마다 달마다 정산서를 붙이고 단가를 적음
 import { api, can, esc, fail, icon, modal, toast, today, won } from '../core.js';
 import { line, total } from '../fixed-calc.js';
-import { BASE, isExtra, layoutOf, nextExtra, visible, withSpec } from '../fixed-layout.js';
-import { compare, groupQuotes, lineKey, quoteList, score } from '../fixed-quotes.js';
+import { BASE, canSplit, isExtra, layoutOf, nextExtra, splitRows, term, visible, withSpec } from '../fixed-layout.js';
+import { compare, groupQuotes, lineKey, linkKeys, quoteList, score } from '../fixed-quotes.js';
 import { settleMonth } from '../settle-import.js';
 import { download } from '../xlsx.js';
 import { ymText } from './faults.js';
@@ -109,8 +109,12 @@ function bill(b, quotes, reload, reopen) {
   const fresh = list => list.length ? list.map(l => ({ ...l, price: l.price ?? '' })) : [{ qty: 1, tax: 'add' }];
   let rows = fresh(b.lines);
   const kinds = [...new Set(rows.map(l => l.category).filter(Boolean))];
-  let layout = layoutOf(b.layout, kinds.length ? (kinds.length === 1 ? kinds[0] : '') : b.categories.find(c => b.name.includes(c))), cols = [];
+  const kind = kinds.length ? (kinds.length === 1 ? kinds[0] : '') : b.categories.find(c => b.name.includes(c)) || '';
+  let layout = layoutOf(b.layout, kind), cols = [];
   const fill = () => rows.forEach(l => { l.extra = { ...l.extra }; l.category ||= layout.category; });
+  /* 한 대에 한 줄인 양식(S/N 칸이 보임)이면 묶어 적은 지난 줄을 대수만큼 나눠 가져옴 */
+  const byUnit = () => layout.columns.some(c => c.k === 'serial' && c.on);
+  if (b.status === 'none' && byUnit()) rows = splitRows(rows);
   fill();
   const fromLast = b.status === 'none' && b.lines.length;
   let pending = [], dirty = false, busy = false, changed = false, manual = !!b.vat_manual;
@@ -123,7 +127,7 @@ function bill(b, quotes, reload, reopen) {
     <div class="card-h" style="padding:0;border:0"><h2>정산서 품목</h2>${b.can_edit ? '<span class="sub">머리글을 이 업체의 정산서 양식에 맞출 수 있습니다</span><div class="spacer"></div>' + (edit ? '<button type="button" class="btn sm" data-pull>지난 정산서 불러오기</button>' : '') + '<button type="button" class="btn sm" data-layout>머리글 맞추기</button>' : ''}</div>
     <div class="scroll-x"><table class="t q-grid"><thead></thead><tbody></tbody></table></div>
     ${quotes ? '<div data-vs hidden></div>' : ''}
-    <div style="display:flex;flex-wrap:wrap;gap:12px 20px;align-items:flex-start">${edit ? '<button type="button" class="btn sm" data-row>+ 행 추가</button>' : ''}<label class="field" style="flex:1 1 260px">이 달 메모<input class="inp" data-memo maxlength="500" value="${esc(b.memo || '')}" ${dis}></label>
+    <div style="display:flex;flex-wrap:wrap;gap:12px 20px;align-items:flex-start">${edit ? '<button type="button" class="btn sm" data-row>+ 행 추가</button><button type="button" class="btn sm" data-split hidden title="수량을 묶어 적은 줄을 한 대에 한 줄씩 나눕니다. 금액 합계는 그대로입니다">대마다 나누기</button>' : ''}<label class="field" style="flex:1 1 260px">이 달 메모<input class="inp" data-memo maxlength="500" value="${esc(b.memo || '')}" ${dis}></label>
       <div style="display:grid;grid-template-columns:auto 150px;gap:6px 14px;align-items:center;margin-left:auto;font-variant-numeric:tabular-nums"><span class="sub">공급가</span><b data-supply style="text-align:right"></b><span class="sub">부가세</span><input class="inp sm num" data-vat inputmode="numeric" aria-label="부가세" title="정산서와 원 단위가 다르면 고쳐 적으세요. 비우면 다시 자동으로 계산합니다" ${dis}><span class="sub">합계</span><b data-total style="text-align:right;font-size:17px"></b></div></div>
     ${dl('fx-cat', b.categories)}${dl('fx-item', b.items)}`, {
     footer: `${edit && b.id ? '<button type="button" class="btn" data-do="del" style="margin-right:auto">삭제</button>' : ''}<button type="button" class="btn" data-close>닫기</button>
@@ -136,9 +140,10 @@ function bill(b, quotes, reload, reopen) {
   const $ = s => m.el.querySelector(s), tbody = $('.q-grid tbody'), thead = $('.q-grid thead'), vat = $('[data-vat]');
   const key = l => [l.category, l.item, l.center].map(v => (v || '').replace(/\s/g, '')).join('|');
   /* 이름이 같은 행이 여럿이면(같은 지게차 여러 대) 나온 순서대로 지난번 행과 맞춤 */
-  const prev = Map.groupBy ? Map.groupBy(b.prev?.lines || [], key) : (b.prev?.lines || []).reduce((a, l) => a.set(key(l), [...(a.get(key(l)) || []), l]), new Map());
+  const old = byUnit() ? splitRows(b.prev?.lines || []) : b.prev?.lines || [];
+  const prev = old.reduce((a, l) => a.set(key(l), [...(a.get(key(l)) || []), l]), new Map());
   const nums = () => rows.map(l => ({ ...l, price: Number(String(l.price ?? '').replace(/,/g, '')) || 0, qty: String(l.qty ?? '') === '' ? 1 : Number(String(l.qty).replace(/,/g, '')) || 0 }));
-  const lastCell = (l, y) => { const p = prev.get(key(l))?.[rows.slice(0, y).filter(x => key(x) === key(l)).length]; if (!p || p.price == null) return '<span class="sub">—</span>'; const now = Number(String(l.price ?? '').replace(/,/g, '')); return `${comma(p.price)}${String(l.price ?? '') !== '' && now !== p.price ? `<div class="sub o">${now > p.price ? '+' : '−'}${comma(Math.round(Math.abs(now - p.price) * 100) / 100)}</div>` : ''}`; };
+  const lastCell = (l, y) => { const sn = v => (v || '').replace(/\s/g, ''), p = sn(l.serial) && old.some(x => x.serial) ? old.find(x => sn(x.serial) === sn(l.serial)) : prev.get(key(l))?.[rows.slice(0, y).filter(x => key(x) === key(l)).length]; if (!p || p.price == null) return '<span class="sub">—</span>'; const now = Number(String(l.price ?? '').replace(/,/g, '')); return `${comma(p.price)}${String(l.price ?? '') !== '' && now !== p.price ? `<div class="sub o">${now > p.price ? '+' : '−'}${comma(Math.round(Math.abs(now - p.price) * 100) / 100)}</div>` : ''}`; };
   /* 협력사 견적과 비교 (12-31 사용자). 모두 부가세 별도로 맞춰 견줌 */
   const signed = v => `${v > 0 ? '+' : '−'}${comma(Math.abs(v))}`;
   const byRate = (d, base) => base ? ` (${d > 0 ? '+' : '−'}${Math.abs(d / base * 100).toFixed(1)}%)` : '';
@@ -167,13 +172,20 @@ function bill(b, quotes, reload, reopen) {
     const free = rows.map((l, y) => ({ l, y })).filter(x => (x.l.item || String(x.l.price ?? '') !== '') && at[x.y].state !== 'match');
     $('[data-qfrom]').textContent = { mine: '', near: '이름이 비슷한 업체의 견적입니다', kind: `이 업체의 견적이 없어 같은 구분(${kind})의 다른 협력사 견적을 보여 줍니다`, none: '' }[from];
     $('[data-qlist]').innerHTML = list.length ? `<table class="t tight"><thead><tr><th>협력사</th><th>품목 · 규격</th><th>단위</th><th class="r">견적 단가 (별도)</th><th>견적일 · 기한</th><th>조건</th><th>맞춘 정산서 품목</th></tr></thead><tbody>${list.map(g => {
-      const ps = g.rows.map(x => x.price), lo = Math.min(...ps), hi = Math.max(...ps), hit = rows.map((l, y) => ({ l, y, c: at[y] })).filter(x => x.c.state === 'match' && x.c.quote.ref === g.ref);
+      const ps = g.rows.map(x => x.price), lo = Math.min(...ps), hi = Math.max(...ps), hits = rows.map((l, y) => ({ l, y, c: at[y] })).filter(x => x.c.state === 'match' && x.c.quote.ref === g.ref);
+      const hit = [...hits.reduce((m, x) => { const k = `${x.l.item}|${x.c.diff}`; if (m.has(k)) m.get(k).no.push(x.y + 1); else m.set(k, { ...x, no: [x.y + 1] }); return m; }, new Map()).values()];
       return `<tr><td>${esc(g.vendor)}</td><td class="wrap" style="min-width:130px"><b>${esc(g.item)}</b>${g.spec ? `<div class="sub">${esc(g.spec)}</div>` : ''}</td><td>${esc(g.unit || '—')}</td><td class="r"><b>${comma(lo)}${hi > lo ? ` ~ ${comma(hi)}` : ''}</b></td>
         <td>${esc(g.quote_date)}${g.valid_until ? `<div class="sub${g.expired ? ' o' : ''}">~ ${esc(g.valid_until)}${g.expired ? ' 기한 지남' : ''}</div>` : ''}</td><td class="wrap">${esc([...new Set(g.rows.map(x => x.note).filter(Boolean))].join(', '))}</td>
-        <td class="wrap" style="min-width:170px">${hit.map(({ l, y, c }) => `<div>${y + 1}. ${esc(l.item || l.category)} <span style="font-size:12px">${versus(c.diff, c.price)}</span></div>`).join('')}${b.can_edit && free.length ? `<select class="inp sm" data-join="${g.rows[0].id}" aria-label="${esc(quoteName(g))}에 맞출 정산서 품목"><option value="">정산서 품목 고르기</option>${free.map(({ l, y }) => `<option value="${y}">${y + 1}. ${esc([l.item || l.category, String(l.price ?? '') !== '' ? comma(l.price) : ''].filter(Boolean).join(' · '))}</option>`).join('')}</select>` : hit.length ? '' : '<span class="sub">없음</span>'}</td></tr>`;
+        <td class="wrap" style="min-width:170px">${hit.map(({ l, no, c }) => `<div>${no.join(', ')}. ${esc(l.item || l.category)} <span style="font-size:12px">${versus(c.diff, c.price)}</span></div>`).join('')}${b.can_edit && free.length ? `<select class="inp sm" data-join="${g.rows[0].id}" aria-label="${esc(quoteName(g))}에 맞출 정산서 품목"><option value="">정산서 품목 고르기</option>${free.map(({ l, y }) => `<option value="${y}">${y + 1}. ${esc([l.item || l.category, l.serial, String(l.price ?? '') !== '' ? comma(l.price) : ''].filter(Boolean).join(' · '))}</option>`).join('')}</select>` : hit.length ? '' : '<span class="sub">없음</span>'}</td></tr>`;
     }).join('')}</tbody></table>` : '<div class="sub">협력사 견적에 등록된 품목이 없습니다. [협력사 견적 등록]에서 받은 견적서를 넣으면 여기에 나옵니다.</div>';
   }
-  const link = async (l, item_id) => { quotes.links = (await api('/fixed-costs/quotes', { method: 'PUT', body: { partner_id: b.partner_id, line_key: lineKey(l), item_id } })).links; };
+  const link = async (l, item_id) => {
+    const all = rows.map(x => withSpec(x, layout)), keys = linkKeys(l, all);
+    if (!keys) throw new Error('같은 품목명인데 금액이 다른 줄이 있습니다. S/N을 먼저 적으면 대마다 다른 견적과 맞출 수 있습니다.');
+    // 이름으로 기억할 때는 전에 S/N 으로 따로 고른 것을 지워 하나로
+    const byName = keys[0] === lineKey(l), todo = byName ? [[keys[0], item_id], ...keys.slice(1).filter(k => k in quotes.links).map(k => [k, null])] : keys.map(k => [k, item_id]);
+    for (const [line_key, id] of todo) quotes.links = (await api('/fixed-costs/quotes', { method: 'PUT', body: { partner_id: b.partner_id, line_key, item_id: id } })).links;
+  };
   if (quotes) $('[data-qlist]').onchange = async e => {
     const t = e.target.closest('[data-join]');
     if (!t || t.value === '') return;
@@ -213,7 +225,11 @@ function bill(b, quotes, reload, reopen) {
   }
   function sums() {
     const list = nums(), t = total(list);
-    list.forEach((l, y) => { const tr = tbody.rows[y]; const [net, tax0] = line(l.price, l.qty, l.tax), tax = (l.tax || 'add') === 'add' ? Math.trunc(net / 10) : tax0; [['amt', net], ['vat', tax], ['sum', net + tax]].forEach(([k, v]) => { const td = tr.querySelector(`[data-calc=${k}]`); if (td) td.textContent = won(v); }); tr.querySelector('[data-last]').innerHTML = lastCell(rows[y], y); if (quotes) { const c = against(rows[y]); tr.querySelector('[data-quote]').innerHTML = quoteCell(rows[y], y); tr.querySelector('[data-qname]').textContent = c.state === 'match' ? `견적서: ${quoteName(c.quote)}` : ''; } });
+    list.forEach((l, y) => { const tr = tbody.rows[y]; const [net, tax0] = line(l.price, l.qty, l.tax), tax = (l.tax || 'add') === 'add' ? Math.trunc(net / 10) : tax0; [['amt', net], ['vat', tax], ['sum', net + tax]].forEach(([k, v]) => { const td = tr.querySelector(`[data-calc=${k}]`); if (td) td.textContent = won(v); }); tr.querySelector('[data-last]').innerHTML = lastCell(rows[y], y); if (quotes) { const c = against(rows[y]); tr.querySelector('[data-quote]').innerHTML = quoteCell(rows[y], y); tr.querySelector('[data-qname]').textContent = c.state === 'match' ? `견적서: ${quoteName(c.quote)}` : ''; }
+      const s = tr.querySelector('[data-sn]'), e = tr.querySelector('[data-term]'), sn = String(rows[y].serial || '').trim();
+      if (s) s.textContent = sn && rows.some((x, i) => i !== y && String(x.serial || '').trim() === sn) ? 'S/N이 겹칩니다' : '';
+      if (e) e.textContent = { over: '임대 기간 지남', soon: '곧 끝남', '': '' }[term(rows[y].end_on, b.ym)]; });
+    const sp = $('[data-split]'); if (sp) sp.hidden = !(cols.some(c => c.k === 'serial') && rows.some(canSplit));
     if (quotes) drawQuotes();
     if (quotes) { const box = $('[data-vs]'), c = checked(); box.hidden = !c.n; box.className = `notice${c.over.length ? '' : ' navy'}`; box.innerHTML = `<div>${verdict(c)}</div>`; }
     if (!manual) vat.value = comma(t.vat);
@@ -224,14 +240,15 @@ function bill(b, quotes, reload, reopen) {
   function draw() {
     cols = visible(layout, rows);
     thead.innerHTML = `<tr><th></th>${cols.map(c => `<th style="min-width:${c.k === 'price' && quotes ? 124 : c.w}px">${esc(c.name)}</th>`).join('')}<th style="min-width:84px">지난번 단가</th><th></th></tr>`;
-    const LIST = { category: 'fx-cat', item: 'fx-item' }, MAX = { category: 30, item: 100, unit: 100, note: 200 };
+    const LIST = { category: 'fx-cat', item: 'fx-item' }, MAX = { category: 30, item: 100, unit: 100, note: 200, serial: 60 };
     const cell = (l, c) => {
       const num = ['qty', 'price'].includes(c.k), label = `aria-label="${esc(c.name)}"`;
       if (['amt', 'vat', 'sum'].includes(c.k)) return `<td class="r" data-calc="${c.k}"></td>`;
       if (c.k === 'center') return `<td><select class="inp sm" data-k="center" ${label} ${dis}><option value="">회사 공통</option>${[...new Set([...b.centers, ...(l.center ? [l.center] : [])])].map(x => `<option${x === l.center ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select></td>`;
       if (c.k === 'tax') return `<td><select class="inp sm" data-k="tax" ${label} ${dis}>${TAX.map(([k, n]) => `<option value="${k}"${k === (l.tax || 'add') ? ' selected' : ''}>${n}</option>`).join('')}</select></td>`;
+      if (['start_on', 'end_on'].includes(c.k)) return `<td><input type="date" class="inp sm" data-k="${c.k}" value="${esc(l[c.k] ?? '')}" ${label} ${dis}>${c.k === 'end_on' ? '<div data-term class="sub o" style="padding:3px 2px 0"></div>' : ''}</td>`;
       const v = isExtra(c.k) ? l.extra[c.k] : l[c.k];
-      return `<td><input class="inp sm${num ? ' num' : ''}" data-k="${c.k}" value="${esc((num ? comma(v) : v) ?? '')}" autocomplete="off" ${label} ${num ? 'inputmode="decimal"' : `maxlength="${MAX[c.k] || 100}"`} ${LIST[c.k] ? `list="${LIST[c.k]}"` : ''} ${dis}>${c.k === 'item' && quotes ? '<div data-qname class="sub" style="padding:3px 2px 0;white-space:normal"></div>' : ''}${c.k === 'price' && quotes ? '<div data-quote style="text-align:right;font-size:12px;padding:3px 2px 0"></div>' : ''}</td>`;
+      return `<td><input class="inp sm${num ? ' num' : ''}" data-k="${c.k}" value="${esc((num ? comma(v) : v) ?? '')}" autocomplete="off" ${label} ${num ? 'inputmode="decimal"' : `maxlength="${MAX[c.k] || 100}"`} ${LIST[c.k] ? `list="${LIST[c.k]}"` : ''} ${dis}>${c.k === 'item' && quotes ? '<div data-qname class="sub" style="padding:3px 2px 0;white-space:normal"></div>' : ''}${c.k === 'serial' ? '<div data-sn class="sub o" style="padding:3px 2px 0"></div>' : ''}${c.k === 'price' && quotes ? '<div data-quote style="text-align:right;font-size:12px;padding:3px 2px 0"></div>' : ''}</td>`;
     };
     tbody.innerHTML = rows.map((l, y) => `<tr><td class="sub r">${y + 1}</td>${cols.map(c => cell(l, c)).join('')}<td class="r" data-last></td>
       <td class="act">${edit ? `<button type="button" class="btn sm" data-rm="${y}" aria-label="${y + 1}번째 행 삭제">×</button>` : ''}</td></tr>`).join('');
@@ -243,6 +260,7 @@ function bill(b, quotes, reload, reopen) {
   tbody.oninput = onEdit;
   tbody.onclick = e => { const pk = e.target.closest('[data-pick]'); if (pk) { if (b.can_edit) pickQuote(rows[pk.dataset.pick]); return; } const x = e.target.closest('[data-rm]'); if (!x) return; rows.splice(Number(x.dataset.rm), 1); if (!rows.length) rows.push({ qty: 1, tax: 'add', category: layout.category, extra: {} }); dirty = true; draw(); };
   $('[data-row]')?.addEventListener('click', () => { const l = rows.at(-1); rows.push({ extra: {}, category: l?.category || layout.category, center: l?.center || '', tax: l?.tax || 'add', qty: 1 }); dirty = true; draw(); tbody.rows[rows.length - 1].querySelector('[data-k=item]').focus(); });
+  $('[data-split]')?.addEventListener('click', () => { const n = rows.length; rows = splitRows(rows); dirty = true; draw(); toast(`${n}줄을 ${rows.length}줄로 나눴습니다. S/N과 임대 기간을 적고 저장하세요.`); });
   /* 전월이나 고른 달의 품목을 이 달로 가져옴 (12-31 사용자). 붙인 파일과 메모는 달마다 다른 것이라 가져오지 않고, 저장해야 남음 */
   $('[data-pull]')?.addEventListener('click', () => {
     const [y, mo] = b.ym.split('-').map(Number), before = mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, '0')}`;
@@ -256,12 +274,13 @@ function bill(b, quotes, reload, reopen) {
       t.disabled = true;
       try {
         rows = fresh((await api('/fixed-costs/bill', { query: { ym: t.dataset.ym, partner_id: b.partner_id } })).lines);
+        if (byUnit()) rows = splitRows(rows);
         fill(); manual = false; dirty = true;
         p.close(); draw(); toast(`${ymText(t.dataset.ym)} 품목을 불러왔습니다. 정산서와 맞춰 본 뒤 저장하세요.`);
       } catch (err) { t.disabled = false; toast(words(err), true); }
     });
   });
-  $('[data-layout]')?.addEventListener('click', () => editLayout(b, layout, kinds[0] || '', got => { layout = got; rows.forEach(l => { l.category ||= layout.category; }); draw(); }));
+  $('[data-layout]')?.addEventListener('click', () => editLayout(b, layout, kind, got => { layout = got; rows.forEach(l => { l.category ||= layout.category; }); draw(); }));
   $('[data-memo]').oninput = () => { dirty = true; };
   vat.oninput = () => { liveComma(vat); manual = true; dirty = true; sums(); };
   vat.onchange = () => { if (!vat.value.trim()) { manual = false; sums(); } };

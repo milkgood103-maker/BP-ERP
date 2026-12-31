@@ -28,7 +28,7 @@ class FixedController
     /** 브라우저에서 바로 여는 형식. 나머지는 내려받기만 */
     private const INLINE = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
     /** fixed-layout.js BASE 와 같게 */
-    private const COLUMNS = ['category', 'item', 'center', 'qty', 'unit', 'price', 'tax', 'amt', 'vat', 'sum', 'note'];
+    private const COLUMNS = ['category', 'item', 'serial', 'start_on', 'end_on', 'center', 'qty', 'unit', 'price', 'tax', 'amt', 'vat', 'sum', 'note'];
     private const EXTRA = '/^x([1-9]|1[0-2])$/D';
     private const NAME = "COALESCE(NULLIF(p.short_name, ''), p.name)";
 
@@ -331,14 +331,23 @@ class FixedController
             }
             $r = is_array($r) ? array_filter($r, 'is_scalar') : [];
             $l = ['category' => Input::str($r, 'category', 30), 'item' => Input::str($r, 'item', 100), 'center' => Input::str($r, 'center', 100), 'unit' => Input::str($r, 'unit', 100), 'note' => Input::str($r, 'note', 200),
+                'serial' => Input::str($r, 'serial', 60), 'start_on' => Input::str($r, 'start_on', 10), 'end_on' => Input::str($r, 'end_on', 10),
                 'tax' => isset(FixedMath::TAX[$r['tax'] ?? '']) ? $r['tax'] : 'add'];
             [$price, $qty] = [$clean($r['price'] ?? ''), $clean($r['qty'] ?? '')];
-            if ($price === '' && $l['item'] === null && $l['note'] === null && $l['category'] === null && !$extra) {
+            if ($price === '' && $l['item'] === null && $l['note'] === null && $l['category'] === null && $l['serial'] === null && !$extra) {
                 continue; // 빈 행
             }
             $at = ($i + 1) . '번째 행: ';
             if ($l['category'] === null) {
                 throw HttpException::validation(['lines' => $at . '구분을 적어 주세요. (예: 지게차, 파레트, 복합기, 식대)']);
+            }
+            foreach (['start_on' => '시작일', 'end_on' => '종료일'] as $k => $n) {
+                if ($l[$k] !== null && (!preg_match('/^(20\d\d)-(\d\d)-(\d\d)$/D', $l[$k], $d) || !checkdate((int)$d[2], (int)$d[3], (int)$d[1]))) {
+                    throw HttpException::validation(['lines' => $at . $n . '을 확인해 주세요.']);
+                }
+            }
+            if ($l['start_on'] && $l['end_on'] && $l['end_on'] < $l['start_on']) {
+                throw HttpException::validation(['lines' => $at . '종료일이 시작일보다 빠릅니다.']);
             }
             if ($price !== '' && !preg_match('/^-?\d{1,11}(\.\d{1,2})?$/', $price)) {
                 throw HttpException::validation(['lines' => $at . '단가는 숫자로 적어 주세요. 소수는 둘째 자리까지입니다.']);
@@ -384,7 +393,7 @@ class FixedController
     private static function lines(int $id): array
     {
         return array_map(fn($l) => ['qty' => (float)$l['qty'], 'price' => $l['price'] === null ? null : (float)$l['price'], 'extra' => (object)(json_decode((string)$l['extra'], true) ?: [])] + $l,
-            Db::all('SELECT category, item, center, qty, unit, price, tax, note, extra FROM fixed_cost_lines WHERE bill_id = ? ORDER BY sort, id', [$id]));
+            Db::all('SELECT category, item, serial, start_on, end_on, center, qty, unit, price, tax, note, extra FROM fixed_cost_lines WHERE bill_id = ? ORDER BY sort, id', [$id]));
     }
 
     /** 품목을 불러올 수 있는 이 업체의 다른 달 (12-31 사용자) */
@@ -421,10 +430,10 @@ class FixedController
         if (!Auth::isInternal()) {
             throw new HttpException(403, '권한이 없습니다.');
         }
-        try { // 업로드 뒤 setup.php(167) 전
-            Db::value('SELECT 1 FROM fixed_cost_layouts LIMIT 1');
+        try { // 업로드 뒤 setup.php(169) 전
+            Db::value('SELECT serial FROM fixed_cost_lines LIMIT 1');
         } catch (\PDOException $e) {
-            throw $e->getCode() === '42S02' ? new HttpException(409, '프로그램 업데이트(setup.php)를 마친 뒤 쓸 수 있습니다.') : $e;
+            throw in_array($e->getCode(), ['42S02', '42S22'], true) ? new HttpException(409, '프로그램 업데이트(setup.php)를 마친 뒤 쓸 수 있습니다.') : $e;
         }
     }
 

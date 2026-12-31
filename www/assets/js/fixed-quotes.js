@@ -3,6 +3,16 @@ const flat = s => String(s ?? '').replace(/\s+/g, '').toLowerCase();
 /** 직원이 고른 견적을 기억하는 이름. 센터는 넣지 않음(같은 품목이면 센터가 달라도 견적은 하나), 자유롭게 적는 메모도 넣지 않음 */
 export const lineKey = l => [l.category, l.item].map(x => flat(x).replace(/\|/g, '/')).join('|');
 
+/** 이름이 같아도 S/N 이 있으면 대마다 다른 견적을 기억할 수 있음 */
+export const unitKey = l => flat(l.serial) ? `${lineKey(l)}|#${flat(l.serial).replace(/\|/g, '/')}` : '';
+/** 고른 견적을 기억할 이름들. 같은 이름인데 단가가 다른 줄이 있으면 단가가 같은 줄끼리만 S/N 으로, 아니면 이름 하나로. S/N 이 없어 나눌 수 없으면 null */
+export function linkKeys(l, rows) {
+  const same = rows.filter(x => lineKey(x) === lineKey(l)), won = x => price(x);
+  if (same.every(x => won(x) === won(l))) return [lineKey(l), ...same.map(unitKey).filter(k => k)];
+  const mine = same.filter(x => won(x) === won(l)).map(unitKey);
+  return mine.every(k => k) ? mine : null;
+}
+
 const NOISE = new Set(['임대', '임대료', '렌탈', '렌탈료', '대여', '월']);
 /** "전동 1.5톤 리치" 와 품목 "전동리치"가 아닌 "리치 전동" + 규격 "1.5t" 를 같게: 낱말의 순서와 톤 표기는 보지 않음 */
 export function words(text, category = '') {
@@ -34,6 +44,9 @@ export function score(l, g) {
 function auto(l, groups) {
   const a = words(l.item, l.category).sort().join('|');
   const list = groups.filter(g => g.mine && sameCategory(l.category, g.category) && words(`${g.item} ${g.spec ?? ''}`, g.category).sort().join('|') === a);
+  const now = price(l), fits = g => g.rows.some(x => x.price === now);
+  // 이름은 맞아도 단가가 다르고, 단가가 꼭 맞는 다른 견적이 있으면 직원이 고름
+  if (list.length === 1 && now != null && !fits(list[0]) && groups.some(g => g.mine && sameCategory(l.category, g.category) && fits(g))) return null;
   return a && list.length === 1 ? list[0] : null;
 }
 /**
@@ -41,7 +54,7 @@ function auto(l, groups) {
  * 한 견적에 조건이 다른 단가가 여럿이면 정산서와 같은 것, 없으면 가장 낮은 것
  */
 export function compare(l, groups, links) {
-  const ref = links[lineKey(l)];
+  const ref = links[unitKey(l)] ?? links[lineKey(l)];
   if (ref === '') return { state: 'off' };
   const linked = ref && groups.find(g => g.ref === ref), g = linked || auto(l, groups);
   if (!g) return { state: groups.some(x => x.mine || sameCategory(l.category, x.category)) ? 'pick' : 'none' };

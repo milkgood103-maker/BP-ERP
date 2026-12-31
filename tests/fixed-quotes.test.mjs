@@ -1,5 +1,5 @@
 // node tests/fixed-quotes.test.mjs
-import { compare, groupQuotes, lineKey, quoteList, sameFirm, words } from '../www/assets/js/fixed-quotes.js';
+import { compare, groupQuotes, lineKey, linkKeys, quoteList, sameFirm, words } from '../www/assets/js/fixed-quotes.js';
 
 let bad = 0;
 const check = (name, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) bad++; console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : ' → ' + JSON.stringify(got)}`); };
@@ -28,4 +28,11 @@ check('이름이 이어지는 업체', [sameFirm('KPP_지게차', 'KPP'), sameFi
 const g = (ref, x) => groupQuotes([q(ref, 1, { vendor: '다른곳', mine: false, ...x })], '2026-12')[0], pickList = (gs, used) => { const r = quoteList(gs, 'KPP_지게차', '지게차', used); return [r.from, r.list.map(x => x.ref).join('')]; };
 check('견적 품목: 이 업체 것과 맞춘 것', pickList([g('a', { mine: true }), g('b', {}), g('c', {})], ['c']), ['mine', 'ca']);
 check('견적 품목: 없으면 이름이 이어지는 곳, 그다음 같은 구분', [pickList([g('a', { vendor: 'KPP' }), g('b', {})]), pickList([g('b', {}), g('c', { category: '택배비' })]), pickList([g('c', { category: '택배비' })])], [['near', 'a'], ['kind', 'b'], ['none', '']]);
+check('명세서 이름 붙여 쓰기', run(l({ item: '전동1.5톤리치' }), [q('a', 350000)]), ['match', 350000, 10000]);
+check('단가가 꼭 맞는 다른 견적이 있으면 직원이 고름', run(l({ item: '전동2톤리치', price: 380000 }), [q('a', 410000, { spec: '2톤' }), q('b', 380000, { spec: '1.8톤' })]), ['pick', undefined, undefined]);
+const u = (serial, price) => l({ item: '전동2톤리치', serial, price }), key2 = lineKey(u('', 0));
+check('기억: 단가가 모두 같으면 이름으로', linkKeys(u('A', 1), [u('A', 1), u('', 1)]), [key2, `${key2}|#a`]);
+check('기억: 단가가 다르면 같은 단가의 S/N 으로', linkKeys(u('A', 1), [u('A', 1), u('B', 1), u('C', 2)]), [`${key2}|#a`, `${key2}|#b`]);
+check('기억: 단가가 다른데 S/N 이 없으면 못 나눔', linkKeys(u('', 1), [u('', 1), u('C', 2)]), null);
+check('S/N 으로 고른 것이 이름보다 먼저', run(u('A', 380000), [q('a', 410000), q('b', 380000)], { [key2]: 'a', [`${key2}|#a`]: 'b' }), ['match', 380000, 0]);
 process.exit(bad ? 1 : 0);
