@@ -1,7 +1,7 @@
 // 견적 등록 (12-22 사용자, 엑셀 "고객사별 견적 관리 내역" 참조): 목록 · 작성(항목별 단가 + 원가·손익) · 견적서 미리보기/인쇄(PDF)
 // 항목별 칸은 서버(Modules/Quote/Sections.php)가 알려 준 대로 그림. 원가 칸은 quote.cost 권한만 내려옴
 import { api, can, esc, fail, icon, modal, nameOptions, state, toast, today, won } from '../core.js';
-import { bindSuggest, joinAddress } from '../address.js';
+import { bindSuggest, joinAddress, roadFirst } from '../address.js';
 import { askContract } from './contracts.js';
 import { editPartner } from './partners.js';
 import { bindSignature, signatureField } from '../signature.js';
@@ -93,13 +93,15 @@ const autoRules = meta => ({
   handling: [['operator', r => n(r.price) == null ? null : Math.ceil(tidy(r.price * 0.98 / 500)) * 500], ['sub', r => n(r.operator) == null ? null : Math.floor(tidy(r.operator * 0.75 / 1000)) * 1000]],
   transport: [
     ['trip', r => r.dest ? '1회전' : null],
-    ['address', r => { const c = meta.centers.find(x => x.name === r.dest); return c ? joinAddress(c.address, c.address_detail) : null; }],
+    ['address', r => { const c = meta.centers.find(x => x.name === r.dest); return c ? centerAddress(c) : null; }],
   ],
 });
+/** 센터의 세부주소: 고르는 목록에 보이는 것과 같게 도로명 먼저 */
+const centerAddress = c => joinAddress(roadFirst(c)[0], c.address_detail);
 /** 이름만 적혀 어느 센터인지 모르는 하차지면 그 이름의 센터들 (12-31 사용자: 같은 이름의 센터가 여러 곳이면 고르게) */
 const twins = (meta, name) => name && !meta.centers.some(c => c.name === name) ? meta.centers.filter(c => c.base === name) : [];
 /** 이름만 적힌 줄도 세부주소가 그중 한 곳과 같으면 그 센터로 */
-const settleDest = (meta, r) => { const hit = twins(meta, r.dest).filter(c => joinAddress(c.address, c.address_detail) === r.address); if (hit.length === 1) r.dest = hit[0].name; };
+const settleDest = (meta, r) => { const hit = twins(meta, r.dest).filter(c => [c.address, c.address_alt].some(a => a && joinAddress(a, c.address_detail) === r.address)); if (hit.length === 1) r.dest = hit[0].name; };
 const MARGINS = {
   install: [['지방 손익', r => margin(r.local, r.local_base)], ['제주 손익', r => margin(r.jeju, r.jeju_base)]],
   parcel: [['택배 손익', r => margin(r.fee, r.cost)]],
@@ -304,7 +306,7 @@ async function editor(page, actions, idText) {
         tbody.querySelectorAll(`[data-x="${x}"]`).forEach(inp => {
           const y = Number(inp.closest('tr').dataset.y);
           markDest(inp, list[y]);
-          bindSuggest(inp, meta.centers, true, p => { list[y].address = joinAddress(p.address, p.address_detail); refresh(y); markDest(inp, list[y]); }); // 고른 센터의 주소로
+          bindSuggest(inp, meta.centers, true, p => { list[y].address = centerAddress(p); refresh(y); markDest(inp, list[y]); }); // 고른 센터의 주소로
         });
       }
       const chip = page.querySelector(`[data-open="${cur}"] small`);
@@ -489,7 +491,7 @@ async function editor(page, actions, idText) {
         const [name, region] = place(s, 'd'), c = meta.centers.find(x => Number(x.id) === Number(s.dest_center_id));
         for (const t of [...s.tons].sort((a, b) => order(a) - order(b))) {
           const hauls = cost ? (s.haul_carriers || []).filter(h => t.subs?.[h.id] != null).slice(0, 2) : [];
-          add.push({ dest: c?.name || name || region, address: c ? [c.address, c.address_detail].filter(Boolean).join(' ') : region, ton: t.vehicle_type, trip: '1회전', price: price(s, t),
+          add.push({ dest: c?.name || name || region, address: c ? centerAddress(c) : region, ton: t.vehicle_type, trip: '1회전', price: price(s, t),
             haul1: hauls[0]?.name, haul1_price: hauls[0] && t.subs[hauls[0].id], haul2: hauls[1]?.name, haul2_price: hauls[1] && t.subs[hauls[1].id] });
         }
         const [oName, oRegion] = place(s, 'o'), line = `- 출발지 : ${[oName, oRegion].filter(Boolean).join(' / ')}`;
