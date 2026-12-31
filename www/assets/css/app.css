@@ -688,3 +688,11 @@ body.m [data-contract] .bh { flex-wrap: wrap; } body.m [data-contract] .bh > spa
 /* 수송 단가 목록: 상차지 → 시도 제목, 시·군 제목, 그 아래 구·읍면동·센터 (12-31) */
 .t tr.rt-head td { background: var(--navy-l); color: var(--navy); text-align: left; } .t tr.rt-city td { background: #F8FAFC; text-align: left; }
 .t tr.rt-child td.rt-dest > .stack { padding-left: 14px; border-left: 2px solid #D6E0F5; }
+/* 노선 하나에 고객사 단가 여러 줄 (12-31) */
+.t.rt td { vertical-align: top; } .t.rt td[rowspan] { background: #fff; } .t.rt .rt-route:hover td { background: #F8FAFC; }
+.rt-lines { margin-top: 14px; padding: 12px 14px; border: 1px solid #D6E0F5; border-radius: 10px; background: var(--navy-ll); }
+.rt-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; } .rt-tabs [aria-pressed=true] { background: var(--navy); border-color: var(--navy); color: #fff; }
+.t.rt-form th.rt-c { text-align: center; } .t.rt-form .rt-own { border-left: 2px solid #D6E0F5; }
+.rt-clash { display: flex; gap: 4px; margin-top: 4px; justify-content: flex-end; } .rt-clash .btn { height: 26px; color: var(--orange); border-color: var(--orange-b); }
+.rt-ck { display: flex; align-items: center; gap: 8px; }
+.t.rt tbody tr:last-child td, .t.rt td[rowspan] { border-bottom: 1px solid var(--line, #E5E9F0); }

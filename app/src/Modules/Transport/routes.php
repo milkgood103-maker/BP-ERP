@@ -102,12 +102,16 @@ $router->add('DELETE', "$t/rates/{id}", [App\Modules\Transport\RateController::c
 $router->add('GET', "$t/rate-sets", [App\Modules\Transport\RateSetController::class, 'index'], 'transport.amount.sale');
 $router->add('GET', "$t/rate-sets/carrier-prices", [App\Modules\Transport\RateSetController::class, 'carrierPrices'], 'transport.amount.purchase');
 $router->add('GET', "$t/rate-sets/conflicts", [App\Modules\Transport\RateSetController::class, 'conflicts'], 'transport.amount.purchase');
+// 노선 하나에 고객사·1차 협력사 단가 여러 줄 (12-31 사용자)
+$router->add('GET', "$t/rate-routes", [App\Modules\Transport\RateRouteController::class, 'index'], 'transport.amount.sale');
+$router->add('GET', "$t/rate-routes/find", [App\Modules\Transport\RateRouteController::class, 'find'], 'transport.rate.edit');
+$router->add('GET', "$t/rate-routes/{id}", [App\Modules\Transport\RateRouteController::class, 'show'], 'transport.amount.sale');
+$router->add('POST', "$t/rate-routes", [App\Modules\Transport\RateRouteController::class, 'store'], 'transport.rate.edit');
+$router->add('POST', "$t/rate-routes/apply", [App\Modules\Transport\RateRouteController::class, 'apply'], 'transport.rate.edit');
+$router->add('PUT', "$t/rate-routes/{id}", [App\Modules\Transport\RateRouteController::class, 'update'], 'transport.rate.edit');
+$router->add('DELETE', "$t/rate-routes/{id}", [App\Modules\Transport\RateRouteController::class, 'destroy'], 'transport.rate.edit');
 $router->add('GET', "$t/rate-rules", [App\Modules\Transport\RateRules::class, 'show'], 'transport.amount.purchase');
 $router->add('PUT', "$t/rate-rules", [App\Modules\Transport\RateRules::class, 'save'], 'transport.rate.edit');
-$router->add('GET', "$t/rate-sets/{id}", [App\Modules\Transport\RateSetController::class, 'show'], 'transport.amount.sale');
-$router->add('POST', "$t/rate-sets", [App\Modules\Transport\RateSetController::class, 'store'], 'transport.rate.edit');
-$router->add('PUT', "$t/rate-sets/{id}", [App\Modules\Transport\RateSetController::class, 'update'], 'transport.rate.edit');
-$router->add('DELETE', "$t/rate-sets/{id}", [App\Modules\Transport\RateSetController::class, 'destroy'], 'transport.rate.edit');
 $router->add('PUT', "$t/dispatches/{id}/extras", [App\Modules\Transport\DispatchController::class, 'saveExtrasOnly'], 'transport.dispatch.edit');
 // 자주쓰는 배차 (12-22 사용자)
 $router->add('GET', "$t/dispatch-templates", [App\Modules\Transport\TemplateController::class, 'index'], 'transport.dispatch.view');

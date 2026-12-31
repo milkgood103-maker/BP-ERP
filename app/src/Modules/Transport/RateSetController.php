@@ -13,21 +13,23 @@ use App\Core\Request;
 use App\Modules\Core\CenterController;
 
 /**
- * 수송 단가 (12-21 사용자 요청): 고객사 + 상차지·경유지·하차지 + 1차 협력사 + 수송협력사(여러 곳) + 톤수별 단가 한 묶음.
+ * 수송 단가의 고객사 줄 (rate_sets, 12-21 사용자 요청): 고객사 + 상차지·경유지·하차지 + 1차 협력사 + 수송협력사(여러 곳) + 톤수별 단가 한 묶음.
+ * 등록·수정은 노선 단위로 RateRouteController 가 함 (12-31 사용자: 노선은 하나, 그 안에 고객사·1차 협력사 단가). 여기는 조회와 줄 하나의 검사·저장.
  * 저장은 단가표(transport_rates)에 톤수마다 매출 줄(고객사 단가)·매입 줄(1차 협력사 단가)로 나눠 넣고,
  * 수송협력사 단가는 매입 줄에 딸린 transport_rate_subs 에 넣음 (1차가 실제 운송사에 주는 금액, 우리 매입에는 안 더함).
  * 배차 단가 찾기는 RateService 가 센터 → 읍면동 → 시군구 → 시도 순, 정방향 → 역방향 순으로 고름.
  */
 class RateSetController
 {
-    public function index(Request $req): array
+    /** 목록 조회 조건 (노선 목록과 같이 씀). null = 볼 수 있는 것이 없음 @return array{0:string,1:array}|null */
+    public static function filter(Request $req): ?array
     {
         $where = 's.active = 1';
         $p = [];
         // 외부 고객사 계정은 자기 회사 묶음만
         if ($scope = Auth::scope()) {
             if ($scope[0] !== 'customer') {
-                return ['items' => []];
+                return null;
             }
             $where .= ' AND s.customer_id = ?';
             $p[] = $scope[1];
@@ -65,6 +67,15 @@ class RateSetController
             $where .= ' AND (' . implode(' OR ', $fw) . ')';
             array_push($p, ...$pf);
         }
+        return [$where, $p];
+    }
+
+    public function index(Request $req): array
+    {
+        [$where, $p] = self::filter($req) ?? [null, []];
+        if ($where === null) {
+            return ['items' => []];
+        }
         $sets = Db::all(
             "SELECT s.*, c.name AS customer_name, fc.name AS first_carrier_name, COALESCE(cp.short_name, cp.name) AS contract_name FROM rate_sets s
              LEFT JOIN partners cp ON cp.id = s.contract_partner_id
@@ -74,9 +85,10 @@ class RateSetController
         );
         $canBuy = Auth::can('transport.amount.purchase');
         $names = array_column(Db::all('SELECT id, name FROM carriers'), 'name', 'id');
+        $tons = self::tonRows(array_column($sets, 'id'), $canBuy);
         foreach ($sets as &$s) {
-            $s = $this->present($s, $names, $canBuy);
-            $s['tons'] = $this->tonRows((int)$s['id'], $canBuy);
+            $s = self::present($s, $names, $canBuy);
+            $s['tons'] = $tons[(int)$s['id']] ?? [];
         }
         return ['items' => $sets];
     }
@@ -91,15 +103,15 @@ class RateSetController
             throw new HttpException(403, '권한이 없습니다.');
         }
         $in = $_GET;
-        [, $oc, $os, $osg, $od] = $this->place($in, 'origin', 'origin_');
-        [, $dc, $ds, $dsg, $dd] = $this->place($in, 'destination', 'dest_');
+        [, $oc, $os, $osg, $od] = self::place($in, 'origin', 'origin_');
+        [, $dc, $ds, $dsg, $dd] = self::place($in, 'destination', 'dest_');
         $vias = array_values(array_filter(array_map('trim', explode('|', (string)($in['waypoints'] ?? ''))), 'strlen'));
         $key = self::routeKey(['origin_center_id' => $oc, 'origin_sido' => $os, 'origin_sigungu' => $osg, 'origin_dong' => $od,
             'dest_center_id' => $dc, 'dest_sido' => $ds, 'dest_sigungu' => $dsg, 'dest_dong' => $dd, 'waypoints' => $vias ? implode('|', $vias) : null]);
-        $skip = array_map('intval', array_filter(explode(',', (string)($in['exclude'] ?? ''))));
+        $skip = (int)($in['exclude'] ?? 0); // 고치는 중인 노선
         $out = [];
         foreach (self::carrierEntries() as $e) {
-            if ($e['key'] === $key && !in_array($e['set_id'], $skip, true)) {
+            if ($e['key'] === $key && (!$skip || $e['route_id'] !== $skip)) {
                 unset($e['key']);
                 $out[] = $e;
             }
@@ -127,7 +139,7 @@ class RateSetController
             }
             usort($g, fn($a, $b) => $a['amount'] <=> $b['amount']);
             $out[] = ['kind' => $g[0]['kind'], 'carrier_name' => $g[0]['carrier_name'], 'vehicle_type' => $g[0]['vehicle_type'], 'route' => $g[0]['route'],
-                'items' => array_map(fn($e) => ['set_id' => $e['set_id'], 'customer_name' => $e['customer_name'], 'amount' => $e['amount']], $g)];
+                'items' => array_map(fn($e) => ['route_id' => $e['route_id'], 'customer_name' => $e['customer_name'], 'amount' => $e['amount']], $g)];
         }
         return ['items' => $out];
     }
@@ -164,6 +176,7 @@ class RateSetController
         }
         $sets = array_values($latest);
         $byId = array_column($sets, null, 'id');
+        $has = [];
         $names = array_column(Db::all('SELECT id, name FROM carriers'), 'name', 'id');
         $out = [];
         $rows = Db::all("SELECT id, set_id, carrier_id, vehicle_type, amount FROM transport_rates
@@ -176,13 +189,23 @@ class RateSetController
         }
         foreach ($rows as $r) {
             $s = $byId[$r['set_id']];
-            $base = ['key' => self::routeKey($s), 'set_id' => (int)$s['id'], 'customer_name' => $s['customer_name'] ?? '공통',
+            $base = ['key' => self::routeKey($s), 'set_id' => (int)$s['id'], 'route_id' => (int)$s['route_id'], 'customer_name' => $s['customer_name'] ?? '공통',
                 'origin' => (string)$s['origin'], 'origin_center_id' => (int)$s['origin_center_id'], 'destination' => (string)$s['destination'], 'dest_center_id' => (int)$s['dest_center_id'],
                 'has_via' => (string)$s['waypoints'] !== '', 'customer_id' => (int)$s['customer_id'],
                 'vehicle_type' => (string)$r['vehicle_type'], 'route' => trim($s['origin'] . ' → ' . ($s['waypoints'] ? str_replace('|', ' → ', $s['waypoints']) . ' → ' : '') . $s['destination'])];
             $out[] = $base + ['kind' => 'first', 'carrier_id' => (int)$r['carrier_id'], 'carrier_name' => $names[$r['carrier_id']] ?? '', 'amount' => (int)$r['amount']];
             foreach ($subs[(int)$r['id']] ?? [] as $x) {
                 $out[] = $base + ['kind' => 'haul', 'carrier_id' => (int)$x['carrier_id'], 'carrier_name' => $names[$x['carrier_id']] ?? '', 'amount' => (int)$x['amount']];
+                $has[$s['route_id'] . '#' . $x['carrier_id'] . '#' . $r['vehicle_type']] = true;
+            }
+        }
+        // 1차 단가가 없어 고객사 줄에 딸리지 못한 노선 공통 운임
+        foreach (Db::all('SELECT p.carrier_id, p.vehicle_type, p.amount, r.* FROM rate_route_prices p JOIN rate_routes r ON r.id = p.route_id WHERE r.active = 1 AND p.carrier_id > 0') as $x) {
+            if (empty($has[$x['id'] . '#' . $x['carrier_id'] . '#' . $x['vehicle_type']])) {
+                $out[] = ['key' => self::routeKey($x), 'set_id' => 0, 'route_id' => (int)$x['id'], 'customer_name' => '공통',
+                    'origin' => (string)$x['origin'], 'origin_center_id' => (int)$x['origin_center_id'], 'destination' => (string)$x['destination'], 'dest_center_id' => (int)$x['dest_center_id'],
+                    'has_via' => (string)$x['waypoints'] !== '', 'customer_id' => 0, 'vehicle_type' => (string)$x['vehicle_type'], 'route' => trim($x['origin'] . ' → ' . $x['destination']),
+                    'kind' => 'haul', 'carrier_id' => (int)$x['carrier_id'], 'carrier_name' => $names[$x['carrier_id']] ?? '', 'amount' => (int)$x['amount']];
             }
         }
         return $out;
@@ -230,136 +253,9 @@ class RateSetController
         return $out;
     }
 
-    public function show(Request $req): array
-    {
-        $s = Db::one('SELECT s.*, c.name AS customer_name, (SELECT COALESCE(cp.short_name, cp.name) FROM partners cp WHERE cp.id = s.contract_partner_id) AS contract_name FROM rate_sets s LEFT JOIN customers c ON c.id = s.customer_id WHERE s.id = ?', [$req->id()])
-            ?? throw new HttpException(404, '단가가 없습니다.');
-        if (($scope = Auth::scope()) && ($scope[0] !== 'customer' || (int)$s['customer_id'] !== (int)$scope[1])) {
-            throw new HttpException(404, '단가가 없습니다.');
-        }
-        $canBuy = Auth::can('transport.amount.purchase');
-        $out = $this->present($s, array_column(Db::all('SELECT id, name FROM carriers'), 'name', 'id'), $canBuy);
-        $out['tons'] = $this->tonRows((int)$s['id'], $canBuy);
-        $out['group_origins'] = $s['group_id']
-            ? array_column(Db::all('SELECT origin FROM rate_sets WHERE group_id = ? AND id <> ? AND active = 1 ORDER BY id', [$s['group_id'], $s['id']]), 'origin')
-            : [];
-        return $out;
-    }
-
-    public function store(Request $req): array
-    {
-        $in = $req->input();
-        [$set, $tons] = $this->validate($in, null);
-        $all = [[$set, $tons]];
-        // 상차지 여러 곳: 같은 하차지·단가로 상차지마다 묶음 하나씩
-        $seen = [mb_strtolower((string)$set['origin'])];
-        foreach (array_slice(is_array($in['extra_origins'] ?? null) ? $in['extra_origins'] : [], 0, 19) as $o) {
-            $name = trim((string)($o['origin'] ?? ''));
-            if ($name === '' || in_array(mb_strtolower($name), $seen, true)) {
-                continue;
-            }
-            $seen[] = mb_strtolower($name);
-            $x = ['origin' => $name, 'origin_sido' => $o['origin_sido'] ?? '', 'origin_sigungu' => $o['origin_sigungu'] ?? '', 'origin_dong' => $o['origin_dong'] ?? ''] + $in;
-            try {
-                $all[] = $this->validate($x, null);
-            } catch (HttpException $e) {
-                throw HttpException::validation(['extra_origins' => "상차지 '{$name}': " . ($e->fields['origin'] ?? reset($e->fields) ?: $e->getMessage())]);
-            }
-        }
-        $ids = Db::transaction(function () use ($all) {
-            $ids = [];
-            foreach ($all as [$set, $tons]) {
-                $id = Db::insert('rate_sets', $set + ['created_by' => Auth::id()]);
-                $this->writeRates($id, $set, $tons, true);
-                $ids[] = $id;
-            }
-            if (count($ids) > 1) {
-                Db::query('UPDATE rate_sets SET group_id = ? WHERE id IN (' . implode(',', array_map('intval', $ids)) . ')', [$ids[0]]);
-            }
-            return $ids;
-        });
-        foreach ($all as $i => [$set, $tons]) {
-            Audit::log('transport', 'rate_set', $ids[$i], 'create', $set + ['tons' => $tons]);
-        }
-        return ['id' => $ids[0], 'ids' => $ids];
-    }
-
-    public function update(Request $req): array
-    {
-        $id = $req->id();
-        $before = Db::one('SELECT * FROM rate_sets WHERE id = ?', [$id]) ?? throw new HttpException(404, '단가가 없습니다.');
-        $in = $req->input();
-        // 고객사 단가는 매출 권한이 있어야 볼 수 있으므로, 못 보는 금액을 덮어쓰지 않게 고치기도 매출 권한 필요
-        if (!Auth::can('transport.amount.sale')) {
-            throw new HttpException(403, '매출 권한이 있어야 수송 단가를 고칠 수 있습니다.');
-        }
-        $canBuy = Auth::can('transport.amount.purchase');
-        // 상차지 여러 곳을 한 번에 넣은 묶음: 금액·하차지·협력사 등은 묶인 상차지에도 함께 (상차지는 각자 그대로)
-        $members = [[$before, $in]];
-        if ($before['group_id']) {
-            foreach (Db::all('SELECT * FROM rate_sets WHERE group_id = ? AND id <> ? AND active = 1', [$before['group_id'], $id]) as $sib) {
-                $members[] = [$sib, ['origin' => $sib['origin'], 'origin_sido' => $sib['origin_sido'], 'origin_sigungu' => $sib['origin_sigungu'], 'origin_dong' => $sib['origin_dong']] + $in];
-            }
-        }
-        $todo = [];
-        foreach ($members as $i => [$b, $x]) {
-            try {
-                [$set, $tons] = $this->validate($x, $b);
-            } catch (HttpException $e) {
-                if ($i === 0) {
-                    throw $e;
-                }
-                throw HttpException::validation(['tons' => "함께 묶인 상차지 '{$b['origin']}': " . (reset($e->fields) ?: $e->getMessage())]);
-            }
-            // 매입 권한이 없으면 협력사·매입 단가는 저장돼 있던 그대로
-            if (!$canBuy) {
-                $set['first_carrier_id'] = $b['first_carrier_id'];
-                $set['haul_carrier_ids'] = $b['haul_carrier_ids'];
-            }
-            $todo[] = [(int)$b['id'], $b, $set, $tons];
-        }
-        Db::transaction(function () use ($todo, $canBuy) {
-            foreach ($todo as [$sid, , $set, $tons]) {
-                Db::update('rate_sets', $set + ['updated_at' => date('Y-m-d H:i:s')], $sid);
-                $this->clearRates($sid, $canBuy);
-                $this->writeRates($sid, $set, $tons, $canBuy);
-                if (!$canBuy || !self::canTarget()) {
-                    // 남겨 둔 매입·목표단가 줄도 고객사·구간·기간은 새 값으로 (새로 쓴 줄은 이미 같은 값)
-                    Db::query(
-                        "UPDATE transport_rates SET customer_id = ?, origin_center_id = ?, dest_center_id = ?, origin_sido = ?, origin_sigungu = ?, origin_dong = ?,
-                           dest_sido = ?, dest_sigungu = ?, dest_dong = ?, waypoints = ?, valid_from = ?, valid_to = ?, updated_at = NOW()
-                         WHERE set_id = ? AND rate_type IN ('purchase', 'target') AND active = 1",
-                        [$set['customer_id'], $set['origin_center_id'], $set['dest_center_id'], $set['origin_sido'], $set['origin_sigungu'], $set['origin_dong'],
-                            $set['dest_sido'], $set['dest_sigungu'], $set['dest_dong'], $set['waypoints'], $set['valid_from'], $set['valid_to'], $sid]
-                    );
-                }
-            }
-        });
-        foreach ($todo as [$sid, $b, $set, $tons]) {
-            Audit::log('transport', 'rate_set', $sid, 'update', Audit::diff($b, $set) + ['tons' => $tons]);
-        }
-        return ['ok' => true, 'count' => count($todo)];
-    }
-
-    public function destroy(Request $req): array
-    {
-        $id = $req->id();
-        Db::one('SELECT id FROM rate_sets WHERE id = ?', [$id]) ?? throw new HttpException(404, '단가가 없습니다.');
-        if (!Auth::can('transport.amount.purchase')) {
-            throw new HttpException(403, '매입 단가가 함께 지워지므로 매입 권한이 있어야 삭제할 수 있습니다.');
-        }
-        Db::transaction(function () use ($id) {
-            $this->clearRates($id, true);
-            Db::query('UPDATE transport_rates SET active = 0, updated_at = NOW() WHERE set_id = ? AND active = 1', [$id]); // 남은 줄(목표단가 등)도 사용 중지
-            Db::query('UPDATE rate_sets SET active = 0, updated_at = NOW() WHERE id = ?', [$id]);
-        });
-        Audit::log('transport', 'rate_set', $id, 'delete', null);
-        return ['ok' => true];
-    }
-
     // ───────────────────────── 내부 도우미 ─────────────────────────
 
-    private function present(array $s, array $names, bool $canBuy): array
+    public static function present(array $s, array $names, bool $canBuy): array
     {
         $s['waypoints'] = $s['waypoints'] !== null && $s['waypoints'] !== '' ? explode('|', $s['waypoints']) : [];
         $ids = array_values(array_filter(array_map('intval', explode(',', (string)$s['haul_carrier_ids']))));
@@ -385,32 +281,42 @@ class RateSetController
         return Auth::isInternal() && Auth::can('transport.amount.sale');
     }
 
-    private function tonRows(int $setId, bool $canBuy): array
+    /** 줄마다 톤수별 [vehicle_type, sale, first, subs{carrier_id: amount}] (한 번에 읽음) @return array<int,array> */
+    public static function tonRows(array $setIds, bool $canBuy): array
     {
         $out = [];
-        foreach (Db::all("SELECT id, rate_type, vehicle_type, amount FROM transport_rates WHERE set_id = ? AND active = 1", [$setId]) as $r) {
-            $t = (string)$r['vehicle_type'];
-            $out[$t] ??= ['vehicle_type' => $t, 'sale' => null, 'first' => null, 'subs' => (object)[]] + (self::canTarget() ? ['target' => null] : []);
-            if ($r['rate_type'] === 'target') {
-                if (self::canTarget()) {
-                    $out[$t]['target'] = (int)$r['amount'];
-                }
-            } elseif ($r['rate_type'] === 'sale') {
-                $out[$t]['sale'] = (int)$r['amount'];
-            } elseif ($canBuy) {
-                $out[$t]['first'] = (int)$r['amount'];
-                $subs = [];
-                foreach (Db::all('SELECT carrier_id, amount FROM transport_rate_subs WHERE rate_id = ?', [$r['id']]) as $x) {
-                    $subs[(string)$x['carrier_id']] = (int)$x['amount'];
-                }
-                $out[$t]['subs'] = (object)$subs;
+        if (!$setIds) {
+            return $out;
+        }
+        $in = implode(',', array_map('intval', $setIds));
+        $subs = [];
+        if ($canBuy) {
+            foreach (Db::all("SELECT x.rate_id, x.carrier_id, x.amount FROM transport_rate_subs x JOIN transport_rates r ON r.id = x.rate_id WHERE r.active = 1 AND r.set_id IN ($in)") as $x) {
+                $subs[(int)$x['rate_id']][(string)$x['carrier_id']] = (int)$x['amount'];
             }
         }
-        return array_values($out);
+        $target = self::canTarget();
+        foreach (Db::all("SELECT id, set_id, rate_type, vehicle_type, amount FROM transport_rates WHERE active = 1 AND set_id IN ($in) ORDER BY id") as $r) {
+            $t = (string)$r['vehicle_type'];
+            $row = &$out[(int)$r['set_id']][$t];
+            $row ??= ['vehicle_type' => $t, 'sale' => null, 'first' => null, 'subs' => (object)[]] + ($target ? ['target' => null] : []);
+            if ($r['rate_type'] === 'target') {
+                if ($target) {
+                    $row['target'] = (int)$r['amount'];
+                }
+            } elseif ($r['rate_type'] === 'sale') {
+                $row['sale'] = (int)$r['amount'];
+            } elseif ($canBuy) {
+                $row['first'] = (int)$r['amount'];
+                $row['subs'] = (object)($subs[(int)$r['id']] ?? []);
+            }
+            unset($row);
+        }
+        return array_map('array_values', $out);
     }
 
     /** 묶음의 단가 줄 지우기. 배차에 쓰인 줄은 기록을 위해 사용 중지만 (purchase = false 면 매출 줄만) */
-    private function clearRates(int $setId, bool $purchase): void
+    public static function clearRates(int $setId, bool $purchase): void
     {
         $types = "('sale'" . ($purchase ? ",'purchase'" : '') . (self::canTarget() ? ",'target'" : '') . ')';
         foreach (Db::all("SELECT id FROM transport_rates WHERE set_id = ? AND active = 1 AND rate_type IN $types", [$setId]) as $r) {
@@ -424,7 +330,7 @@ class RateSetController
         }
     }
 
-    private function writeRates(int $setId, array $set, array $tons, bool $purchase): void
+    public static function writeRates(int $setId, array $set, array $tons, bool $purchase): void
     {
         $base = [
             'set_id' => $setId, 'origin_center_id' => $set['origin_center_id'], 'dest_center_id' => $set['dest_center_id'],
@@ -450,7 +356,7 @@ class RateSetController
     }
 
     /** 상차지·하차지: 등록 센터면 센터 번호와 센터의 주소구분, 아니면 화면이 보낸 주소구분 */
-    private function place(array $in, string $nameKey, string $p): array
+    private static function place(array $in, string $nameKey, string $p): array
     {
         $name = Input::str($in, $nameKey, 150);
         $cid = $name ? CenterController::idByName($name) : null;
@@ -467,11 +373,11 @@ class RateSetController
         return [$name, $cid, $sido, $sigungu, $dong];
     }
 
-    private function validate(array $in, ?array $before): array
+    public static function validate(array $in): array
     {
         $errors = [];
-        [$on, $oc, $os, $osg, $od] = $this->place($in, 'origin', 'origin_');
-        [$dn, $dc, $ds, $dsg, $dd] = $this->place($in, 'destination', 'dest_');
+        [$on, $oc, $os, $osg, $od] = self::place($in, 'origin', 'origin_');
+        [$dn, $dc, $ds, $dsg, $dd] = self::place($in, 'destination', 'dest_');
         $vias = array_values(array_filter(array_map(fn($w) => trim((string)$w), is_array($in['waypoints'] ?? null) ? $in['waypoints'] : []), 'strlen'));
         $first = Input::int($in, 'first_carrier_id');
         $hauls = array_values(array_unique(array_filter(array_map('intval', is_array($in['haul_carrier_ids'] ?? null) ? $in['haul_carrier_ids'] : []))));
@@ -533,16 +439,10 @@ class RateSetController
             if ($row['sale'] === null && $row['first'] === null && $row['target'] === null && !$subs) {
                 continue;
             }
-            if ($subs && $row['first'] === null) {
-                $errors['tons'] = "{$vt}: 수송협력사 단가는 1차 협력사 단가와 함께 넣어 주세요.";
-            }
             $tons[] = $row;
         }
         if (Auth::can('transport.amount.purchase') && array_filter($tons, fn($t) => $t['first'] !== null) && !$first) {
             $errors['first_carrier_id'] = '1차 협력사 단가를 넣었으면 1차 협력사를 고르세요.';
-        }
-        if (!$tons && !$before) {
-            $errors['tons'] = '톤수별 단가를 한 칸 이상 넣으세요.';
         }
         if ($errors) {
             throw HttpException::validation($errors);
