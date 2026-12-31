@@ -50,3 +50,18 @@ export function compare(l, groups, links) {
   const now = price(l), best = g.rows.find(x => x.price === now) || g.rows.reduce((a, x) => x.price < a.price ? x : a);
   return { state: 'match', quote: g, price: best.price, diff: now == null ? null : Math.round((now - best.price) * 100) / 100, picked: !!linked };
 }
+
+const firm = s => flat(s).replace(/\(주\)|㈜|주식회사/g, '');
+/** 이름이 이어지는 업체: "KPP_지게차" 와 "KPP". 저절로 맞추지는 않고 견적 품목 목록에만 보여 줌 */
+export function sameFirm(a, b) {
+  const [x, y] = [firm(a), firm(b)].sort((p, q) => p.length - q.length);
+  return x.length >= 2 && y.startsWith(x);
+}
+/** 창 위쪽에 늘어놓을 견적 품목: 이 업체 것과 이미 맞춘 것. 하나도 없으면 이름이 이어지는 업체, 그것도 없으면 같은 구분의 다른 협력사 */
+export function quoteList(groups, name, category, usedRefs = []) {
+  const used = new Set(usedRefs), order = l => [...l].sort((a, z) => used.has(z.ref) - used.has(a.ref) || sameCategory(z.category, category) - sameCategory(a.category, category));
+  for (const [from, list] of [['mine', groups.filter(g => g.mine)], ['near', groups.filter(g => sameFirm(name, g.vendor))], ['kind', groups.filter(g => sameCategory(g.category, category))]]) {
+    if (list.length) return { from, list: order(new Set([...list, ...groups.filter(g => used.has(g.ref))])) };
+  }
+  return { from: 'none', list: groups.filter(g => used.has(g.ref)) };
+}

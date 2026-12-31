@@ -1,5 +1,5 @@
 // node tests/fixed-quotes.test.mjs
-import { compare, groupQuotes, lineKey, words } from '../www/assets/js/fixed-quotes.js';
+import { compare, groupQuotes, lineKey, quoteList, sameFirm, words } from '../www/assets/js/fixed-quotes.js';
 
 let bad = 0;
 const check = (name, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) bad++; console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : ' → ' + JSON.stringify(got)}`); };
@@ -22,4 +22,8 @@ const two = [q('a', 370000, { quote_id: 3, quote_date: '2027-01-05' }), q('a', 3
 check('그 달까지 받은 가장 최근 견적', [run(l(), two)[1], run(l(), two, {}, '2027-01')[1], run(l(), two, {}, '2026-10')[1], run(l(), two, {}, '2026-08')[1]], [350000, 370000, 330000, 330000]);
 check('조건이 여럿이면 같은 단가, 없으면 낮은 단가', [run(l(), [q('a', 380000), q('a', 360000)]), run(l(), [q('a', 380000), q('a', 350000)])], [['match', 360000, 0], ['match', 350000, 10000]]);
 check('기한 지남은 그 달 기준', [groupQuotes([q('a', 1, { valid_until: '2026-11-30' })], '2026-12')[0].expired, groupQuotes([q('a', 1, { valid_until: '2026-11-30' })], '2026-11')[0].expired], [true, false]);
+check('이름이 이어지는 업체', [sameFirm('KPP_지게차', 'KPP'), sameFirm('KPP_지게차', '대한지게차(주)'), sameFirm('KPP', '')], [true, false, false]);
+const g = (ref, x) => groupQuotes([q(ref, 1, { vendor: '다른곳', mine: false, ...x })], '2026-12')[0], pickList = (gs, used) => { const r = quoteList(gs, 'KPP_지게차', '지게차', used); return [r.from, r.list.map(x => x.ref).join('')]; };
+check('견적 품목: 이 업체 것과 맞춘 것', pickList([g('a', { mine: true }), g('b', {}), g('c', {})], ['c']), ['mine', 'ca']);
+check('견적 품목: 없으면 이름이 이어지는 곳, 그다음 같은 구분', [pickList([g('a', { vendor: 'KPP' }), g('b', {})]), pickList([g('b', {}), g('c', { category: '택배비' })]), pickList([g('c', { category: '택배비' })])], [['near', 'a'], ['kind', 'b'], ['none', '']]);
 process.exit(bad ? 1 : 0);
