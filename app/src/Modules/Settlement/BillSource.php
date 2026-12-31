@@ -88,8 +88,9 @@ class BillSource
     /**
      * 정산을 아직 만들지 않았거나(new) 만들고 확정하지 않은(draft), 고객사를 정하지 않은(unlinked) 청구데이터.
      * 업체·카테고리마다 공급가. 고객사마다 매입이 있으면 매입만, 없으면 매출 (정산을 만들 때와 같은 기준)
+     * $done 이면 확정한 정산에 든 것(done)도 함께 (정산 진행). $only 고객사의 아직 안 만든 것만 (정산 마감)
      */
-    public static function pending(string $ym): array
+    public static function pending(string $ym, bool $done = false, ?string $only = null): array
     {
         $out = [];
         $add = function (string $state, ?string $customer, array $r, float $supply, int $cnt) use (&$out): void {
@@ -101,17 +102,22 @@ class BillSource
         };
         $sum = 'b.kind, b.side, b.carrier_name, r.is_return, COUNT(*) AS cnt, SUM(r.amount / IF(b.vat_included = 1, 1.1, 1)) AS supply FROM carrier_bill_rows r JOIN carrier_bills b ON b.id = r.bill_id';
         $live = "b.ym = ? AND b.status = 'ready' AND r.excluded IS NULL AND r.is_own = 0";
-        foreach (Db::all("SELECT " . self::PAYER . " AS customer_name, $sum JOIN partner_settlement_rows p ON p.bill_row_id = r.id JOIN partner_settlements s ON s.id = p.settlement_id WHERE $live AND s.status <> 'confirmed' GROUP BY 1, b.kind, b.side, b.carrier_name, r.is_return", [$ym]) as $r) {
-            $add('draft', $r['customer_name'], $r, (float)$r['supply'], (int)$r['cnt']);
+        foreach ($only !== null ? [] : ['draft' => '<>'] + ($done ? ['done' => '='] : []) as $state => $is) {
+            foreach (Db::all("SELECT " . self::PAYER . " AS customer_name, $sum JOIN partner_settlement_rows p ON p.bill_row_id = r.id JOIN partner_settlements s ON s.id = p.settlement_id WHERE $live AND s.status $is 'confirmed' GROUP BY 1, b.kind, b.side, b.carrier_name, r.is_return", [$ym]) as $r) {
+                $add($state, $r['customer_name'], $r, (float)$r['supply'], (int)$r['cnt']);
+            }
+            // 배차로 정산에 넣은 운행을 청구한 줄
+            foreach (Db::all("SELECT " . self::PAYER . " AS customer_name, $sum JOIN dispatches d ON d.dispatch_no = r.dispatch_no JOIN partner_settlement_rows p ON p.dispatch_id = d.id AND p.customer_name = " . self::PAYER . " JOIN partner_settlements s ON s.id = p.settlement_id WHERE $live AND b.side = 'buy' AND s.status $is 'confirmed' GROUP BY 1, b.kind, b.side, b.carrier_name, r.is_return", [$ym]) as $r) {
+                $add($state, $r['customer_name'], $r, (float)$r['supply'], (int)$r['cnt']);
+            }
         }
-        // 배차로 정산에 넣은 운행을 청구한 줄
-        foreach (Db::all("SELECT " . self::PAYER . " AS customer_name, $sum JOIN dispatches d ON d.dispatch_no = r.dispatch_no JOIN partner_settlement_rows p ON p.dispatch_id = d.id AND p.customer_name = " . self::PAYER . " JOIN partner_settlements s ON s.id = p.settlement_id WHERE $live AND b.side = 'buy' AND s.status <> 'confirmed' GROUP BY 1, b.kind, b.side, b.carrier_name, r.is_return", [$ym]) as $r) {
-            $add('draft', $r['customer_name'], $r, (float)$r['supply'], (int)$r['cnt']);
-        }
-        foreach (Db::all("SELECT $sum WHERE $live AND " . self::PAYER . " IS NULL GROUP BY b.kind, b.side, b.carrier_name, r.is_return", [$ym]) as $r) {
+        foreach ($only !== null ? [] : Db::all("SELECT $sum WHERE $live AND " . self::PAYER . " IS NULL GROUP BY b.kind, b.side, b.carrier_name, r.is_return", [$ym]) as $r) {
             $add('unlinked', null, $r, (float)$r['supply'], (int)$r['cnt']);
         }
         foreach (Db::all("SELECT DISTINCT " . self::PAYER . " AS customer_name, b.kind FROM carrier_bill_rows r JOIN carrier_bills b ON b.id = r.bill_id LEFT JOIN partner_settlement_rows p ON p.bill_row_id = r.id WHERE $live AND p.id IS NULL HAVING customer_name IS NOT NULL", [$ym]) as $c) {
+            if ($only !== null && Calc::plain($c['customer_name']) !== Calc::plain($only)) {
+                continue;
+            }
             foreach (self::plan($ym, $c['customer_name'], array_keys(self::KIND, $c['kind'], true)) as $p) {
                 foreach ($p['rows'] + $p['waiting'] as $r) {
                     $add('new', $c['customer_name'], $r, (float)$r['supply'], 1);

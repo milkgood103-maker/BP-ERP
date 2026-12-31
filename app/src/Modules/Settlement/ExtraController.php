@@ -25,6 +25,13 @@ class ExtraController
     {
         self::guard();
         $ym = self::ym($req->query('ym', date('Y-m')));
+        [$rows, $wait] = self::month($ym);
+        return ['ym' => $ym, 'rows' => $rows, 'wait' => $wait, 'dispatch' => $this->dispatchExtras($ym)];
+    }
+
+    /** 정산 진행(Charges)도 씀. 권한은 부르는 쪽에서 확인 @return array{0:array,1:array} [그 달의 줄, 아직 정산서에 안 들어간 줄] */
+    public static function month(string $ym): array
+    {
         $rows = $wait = [];
         foreach (Db::all('SELECT e.*, l.id AS live, u.name AS created_name FROM settlement_extras e LEFT JOIN settlement_doc_lines l ON l.id = e.line_id LEFT JOIN users u ON u.id = e.created_by
             WHERE e.ym = ? OR l.id IS NULL ORDER BY e.ym DESC, e.id DESC', [$ym]) as $r) {
@@ -40,7 +47,7 @@ class ExtraController
         foreach (Db::all('SELECT l.*, u.name AS created_name FROM settlement_doc_lines l LEFT JOIN users u ON u.id = l.created_by WHERE l.ym = ? AND NOT EXISTS (SELECT 1 FROM settlement_extras e WHERE e.line_id = l.id) ORDER BY l.id DESC', [$ym]) as $r) {
             $rows[] = ['id' => null, 'src' => 'doc', 'fault_id' => null, 'applied' => true, 'removed' => false, 'qty' => null, 'unit_price' => null, 'memo' => null, 'created_name' => $r['created_name']] + self::line($r);
         }
-        return ['ym' => $ym, 'rows' => $rows, 'wait' => $wait, 'dispatch' => $this->dispatchExtras($ym)];
+        return [$rows, $wait];
     }
 
     public function meta(Request $req): array
@@ -62,6 +69,7 @@ class ExtraController
         self::guard();
         $data = $this->data($req->input()) + ['created_by' => Auth::id()];
         $id = Db::transaction(function () use ($data) {
+            Closing::assertOpen($data['ym'], $data['customer_name']);
             $id = Db::insert('settlement_extras', $data);
             Audit::log('settlement', 'extra', $id, 'create', $data);
             return $id;
@@ -76,6 +84,7 @@ class ExtraController
         Db::transaction(function () use ($req, $in) {
             $old = self::own($this->waiting($req->id()));
             $data = $this->data($in, $old);
+            Closing::assertOpen($data['ym'], $data['customer_name']);
             Db::update('settlement_extras', $data + ['updated_by' => Auth::id(), 'updated_at' => date('Y-m-d H:i:s')], (int)$old['id']);
             Audit::log('settlement', 'extra', (int)$old['id'], 'update', Audit::diff($old, $data));
         });
@@ -87,6 +96,7 @@ class ExtraController
         self::guard();
         Db::transaction(function () use ($req) {
             $old = self::own($this->waiting($req->id()));
+            Closing::assertOpen($old['ym'], $old['customer_name']);
             Db::query('DELETE FROM settlement_extras WHERE id = ?', [$old['id']]);
             Audit::log('settlement', 'extra', (int)$old['id'], 'delete', $old);
         });
@@ -106,6 +116,7 @@ class ExtraController
         Db::transaction(function () use ($ids) {
             foreach ($ids as $id) {
                 $r = $this->waiting($id);
+                Closing::assertOpen($r['ym'], $r['customer_name']);
                 $line = Db::insert('settlement_doc_lines', array_intersect_key($r, array_flip(['ym', 'customer_name', 'party_name', 'party_role', 'section', 'item', 'amount', 'note'])) + ['created_by' => Auth::id()]);
                 Db::update('settlement_extras', ['line_id' => $line], $id);
                 Audit::log('settlement', 'extra', $id, 'apply', ['line_id' => $line, 'ym' => $r['ym'], 'amount' => $r['amount']]);
@@ -121,6 +132,7 @@ class ExtraController
         Db::transaction(function () use ($req) {
             $r = $this->lock($req->id());
             if ($r['line_id'] !== null) {
+                Closing::assertOpen($r['ym'], $r['customer_name']);
                 Db::query('DELETE FROM settlement_doc_lines WHERE id = ?', [$r['line_id']]);
                 Db::update('settlement_extras', ['line_id' => null], (int)$r['id']);
                 Audit::log('settlement', 'extra', (int)$r['id'], 'unapply', ['line_id' => $r['line_id']]);
@@ -146,6 +158,7 @@ class ExtraController
             foreach ($lines as $role => $amount) {
                 $data = $this->target(['ym' => $in['ym'] ?? '', 'customer_name' => $f['customer'], 'party_role' => $role, 'party_name' => $role === 'partner' ? $f['party_name'] : ($in['contractor'] ?? '')], 'contractor')
                     + ['section' => 'etc', 'item' => Input::str($in, 'item', 50) ?? '사고처리', 'amount' => $amount, 'note' => Input::str($in, 'note', 200), 'fault_id' => (int)$f['id'], 'created_by' => Auth::id()];
+                Closing::assertOpen($data['ym'], $data['customer_name']);
                 $id = Db::insert('settlement_extras', $data);
                 Audit::log('settlement', 'extra', $id, 'create', $data);
             }

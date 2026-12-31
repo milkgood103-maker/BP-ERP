@@ -257,6 +257,7 @@ class SettlementController
     /** 정산 한 건 저장. 트랜잭션 안에서 부름 @param array $rows [순서, 카테고리, 고객사, 원자료 칸, 가져온 정산서 줄 번호, 수송 정산에서 불러온 배차 id(없으면 생략)] */
     public static function create(array $head, array $rows): int
     {
+        Closing::assertOpen($head['ym'], $head['customer_list'], ...array_values(array_unique(array_map('strval', array_column($rows, 2)))));
         $id = Db::insert('partner_settlements', $head + ['created_by' => Auth::id()]);
         self::addRows($id, $rows);
         Audit::log('settlement', 'partner_settlement', $id, 'create', ['ym' => $head['ym'], 'customer' => $head['customer_list'], 'category' => $head['category'], 'source' => $head['partner_name'], 'rows' => count($rows)]);
@@ -1426,6 +1427,9 @@ class SettlementController
         $s = Db::one('SELECT * FROM partner_settlements WHERE id = ?' . ($lock ? ' FOR UPDATE' : ''), [$id]);
         if (!$s) {
             throw new HttpException(404, '정산본을 찾을 수 없습니다.');
+        }
+        if ($lock) { // 고치려고 여는 것
+            Closing::assertOpen($s['ym'], ...array_map('strval', array_column(Db::all('SELECT DISTINCT customer_name FROM partner_settlement_rows WHERE settlement_id = ?', [$id]), 'customer_name')));
         }
         return $s;
     }

@@ -30,6 +30,19 @@ class FaultController
     {
         self::guard();
         $ym = ExtraController::ym($req->query('ym', date('Y-m')));
+        [$rows, $open] = self::load($ym);
+        return ['ym' => $ym, 'rows' => $rows, 'open' => $open, 'can_send' => self::canSend()];
+    }
+
+    /** 그 달의 건 (정산 진행 Charges). 권한은 부르는 쪽에서 확인 */
+    public static function month(string $ym): array
+    {
+        return self::load($ym)[0];
+    }
+
+    private static function load(string $ym): array
+    {
+        $me = new self();
         $from = "$ym-01";
         $to = date('Y-m-d', strtotime("$from +1 month"));
         $on = 'COALESCE(DATE(d.load_at), f.occurred_on)';
@@ -39,7 +52,7 @@ class FaultController
                 (SELECT COUNT(*) FROM settlement_extras e JOIN settlement_doc_lines l ON l.id = e.line_id WHERE e.fault_id = f.id) AS applied
             FROM fault_cases f LEFT JOIN customers c ON c.id = f.customer_id LEFT JOIN dispatches d ON d.id = f.dispatch_id LEFT JOIN users u ON u.id = f.created_by
             WHERE f.status = 'open' OR ($on >= ? AND $on < ?) ORDER BY on_date DESC, f.id DESC", [$from, $to]) as $r) {
-            $v = $this->view($r);
+            $v = $me->view($r);
             if ($r['status'] === 'open') {
                 $open[] = $v;
             }
@@ -51,14 +64,14 @@ class FaultController
             foreach (Db::all('SELECT d.id AS d_id, d.dispatch_no, d.load_at, d.customer_id, c.name AS customer, d.origin, d.destination, d.fault_reason, d.fault_note, d.purchase_amount + d.extra_purchase AS d_cost
                 FROM dispatches d JOIN customers c ON c.id = d.customer_id
                 WHERE ' . self::FAULT . ' AND d.load_at >= ? AND d.load_at < ? AND NOT EXISTS (SELECT 1 FROM fault_cases f WHERE f.dispatch_id = d.id)', [$from, $to]) as $r) {
-                $cost = $this->dispatchCost($r);
+                $cost = $me->dispatchCost($r);
                 $rows[] = ['id' => null, 'dispatch_id' => (int)$r['d_id'], 'dispatch_no' => $r['dispatch_no'], 'on' => substr($r['load_at'], 0, 10), 'customer_id' => (int)$r['customer_id'], 'customer' => $r['customer'], 'center' => null,
                     'work' => '수송', 'reason' => $r['fault_reason'] ?: '기타', 'detail' => trim("{$r['fault_note']} ({$r['origin']} → {$r['destination']})"), 'ref_no' => $r['dispatch_no'], 'fault_by' => 'own', 'party_name' => null,
                     'comp' => 0, 'cost' => 0, 'recover' => 0, 'dispatch_cost' => $cost, 'burden' => FaultMath::burden(0, 0, $cost, 0), 'status' => 'dispatch', 'sent' => 0, 'applied' => 0, 'action' => null];
             }
         }
         usort($rows, fn($a, $b) => [$b['on'], $b['id'] ?? 0] <=> [$a['on'], $a['id'] ?? 0]);
-        return ['ym' => $ym, 'rows' => $rows, 'open' => $open, 'can_send' => self::canSend()];
+        return [$rows, $open];
     }
 
     public function meta(Request $req): array

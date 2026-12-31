@@ -87,6 +87,9 @@ $router->add('POST', "$d/logs", [DocumentController::class, 'log'], 'settle.view
 
 // 월 정산 진행판
 $router->add('GET', '/settlement-progress', [ProgressController::class, 'index'], 'settle.view');
+$router->add('GET', '/settlement-progress/check', [ProgressController::class, 'check'], 'settle.confirm');
+$router->add('POST', '/settlement-progress/sent', [ProgressController::class, 'sent'], 'settle.edit');
+$router->add('POST', '/settlement-progress/close', [ProgressController::class, 'close'], 'settle.confirm'); // 해제는 settle.unconfirm (컨트롤러에서 확인)
 
 // 정산운영: 귀책 관리, 추가 정산 관리
 $f = '/faults';

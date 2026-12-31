@@ -7,6 +7,7 @@ import { colName, makeStyledXlsx, readBook } from '../xlsx.js';
 import { KEEP_NOTE, bindOriginal, keep, originalSlot, watchOriginal } from '../original-keep.js';
 import { spent } from '../photo-box.js';
 import * as I from '../settle-import.js';
+import { billItem, chargePills } from '../settle-charges.js';
 import { editWords } from '../settle-words.js';
 import { bindSuggest, onePlace } from '../address.js';
 import { SHEET, settleSheetScript } from '../settle-sheet-script.js';
@@ -95,8 +96,10 @@ async function list(page, actions) {
   const months = [...new Set([ym, thisMonth(), lastMonth(), ...r.months])].sort().reverse();
   actions.innerHTML = `<select class="inp" data-ym aria-label="정산월" style="width:auto">${months.map(m => `<option value="${m}"${m === ym ? ' selected' : ''}>${ymText(m)}</option>`).join('')}</select>
     ${can('settle.edit') ? `<a class="btn primary" href="#/partner-settlements/new" style="text-decoration:none;color:#fff">${icon.plus}정산 만들기</a>` : ''}`;
-  actions.querySelector('[data-ym]').onchange = async e => { ym = e.target.value; try { r = await api('/partner-settlements', { query: { ym } }); draw(); } catch (err) { fail(err); } };
-  let found = null, cat = '';
+  actions.querySelector('[data-ym]').onchange = async e => { ym = e.target.value; try { r = await api('/partner-settlements', { query: { ym } }); draw(); loadBoard(); } catch (err) { fail(err); } };
+  let found = null, cat = '', board = { ym: '', map: new Map() };
+  /** 고객사마다 청구 건·귀책과 마감 (12-31 사용자). 정산 진행의 것을 읽어 오므로 목록을 먼저 보이고 나중에 붙임 */
+  const loadBoard = async () => { const at = ym; try { const [b, w] = await Promise.all([api('/settlement-progress', { query: { ym: at } }), api('/settlement-docs/pending', { query: { ym: at, done: 1 } })]); for (const x of w.items) b.items.find(c => c.customer === x.customer)?.charges.push(billItem(x)); if (at === ym && page.isConnected && page.querySelector('.ps-plans')) { board = { ym: at, map: new Map(b.items.map(c => [c.customer, c])) }; const el = page.querySelector('.ps-plans'), was = el.open; el.outerHTML = planCard(); page.querySelector('.ps-plans').open = was; } } catch { /* 목록은 그대로 */ } };
   const search = async () => { found = listFind.q ? await api('/partner-settlements/search', { query: listFind }) : null; };
   const searchCard = () => `<section class="card"><form class="ps-find" data-find role="search"><label class="sub" for="ps-q">모든 정산월에서 주문 찾기</label>
       <select class="inp" name="in" aria-label="찾을 칸">${Object.entries(FIND).map(([k, l]) => `<option value="${k}"${listFind.in === k ? ' selected' : ''}>${l}</option>`).join('')}</select>
@@ -118,6 +121,8 @@ async function list(page, actions) {
   function planCard() {
     const map = new Map(r.plan.map(x => [x.customer, new Map(x.sections.map(k => [k, []]))]));
     for (const s of r.items) for (const c of s.customer_list.split(', ')) { if (!map.has(c)) map.set(c, new Map()); for (const k of catsOf(s)) { const m = map.get(c); if (!m.has(k)) m.set(k, []); m.get(k).push(s); } }
+    const extra = board.ym === r.ym ? board.map : new Map(), more = c => { const x = extra.get(c); return extra.size ? `<td class="wrap" style="min-width:150px">${chargePills(x?.charges || [])}</td><td>${x?.closed ? '<span class="pill navy">정산 마감</span>' : '<span class="sub">마감 전</span>'}</td>` : ''; };
+    for (const [c, x] of extra) if (!map.has(c) && x.charges.length) map.set(c, new Map());
     if (!map.size) return '';
     // 파일이 여러 개면(택배사마다 하나씩) 정산마다 하나씩 보이고, 뒤에 파일을 더 올리는 [+ 파일] (12-24 사용자)
     const chip = (c, k, list) => {
@@ -127,7 +132,7 @@ async function list(page, actions) {
         + (fresh ? `<a href="${esc(fresh)}" class="ps-plan" title="${esc(c)} ${esc(r.sections[k])} 파일 더 올리기">+ 파일</a>` : '');
     };
     const rows = [...map].sort((a, b) => a[0].localeCompare(b[0], 'ko')), all = rows.flatMap(x => [...x[1].values()]), done = all.filter(l => l.length && l.every(s => s.status === 'confirmed')).length;
-    return `<details class="card ps-plans"${all.length > done ? ' open' : ''}><summary class="card-h"><h2>${ymText(r.ym)} 정산 진행</h2><span class="sub">확정 ${done} / 전체 ${all.length}. 카테고리를 누르면 정산을 시작하거나 이어서 합니다</span></summary><div class="scroll-x"><table class="t"><tbody>${rows.map(([c, m]) => `<tr><td style="width:160px"><b>${esc(c)}</b></td><td class="wrap"><div class="ps-plan-list">${Object.keys(r.sections).filter(k => m.has(k)).map(k => chip(c, k, m.get(k))).join('')}</div></td></tr>`).join('')}</tbody></table></div></details>`;
+    return `<details class="card ps-plans"${all.length > done ? ' open' : ''}><summary class="card-h"><h2>${ymText(r.ym)} 정산 진행</h2><span class="sub">확정 ${done} / 전체 ${all.length}. 카테고리를 누르면 정산을 시작하거나 이어서 합니다</span></summary><div class="scroll-x"><table class="t">${extra.size ? '<thead><tr><th>고객사</th><th>정산 카테고리</th><th>청구 건·귀책</th><th><a href="#/settlement-progress">정산 진행 열기</a></th></tr></thead>' : ''}<tbody>${rows.map(([c, m]) => `<tr><td style="width:160px"><b>${esc(c)}</b></td><td class="wrap"><div class="ps-plan-list">${Object.keys(r.sections).filter(k => m.has(k)).map(k => chip(c, k, m.get(k))).join('')}</div></td>${more(c)}</tr>`).join('')}</tbody></table></div></details>`;
   }
   function draw() {
     const cats = Object.keys(r.sections).filter(k => r.items.some(s => catsOf(s).includes(k)));
@@ -165,7 +170,7 @@ async function list(page, actions) {
     });
   }
   if (listFind.q) await search();
-  draw();
+  draw(); loadBoard();
 }
 /** 목록 한 칸: 업체마다 받는 금액과 손익. 마지막 단계는 다음에 줄 곳이 없어 지급액만 */
 const stageCell = list => !list.length ? '<td class="r"><span class="sub">—</span></td>' : `<td class="r">${list.map(x => `<span class="sub">${esc(x.name)}</span><div><b>${won(x.supply)}</b></div><span class="sub${x.gain < 0 ? ' o' : ''}">${x.gain == null ? (x.level ? '지급액' : '하불 없음') : `손익 ${won(x.gain)}${x.supply ? `<br>${(x.gain / x.supply * 100).toFixed(1)}%` : ''}`}</span>`).join('<br>')}</td>`;

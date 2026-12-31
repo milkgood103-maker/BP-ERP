@@ -156,6 +156,7 @@ class FixedMoves
                     }
                     $data = ['ym' => $b['ym'], 'customer_name' => $name, 'party_name' => $party, 'party_role' => 'customer', 'section' => 'etc', 'item' => "전표비 $t", 'qty' => $n, 'unit_price' => $p, 'amount' => $n * $p,
                         'note' => '파레트 ' . number_format($n) . '매 × ' . number_format($p) . '원', 'fixed_bill_id' => (int)$b['id'], 'created_by' => Auth::id()];
+                    Closing::assertOpen($data['ym'], $data['customer_name']);
                     Audit::log('settlement', 'extra', Db::insert('settlement_extras', $data), 'create', $data);
                     $won += $n * $p;
                     $count++;

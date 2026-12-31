@@ -20,8 +20,14 @@ class DocumentController
     /** 정산월의 문서 목록 */
     public function index(Request $req): array
     {
+        return self::month((string)$req->query('ym', date('Y-m')));
+    }
+
+    /** 정산 진행(ProgressController)도 씀 */
+    public static function month(string $ym): array
+    {
         self::guard();
-        $ym = self::ym($req->query('ym', date('Y-m')));
+        $ym = self::ym($ym);
         ['docs' => $docs, 'missing' => $missing] = Documents::collect($rows = self::rows($ym));
         ['list' => $compares, 'hidden' => $hidden] = Documents::compare($rows, CarrierBillController::sides());
         $lines = $logs = [];
@@ -46,7 +52,7 @@ class DocumentController
         usort($items, fn($a, $b) => [$a['customer'], $a['role'], $a['levels'][0] ?? 9, $a['party']] <=> [$b['customer'], $b['role'], $b['levels'][0] ?? 9, $b['party']]);
         $others = array_values(array_map([self::class, 'compareOut'], array_diff_key($compares, $docs))); // 계약에 없는 택배사·운송사, 매출 청구데이터, 모두 제외한 업체
         usort($others, fn($a, $b) => [$a['customer'], $a['party']] <=> [$b['customer'], $b['party']]);
-        return ['ym' => $ym, 'items' => $items, 'others' => $others, 'hidden' => $hidden, 'missing' => (object)$missing,
+        return ['ym' => $ym, 'items' => $items, 'others' => $others, 'hidden' => $hidden, 'missing' => (object)$missing, 'closed' => array_column(Closing::of($ym), 'customer_name'),
             'drafts' => Db::all("SELECT id, category, partner_name, customer_list FROM partner_settlements WHERE ym = ? AND status <> 'confirmed' ORDER BY id", [$ym]),
             'months' => array_column(Db::all('SELECT DISTINCT ym FROM partner_settlements ORDER BY ym DESC LIMIT 60'), 'ym')];
     }
@@ -87,7 +93,7 @@ class DocumentController
         self::guard();
         $name = (string)Input::str($req->input(), 'partner_name', 100);
         Db::transaction(function () use ($req, $name) {
-            $s = Db::one("SELECT id, partner_name FROM partner_settlements WHERE id = ? AND status = 'confirmed' FOR UPDATE", [$req->id()]);
+            $s = Db::one("SELECT id, partner_name, ym, customer_list FROM partner_settlements WHERE id = ? AND status = 'confirmed' FOR UPDATE", [$req->id()]);
             if (!$s) {
                 throw new HttpException(409, '확정한 정산이 아닙니다. 새로 열어 확인해 주세요.');
             }
@@ -103,6 +109,7 @@ class DocumentController
             if (!isset($names[$name])) {
                 throw HttpException::validation(['partner_name' => '이 정산의 계약에 있는 업체를 고르세요.']);
             }
+            Closing::assertOpen($s['ym'], ...explode(', ', $s['customer_list']));
             Db::query('UPDATE partner_settlements SET partner_name = ? WHERE id = ?', [$name, $s['id']]);
             Audit::log('settlement', 'partner_settlement', (int)$s['id'], 'sender', ['from' => $s['partner_name'], 'to' => $name]);
         });
@@ -113,7 +120,7 @@ class DocumentController
     public function pending(Request $req): array
     {
         self::guard();
-        return ['items' => count(CarrierBillController::sides()) === 2 ? BillSource::pending(self::ym($req->query('ym'))) : []];
+        return ['items' => count(CarrierBillController::sides()) === 2 ? BillSource::pending(self::ym($req->query('ym')), (bool)$req->query('done')) : []];
     }
 
     /** 문서 하나 ?ym&customer&party&role */
@@ -136,7 +143,7 @@ class DocumentController
             }
         }
         $sources = array_values(array_unique(array_column($d['rows'], 'settlement_id')));
-        return ['ym' => $ym, 'customer' => $customer, 'party' => $party, 'role' => $role, 'customer_info' => self::company($customer), 'from' => $from, 'to' => $to, 'mail_name' => $mail['short'],
+        return ['ym' => $ym, 'customer' => $customer, 'party' => $party, 'role' => $role, 'closed' => isset(Closing::of($ym)[Calc::plain($customer)]), 'customer_info' => self::company($customer), 'from' => $from, 'to' => $to, 'mail_name' => $mail['short'],
             'contacts' => $mail['id'] ? Db::all("SELECT name, email, duty, recv_email FROM partner_contacts WHERE partner_id = ? AND COALESCE(email, '') <> '' ORDER BY recv_email DESC, is_primary DESC, sort, id", [$mail['id']]) : [],
             'memos' => self::memos($ym, $customer, $docs, [$party, $role]),
             'lines' => $lines, 'details' => (object)$details, 'stock' => Documents::stock($rows, $party, $role), 'missing' => $role === 'customer' ? ($missing[$customer] ?? 0) : 0,
@@ -192,6 +199,7 @@ class DocumentController
         }
         ['docs' => $docs] = Documents::collect(self::rows($ym, $customer));
         Db::transaction(function () use ($ym, $customer, $party, $role, $docs, $targets, $memo, $clean) {
+            Closing::assertOpen($ym, $customer);
             $old = [];
             foreach (Db::all('SELECT * FROM settlement_doc_memos WHERE ym = ? AND customer_name = ? FOR UPDATE', [$ym, $customer]) as $m) {
                 $old[Documents::key($customer, $m['party_name'], $m['party_role'])] = $m;
@@ -251,6 +259,7 @@ class DocumentController
         }
         $row = ['ym' => $ym, 'customer_name' => $customer, 'party_name' => $party, 'party_role' => $role, 'section' => $section, 'item' => $item, 'amount' => round((float)$amount), 'note' => Input::str($in, 'note', 200)];
         $id = Db::transaction(function () use ($row) {
+            Closing::assertOpen($row['ym'], $row['customer_name']);
             $id = Db::insert('settlement_doc_lines', $row + ['created_by' => Auth::id()]);
             Audit::log('settlement', 'doc_line', $id, 'create', $row);
             return $id;
@@ -266,6 +275,7 @@ class DocumentController
             throw new HttpException(404, '이미 삭제한 항목입니다.');
         }
         Db::transaction(function () use ($l) {
+            Closing::assertOpen($l['ym'], $l['customer_name']);
             Db::query('DELETE FROM settlement_doc_lines WHERE id = ?', [$l['id']]);
             Audit::log('settlement', 'doc_line', (int)$l['id'], 'delete', $l);
         });
