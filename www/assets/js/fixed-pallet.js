@@ -2,7 +2,10 @@
 // 정산서(KPP 거래명세서): 날짜마다 입고·출고·반납·재고·수송용·구내용·운반비·센터이용료·합계
 const COLS = ['in', 'out', 'ret', 'stock', 'trans', 'yard', 'freight', 'center', 'total'];
 const FEES = ['trans', 'yard', 'freight', 'center'];
-export const FEE_NAME = { trans: '수송용', yard: '구내용', freight: '운반비', center: '센터 이용료' };
+/** 우리가 쓰는 분류명 (12-31 사용자). 계산과 저장은 열쇠(yard…)로 하고 이름은 보여 줄 때만 */
+export const FEE_NAME = { yard: '보관료', trans: '출고비', freight: '입고/반품비', center: '센터 이용료', etc: '소급·기타 금액' };
+/** 업체 정산서에 적힌 이름 */
+export const FEE_RAW = { yard: '구내용', trans: '수송용', freight: '운반비', center: '센터이용료' };
 const num = s => { const t = String(s ?? '').replace(/[,\s원매]/g, ''); return /^-?\d+(\.0+)?$/.test(t) ? Number(t) : null; };
 const flat = s => String(s ?? '').replace(/\s+/g, '');
 const won = v => Math.round(v).toLocaleString('ko-KR');
@@ -82,7 +85,7 @@ export function palletRates(groups, types) {
 export const typesOf = p => [...new Set([...Object.values(p.out || {}).flatMap(Object.keys), ...Object.values(p.ins || {}).flatMap(x => [...Object.keys(x.in || {}), ...Object.keys(x.ret || {})])])].sort();
 
 /**
- * 맞춰 보기. p = {stmt, out, ins, prev}, prev = {stock, yard}|null (지난달 정산서의 월말 재고·마지막 날 구내용)
+ * 맞춰 보기. p = {stmt, out, ins, prev}, prev = {stock, yard}|null (지난달 정산서의 월말 재고·마지막 날 보관료(구내용))
  * @returns {{checks: {name, state: 'ok'|'bad'|'skip', text, won?}[], notes: string[], days: {d, ..., state, issues: {text, won}[]}[], bad: number}}
  */
 export function checkPallet(p, rates, prev) {
@@ -102,7 +105,7 @@ export function checkPallet(p, rates, prev) {
   // ── 정산서 안의 합계 ──
   const wrong = [];
   for (const d of nums) { const x = stmt.days[d], t = FEES.reduce((a, k) => a + x[k], 0); if (t !== x.total) add(d, 'sum', `그날 합계가 ${won(t)}원이어야 하는데 ${won(x.total)}원`, x.total - t); }
-  if (stmt.totals) for (const [k, n] of [['in', '입고'], ['out', '출고'], ['ret', '반납'], ['trans', '수송용'], ['yard', '구내용'], ['freight', '운반비'], ['center', '센터 이용료'], ['total', '합계']]) if (sum(k) !== stmt.totals[k]) wrong.push(`${n} ${won(sum(k))} → ${won(stmt.totals[k])}`);
+  if (stmt.totals) for (const [k, n] of [['in', '입고'], ['out', '출고'], ['ret', '반납'], ...FEES.map(k => [k, FEE_NAME[k]]), ['total', '합계']]) if (sum(k) !== stmt.totals[k]) wrong.push(`${n} ${won(sum(k))} → ${won(stmt.totals[k])}`);
   if (stmt.supply != null && stmt.supply !== sum('total')) wrong.push(`공급가액 ${won(sum('total'))} → ${won(stmt.supply)} (소급·기타·이적 금액 확인)`);
   check('정산서 합계', !stmt.totals ? 'skip' : wrong.length || nums.some(d => issues[d].some(i => i.k === 'sum')) ? 'bad' : 'ok', !stmt.totals ? '정산서에서 합계 줄을 읽지 못했습니다.' : wrong.length ? `날짜별로 더한 값과 다름: ${wrong.join(', ')}` : `공급가 ${won(stmt.supply ?? sum('total'))}원`);
 
@@ -115,14 +118,14 @@ export function checkPallet(p, rates, prev) {
     check('출고 수량', nums.some(d => issues[d].some(i => i.k === 'out')) || f !== sum('out') ? 'bad' : 'ok', `출고 파일 ${won(f)}매, 정산서 ${won(sum('out'))}매`);
   }
   // ── 입고: 파일에 있는 날짜와 유형. 수량은 파일에 없으면 정산서 수량을 그 유형으로 봄 ──
-  // 정산서만 있어도 알 수 있는 것: 운반비 없는 입고, 출고가 없는데 붙은 수송용. 억지로 맞추지 않고 확인하라고만 알림
+  // 정산서만 있어도 알 수 있는 것: 입고/반품비 없는 입고, 출고가 없는데 붙은 출고비. 억지로 맞추지 않고 확인하라고만 알림
   const free = d => (stmt.days[d].in || stmt.days[d].ret) && !stmt.days[d].freight, odd = d => !stmt.days[d].out && stmt.days[d].trans;
   const moved = {}; // 일 → {in: {유형: 수량}|null(모름), ret: ...}
   for (const d of nums) { moved[d] = {}; for (const k of ['in', 'ret']) {
     const f = ins?.[d]?.[k] || {}, ts = Object.keys(f), q = stmt.days[d][k], n = k === 'in' ? '입고' : '반납';
     moved[d][k] = !q && !ts.length ? {} : ts.length && ts.every(t => f[t] != null) ? f : ts.length === 1 ? { [ts[0]]: q } : null;
     if (!ins) continue;
-    if (q && !ts.length) add(d, k, `${n} ${won(q)}매가 입고 파일에 없음${free(d) ? ', 운반비도 0원' : ''}`);
+    if (q && !ts.length) add(d, k, `${n} ${won(q)}매가 입고 파일에 없음${free(d) ? ', 입고/반품비도 0원' : ''}`);
     else if (!q && ts.length) add(d, k, `입고 파일에는 ${n}(${ts.join(', ')})가 있는데 정산서는 0매`);
     else if (ts.length && ts.every(t => f[t] != null) && total(f) !== q) add(d, k, `${n} 파일 ${won(total(f))}매, 정산서 ${won(q)}매`);
     else if (q && !moved[d][k]) add(d, k, `${n} 유형이 ${ts.join(', ')} 여럿이라 유형별 수량을 알 수 없음`);
@@ -133,11 +136,11 @@ export function checkPallet(p, rates, prev) {
 
   for (const d of nums) {
     const x = stmt.days[d];
-    if (free(d) && !issues[d].some(i => ['in', 'ret'].includes(i.k))) add(d, 'free', `운반비 없는 ${x.in ? '입고' : '반납'} ${won(x.in || x.ret)}매. 확인 필요`);
-    if (odd(d)) add(d, 'odd', `출고 0매인데 수송용 ${won(x.trans)}원. 확인 필요${x.in ? ` (그날 입고 ${won(x.in)}매, 1매에 ${won(x.trans / x.in)}원꼴)` : ''}`);
+    if (free(d) && !issues[d].some(i => ['in', 'ret'].includes(i.k))) add(d, 'free', `입고/반품비 없는 ${x.in ? '입고' : '반납'} ${won(x.in || x.ret)}매. 확인 필요`);
+    if (odd(d)) add(d, 'odd', `출고 0매인데 출고비 ${won(x.trans)}원. 확인 필요${x.in ? ` (그날 입고 ${won(x.in)}매, 1매에 ${won(x.trans / x.in)}원꼴)` : ''}`);
   }
   const asks = nums.filter(d => issues[d].some(i => ['free', 'odd'].includes(i.k)) || free(d)).length;
-  if (asks) check('확인할 날', 'part', `운반비 없는 입고나 출고 없는 수송용이 ${asks}일 있습니다.`);
+  if (asks) check('확인할 날', 'part', `입고/반품비 없는 입고나 출고 없는 출고비가 ${asks}일 있습니다.`);
 
   // ── 금액: 견적 단가로 다시 계산. 견적에 없는 유형은 정산서에서 거꾸로 구해 날마다 같으면 그 단가로 봄 ──
   const jobs = {
@@ -177,9 +180,9 @@ const merge = (...list) => list.reduce((a, o) => { for (const [k, v] of Object.e
 export function palletLines(stmt, center = '') {
   const days = Object.values(stmt.days), sum = k => days.reduce((a, x) => a + x[k], 0), n = days.length;
   const memo = { trans: `출고 ${won(sum('out'))}매`, yard: `하루 평균 재고 ${won(days.reduce((a, x) => a + x.stock, 0) / n)}매 × ${n}일`, freight: `입고 ${won(sum('in'))}매${sum('ret') ? `, 반납 ${won(sum('ret'))}매` : ''}`, center: '' };
-  const lines = FEES.filter(k => k !== 'center' || sum(k)).map(k => ({ category: '파레트', item: FEE_NAME[k], center, qty: 1, unit: memo[k], price: sum(k), tax: 'add', extra: {} }));
+  const lines = ['yard', 'trans', 'freight', 'center'].filter(k => k !== 'center' || sum(k)).map(k => ({ category: '파레트', fee: k, item: FEE_NAME[k], center, qty: 1, unit: memo[k], price: sum(k), tax: 'add', extra: {} }));
   const rest = stmt.supply == null ? 0 : stmt.supply - sum('total');
-  if (rest) lines.push({ category: '파레트', item: '소급·기타 금액', center, qty: 1, unit: '', price: rest, tax: 'add', extra: {} });
+  if (rest) lines.push({ category: '파레트', fee: 'etc', item: FEE_NAME.etc, center, qty: 1, unit: '', price: rest, tax: 'add', extra: {} });
   return lines;
 }
-export const isPalletLine = l => /파[레렛]트/.test(l.category || '') && [...Object.values(FEE_NAME), '소급·기타 금액'].includes(l.item);
+export const isPalletLine = l => /파[레렛]트/.test(l.category || '') && (!!l.fee || [...Object.values(FEE_NAME), ...Object.values(FEE_RAW)].includes(l.item));

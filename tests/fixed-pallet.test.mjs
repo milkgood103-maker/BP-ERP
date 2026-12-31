@@ -34,7 +34,7 @@ check('견적 단가', rates, { A: { yard: 10, trans: 1000, freight: 500, min: 1
 check('카테고리 이름이 출고비·입고/반품비·임대료여도', palletRates([g('A', '임대료', 10), g('A', '출고비', 1000), g('A', '입고/반품비', 500)], ['A']), { A: { yard: 10, trans: 1000, freight: 500 } });
 const p = { stmt: s, out, ins }, r = checkPallet(p, rates, { stock: 1000, yard: 10000 }), st = x => Object.fromEntries(x.checks.map(c => [c.name, c.state]));
 check('유형 목록', typesOf(p), ['A', 'B', 'Z']);
-check('판정', st(r), { '전월 재고': 'ok', '월말 재고': 'ok', '정산서 합계': 'ok', '출고 수량': 'ok', '입고 내역': 'ok', '수송용 금액': 'ok', '운반비 금액': 'bad', '구내용 금액': 'ok' });
+check('판정', st(r), { '전월 재고': 'ok', '월말 재고': 'ok', '정산서 합계': 'ok', '출고 수량': 'ok', '입고 내역': 'ok', '출고비 금액': 'ok', '입고/반품비 금액': 'bad', '보관료 금액': 'ok' });
 check('기준보다 적은 입고의 운반비', r.days.filter(d => d.issues.length).map(d => [d.d, d.issues.map(i => [i.k, i.won])]), [[5, [['freight', 10000]]]]);
 check('견적에 없는 유형은 정산서에서 구한 단가', r.notes.length, 2);
 check('지난달 말과 다름', checkPallet(p, rates, { stock: 990, yard: null }).checks[0].state, 'bad');
@@ -43,8 +43,9 @@ check('지난달 자료 없음', checkPallet(p, rates, null).checks[0].state, 's
 const s2 = structuredClone(s); s2.days[5].freight = 0; s2.days[5].total -= 20000; s2.days[6].trans = 300; s2.days[6].total += 300; s2.days[3].stock = 1080; s2.supply = 1;
 const r2 = checkPallet({ stmt: s2, out: { ...out, 1: { A: 9 } }, ins: { 2: ins[2] } }, rates, null);
 check('틀린 곳: 출고·재고·입고 누락·출고 없는 수송용', r2.days.map(d => d.issues.map(i => i.k).join('+')), ['out', '', 'stock', 'stock', 'in', 'odd']);
-check('파일이 없으면 비교 못 함', st(checkPallet({ stmt: s, out: null, ins: null }, rates, null)), { '전월 재고': 'skip', '월말 재고': 'ok', '정산서 합계': 'ok', '출고 수량': 'skip', '입고 내역': 'skip', '수송용 금액': 'skip', '운반비 금액': 'skip', '구내용 금액': 'skip' });
+check('파일이 없으면 비교 못 함', st(checkPallet({ stmt: s, out: null, ins: null }, rates, null)), { '전월 재고': 'skip', '월말 재고': 'ok', '정산서 합계': 'ok', '출고 수량': 'skip', '입고 내역': 'skip', '출고비 금액': 'skip', '입고/반품비 금액': 'skip', '보관료 금액': 'skip' });
 const lines = palletLines(s, '센터');
-check('품목으로', lines.map(l => [l.item, l.price, l.unit]), [['수송용', 12000, '출고 22매'], ['구내용', 69215, '하루 평균 재고 1,073매 × 6일'], ['운반비', 90000, '입고 120매']]);
+check('품목으로', lines.map(l => [l.item, l.price, l.unit]), [['보관료', 69215, '하루 평균 재고 1,073매 × 6일'], ['출고비', 12000, '출고 22매'], ['입고/반품비', 90000, '입고 120매']]);
+check('옛 이름으로 저장된 줄도 알아봄', [isPalletLine({ category: '파레트', item: '구내용' }), isPalletLine({ category: '파레트', item: '1100 각재' }), isPalletLine({ category: '지게차', item: '운반비' })], [true, false, false]);
 check('품목 합계 = 공급가액', [lines.reduce((a, l) => a + l.price, 0), lines.every(isPalletLine), palletLines({ ...s, supply: 171000 }).at(-1).price], [171215, true, -215]);
 process.exit(bad ? 1 : 0);
