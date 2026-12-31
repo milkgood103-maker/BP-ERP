@@ -25,33 +25,58 @@ function chip(x, i) {
   return `<${tag}${i === undefined ? '' : ` type="button" data-i="${i}"`} class="io-chip ${x.kind} ${x.status}${isLate(x) ? ' late' : ''}${x.removed ? ' gone' : ''}" title="${esc([KIND[x.kind], STATUS[x.status], x.g_title || [x.customer_name, x.item].filter(Boolean).join(' / '), loadText(x)].filter(Boolean).join(' · '))}"><span class="k">${x.status === 'done' ? '✓' : KIND[x.kind].slice(0, 1)}</span><span class="tx"><span class="a">${x.status === 'cancel' ? '<span class="io-x">취소</span>' : ''}${x.work_time ? `<b>${esc(x.work_time)}</b> ` : ''}${esc(nameOf(x))}</span>${sub ? `<span class="b">${esc(sub)}</span>` : ''}</span></${tag}>`;
 }
 
-/** 대시보드 맨 위의 그 주(일~토) 입출고 (12-31 사용자). 누르면 입출고 관리의 그 날이 든 주로 감. 금액은 보이지 않음 */
+/**
+ * 대시보드 맨 위의 주간 입출고 (12-31 사용자). 제목 옆 한 줄에 이번 주·다음 주 요약, ‹ › 로 앞뒤 주.
+ * 누르면 입출고 관리의 그 날이 든 주로 감. 금액은 보이지 않음. {html, bind(root)}
+ */
 export async function weekBoard(date) {
-  const from = weekOf(date), to = addDays(from, 6), now = today(), small = isMobile(), SHOW = 4;
-  const r = await api('/inouts', { query: { ym: date.slice(0, 7) } });
-  // 다음 주: 받은 달력에 다 들어 있지 않을 때만 다음 달을 더 물음
-  const nextFrom = addDays(from, 7), nextTo = addDays(from, 13), more = r.to < nextTo ? (await api('/inouts', { query: { ym: nextTo.slice(0, 7) } })).items : r.items;
-  const isLive = x => x.status !== 'cancel' && !x.removed;
-  const items = r.items.filter(x => x.work_date >= from && x.work_date <= to), live = items.filter(isLive), next = more.filter(x => x.work_date >= nextFrom && x.work_date <= nextTo && isLive(x));
-  const go = d => `href="#/inouts/${d}"`, n = (l, k) => l.filter(x => x.kind === k).length;
-  const late = k => n(live.filter(x => isLate(x, now)), k), done = live.filter(x => x.status === 'done');
-  const load = l => { const c = l.filter(x => x.unit === 'container').reduce((a, x) => a + x.unit_qty, 0), t = l.filter(x => x.unit === 'truck').reduce((a, x) => a + x.unit_qty, 0), p = l.reduce((a, x) => a + (x.pallets || 0), 0); return [c && `컨테이너 ${c}대`, t && `차량 ${t}대`, p && `${num(p)}파레트`].filter(Boolean).join(' · '); };
-  const names = l => { const u = [...new Set(l.map(nameOf))]; return esc(u.slice(0, 2).join(', ')) + (u.length > 2 ? ` 외 ${u.length - 2}` : ''); };
-  const row = (label, v, sub, cls = '') => `<div class="${cls}"><dt>${label}</dt><dd><b>${v}</b>건${sub ? `<span class="sub">${sub}</span>` : ''}</dd></div>`;
-  const nextDays = [...Array(7).keys()].map(i => addDays(nextFrom, i)).map(d => [d, next.filter(x => x.work_date === d)]).filter(([, l]) => l.length);
-  const summary = `<aside class="io-sum"><section><h3>${from <= now && now <= to ? '이번 주' : '이 주'} 요약</h3><dl>${row('<i class="io-dot in"></i>입고', n(live, 'in'), load(live.filter(x => x.kind === 'in')))}${row('<i class="io-dot out"></i>출고', n(live, 'out'), load(live.filter(x => x.kind === 'out')))}${row('완료', done.length, done.length ? `입고 ${n(done, 'in')} · 출고 ${n(done, 'out')}` : '')}${row('입고 확인', late('in'), late('in') ? '날짜가 지났는데 완료 전' : '', late('in') ? 'warn' : '')}${late('out') ? row('출고 확인', late('out'), '날짜가 지났는데 완료 전', 'warn') : ''}</dl></section>
-    <section><h3>${from <= now && now <= to ? '다음 주' : '그다음 주'} 일정 <span class="sub">${nextFrom.slice(5).replace('-', '/')} ~ ${nextTo.slice(5).replace('-', '/')}</span></h3>${next.length ? `<p><span class="io-n in">입고 ${n(next, 'in')}건</span> <span class="io-n out">출고 ${n(next, 'out')}건</span>${load(next) ? ` <span class="sub">${load(next)}</span>` : ''}</p><ul>${nextDays.map(([d, l]) => `<li><a ${go(d)}><b>${Number(d.slice(5, 7))}/${Number(d.slice(8))} (${WEEK[new Date(`${d}T00:00`).getDay()]})</b><span class="c">${['in', 'out'].filter(k => n(l, k)).map(k => `<i class="${k}">${KIND[k]} ${n(l, k)}</i>`).join(' ')}</span><span class="sub">${names(l)}</span></a></li>`).join('')}</ul>` : '<p class="sub">아직 등록한 일정이 없습니다.</p>'}</section></aside>`;
-  // 입출고가 없는 토·일은 좁혀서 평일 칸을 넓힘
-  const wide = small ? '' : ` style="grid-template-columns:${[...Array(7).keys()].map(i => i % 6 === 0 && !items.some(x => x.work_date === addDays(from, i)) ? '56px' : 'minmax(0,1fr)').join(' ')}"`;
-  const base = small && date >= from && date <= to ? items.filter(x => x.work_date === date) : [];
-  const cols = [...Array(7).keys()].map(i => {
-    const d = addDays(from, i), l = items.filter(x => x.work_date === d), on = live.filter(x => x.work_date === d), cut = l.length > SHOW + 1 ? SHOW : l.length;
-    const count = ['in', 'out'].filter(k => n(on, k)).map(k => `<span class="io-n ${k}">${small ? '' : KIND[k] + ' '}${n(on, k)}</span>`).join('');
-    return `<a class="io-day${d === now ? ' today' : ''}" ${go(d)} aria-label="${dayText(d)} 입고 ${n(on, 'in')}건 출고 ${n(on, 'out')}건"><span class="io-dh${i === 0 ? ' sun' : i === 6 ? ' sat' : ''}"><b>${small ? '' : `${Number(d.slice(5, 7))}/`}${Number(d.slice(8))}</b><span>${count}</span></span>${small ? '' : l.slice(0, cut).map(x => chip(x)).join('') + (l.length > cut ? `<span class="io-more">${l.length - cut}건 더 보기</span>` : l.length ? '' : '<span class="sub io-none">없음</span>')}</a>`;
-  }).join('');
-  return `<section class="card io-cal io-board${small ? ' small' : ''}" aria-label="주간 입출고 현황"><div class="card-h"><h2>주간 입출고 현황 <span class="sub">${dayText(from)} ~ ${dayText(to)}</span></h2><a class="btn sm" ${go(from <= now && now <= to ? now : date)}>입출고 관리</a></div>
-    <div class="io-split"><div><div class="io-week"${wide}>${[...WEEK].map((w, i) => `<span${i === 0 ? ' class="sun"' : i === 6 ? ' class="sat"' : ''}>${w}</span>`).join('')}</div><div class="io-days"${wide}>${cols}</div>
-    ${small ? `<div class="card-b"><b>${dayText(date)}</b>${base.length ? `<div class="io-list" style="margin-top:8px">${base.map(x => `<a ${go(date)}>${chip(x)}</a>`).join('')}</div>` : ' <span class="sub">입출고가 없습니다.</span>'}</div>` : ''}</div>${summary}</div></section>`;
+  const now = today(), small = isMobile(), SHOW = 3, home = weekOf(date), isNow = home === weekOf(now), got = [];
+  // 받은 달의 달력(앞뒤 주까지)에 든 주는 다시 묻지 않음
+  const week = async from => {
+    const to = addDays(from, 6);
+    let r = got.find(g => g.from <= from && g.to >= to);
+    if (!r) got.push(r = await api('/inouts', { query: { ym: from.slice(0, 7) } }));
+    return r.items.filter(x => x.work_date >= from && x.work_date <= to);
+  };
+  const isLive = x => x.status !== 'cancel' && !x.removed, n = (l, k) => l.filter(x => x.kind === k).length;
+  const go = d => `href="#/inouts/${d}"`;
+  const line = (label, from, list, full) => {
+    const l = list.filter(isLive), late = k => n(l.filter(x => isLate(x, now)), k), li = late('in'), lo = late('out');
+    return `<button type="button" data-week="${from}" title="이 주 보기"><b>${label}</b><span class="in">입고 ${n(l, 'in')}</span><span class="out">출고 ${n(l, 'out')}</span>${full ? `<span>완료 ${l.filter(x => x.status === 'done').length}</span><span${li ? ' class="o"' : ''}>입고 확인 ${li}</span>${lo ? `<span class="o">출고 확인 ${lo}</span>` : ''}` : ''}</button>`;
+  };
+  const next = addDays(home, 7), sum = line(isNow ? '이번 주' : '이 주', home, await week(home), true) + line(isNow ? '다음 주' : '그다음 주', next, await week(next), false);
+
+  async function draw(from) {
+    const to = addDays(from, 6), items = await week(from), days = [...Array(7).keys()].map(i => addDays(from, i)), md = d => `${Number(d.slice(5, 7))}/${Number(d.slice(8))}`;
+    // 입출고가 없는 토·일은 좁혀서 평일 칸을 넓힘
+    const wide = small ? '' : ` style="grid-template-columns:${days.map((d, i) => i % 6 === 0 && !items.some(x => x.work_date === d) ? '56px' : 'minmax(0,1fr)').join(' ')}"`;
+    const cols = days.map((d, i) => {
+      const l = items.filter(x => x.work_date === d), on = l.filter(isLive), cut = l.length > SHOW + 1 ? SHOW : l.length;
+      const count = ['in', 'out'].filter(k => n(on, k)).map(k => `<span class="io-n ${k}">${small ? '' : KIND[k] + ' '}${n(on, k)}</span>`).join('');
+      return `<a class="io-day${d === now ? ' today' : ''}" ${go(d)} aria-label="${dayText(d)} 입고 ${n(on, 'in')}건 출고 ${n(on, 'out')}건"><span class="io-dh${i === 0 ? ' sun' : i === 6 ? ' sat' : ''}"><b>${small ? Number(d.slice(8)) : md(d)}</b><span>${count}</span></span>${small ? '' : l.slice(0, cut).map(x => chip(x)).join('') + (l.length > cut ? `<span class="io-more">${l.length - cut}건 더 보기</span>` : l.length ? '' : '<span class="sub io-none">없음</span>')}</a>`;
+    }).join('');
+    const day = date >= from && date <= to ? date : days.find(d => items.some(x => x.work_date === d)) || from, on = items.filter(x => x.work_date === day);
+    return `<section class="card io-cal io-board${small ? ' small' : ''}" aria-label="주간 입출고 현황"><div class="card-h"><h2>주간 입출고 현황</h2>
+      <div class="io-nav"><button type="button" class="btn sm" data-week="${addDays(from, -7)}" aria-label="이전 주">‹</button><span aria-live="polite">${md(from)} ~ ${md(to)}</span><button type="button" class="btn sm" data-week="${addDays(from, 7)}" aria-label="다음 주">›</button>${from === home ? '' : `<button type="button" class="btn sm" data-week="${home}">${isNow ? '이번 주' : '처음 주'}</button>`}</div>
+      <div class="io-sum">${sum.replaceAll(`data-week="${from}"`, `data-week="${from}" aria-current="true"`)}</div></div>
+      <div class="io-week"${wide}>${[...WEEK].map((w, i) => `<span${i === 0 ? ' class="sun"' : i === 6 ? ' class="sat"' : ''}>${w}</span>`).join('')}</div><div class="io-days"${wide}>${cols}</div>
+      ${small ? `<div class="card-b"><b>${dayText(day)}</b>${on.length ? `<div class="io-list" style="margin-top:8px">${on.map(x => `<a ${go(day)}>${chip(x)}</a>`).join('')}</div>` : ' <span class="sub">입출고가 없습니다.</span>'}</div>` : ''}</section>`;
+  }
+  let want = home;
+  const bind = root => {
+    const el = root.querySelector('.io-board');
+    el?.querySelectorAll('[data-week]').forEach(b => { b.onclick = async () => {
+      const w = want = b.dataset.week, label = b.getAttribute('aria-label');
+      try {
+        const html = await draw(w);
+        if (w !== want || !el.isConnected) return; // 빨리 여러 번 누르면 마지막 것만
+        el.outerHTML = html;
+        bind(root);
+        if (label) root.querySelector(`.io-nav [aria-label="${label}"]`)?.focus();
+      } catch (e) { fail(e); }
+    }; });
+  };
+  return { html: await draw(home), bind };
 }
 
 export async function render(page, actions, loaded) {

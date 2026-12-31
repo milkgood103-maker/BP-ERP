@@ -9,10 +9,10 @@ export async function render(page, actions) {
   const input = actions.querySelector('[data-date]');
   input.onchange = () => load(input.value);
   async function load(date) {
-    const [r, subs, inouts] = await Promise.all([api('/transport/dashboard', { query: { date } }), can('transport.dispatch.edit') ? api('/transport/submissions').catch(() => ({ items: [] })) : { items: [] }, can('inout.view') ? weekBoard(date).catch(() => '') : '']);
+    const [r, subs, inouts] = await Promise.all([api('/transport/dashboard', { query: { date } }), can('transport.dispatch.edit') ? api('/transport/submissions').catch(() => ({ items: [] })) : { items: [] }, can('inout.view') ? weekBoard(date).catch(() => null) : null]);
     const c = r.counts, m = r.month;
     const total = c.waiting + c.assigned + (c.in_transit || 0) + c.delivered;
-    page.innerHTML = `${isMobile() ? installHint() + inouts + arriveShortcut() : inouts}
+    page.innerHTML = `${isMobile() ? installHint() : ''}${inouts?.html || ''}${isMobile() ? arriveShortcut() : ''}
     <section class="kpis" aria-label="오늘의 배차">
       <a class="kpi" href="#/dispatch"><span class="l">오늘 배차</span><span class="v">${total}<small> 건</small></span><span class="sub">${esc(date)} 상차 기준</span></a>
       <a class="kpi${c.waiting ? ' warn' : ''}" href="#/dispatch"><span class="l">배차 대기 (미배정)</span><span class="v">${c.waiting}<small> 건</small></span><span class="sub">수송사 배정 필요</span></a>
@@ -40,6 +40,7 @@ export async function render(page, actions) {
         </tbody></table></div>` : '<div class="empty">새로 들어온 입력이 없습니다.<br><span class="sub">협력사가 링크로 입력하면 여기에 뜹니다.</span></div>'}
       </section>
     </div>`;
+    inouts?.bind(page);
     page.querySelectorAll('[data-go]').forEach(tr => tr.onclick = () => { location.hash = `#/dispatch/${tr.dataset.go}`; });
   }
   await load(input.value);
