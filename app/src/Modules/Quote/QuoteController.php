@@ -116,6 +116,7 @@ class QuoteController
     /**
      * 수송 단가에서 [견적·계약에서 가져오기] (12-31 사용자: 계약구조까지 다 불러오기). 고객사 하나의 운송비 견적과 계약
      * 견적으로 만든 계약이 있으면 계약 하나만 내려줌 (줄·고객사 단가는 견적에서 복사된 것이고, 1~5차 협력사와 단가는 계약에만 있음). 미채택 견적은 뺌
+     * 구간·단가 줄이 없는 계약도 계약사·협력사 이름을 가져오도록 rows 를 비워 내려줌 (이때는 그 견적도 함께 내려줌)
      * chain = 1차부터 협력사 [{label, name, carrier_id}], rows[].subs = 그 차례의 단가. 볼 권한이 없는 단가는 빼고 hidden 으로 알림
      */
     public function transport(Request $req): array
@@ -126,7 +127,7 @@ class QuoteController
             return ['items' => []];
         }
         $contracts = Auth::can('contract.view') ? \App\Modules\Contract\ContractController::transportOf($partner) : [];
-        $done = array_filter(array_column($contracts, 'quote_id'));
+        $done = array_filter(array_column(array_filter($contracts, fn($c) => $c['rows']), 'quote_id'));
         $rows = Db::all("SELECT q.id, q.quote_no, q.quote_date, q.revision, q.title, q.status, q.remarks, q.contract_partner_id, q.contract_name,
                 EXISTS (SELECT 1 FROM quotes n WHERE n.customer_name = q.customer_name AND n.contract_name = q.contract_name AND n.title = q.title AND n.revision > q.revision AND n.status <> 'lost') AS old
             FROM quotes q WHERE q.status <> 'lost' AND (q.customer_partner_id = ? OR (q.customer_partner_id IS NULL AND q.customer_name IN (?, ?)))

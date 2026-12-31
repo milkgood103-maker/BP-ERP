@@ -589,7 +589,7 @@ export async function render(page, actions) {
       box.innerHTML = n ? `<button type="button" class="btn sm" data-from-quote>견적·계약에서 가져오기</button><span class="sub">이 고객사의 운송비 ${[cn && `계약 ${cn}건`, n - cn && `견적 ${n - cn}건`].filter(Boolean).join(', ')}</span>` : '<span class="sub">이 고객사는 운송비가 들어간 견적이나 계약이 없습니다. 단가를 직접 입력하세요.</span>';
       if (open.pull) { const at = Math.max(0, got.findIndex(x => x.kind + x.id === open.pull)); open.pull = null; if (n) pickQuote(got, at); }
     }
-    form.querySelector('[data-quotes]')?.addEventListener('click', e => { if (e.target.closest('[data-from-quote]')) pickQuote(quotesOf.get(form.customer_id.value) || []); });
+    form.querySelector('[data-quotes]')?.addEventListener('click', e => { if (e.target.closest('[data-from-quote]')) { const got = quotesOf.get(form.customer_id.value) || []; pickQuote(got, Math.max(0, got.findIndex(x => x.rows.length))); } });
     function pickQuote(list, start = 0) {
       readTable(); readLine(); readOrigins(); readVias();
       const flat = v => String(v || '').replace(/\s+/g, '').toLowerCase();
@@ -605,12 +605,12 @@ export async function render(page, actions) {
       const w = modal(`견적·계약에서 가져오기 · ${custName(line())}`, `<form data-qf style="display:flex;flex-direction:column;gap:12px">
         <label class="field">견적·계약<select class="inp" name="quote">${list.map((q, i) => `<option value="${i}"${i === start ? ' selected' : ''}>${esc(`[${q.status_label}] ${q.title} · ${q.date}${q.quote_no ? ` · 견적 ${q.quote_no} (${q.revision}차)` : ' · 견적 없음'}${q.old && q.kind === 'quote' ? ' 이전 차수' : ''}`)}</option>`).join('')}</select></label>
         <div data-qinfo style="display:flex;flex-direction:column;gap:4px"></div>
-        <label class="field">구간<select class="inp" name="dest"></select></label>
+        <label class="field" data-qdest>구간<select class="inp" name="dest"></select></label>
         <div class="scroll-x" data-qrows></div><div data-qnotes></div></form>`,
         { wide: true, footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>가져오기</button>' });
       w.el.classList.add('xwide');
       const qf = w.el.querySelector('[data-qf]'); qf.addEventListener('submit', e => e.preventDefault());
-      let q, groups = [], cols = [];
+      let q, groups = [], cols = [], bare = false; // bare = 구간·단가 줄이 없는 계약: 계약사와 협력사 이름만
       const tonOf = t => tons.find(vt => flat(vt) === flat(t));
       const auto = (vt, k) => { const a = autoVals.get(`${cur}|${vt}`), v = numOf(line().tons.get(vt)?.[k]); return !!a?.[k] && numOf(a[k]) === v; };
       const had = (c, vt) => (c.k === 'sub' ? numOf(tonMap.get(vt)?.subs?.[c.cid]) : numOf(line().tons.get(vt)?.[c.k]));
@@ -628,6 +628,11 @@ export async function render(page, actions) {
       const drawRows = () => {
         const g = groups[qf.dest.value], box = w.el.querySelector('[data-qrows]'), notes = w.el.querySelector('[data-qnotes]');
         notes.innerHTML = '';
+        if (bare) {
+          const list = [...(q.contract_name ? [['계약사', q.contract_name, '계약사 칸', !q.contract_partner_id]] : []), ...cols.slice(1).map(c => [c.label.split(' ')[0], q.chain[c.i].name, c.off || (c.k === 'first' ? '1차 협력사 칸' : '수송협력사 칸'), !!c.off])];
+          box.innerHTML = `<table class="t"><thead><tr><th>단계</th><th>업체</th><th>들어가는 칸</th></tr></thead><tbody>${list.map(([a, b, c, bad]) => `<tr><td>${esc(a)}</td><td><b>${esc(b)}</b></td><td${bad ? ' class="o"' : ''}>${esc(bad && a === '계약사' ? '거래처 등록 필요' : c)}</td></tr>`).join('')}</tbody></table>`;
+          return;
+        }
         if (!g) { box.innerHTML = `<div class="empty">${r.id && !groups.length ? `이 ${q.kind === 'contract' ? '계약' : '견적'}에는 이 노선의 구간이 없습니다.` : '구간을 고르세요.'}</div>`; return; }
         const blank = cols.map(() => 0);
         box.innerHTML = `<table class="t"><thead><tr><th></th><th>톤수</th><th>회전단위</th>${cols.map(c => `<th class="r">${esc(c.label)}<div class="sub${c.off || firstClash(c) ? ' o' : ''}">${c.off || (firstClash(c) ? `지금 1차는 ${esc(nameOf(line().first_carrier_id))}` : { sale: '고객사 단가', first: '1차 협력사 칸', sub: '수송협력사 칸' }[c.k])}</div></th>`).join('')}<th>비고</th></tr></thead><tbody>${g.rows.map((x, i) => {
@@ -655,12 +660,13 @@ export async function render(page, actions) {
           if (!by.has(k)) by.set(k, { from: (x.from || '').trim(), via: (x.via || '').trim(), dest: x.dest.trim(), address: (x.address || '').trim(), rows: [] });
           by.get(k).rows.push(x);
         }
+        bare = q.kind === 'contract' && !by.size; w.el.querySelector('[data-qdest]').style.display = bare ? 'none' : '';
         groups = [...by.values()].filter(g => !r.id || isNow(g));
         const at = q.origins.map(o => o.split(' / ')), other = form.origin.value.trim() && at.length && !at.some(o => samePlace('origin', o[0].trim(), (o[1] || '').trim()));
         const chain = q.kind === 'contract' ? [q.contract_name, ...q.chain.map(c => `${c.label} ${c.name}`)].filter(Boolean).join(' → ') : '';
-        w.el.querySelector('[data-qinfo]').innerHTML = (q.kind === 'contract' ? `<div>계약구조: <b>${esc(chain || '없음')}</b>${q.structure && q.chain.length > 1 ? ` <span class="sub">${esc(q.structure)}</span>` : ''}</div>${q.chain.length ? '' : '<div class="sub o">이 계약의 운송비에는 협력사가 적혀 있지 않아 계약단가와 계약사만 가져옵니다.</div>'}`
+        w.el.querySelector('[data-qinfo]').innerHTML = (q.kind === 'contract' ? `<div>계약구조: <b>${esc(chain || '없음')}</b>${q.structure && q.chain.length > 1 ? ` <span class="sub">${esc(q.structure)}</span>` : ''}</div>${bare ? '<div class="sub o">이 계약의 운송비에는 구간과 단가가 적혀 있지 않아 업체 이름만 가져옵니다. 구간과 금액은 직접 넣어 주세요.</div>' : q.chain.length ? '' : '<div class="sub o">이 계약의 운송비에는 협력사가 적혀 있지 않아 계약단가와 계약사만 가져옵니다.</div>'}`
           : `<div>계약사: <b>${esc(q.contract_name || '없음')}</b></div><div class="sub o">아직 계약으로 등록하지 않은 견적이라 1차~5차 협력사가 없습니다. ${q.chain.length ? '계약단가와 견적에 적힌 운송사 단가만 가져옵니다.' : '계약단가만 가져옵니다.'}</div>`)
-          + (q.hidden && canBuy ? '<div class="sub o">협력사 단가를 볼 권한이 없어 계약단가만 가져옵니다.</div>' : '')
+          + (q.hidden && canBuy ? `<div class="sub o">협력사 단가를 볼 권한이 없어 ${bare ? '계약사' : '계약단가'}만 가져옵니다.</div>` : '')
           + `<div class="sub${other ? ' o' : ''}">출발지: ${esc(q.origins.join(', ') || '적혀 있지 않음')}${other ? ' (지금 상차지와 다릅니다)' : ''}</div>`;
         const hit = groups.findIndex(isNow), pick = hit >= 0 ? hit : groups.length === 1 ? 0 : '';
         qf.dest.innerHTML = '<option value="">선택</option>' + groups.map((g, i) => `<option value="${i}"${i === pick ? ' selected' : ''}>${esc([g.from, ...viaOf(g), g.dest].filter(Boolean).join(' → ') + (g.address && flat(g.address) !== flat(g.dest) ? ` (${g.address})` : ''))}</option>`).join('');
@@ -677,7 +683,27 @@ export async function render(page, actions) {
           if (c.checked) cells.forEach(o => { if (o !== c && o.dataset.ci === c.dataset.ci && flat(rows[o.dataset.q].ton) === flat(rows[c.dataset.q].ton)) o.checked = false; }); // 같은 톤수는 하나만
         });
       });
+      const takeContract = notes => {
+        const sel = form.contract_partner_id, cp = String(q.contract_partner_id || '');
+        if (!cp || !sel || sel.value === cp) return;
+        if (sel.value && sel.value !== autoContract) notes.push(`계약사는 이미 고른 ${contractName()} 그대로 두었습니다.`);
+        else if ([...sel.options].some(o => o.value === cp)) { sel.value = cp; autoContract = null; line().contract_partner_id = cp; }
+        else notes.push(`계약사 ${q.contract_name}은(는) 고를 수 있는 거래처에 없어 비워 두었습니다.`);
+      };
+      // 구간·단가 줄이 없는 계약: 비어 있는 업체 칸만 채우고, 이미 고른 업체는 그대로 둠
+      const takeNames = () => {
+        w.close(); pulled = q.kind + q.id;
+        const notes = [], first = cols.find(c => c.k === 'first' && !c.off), now = String(line().first_carrier_id || '');
+        takeContract(notes);
+        if (first && !now) { form.first_carrier_id.value = first.cid; line().first_carrier_id = first.cid; }
+        else if (first && now !== first.cid) notes.push(`1차 협력사는 이미 고른 ${nameOf(now)} 그대로 두었습니다.`);
+        cols.filter(c => c.k === 'sub' && !c.off && c.cid !== String(line().first_carrier_id) && !hauls.includes(c.cid)).forEach(c => hauls.push(c.cid));
+        drawHauls(); drawTabs(); drawTable();
+        if (!r.id && !form.origin.value.trim() && q.origins.length === 1) { const [name, ...rest] = q.origins[0].split(' / '); setPlace('origin', name.trim(), rest.join(' / ').trim()); }
+        toast(`계약의 업체 이름을 가져왔습니다. ${notes.join(' ')} 구간과 금액은 직접 넣어 주세요.`.replace(/\s+/g, ' '));
+      };
       w.el.querySelector('[data-ok]').onclick = () => {
+        if (bare) { takeNames(); return; }
         const g = groups[qf.dest.value], picked = [...w.el.querySelectorAll('[data-q]:checked')].map(c => [g.rows[c.dataset.q], cols[c.dataset.ci]]);
         if (!picked.length) { toast(g ? '가져올 단가를 고르세요.' : '구간을 고르세요.', true); return; }
         const first = cols.find(c => c.k === 'first' && !c.off), useFirst = first && (!firstClash(first) || picked.some(([, c]) => c === first));
@@ -698,11 +724,7 @@ export async function render(page, actions) {
           for (const k of q.kind === 'contract' ? ['sale', 'first'] : ['sale']) if (!numOf(lt[k])) a['m_' + k] = true;
           line().tons.set(vt, lt); tonMap.set(vt, t); autoVals.set(`${cur}|${vt}`, a); shown.add(vt);
         }
-        const sel = form.contract_partner_id, cp = String(q.contract_partner_id || '');
-        if (cp && sel && sel.value !== cp) {
-          if (sel.value && sel.value !== autoContract) notes.push(`계약사는 이미 고른 ${contractName()} 그대로 두었습니다.`);
-          else if ([...sel.options].some(o => o.value === cp)) { sel.value = cp; autoContract = null; line().contract_partner_id = cp; }
-        }
+        takeContract(notes);
         drawHauls(); drawTabs(); drawTable(); // 구간을 넣기 전에 그려야 표의 금액이 그대로 이어짐
         if (!r.id) {
           const from = g.from || (q.origins.length === 1 ? q.origins[0] : '');

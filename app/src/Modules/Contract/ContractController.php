@@ -188,7 +188,8 @@ class ContractController
     public static function transportOf(array $partner): array
     {
         $rows = Db::all('SELECT c.*, q.quote_no, q.revision, ' . self::REPLACED . " AS replaced FROM contracts c LEFT JOIN quotes q ON q.id = c.quote_id
-            WHERE (c.customer_partner_id = ? OR (c.customer_partner_id IS NULL AND c.customer_name IN (?, ?))) AND EXISTS (SELECT 1 FROM contract_items i WHERE i.contract_id = c.id AND i.section = 'transport')
+            WHERE (c.customer_partner_id = ? OR (c.customer_partner_id IS NULL AND c.customer_name IN (?, ?))) AND (EXISTS (SELECT 1 FROM contract_items i WHERE i.contract_id = c.id AND i.section = 'transport')
+                OR EXISTS (SELECT 1 FROM contract_sections s WHERE s.contract_id = c.id AND s.section = 'transport' AND (s.tier1_name IS NOT NULL OR c.contract_partner_id IS NOT NULL OR c.contract_name <> '')))
             ORDER BY c.start_date DESC, c.id DESC LIMIT 100", [$partner['id'], $partner['alias'], $partner['name']]);
         if (!$rows) {
             return [];
@@ -202,7 +203,12 @@ class ContractController
             $items[(int)$r['contract_id']][] = QuoteController::transportRow(self::json($r['data'])) + ['subs' => (object)$subs];
         }
         $labels = ['active' => '계약 진행중', 'extended' => '계약 자동연장', 'planned' => '계약 시작 전', 'expired' => '계약 기간 지남', 'ended' => '계약 종료'];
-        return array_map(function ($c) use ($sections, $items, $labels, $cost) {
+        // 계약사가 이름으로만 적힌 계약은 같은 이름의 거래처로
+        $partnerId = function (array $c): ?int {
+            $id = $c['contract_partner_id'] ?? ((string)$c['contract_name'] === '' ? null : Db::value("SELECT id FROM partners WHERE short_name = ? OR name = ? ORDER BY status = 'active' DESC, id LIMIT 1", [$c['contract_name'], $c['contract_name']]));
+            return $id ? (int)$id : null;
+        };
+        return array_map(function ($c) use ($sections, $items, $labels, $cost, $partnerId) {
             $s = $sections[$c['id']] ?? [];
             $chain = [];
             foreach (self::tierNames($s) as $i => $name) {
@@ -212,7 +218,7 @@ class ContractController
             return [
                 'kind' => 'contract', 'id' => (int)$c['id'], 'quote_id' => $c['quote_id'] !== null ? (int)$c['quote_id'] : null, 'quote_no' => $c['quote_no'], 'revision' => (int)$c['revision'],
                 'old' => $state === 'ended', 'status_label' => $labels[$state], 'title' => $c['title'], 'date' => $c['start_date'], 'contract_name' => $c['contract_name'],
-                'contract_partner_id' => $c['contract_partner_id'] !== null ? (int)$c['contract_partner_id'] : null, 'hidden' => !$cost,
+                'contract_partner_id' => $partnerId($c), 'hidden' => !$cost,
                 'structure' => self::STRUCTURES[$s['structure'] ?? 'seq'] ?? '', 'origins' => QuoteController::originsOf($c['remarks']), 'chain' => $chain, 'rows' => $items[(int)$c['id']] ?? [],
             ];
         }, $rows);
