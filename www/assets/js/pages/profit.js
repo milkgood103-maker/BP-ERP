@@ -39,7 +39,7 @@ export async function render(page, actions) {
       ${common ? `<tr><td>회사 공통 <span class="sub">나누지 않음</span></td><td></td><td></td><td></td>${td(common)}<td class="r"${cls(-common)}>${won(-common)}</td><td></td></tr>` : ''}
       ${last('합계', [t.sale, t.direct, t.center, t.common, t.profit, pct(t.profit, t.sale)])}</tbody></table>`;
   }
-  const OWN = ['payroll', 'outsource', 'temp', 'supply', 'expense'];
+  const OWN = ['payroll', 'outsource', 'temp', 'supply', 'fixed', 'expense'];
   const other = c => c.own - OWN.reduce((a, k) => a + (c.kinds[k] || 0), 0);
   function centers() {
     const t = r.total;
@@ -59,7 +59,7 @@ export async function render(page, actions) {
     const h = v => ({ v, s: 'head' }), c = v => ({ v, s: 'cell' }), n = v => ({ v, s: 'num' });
     download(makeStyledBook([
       { sheet: '고객사별', widths: [24, 15, 15, 15, 15, 15], rows: [['고객사', '매출', '직접 비용', '센터 비용 몫', '공통비 몫', '이익'].map(h), ...r.customers.map(x => [c(x.name), n(x.sale), n(x.direct), n(x.center), n(x.common), n(x.profit)]), ...r.centers.filter(x => x.loose).map(x => [c(`${x.name} (나눌 고객사 없음)`), n(null), n(null), n(x.loose), n(null), n(-x.loose)]), ...(r.common_left ? [[c('회사 공통 (나누지 않음)'), n(null), n(null), n(null), n(r.common_left), n(-r.common_left)]] : []), [h('합계'), n(r.total.sale), n(r.total.direct), n(r.total.center), n(r.total.common), n(r.total.profit)]] },
-      { sheet: '센터별', widths: [20, ...Array(9).fill(15)], landscape: true, rows: [['센터', '매출', '고객사 직접 비용', ...OWN.map(k => r.labels[k]), '그 밖', '이익'].map(h), ...r.centers.map(x => [c(x.name || '센터 미정'), n(x.sale), n(x.direct), ...OWN.map(k => n(x.kinds[k] || null)), n(other(x) || null), n(x.profit)]), ...(r.common ? [[c('회사 공통'), n(null), n(null), ...OWN.map(() => n(null)), n(r.common), n(-r.common)]] : [])] },
+      { sheet: '센터별', widths: [20, ...Array(10).fill(15)], landscape: true, rows: [['센터', '매출', '고객사 직접 비용', ...OWN.map(k => r.labels[k]), '그 밖', '이익'].map(h), ...r.centers.map(x => [c(x.name || '센터 미정'), n(x.sale), n(x.direct), ...OWN.map(k => n(x.kinds[k] || null)), n(other(x) || null), n(x.profit)]), ...(r.common ? [[c('회사 공통'), n(null), n(null), ...OWN.map(() => n(null)), n(r.common), n(-r.common)]] : [])] },
     ]), `손익_${ym}.xlsx`);
   }
   function setup() {

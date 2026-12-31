@@ -23,7 +23,7 @@ use App\Modules\Transport\ChargeCalculator;
  */
 class ProfitController
 {
-    public const KINDS = SettlementController::SECTIONS + ['fault' => '귀책 비용', 'payroll' => '급여·회사 부담금', 'outsource' => '도급비 지급', 'temp' => '임시직', 'supply' => '비품', 'expense' => '지출'];
+    public const KINDS = SettlementController::SECTIONS + ['fault' => '귀책 비용', 'payroll' => '급여·회사 부담금', 'outsource' => '도급비 지급', 'temp' => '임시직', 'supply' => '비품', 'fixed' => '고정비', 'expense' => '지출'];
 
     public function index(Request $req): array
     {
@@ -144,8 +144,33 @@ class ProfitController
         foreach (Db::all('SELECT customer_name, center, SUM(amount) AS won FROM expenses WHERE from_ym <= ? AND (to_ym IS NULL OR to_ym >= ?) GROUP BY customer_name, center', [$ym, $ym]) as $r) {
             $add('expense', $r['customer_name'], $r['center'], 0, $r['won']);
         }
+        $this->fixed($ym, $add, $gaps);
         $this->outside($ym, $from, $to, $gaps);
         return [$entries, $names, $gaps];
+    }
+
+    /** 고정비 관리에서 확정한 것 (12-31). 센터를 적지 않은 줄은 회사 공통 */
+    private function fixed(string $ym, callable $add, array &$gaps): void
+    {
+        try {
+            foreach (Db::all('SELECT l.center, SUM(l.supply) AS won FROM fixed_cost_lines l JOIN fixed_cost_bills b ON b.id = l.bill_id WHERE b.ym = ? AND b.confirmed_at IS NOT NULL GROUP BY l.center', [$ym]) as $r) {
+                $add('fixed', null, $r['center'], 0, $r['won']);
+            }
+            // 적었지만 확정 전인 곳 + 지난달에는 있었는데 이 달에 아직 안 적은 곳(거래중인 고정비 협력사만)
+            $n = (int)Db::value('SELECT COUNT(*) FROM fixed_cost_bills WHERE ym = ? AND confirmed_at IS NULL', [$ym])
+                + (int)Db::value("SELECT COUNT(*) FROM fixed_cost_bills b JOIN partners p ON p.id = b.partner_id WHERE b.ym = ? AND p.status = 'active' AND p.is_carrier = 1 AND FIND_IN_SET('fixed', p.carrier_roles)
+                    AND NOT EXISTS (SELECT 1 FROM fixed_cost_bills c WHERE c.partner_id = b.partner_id AND c.ym = ?)", [date('Y-m', strtotime("$ym-01 -1 month")), $ym]);
+            if ($n) {
+                $gaps[] = ['to' => 'fixed-costs', 'text' => "확정하지 않은 고정비 {$n}곳"];
+            }
+            $same = array_column(Db::all("SELECT DISTINCT e.item FROM expenses e JOIN fixed_cost_bills b ON b.ym = ? AND b.confirmed_at IS NOT NULL JOIN fixed_cost_lines l ON l.bill_id = b.id
+                WHERE e.from_ym <= ? AND (e.to_ym IS NULL OR e.to_ym >= ?) AND l.category <> '기타' AND (LOCATE(l.category, e.item) > 0 OR LOCATE(l.category, e.category) > 0 OR LOCATE(b.partner_name, e.item) > 0)", [$ym, $ym, $ym]), 'item');
+            if ($same) {
+                $gaps[] = ['to' => 'expenses', 'text' => '고정비와 지출 관리에 같은 비용이 두 번 있는지 확인: ' . implode(', ', $same)];
+            }
+        } catch (\PDOException $e) {
+            // 고정비(165) 표 전
+        }
     }
 
     /** 아직 손익에 넣지 않는 두 가지. 설치 정산·보관비 정산과 이중 계산될 수 있어 넣는 방법을 정할 때까지 빠졌다고만 알림 (12-30 점검) */

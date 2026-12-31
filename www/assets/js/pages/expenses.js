@@ -16,7 +16,7 @@ export async function render(page, actions) {
   page.innerHTML = `<section class="kpis"><div class="kpi dark"><span class="l">${ymText(ym)} 지출</span><span class="v">${won(sum(() => true))}<small> 원</small></span><span class="sub">부가세 뺀 금액</span></div>
     <div class="kpi"><span class="l">매달 나가는 것</span><span class="v">${won(sum(x => x.monthly))}<small> 원</small></span></div><div class="kpi"><span class="l">이 달만</span><span class="v">${won(sum(x => !x.monthly))}<small> 원</small></span></div>
     <div class="kpi"><span class="l">회사 공통</span><span class="v">${won(sum(x => !x.center && !x.customer_name))}<small> 원</small></span><span class="sub">센터도 고객사도 안 정한 것</span></div></section>
-    <section class="card"><div class="card-h"><h2>지출 목록</h2><span class="sub">급여·도급비·임시직·비품·정산 매입은 각 메뉴에서 손익으로 가므로 여기 적지 마세요</span></div>
+    <section class="card"><div class="card-h"><h2>지출 목록</h2><span class="sub">급여·도급비·임시직·비품·고정비·정산 매입은 각 메뉴에서 손익으로 가므로 여기 적지 마세요</span></div>
     ${r.items.length ? `<div class="scroll-x"><table class="t"><thead><tr><th>구분</th><th>내용</th><th>센터</th><th>고객사</th><th>기간</th><th class="r">한 달 금액</th></tr></thead><tbody>${r.items.map((x, i) => `<tr${r.can_edit ? ` class="click" data-i="${i}"` : ''}><td>${esc(x.category)}</td><td><b>${esc(x.item)}</b>${x.memo ? `<div class="sub">${esc(x.memo)}</div>` : ''}</td><td>${esc(x.center || '회사 공통')}</td><td>${esc(x.customer_name || '')}</td><td>${x.monthly ? `${esc(x.from_ym)}부터 ${x.to_ym ? `${esc(x.to_ym)}까지` : '매달'}` : '이 달만'}</td><td class="r"><b>${won(x.amount)}</b></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">이 달에 적은 지출이 없습니다.</div>'}</section>`;
   if (r.can_edit) page.querySelectorAll('[data-i]').forEach(t => { t.onclick = () => edit(r.items[t.dataset.i]); });
 

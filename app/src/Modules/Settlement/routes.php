@@ -4,6 +4,7 @@ use App\Modules\Settlement\CarrierBillController;
 use App\Modules\Settlement\DocumentController;
 use App\Modules\Settlement\ExtraController;
 use App\Modules\Settlement\FaultController;
+use App\Modules\Settlement\FixedController;
 use App\Modules\Settlement\MapController;
 use App\Modules\Settlement\ProgressController;
 use App\Modules\Settlement\SettlementController;
@@ -85,3 +86,16 @@ $router->add('POST', "$e/fault/{id}", [ExtraController::class, 'fromFault'], 'se
 $router->add('PUT', "$e/{id}", [ExtraController::class, 'update'], 'settle.edit');
 $router->add('DELETE', "$e/{id}", [ExtraController::class, 'destroy'], 'settle.edit');
 $router->add('POST', "$e/{id}/unapply", [ExtraController::class, 'unapply'], 'settle.edit');
+
+// 정산운영: 고정비 관리 (12-31)
+$x = '/fixed-costs';
+$router->add('GET', $x, [FixedController::class, 'index'], 'fixed.view');
+$router->add('GET', "$x/year", [FixedController::class, 'year'], 'fixed.view');
+$router->add('GET', "$x/bill", [FixedController::class, 'show'], 'fixed.view');
+$router->add('PUT', "$x/bill", [FixedController::class, 'save'], 'fixed.edit');
+$router->add('DELETE', "$x/{id}", [FixedController::class, 'destroy'], 'fixed.edit');
+$router->add('POST', "$x/{id}/confirm", [FixedController::class, 'confirm'], 'fixed.edit');
+$router->add('POST', "$x/{id}/paid", [FixedController::class, 'paid'], 'fixed.edit');
+$router->add('POST', "$x/{id}/files", [FixedController::class, 'addFiles'], 'fixed.edit');
+$router->add('GET', '/fixed-cost-files/{id}', [FixedController::class, 'file'], 'fixed.view');
+$router->add('DELETE', '/fixed-cost-files/{id}', [FixedController::class, 'removeFile'], 'fixed.edit');

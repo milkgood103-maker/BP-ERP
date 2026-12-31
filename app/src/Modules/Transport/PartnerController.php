@@ -22,11 +22,11 @@ class PartnerController
     public const STATUSES = ['active' => '거래중', 'hold' => '보류', 'ended' => '거래종료'];
     public const TYPES = ['customer' => '고객사', 'operator' => '운영사', 'carrier' => '협력사', 'labor' => '인력업체'];
     /** 협력사 종류 (12-26 사용자). 여러 개 가능, partners.carrier_roles 에 쉼표로. 비어 있으면 미분류 */
-    public const ROLES = ['haul' => '수송', 'parcel' => '택배', 'install' => '설치', 'crew' => '직영설치팀', 'operate' => '운영', 'storage' => '보관', 'labor' => '인력', 'tax' => '세무회계', 'etc' => '기타'];
-    /** 물류 일을 맡는 곳: 운영사 + 협력사. 세무회계만 하는 곳(12-28)과 직영설치팀으로만 등록한 곳(12-30, 기사 이름이라 많음)은 배차·단가·계약·정산의 고르는 목록에 나오지 않게 뺌 */
-    public const WORKS = "(is_operator = 1 OR (is_carrier = 1 AND COALESCE(carrier_roles, '') NOT IN ('tax', 'crew')))";
+    public const ROLES = ['haul' => '수송', 'parcel' => '택배', 'install' => '설치', 'crew' => '직영설치팀', 'operate' => '운영', 'storage' => '보관', 'labor' => '인력', 'tax' => '세무회계', 'fixed' => '고정비', 'etc' => '기타'];
+    /** 물류 일을 맡는 곳: 운영사 + 협력사. 세무회계만 하는 곳(12-28)과 직영설치팀으로만 등록한 곳(12-30, 기사 이름이라 많음), 고정비만 받는 곳(12-31, 지게차·복합기·식당 등)은 배차·단가·계약·정산의 고르는 목록에 나오지 않게 뺌 */
+    public const WORKS = "(is_operator = 1 OR (is_carrier = 1 AND COALESCE(carrier_roles, '') NOT IN ('tax', 'crew', 'fixed')))";
     /** 이 종류 하나뿐이면 수송사(carriers)로 고르지 않음. WORKS 와 같게 */
-    private const NOT_WORKS = ['tax', 'crew'];
+    private const NOT_WORKS = ['tax', 'crew', 'fixed'];
     /** 계약 항목 → 짐작되는 협력사 종류 (제안으로만) */
     private const SECTION_ROLE = ['transport' => 'haul', 'parcel' => 'parcel', 'return' => 'parcel', 'install' => 'install', 'storage' => 'storage', 'handling' => 'operate', 'labor' => 'labor'];
 

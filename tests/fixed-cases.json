@@ -1,0 +1,10 @@
+[
+  {"name": "지게차 한 대", "lines": [{"price": 850000, "qty": 1, "tax": "add"}], "supply": 850000, "vat": 85000},
+  {"name": "파레트 단가 × 수량", "lines": [{"price": 1250, "qty": 480, "tax": "add"}], "supply": 600000, "vat": 60000},
+  {"name": "식대는 단가에 부가세 포함", "lines": [{"price": 8000, "qty": 213, "tax": "in"}], "supply": 1549091, "vat": 154909},
+  {"name": "면세", "lines": [{"price": 7000, "qty": 100, "tax": "free"}], "supply": 700000, "vat": 0},
+  {"name": "복합기 기본료와 장당 요금, 부가세는 모아서 한 번", "lines": [{"price": 55005, "qty": 1, "tax": "add"}, {"price": 10.5, "qty": 1301, "tax": "add"}], "supply": 68666, "vat": 6866},
+  {"name": "할인은 음수", "lines": [{"price": 300000, "qty": 2, "tax": "add"}, {"price": -30000, "qty": 1, "tax": "add"}], "supply": 570000, "vat": 57000},
+  {"name": "소수 반올림", "lines": [{"price": 1.005, "qty": 100, "tax": "add"}, {"price": -0.5, "qty": 1, "tax": "free"}], "supply": 100, "vat": 10},
+  {"name": "단가를 안 적은 줄", "lines": [{"price": null, "qty": 3, "tax": "add"}], "supply": 0, "vat": 0}
+]

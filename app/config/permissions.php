@@ -15,6 +15,7 @@
  *  settle.view / edit / confirm  협력사 정산본 조회 / 올리기·오차 처리 / 확정 (모두 contract.cost 도 있어야 함)
  *  settle.unconfirm  협력사 정산 확정 해제 (수송 정산과 같게 대표·수석만)
  *  fault.view / edit  귀책 관리 조회 / 등록·수정 (정산으로 넘기기는 settle.edit + contract.cost). 추가 정산 관리는 settle.view / edit 를 같이 씀
+ *  fixed.view / edit  고정비 관리 보기 / 정산서·단가 입력·확정·지급 완료 (12-31)
  *  attendance.view 근태현황 보기 (직원 개인정보)    attendance.edit  시트 연결·파일 올리기·판정 기준
  *  payroll.manage  급여 전부 (전 직원 급여 보기·설정·확정·명세서 보내기)와 도급 관리. 기본은 대표만
  *  payslip.view  급여명세서 메뉴에서 전 직원의 공개한 명세서 보기 (12-28 사용자: 대표·수석). 급여 설정·확정·계좌는 안 보임
@@ -42,13 +43,13 @@ return [
     'internal' => ['ceo', 'lead', 'senior', 'manager'], // 도급사·임시직은 권한을 켜 준 때만 내부 직원으로 봄 (Auth::isInternal)
     'roles' => [
         'ceo' => ['*'],
-        'lead' => ['transport.*', 'quote.*', 'contract.*', 'settle.*', 'fault.*', 'attendance.*', 'payslip.view', 'supply.*', 'inout.*', 'master.*', 'users.manage'],
+        'lead' => ['transport.*', 'quote.*', 'contract.*', 'settle.*', 'fault.*', 'fixed.*', 'attendance.*', 'payslip.view', 'supply.*', 'inout.*', 'master.*', 'users.manage'],
         'senior' => [
             'transport.dispatch.*', 'transport.amount.*', 'transport.attachment.upload', 'transport.rate.edit',
             'transport.settlement.view', 'transport.settlement.confirm',
             'quote.view', 'quote.edit', 'quote.cost', 'quote.delete',
             'contract.view', 'contract.edit', 'contract.cost',
-            'settle.view', 'settle.edit', 'settle.confirm', 'fault.*',
+            'settle.view', 'settle.edit', 'settle.confirm', 'fault.*', 'fixed.*',
             'attendance.view', 'supply.*', 'inout.*',
             'master.view', 'master.edit',
         ],
