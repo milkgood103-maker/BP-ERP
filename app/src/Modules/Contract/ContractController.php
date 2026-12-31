@@ -181,6 +181,43 @@ class ContractController
         ];
     }
 
+    /**
+     * 고객사 하나의 운송비 계약 (수송 단가의 [견적·계약에서 가져오기], QuoteController::transport 와 같은 꼴). 하불 단가는 볼 권한이 있을 때만
+     * @param array $partner {id, name, alias}
+     */
+    public static function transportOf(array $partner): array
+    {
+        $rows = Db::all('SELECT c.*, q.quote_no, q.revision, ' . self::REPLACED . " AS replaced FROM contracts c LEFT JOIN quotes q ON q.id = c.quote_id
+            WHERE (c.customer_partner_id = ? OR (c.customer_partner_id IS NULL AND c.customer_name IN (?, ?))) AND EXISTS (SELECT 1 FROM contract_items i WHERE i.contract_id = c.id AND i.section = 'transport')
+            ORDER BY c.start_date DESC, c.id DESC LIMIT 100", [$partner['id'], $partner['alias'], $partner['name']]);
+        if (!$rows) {
+            return [];
+        }
+        $cost = Auth::can('contract.cost') && Auth::can('transport.amount.purchase');
+        $ids = implode(',', array_map(fn($r) => (int)$r['id'], $rows));
+        $sections = array_column(Db::all("SELECT * FROM contract_sections WHERE section = 'transport' AND contract_id IN ($ids)"), null, 'contract_id');
+        $items = [];
+        foreach (Db::all("SELECT contract_id, data, subs FROM contract_items WHERE section = 'transport' AND contract_id IN ($ids) ORDER BY sort, id") as $r) {
+            $subs = $cost ? array_filter(self::json($r['subs'])['price'] ?? [], 'is_numeric') : [];
+            $items[(int)$r['contract_id']][] = QuoteController::transportRow(self::json($r['data'])) + ['subs' => (object)$subs];
+        }
+        $labels = ['active' => '계약 진행중', 'extended' => '계약 자동연장', 'planned' => '계약 시작 전', 'expired' => '계약 기간 지남', 'ended' => '계약 종료'];
+        return array_map(function ($c) use ($sections, $items, $labels, $cost) {
+            $s = $sections[$c['id']] ?? [];
+            $chain = [];
+            foreach (self::tierNames($s) as $i => $name) {
+                $chain[] = ['label' => ($i + 1) . '차', 'name' => $name, 'carrier_id' => QuoteController::carrierId($name, (int)($s['tier' . ($i + 1) . '_id'] ?? 0) ?: null)];
+            }
+            $state = self::state($c);
+            return [
+                'kind' => 'contract', 'id' => (int)$c['id'], 'quote_id' => $c['quote_id'] !== null ? (int)$c['quote_id'] : null, 'quote_no' => $c['quote_no'], 'revision' => (int)$c['revision'],
+                'old' => $state === 'ended', 'status_label' => $labels[$state], 'title' => $c['title'], 'date' => $c['start_date'], 'contract_name' => $c['contract_name'],
+                'contract_partner_id' => $c['contract_partner_id'] !== null ? (int)$c['contract_partner_id'] : null, 'hidden' => !$cost,
+                'structure' => self::STRUCTURES[$s['structure'] ?? 'seq'] ?? '', 'origins' => QuoteController::originsOf($c['remarks']), 'chain' => $chain, 'rows' => $items[(int)$c['id']] ?? [],
+            ];
+        }, $rows);
+    }
+
     /** [계약 등록] 메뉴에서 고를 견적: 아직 계약이 없는 확정 견적 먼저, 그다음 확정 전 견적(마지막 차수만) */
     public function quotes(Request $req): array
     {

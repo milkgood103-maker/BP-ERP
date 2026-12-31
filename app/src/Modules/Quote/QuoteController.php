@@ -113,7 +113,11 @@ class QuoteController
         ] + array_intersect_key($q, array_flip(['quote_no', 'quote_date', 'revision', 'customer_name', 'contract_name', 'title'])), $rows)];
     }
 
-    /** 고객사 하나의 견적 가운데 운송비가 있는 것 (12-31 사용자: 수송 단가에서 견적의 계약단가 가져오기). 미채택은 뺌, 운송사 견적단가(원가)는 내려주지 않음 */
+    /**
+     * 수송 단가에서 [견적·계약에서 가져오기] (12-31 사용자: 계약구조까지 다 불러오기). 고객사 하나의 운송비 견적과 계약
+     * 견적으로 만든 계약이 있으면 계약 하나만 내려줌 (줄·고객사 단가는 견적에서 복사된 것이고, 1~5차 협력사와 단가는 계약에만 있음). 미채택 견적은 뺌
+     * chain = 1차부터 협력사 [{label, name, carrier_id}], rows[].subs = 그 차례의 단가. 볼 권한이 없는 단가는 빼고 hidden 으로 알림
+     */
     public function transport(Request $req): array
     {
         self::internal();
@@ -121,27 +125,62 @@ class QuoteController
         if (!$partner) {
             return ['items' => []];
         }
+        $contracts = Auth::can('contract.view') ? \App\Modules\Contract\ContractController::transportOf($partner) : [];
+        $done = array_filter(array_column($contracts, 'quote_id'));
         $rows = Db::all("SELECT q.id, q.quote_no, q.quote_date, q.revision, q.title, q.status, q.remarks, q.contract_partner_id, q.contract_name,
                 EXISTS (SELECT 1 FROM quotes n WHERE n.customer_name = q.customer_name AND n.contract_name = q.contract_name AND n.title = q.title AND n.revision > q.revision AND n.status <> 'lost') AS old
             FROM quotes q WHERE q.status <> 'lost' AND (q.customer_partner_id = ? OR (q.customer_partner_id IS NULL AND q.customer_name IN (?, ?)))
-                AND EXISTS (SELECT 1 FROM quote_items i WHERE i.quote_id = q.id AND i.section = 'transport')
+                AND EXISTS (SELECT 1 FROM quote_items i WHERE i.quote_id = q.id AND i.section = 'transport')" . ($done ? ' AND q.id NOT IN (' . implode(',', array_map('intval', $done)) . ')' : '') . "
             ORDER BY old, FIELD(q.status, 'won', 'sent', 'draft'), q.quote_date DESC, q.id DESC LIMIT 100", [$partner['id'], $partner['alias'], $partner['name']]);
-        $items = [];
+        $items = $chains = [];
+        $cost = Auth::can('quote.cost') && Auth::can('transport.amount.purchase');
         if ($rows) {
             foreach (Db::all("SELECT quote_id, data FROM quote_items WHERE section = 'transport' AND quote_id IN (" . implode(',', array_map(fn($r) => (int)$r['id'], $rows)) . ') ORDER BY sort, id') as $r) {
                 $d = json_decode((string)$r['data'], true) ?: [];
-                $items[(int)$r['quote_id']][] = array_map(fn($v) => is_scalar($v) ? (string)$v : '', array_intersect_key($d, array_flip(['dest', 'address', 'ton', 'trip', 'price', 'note'])));
+                $q = (int)$r['quote_id'];
+                $subs = [];
+                foreach ($cost ? ['haul1', 'haul2'] : [] as $k) { // 견적의 운송사 1·2 = 실제 운송하는 곳
+                    if (($name = trim((string)($d[$k] ?? ''))) === '') {
+                        continue;
+                    }
+                    if (($at = array_search($name, array_column($chains[$q] ?? [], 'name'), true)) === false) {
+                        $at = count($chains[$q] ?? []);
+                        $chains[$q][] = ['label' => '운송사', 'name' => $name, 'carrier_id' => self::carrierId($name)];
+                    }
+                    $subs[$at] ??= is_numeric($d["{$k}_price"] ?? null) ? $d["{$k}_price"] + 0 : null;
+                }
+                $items[$q][] = self::transportRow($d) + ['subs' => (object)$subs];
             }
         }
-        return ['items' => array_map(function ($q) use ($items) {
-            // 견적에는 상차지 칸이 없고 비고에 "- 출발지 : 센터명 / 지역" 으로 적힘
-            preg_match_all('/출발지\s*[:：]\s*(.+)/u', implode("\n", array_filter((array)((json_decode((string)$q['remarks'], true) ?: [])['transport'] ?? []), 'is_string')), $m);
-            return [
-                'id' => (int)$q['id'], 'revision' => (int)$q['revision'], 'old' => (bool)$q['old'], 'status_label' => self::STATUSES[$q['status']] ?? '',
-                'contract_partner_id' => $q['contract_partner_id'] !== null ? (int)$q['contract_partner_id'] : null,
-                'origins' => array_values(array_unique(array_map('trim', $m[1]))), 'rows' => $items[(int)$q['id']] ?? [],
-            ] + array_intersect_key($q, array_flip(['quote_no', 'quote_date', 'title', 'status', 'contract_name']));
-        }, $rows)];
+        $quotes = array_map(fn($q) => [
+            'kind' => 'quote', 'id' => (int)$q['id'], 'revision' => (int)$q['revision'], 'old' => (bool)$q['old'], 'status_label' => self::STATUSES[$q['status']] ?? '',
+            'contract_partner_id' => $q['contract_partner_id'] !== null ? (int)$q['contract_partner_id'] : null, 'date' => $q['quote_date'], 'hidden' => !$cost,
+            'origins' => self::originsOf($q['remarks']), 'chain' => $chains[(int)$q['id']] ?? [], 'rows' => $items[(int)$q['id']] ?? [],
+        ] + array_intersect_key($q, array_flip(['quote_no', 'title', 'contract_name'])), $rows);
+        // 살아 있는 계약 → 계약 전 견적 → 끝난 계약
+        return ['items' => array_merge(array_values(array_filter($contracts, fn($c) => !$c['old'])), $quotes, array_values(array_filter($contracts, fn($c) => $c['old'])))];
+    }
+
+    /** 견적·계약의 운송비 줄에서 구간·톤수·고객사 단가 */
+    public static function transportRow(array $d): array
+    {
+        return array_map(fn($v) => is_scalar($v) ? (string)$v : '', array_intersect_key($d, array_flip(['from', 'via', 'dest', 'address', 'ton', 'trip', 'price', 'note'])));
+    }
+
+    /** 견적에는 상차지 칸이 없고 비고에 "- 출발지 : 센터명 / 지역" 으로 적힘 (계약도 그대로 이어받음) @return string[] */
+    public static function originsOf(?string $remarks): array
+    {
+        $lines = (array)((json_decode((string)$remarks, true) ?: [])['transport'] ?? []);
+        preg_match_all('/출발지\s*[:：]\s*(.+)/u', implode("\n", array_filter($lines, 'is_string')), $m);
+        return array_values(array_unique(array_map('trim', $m[1])));
+    }
+
+    /** 거래처 이름(약칭·상호) 또는 거래처 번호 → 수송 단가에서 쓰는 협력사 번호. 협력사로 등록되지 않았으면 null */
+    public static function carrierId(string $name, ?int $partnerId = null): ?int
+    {
+        $id = ($partnerId ? Db::value('SELECT carrier_id FROM partners WHERE id = ?', [$partnerId]) : null)
+            ?: Db::value("SELECT carrier_id FROM partners WHERE carrier_id IS NOT NULL AND (short_name = ? OR name = ?) ORDER BY status = 'active' DESC, short_name <=> ? DESC, id LIMIT 1", [$name, $name, $name]);
+        return $id ? (int)$id : null;
     }
 
     public function show(Request $req): array

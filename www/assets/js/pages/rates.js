@@ -316,23 +316,21 @@ export async function render(page, actions) {
       <div data-found></div>
       ${r.group_origins?.length ? `<p class="sub" style="margin:6px 0 0;color:var(--navy)">함께 넣은 상차지: ${esc(r.group_origins.join(', '))}. 금액·하차지·협력사·기간을 고치거나 고객사를 더하면 이 상차지들에도 함께 반영됩니다 (상차지와 삭제는 각자).</p>` : ''}
       ${r.id ? '' : `<div data-origins style="display:flex;flex-direction:column;gap:10px;margin-top:10px"></div>
-      <button type="button" class="btn link" data-add-origin style="height:30px;margin-top:4px">+ 상차지 추가</button>
-      <p class="sub" style="margin:2px 0 0">상차지를 여러 곳 넣으면 상차지마다 같은 하차지·단가로 노선이 따로 만들어집니다.</p>`}
+      <button type="button" class="btn link" data-add-origin style="height:30px;margin-top:4px" title="상차지마다 같은 하차지·단가로 노선이 따로 만들어집니다">+ 상차지 추가</button>`}
       <div data-vias style="display:flex;flex-direction:column;gap:10px;margin-top:10px"></div>
-      <button type="button" class="btn link" data-add-via style="height:30px;margin-top:4px">+ 경유지 추가</button>
-      <p class="sub" style="margin:4px 0 0">상차지와 하차지를 바꾼 역방향 배차에도 같은 단가가 들어갑니다. 경유지가 있으면 경유지가 같은 배차에만 적용됩니다.</p>
-      ${canBuy ? `<div class="field" style="margin-top:12px"><span>수송협력사 <span class="sub">실제 운송 (1차 협력사가 지급). 이 노선의 모든 고객사에 공통</span></span>
+      <button type="button" class="btn link" data-add-via style="height:30px;margin-top:4px" title="경유지가 있으면 경유지가 같은 배차에만 적용됩니다">+ 경유지 추가</button>
+      ${canBuy ? `<div class="field" style="margin-top:12px"><span>수송 협력사 선택</span>
         <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><select class="inp" data-haul-pick style="width:260px">${carrierOpts('')}</select>
           <span data-hauls style="display:flex;gap:6px;flex-wrap:wrap"></span></div></div>` : ''}
       <div class="rt-lines"><div data-tabs class="rt-tabs"></div>
         <div class="grid" style="grid-template-columns:repeat(auto-fit, minmax(170px, 1fr));margin-top:10px">
-          <label class="field">고객사 <span class="sub">비우면 공통</span><select class="inp" name="customer_id">${options(L.customers, '', { empty: '공통 (모든 고객사)' })}</select></label>
-          <label class="field">계약사 <span class="sub">있을 때만</span><select class="inp" name="contract_partner_id">${options(L.partners || [], '', { empty: '없음' })}</select></label>
-          ${canBuy ? `<label class="field">1차 협력사 <span class="sub">우리가 지급</span><select class="inp" name="first_carrier_id">${carrierOpts('')}</select></label>` : ''}
-          <label class="field">적용 시작 <span class="sub">&nbsp;</span><input class="inp" type="date" name="valid_from"></label>
-          <label class="field">적용 종료 <span class="sub">비우면 계속</span><input class="inp" type="date" name="valid_to"></label>
-          <label class="field">메모 <span class="sub">&nbsp;</span><input class="inp" name="memo"></label>
-        </div>${canQuote ? '<div data-quotes style="display:flex;gap:8px;align-items:center;margin-top:8px;min-height:32px"></div>' : ''}<p class="sub" data-line-note style="margin:6px 0 0"></p></div>
+          <label class="field">고객사<select class="inp" name="customer_id">${options(L.customers, '', { empty: '공통 (모든 고객사)' })}</select></label>
+          <label class="field">계약사<select class="inp" name="contract_partner_id">${options(L.partners || [], '', { empty: '없음' })}</select></label>
+          ${canBuy ? `<label class="field">1차 협력사<select class="inp" name="first_carrier_id">${carrierOpts('')}</select></label>` : ''}
+          <label class="field">적용 시작<input class="inp" type="date" name="valid_from"></label>
+          <label class="field" title="비우면 계속 적용됩니다">적용 종료<input class="inp" type="date" name="valid_to"></label>
+          <label class="field">메모<input class="inp" name="memo"></label>
+        </div>${canQuote ? '<div data-quotes style="gap:8px;align-items:center;margin-top:8px;min-height:32px;display:none"></div>' : ''}<p class="sub" data-line-note style="margin:6px 0 0"></p></div>
       <div data-ton-chips style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:12px"></div>
       <div class="scroll-x" style="margin-top:8px" data-ton-table></div>
       <p class="sub" data-known-note style="margin:4px 0 0"></p>
@@ -502,12 +500,13 @@ export async function render(page, actions) {
       });
       markKnown();
     }
+    let pulled = null; // 가져온 견적·계약. 이미 있는 노선으로 옮기면 그 노선의 금액과 비교해 고르도록 창을 다시 띄움
     form.querySelector('[data-found]').addEventListener('click', async e => {
       const b = e.target.closest('[data-goto]'); if (!b) return;
       try {
         const x = await api(`/transport/rate-routes/${b.dataset.goto}`); readTable(); readLine(); // 적어 둔 계약단가·1차 단가도 가지고 감
         const l = line(), has = x.lines.find(y => !y.past && String(y.customer_id || '') === String(l.customer_id || ''));
-        m.close(); editSet(x, has ? { line: has.id } : { add: { customer_id: l.customer_id, contract_partner_id: l.contract_partner_id, tons: l.tons, ...(l.first_carrier_id ? { first_carrier_id: l.first_carrier_id } : {}) } });
+        m.close(); editSet(x, has ? { line: has.id, pull: pulled } : { pull: pulled, add: { customer_id: l.customer_id, contract_partner_id: l.contract_partner_id, tons: l.tons, ...(l.first_carrier_id ? { first_carrier_id: l.first_carrier_id } : {}) } });
       } catch (er) { fail(er); }
     });
     const knownSoon = () => { clearTimeout(knownTimer); knownTimer = setTimeout(loadKnown, 300); };
@@ -536,7 +535,7 @@ export async function render(page, actions) {
         <tr>${canBuy ? hauls.map(h => `<th class="r">수송 · ${esc(nameOf(h))}</th>`).join('') : ''}${canTarget ? '<th class="r" title="다른 고객사가 같은 구간을 문의할 때 안내하는 단가 (내부 직원만)">목표단가</th>' : ''}
         <th class="r rt-own" title="고객사에 청구하는 단가. 아직 계약 전이면 비워 두고 저장해도 됩니다">계약단가</th>${canBuy ? `<th class="r">1차 협력사${form.first_carrier_id?.value ? ' · ' + esc(nameOf(form.first_carrier_id.value)) : ''}</th><th class="r">손익</th>` : ''}</tr></thead><tbody>
         ${tons.filter(vt => shown.has(vt)).map(vt => { const t = tonMap.get(vt) || {}, lt = line().tons.get(vt) || {}; return `<tr data-ton="${esc(vt)}"><td><b>${esc(vt)}</b></td>${canBuy ? hauls.map(h => `<td><input class="inp num sm" data-sub="${h}" inputmode="numeric" value="${esc(money(t.subs?.[h]))}" style="height:32px;min-width:110px">${pick(h, vt, t.subs?.[h])}</td>`).join('') : ''}${canTarget ? cell('target', t.target).replace('</td>', pick(0, vt, t.target) + '</td>') : ''}${cell('sale', lt.sale).replace('<td>', '<td class="rt-own">')}${canBuy ? cell('first', lt.first) + '<td class="r" data-pnl style="min-width:130px"></td>' : ''}</tr>`; }).join('')}
-      </tbody></table><p class="sub" style="margin:6px 0 0">빈칸과 뺀 톤수는 저장하지 않습니다. 금액은 원, 부가세 별도. 계약단가는 비워 두어도 저장됩니다. 노선 공통 금액을 고치면 이 노선의 모든 고객사에 적용됩니다.${canBuy ? ` 수송협력사 단가를 넣으면 규칙대로 자동으로 들어갑니다 (직접 고친 칸과 지금 보고 있지 않은 고객사의 단가는 그대로): ${esc(ruleText())}. 손익은 계약사(고객사)→1차, 1차→수송협력사(업체별)를 각각 금액과 손익률(받는 단가 대비)로 보여 줍니다.` : ''}${canTarget ? ' 목표단가는 다른 고객사가 같은 구간을 문의할 때 안내하는 금액으로, 배차 등록에서 구간·톤수에 맞춰 자동으로 나옵니다 (내부 직원만).' : ''}</p>`;
+      </tbody></table><p class="sub" style="margin:6px 0 0">금액은 원, 부가세 별도</p>`;
       form.querySelectorAll('[data-ton]').forEach(tr => { seedAuto(tr); recalc(tr); });
       markKnown();
     }
@@ -578,82 +577,142 @@ export async function render(page, actions) {
       if (sel.value && sel.value !== autoContract) return; // 기다리는 사이 직접 고름
       sel.value = next; autoContract = next || null; readTable(); drawTable();
     });
-    // 견적에서 가져오기 (12-31 사용자): 고객사를 고르면 그 고객사 견적의 운송비를 보여 주고, 고른 줄만 계약단가 칸에 넣음. 저장해야 남음
+    // 견적·계약에서 가져오기 (12-31 사용자): 고객사를 고르면 그 고객사의 운송비 견적·계약을 보여 주고, 고른 금액만 넣음. 계약의 1차 = 1차 협력사 칸, 2차부터 = 수송협력사 칸. 저장해야 남음
     async function loadQuotes() {
       const box = form.querySelector('[data-quotes]'), cid = form.customer_id.value; if (!box) return;
-      box.innerHTML = ''; if (!cid) return;
+      box.innerHTML = ''; box.style.display = cid ? 'flex' : 'none'; if (!cid) return;
       try {
         if (!quotesOf.has(cid)) quotesOf.set(cid, (await api('/quotes/transport', { query: { customer_id: cid } })).items);
       } catch { return; } // 견적을 못 불러와도 단가는 그대로 입력
       if (form.customer_id.value !== cid) return;
-      const n = quotesOf.get(cid).length;
-      box.innerHTML = n ? `<button type="button" class="btn sm" data-from-quote>견적에서 가져오기</button><span class="sub">이 고객사의 운송비 견적 ${n}건</span>` : '<span class="sub">이 고객사는 운송비가 들어간 견적이 없습니다. 계약단가를 직접 입력하세요.</span>';
+      const got = quotesOf.get(cid), n = got.length, cn = got.filter(x => x.kind === 'contract').length;
+      box.innerHTML = n ? `<button type="button" class="btn sm" data-from-quote>견적·계약에서 가져오기</button><span class="sub">이 고객사의 운송비 ${[cn && `계약 ${cn}건`, n - cn && `견적 ${n - cn}건`].filter(Boolean).join(', ')}</span>` : '<span class="sub">이 고객사는 운송비가 들어간 견적이나 계약이 없습니다. 단가를 직접 입력하세요.</span>';
+      if (open.pull) { const at = Math.max(0, got.findIndex(x => x.kind + x.id === open.pull)); open.pull = null; if (n) pickQuote(got, at); }
     }
     form.querySelector('[data-quotes]')?.addEventListener('click', e => { if (e.target.closest('[data-from-quote]')) pickQuote(quotesOf.get(form.customer_id.value) || []); });
-    function pickQuote(list) {
-      readTable(); readLine(); readOrigins();
+    function pickQuote(list, start = 0) {
+      readTable(); readLine(); readOrigins(); readVias();
       const flat = v => String(v || '').replace(/\s+/g, '').toLowerCase();
-      // 견적의 하차지가 지금 창의 하차지와 같은 곳인지: 같은 센터, 같은 이름, 같은 주소구분 이름
-      const now = form.destination.value.trim(), nowRegion = [form.dest_sido.value, form.dest_sigungu.value, form.dest_dong.value].filter(Boolean).join(' ');
-      const isNow = g => { const a = findPlace(places, now), b = findPlace(places, g.dest); return a || b ? a === b : [flat(now), flat(nowRegion)].some(x => x && (x === flat(g.dest) || x === flat(g.address))); };
-      const w = modal(`견적에서 가져오기 · ${custName(line())}`, `<form data-qf style="display:flex;flex-direction:column;gap:12px">
-        <label class="field">견적<select class="inp" name="quote">${list.map((q, i) => `<option value="${i}">${esc(`[${q.status_label}] ${q.title} · ${q.quote_date} · ${q.revision}차${q.old ? ' (이전 차수)' : ''} · ${q.quote_no}`)}</option>`).join('')}</select></label>
-        <div class="sub" data-qinfo></div>
-        <label class="field">하차지<select class="inp" name="dest"></select></label>
-        <div class="scroll-x" data-qrows></div>
-        <p class="sub" style="margin:0">고른 단가만 계약단가 칸에 들어가고, 저장을 눌러야 남습니다.</p></form>`,
+      // 가져올 구간이 지금 창의 노선과 같은 곳인지: 같은 센터, 같은 이름, 같은 주소구분 이름
+      const samePlace = (side, name, address) => {
+        const now = form[side === 'dest' ? 'destination' : side].value.trim(), region = ['sido', 'sigungu', 'dong'].map(k => form[`${side}_${k}`].value).filter(Boolean).join(' ');
+        const a = findPlace(places, now), b = findPlace(places, name);
+        return a || b ? a === b : [flat(now), flat(region)].some(x => x && (x === flat(name) || x === flat(address)));
+      };
+      const viaOf = g => String(g.via || '').split(/→|\|/).map(x => x.trim()).filter(Boolean);
+      // 견적에는 경유지 칸이 없어 비교하지 않음
+      const isNow = g => samePlace('dest', g.dest, g.address) && (!g.from || !form.origin.value.trim() || samePlace('origin', g.from)) && (q.kind === 'quote' || viaOf(g).map(flat).join('|') === vias.map(v => flat(v.name)).filter(Boolean).join('|'));
+      const w = modal(`견적·계약에서 가져오기 · ${custName(line())}`, `<form data-qf style="display:flex;flex-direction:column;gap:12px">
+        <label class="field">견적·계약<select class="inp" name="quote">${list.map((q, i) => `<option value="${i}"${i === start ? ' selected' : ''}>${esc(`[${q.status_label}] ${q.title} · ${q.date}${q.quote_no ? ` · 견적 ${q.quote_no} (${q.revision}차)` : ' · 견적 없음'}${q.old && q.kind === 'quote' ? ' 이전 차수' : ''}`)}</option>`).join('')}</select></label>
+        <div data-qinfo style="display:flex;flex-direction:column;gap:4px"></div>
+        <label class="field">구간<select class="inp" name="dest"></select></label>
+        <div class="scroll-x" data-qrows></div><div data-qnotes></div></form>`,
         { wide: true, footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>가져오기</button>' });
+      w.el.classList.add('xwide');
       const qf = w.el.querySelector('[data-qf]'); qf.addEventListener('submit', e => e.preventDefault());
-      let q, groups = [];
+      let q, groups = [], cols = [];
       const tonOf = t => tons.find(vt => flat(vt) === flat(t));
-      const curSale = vt => numOf(line().tons.get(vt)?.sale);
-      const isAuto = vt => { const a = autoVals.get(`${cur}|${vt}`); return !!a?.sale && numOf(a.sale) === curSale(vt); };
+      const auto = (vt, k) => { const a = autoVals.get(`${cur}|${vt}`), v = numOf(line().tons.get(vt)?.[k]); return !!a?.[k] && numOf(a[k]) === v; };
+      const had = (c, vt) => (c.k === 'sub' ? numOf(tonMap.get(vt)?.subs?.[c.cid]) : numOf(line().tons.get(vt)?.[c.k]));
+      const amount = (c, x) => numOf(c.k === 'sale' ? x.price : x.subs?.[c.i]);
+      // 1차 협력사가 이미 다른 곳이고 직접 적은 1차 단가가 있으면 체크해야 바뀜
+      const firstClash = c => c.k === 'first' && line().first_carrier_id && String(line().first_carrier_id) !== c.cid && [...line().tons].some(([vt, t]) => numOf(t.first) && !auto(vt, 'first'));
+      const makeCols = () => {
+        const seen = new Set();
+        cols = [{ k: 'sale', label: '계약단가' }, ...(canBuy && !q.hidden ? q.chain.map((c, i) => {
+          const k = q.kind === 'contract' && !i ? 'first' : 'sub', cid = c.carrier_id ? String(c.carrier_id) : '', off = !cid || !L.carriers.some(x => String(x.id) === cid) ? '협력사 등록 필요' : seen.has(cid) ? '위 단계와 같은 업체' : '';
+          if (cid) seen.add(cid);
+          return { k, i, cid, off, label: `${c.label} ${c.name}` };
+        }) : [])];
+      };
       const drawRows = () => {
-        const g = groups[qf.dest.value], box = w.el.querySelector('[data-qrows]');
-        if (!g) { box.innerHTML = `<div class="empty">${r.id && !groups.length ? '이 견적에는 이 노선의 하차지가 없습니다.' : '하차지를 고르세요.'}</div>`; return; }
-        box.innerHTML = `<table class="t"><thead><tr><th></th><th>톤수</th><th>회전단위</th><th class="r">견적 단가</th><th class="r">지금 계약단가</th><th>비고</th></tr></thead><tbody>${g.rows.map((x, i) => {
-          const vt = tonOf(x.ton), price = numOf(x.price), had = vt ? curSale(vt) : 0, once = !x.trip || flat(x.trip) === '1회전';
-          const many = new Set(g.rows.filter(y => flat(y.ton) === flat(x.ton) && numOf(y.price)).map(y => numOf(y.price))).size > 1; // 같은 톤수에 금액이 여럿이면 직접 고르게
-          const first = g.rows.findIndex(y => flat(y.ton) === flat(x.ton) && numOf(y.price)) === i;
-          const why = !vt ? '기준정보에 없는 톤수' : !price ? '견적 단가 없음' : many ? '같은 톤수에 금액이 여럿, 직접 고르세요' : !once ? '1회전 단가가 아님' : had && had !== price && !isAuto(vt) ? '이미 적힌 금액과 다름' : '';
-          return `<tr><td><input type="checkbox" data-q="${i}" aria-label="${esc(x.ton)} 가져오기"${!vt || !price ? ' disabled' : why || !first ? '' : ' checked'}></td><td><b>${esc(x.ton || '')}</b></td><td>${esc(x.trip || '')}</td><td class="r">${price ? won(price) : ''}</td><td class="r">${had ? won(had) : ''}</td><td class="wrap">${esc(x.note || '')}${why ? ` <span class="sub o">${why}</span>` : ''}</td></tr>`;
+        const g = groups[qf.dest.value], box = w.el.querySelector('[data-qrows]'), notes = w.el.querySelector('[data-qnotes]');
+        notes.innerHTML = '';
+        if (!g) { box.innerHTML = `<div class="empty">${r.id && !groups.length ? `이 ${q.kind === 'contract' ? '계약' : '견적'}에는 이 노선의 구간이 없습니다.` : '구간을 고르세요.'}</div>`; return; }
+        const blank = cols.map(() => 0);
+        box.innerHTML = `<table class="t"><thead><tr><th></th><th>톤수</th><th>회전단위</th>${cols.map(c => `<th class="r">${esc(c.label)}<div class="sub${c.off || firstClash(c) ? ' o' : ''}">${c.off || (firstClash(c) ? `지금 1차는 ${esc(nameOf(line().first_carrier_id))}` : { sale: '고객사 단가', first: '1차 협력사 칸', sub: '수송협력사 칸' }[c.k])}</div></th>`).join('')}<th>비고</th></tr></thead><tbody>${g.rows.map((x, i) => {
+          const vt = tonOf(x.ton), once = !x.trip || /^(1회전?|편도)$/.test(flat(x.trip)), why = !vt ? '기준정보에 없는 톤수' : !once ? '1회전 단가가 아님' : '';
+          return `<tr><td><input type="checkbox" data-row aria-label="${esc(x.ton)} 모두"${vt ? '' : ' disabled'}></td><td><b>${esc(x.ton || '')}</b></td><td>${esc(x.trip || '')}</td>${cols.map((c, ci) => {
+            const v = amount(c, x), same = g.rows.filter(y => flat(y.ton) === flat(x.ton) && amount(c, y)), was = vt ? had(c, vt) : 0;
+            if (!v) { blank[ci]++; return '<td class="r"><span class="sub">빈칸</span></td>'; }
+            const many = new Set(same.map(y => amount(c, y))).size > 1, diff = was && was !== v && !(c.k !== 'sub' && auto(vt, c.k)); // 같은 톤수에 금액이 여럿이거나 다른 금액이 적혀 있으면 직접 고르게
+            const on = vt && once && !c.off && !many && !diff && !firstClash(c) && same[0] === x;
+            return `<td class="r"><label style="display:inline-flex;gap:6px;align-items:center;white-space:nowrap"><input type="checkbox" data-q="${i}" data-ci="${ci}" aria-label="${esc(`${x.ton} ${c.label}`)}"${on ? ' checked' : ''}${!vt || c.off ? ' disabled' : ''}>${won(v)}</label>${diff || many ? `<div class="sub o">${diff ? `지금 ${won(was)}` : '금액이 여럿'}</div>` : ''}</td>`;
+          }).join('')}<td class="wrap">${esc(x.note || '')}${why ? ` <span class="sub o">${why}</span>` : ''}</td></tr>`;
         }).join('')}</tbody></table>`;
+        const off = cols.filter(c => c.off === '협력사 등록 필요'), empty = cols.map((c, i) => blank[i] && !c.off ? `${c.label} ${blank[i]}칸` : '').filter(Boolean);
+        const say = [
+          empty.length && `금액이 없어 빈칸으로 두는 곳: ${empty.join(', ')}`,
+          off.length && `거래처 관리에 협력사로 등록되지 않아 넣지 못하는 곳: ${off.map(c => c.label).join(', ')}`,
+        ].filter(Boolean);
+        notes.innerHTML = say.map(t => `<p class="sub o" style="margin:0 0 4px">${esc(t)}</p>`).join('');
       };
       const drawQuote = () => {
-        q = list[qf.quote.value]; const by = new Map();
-        for (const x of q.rows) { if (!x.dest) continue; const k = flat(x.dest) + '|' + flat(x.address); if (!by.has(k)) by.set(k, { dest: x.dest.trim(), address: (x.address || '').trim(), rows: [] }); by.get(k).rows.push(x); }
+        q = list[qf.quote.value]; makeCols(); const by = new Map();
+        for (const x of q.rows) {
+          if (!x.dest) continue;
+          const k = [x.from, x.via, x.dest, x.address].map(flat).join('|');
+          if (!by.has(k)) by.set(k, { from: (x.from || '').trim(), via: (x.via || '').trim(), dest: x.dest.trim(), address: (x.address || '').trim(), rows: [] });
+          by.get(k).rows.push(x);
+        }
         groups = [...by.values()].filter(g => !r.id || isNow(g));
-        w.el.querySelector('[data-qinfo]').textContent = `계약사: ${q.contract_name || '없음'} · 견적의 출발지: ${q.origins.join(', ') || '적혀 있지 않음'}`;
-        const at = groups.findIndex(isNow), pick = at >= 0 ? at : groups.length === 1 ? 0 : '';
-        qf.dest.innerHTML = '<option value="">선택</option>' + groups.map((g, i) => `<option value="${i}"${i === pick ? ' selected' : ''}>${esc(g.dest + (g.address && flat(g.address) !== flat(g.dest) ? ` (${g.address})` : ''))}</option>`).join('');
+        const at = q.origins.map(o => o.split(' / ')), other = form.origin.value.trim() && at.length && !at.some(o => samePlace('origin', o[0].trim(), (o[1] || '').trim()));
+        const chain = q.kind === 'contract' ? [q.contract_name, ...q.chain.map(c => `${c.label} ${c.name}`)].filter(Boolean).join(' → ') : '';
+        w.el.querySelector('[data-qinfo]').innerHTML = (q.kind === 'contract' ? `<div>계약구조: <b>${esc(chain || '없음')}</b>${q.structure && q.chain.length > 1 ? ` <span class="sub">${esc(q.structure)}</span>` : ''}</div>${q.chain.length ? '' : '<div class="sub o">이 계약의 운송비에는 협력사가 적혀 있지 않아 계약단가와 계약사만 가져옵니다.</div>'}`
+          : `<div>계약사: <b>${esc(q.contract_name || '없음')}</b></div><div class="sub o">아직 계약으로 등록하지 않은 견적이라 1차~5차 협력사가 없습니다. ${q.chain.length ? '계약단가와 견적에 적힌 운송사 단가만 가져옵니다.' : '계약단가만 가져옵니다.'}</div>`)
+          + (q.hidden && canBuy ? '<div class="sub o">협력사 단가를 볼 권한이 없어 계약단가만 가져옵니다.</div>' : '')
+          + `<div class="sub${other ? ' o' : ''}">출발지: ${esc(q.origins.join(', ') || '적혀 있지 않음')}${other ? ' (지금 상차지와 다릅니다)' : ''}</div>`;
+        const hit = groups.findIndex(isNow), pick = hit >= 0 ? hit : groups.length === 1 ? 0 : '';
+        qf.dest.innerHTML = '<option value="">선택</option>' + groups.map((g, i) => `<option value="${i}"${i === pick ? ' selected' : ''}>${esc([g.from, ...viaOf(g), g.dest].filter(Boolean).join(' → ') + (g.address && flat(g.address) !== flat(g.dest) ? ` (${g.address})` : ''))}</option>`).join('');
         drawRows();
       };
       drawQuote();
       combo(qf.quote); combo(qf.dest, { placeholder: '하차지를 적어 찾기' });
       qf.quote.addEventListener('change', drawQuote); qf.dest.addEventListener('change', drawRows);
-      // 같은 톤수는 하나만
-      w.el.querySelector('[data-qrows]').addEventListener('change', e => { if (e.target.checked) { const rows = groups[qf.dest.value].rows, me = rows[e.target.dataset.q]; w.el.querySelectorAll('[data-q]').forEach(c => { if (c !== e.target && flat(rows[c.dataset.q].ton) === flat(me.ton)) c.checked = false; }); } });
+      w.el.querySelector('[data-qrows]').addEventListener('change', e => {
+        const t = e.target, rows = groups[qf.dest.value].rows, cells = [...w.el.querySelectorAll('[data-q]')];
+        const touched = t.matches('[data-row]') ? [...t.closest('tr').querySelectorAll('[data-q]:not(:disabled)')] : [t];
+        touched.forEach(c => {
+          c.checked = t.checked;
+          if (c.checked) cells.forEach(o => { if (o !== c && o.dataset.ci === c.dataset.ci && flat(rows[o.dataset.q].ton) === flat(rows[c.dataset.q].ton)) o.checked = false; }); // 같은 톤수는 하나만
+        });
+      });
       w.el.querySelector('[data-ok]').onclick = () => {
-        const g = groups[qf.dest.value], picked = g ? [...w.el.querySelectorAll('[data-q]:checked')].map(c => g.rows[c.dataset.q]) : [];
-        if (!picked.length) { toast(g ? '가져올 단가를 고르세요.' : '하차지를 고르세요.', true); return; }
-        w.close();
-        for (const x of picked) {
-          const vt = tonOf(x.ton), lt = line().tons.get(vt) || {}, a = autoVals.get(`${cur}|${vt}`);
-          lt.sale = won(numOf(x.price)); line().tons.set(vt, lt); shown.add(vt);
-          if (a) { delete a.sale; a.m_sale = true; } // 규칙으로 다시 바뀌지 않게
+        const g = groups[qf.dest.value], picked = [...w.el.querySelectorAll('[data-q]:checked')].map(c => [g.rows[c.dataset.q], cols[c.dataset.ci]]);
+        if (!picked.length) { toast(g ? '가져올 단가를 고르세요.' : '구간을 고르세요.', true); return; }
+        const first = cols.find(c => c.k === 'first' && !c.off), useFirst = first && (!firstClash(first) || picked.some(([, c]) => c === first));
+        w.close(); pulled = q.kind + q.id;
+        const notes = [];
+        if (useFirst && String(line().first_carrier_id) !== first.cid) {
+          if (firstClash(first)) notes.push('1차 협력사가 바뀌어 앞 업체의 1차 단가는 비웠습니다.');
+          form.first_carrier_id.value = first.cid; line().first_carrier_id = first.cid;
+          line().tons.forEach(t => { t.first = ''; }); // 앞 업체의 1차 단가가 새 업체 단가로 남지 않게
         }
-        const notes = [], sel = form.contract_partner_id, cp = String(q.contract_partner_id || '');
+        // 계약이면 금액이 빈 단계도 업체는 넣음
+        cols.filter(c => c.k === 'sub' && !c.off && c.cid !== String(line().first_carrier_id) && (q.kind === 'contract' || picked.some(p => p[1] === c))).forEach(c => { if (!hauls.includes(c.cid)) hauls.push(c.cid); });
+        for (const [x, c] of picked) {
+          const vt = tonOf(x.ton), lt = line().tons.get(vt) || {}, t = tonMap.get(vt) || { vehicle_type: vt, subs: {} }, a = autoVals.get(`${cur}|${vt}`) || {}, v = won(amount(c, x));
+          if (c.k === 'sub') t.subs = { ...t.subs, [c.cid]: v }; else lt[c.k] = v;
+          // 가져온 칸과 가져오지 않아 빈 칸은 단가 규칙으로 채우지 않음 (짐작한 금액이 들어가지 않게)
+          if (c.k !== 'sub') { delete a[c.k]; a['m_' + c.k] = true; }
+          for (const k of q.kind === 'contract' ? ['sale', 'first'] : ['sale']) if (!numOf(lt[k])) a['m_' + k] = true;
+          line().tons.set(vt, lt); tonMap.set(vt, t); autoVals.set(`${cur}|${vt}`, a); shown.add(vt);
+        }
+        const sel = form.contract_partner_id, cp = String(q.contract_partner_id || '');
         if (cp && sel && sel.value !== cp) {
           if (sel.value && sel.value !== autoContract) notes.push(`계약사는 이미 고른 ${contractName()} 그대로 두었습니다.`);
           else if ([...sel.options].some(o => o.value === cp)) { sel.value = cp; autoContract = null; line().contract_partner_id = cp; }
         }
+        drawHauls(); drawTabs(); drawTable(); // 구간을 넣기 전에 그려야 표의 금액이 그대로 이어짐
         if (!r.id) {
-          if (!isNow(g)) setPlace('dest', g.dest, g.address);
-          if (!form.origin.value.trim() && q.origins.length === 1) { const [name, ...rest] = q.origins[0].split(' / '); setPlace('origin', name.trim(), rest.join(' / ').trim()); }
-          else if (!form.origin.value.trim()) notes.push('상차지는 견적에 하나로 적혀 있지 않아 직접 넣어 주세요.');
+          const from = g.from || (q.origins.length === 1 ? q.origins[0] : '');
+          if (!samePlace('dest', g.dest, g.address)) setPlace('dest', g.dest, g.address);
+          if (q.kind === 'contract') { vias = viaOf(g).map(name => ({ name })); renderVias(); }
+          if (!form.origin.value.trim() && from) { const [name, ...rest] = from.split(' / '); setPlace('origin', name.trim(), rest.join(' / ').trim()); }
+          else if (!form.origin.value.trim()) notes.push('상차지는 하나로 적혀 있지 않아 직접 넣어 주세요.');
         }
-        drawTable();
-        toast(`${picked.length}개 톤수의 계약단가를 가져왔습니다. ${notes.join(' ')} 저장을 눌러야 남습니다.`.replace(/\s+/g, ' '));
+        const n = k => picked.filter(([, c]) => c.k === k).length;
+        toast(`${[n('sale') && `계약단가 ${n('sale')}칸`, n('first') && `1차 단가 ${n('first')}칸`, n('sub') && `수송협력사 단가 ${n('sub')}칸`].filter(Boolean).join(', ')}을 가져왔습니다. ${notes.join(' ')} 저장을 눌러야 남습니다.`.replace(/\s+/g, ' '));
       };
     }
     /** 견적의 이름·주소를 상차지·하차지 칸에 넣음. 등록 센터면 센터로, 아니면 주소에서 주소구분을 잡음 */
@@ -705,6 +764,11 @@ export async function render(page, actions) {
       readTable(); readLine(); readVias(); readOrigins();
       const amt = v => String(v ?? '').replace(/[^\d]/g, '');
       const on = vt => shown.has(vt);
+      // 이미 저장된 수송협력사 단가를 바꾸면 이 노선의 다른 고객사에도 바뀌므로 그때만 알림 (12-31 사용자: 칸 옆 설명은 지움)
+      const others = [...new Set(lines.filter((l, i) => i !== cur && l.id && !l.past).map(custName))];
+      const moved = !canBuy || !others.length ? [] : r.prices.flatMap(t => Object.entries(t.subs || {}).filter(([cid, v]) => numOf(v) && numOf(on(t.vehicle_type) && hauls.includes(cid) ? tonMap.get(t.vehicle_type)?.subs?.[cid] : '') !== numOf(v))
+        .map(([cid, v]) => `${nameOf(cid)} ${t.vehicle_type} ${won(v)} → ${won(numOf(on(t.vehicle_type) && hauls.includes(cid) ? tonMap.get(t.vehicle_type)?.subs?.[cid] : '')) || 0}`));
+      if (moved.length && !confirm(`수송협력사 단가 ${moved.length}칸이 바뀝니다. 이 노선의 다른 고객사(${others.join(', ')})에도 적용됩니다.\n\n${moved.slice(0, 8).join('\n')}${moved.length > 8 ? '\n…' : ''}\n\n저장할까요?`)) return;
       const body = {
         ...(r.id ? { version: r.version, removed } : {}),
         origin: form.origin.value.trim(), origin_sido: form.origin_sido.value, origin_sigungu: form.origin_sigungu.value, origin_dong: form.origin_dong.value,
