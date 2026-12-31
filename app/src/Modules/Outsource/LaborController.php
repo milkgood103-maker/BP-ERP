@@ -485,7 +485,7 @@ class LaborController
         Db::query('INSERT INTO labor_rules (from_ym, data, updated_by) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE data = VALUES(data), updated_by = VALUES(updated_by)', [$ym, json_encode($data, JSON_UNESCAPED_UNICODE), Auth::id()]);
     }
 
-    /** 거래처 관리의 고객사(customer)·인력업체(labor). 화면에는 약칭 @return array [{id, name}] */
+    /** 거래처 관리의 고객사(customer)·도급사(labor, 12-31 전 이름은 인력업체). 화면에는 약칭 @return array [{id, name}] */
     private function partners(string $type): array
     {
         return array_map(fn($p) => ['id' => (int)$p['id'], 'name' => $p['name']], Db::all("SELECT id, COALESCE(NULLIF(short_name, ''), name) AS name FROM partners WHERE is_$type = 1 AND (status = 'active' OR ? = 'labor') ORDER BY 2, id", [$type]));
