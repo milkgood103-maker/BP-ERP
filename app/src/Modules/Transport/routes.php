@@ -102,6 +102,8 @@ $router->add('DELETE', "$t/rates/{id}", [App\Modules\Transport\RateController::c
 $router->add('GET', "$t/rate-sets", [App\Modules\Transport\RateSetController::class, 'index'], 'transport.amount.sale');
 $router->add('GET', "$t/rate-sets/carrier-prices", [App\Modules\Transport\RateSetController::class, 'carrierPrices'], 'transport.amount.purchase');
 $router->add('GET', "$t/rate-sets/conflicts", [App\Modules\Transport\RateSetController::class, 'conflicts'], 'transport.amount.purchase');
+$router->add('GET', "$t/rate-rules", [App\Modules\Transport\RateRules::class, 'show'], 'transport.amount.purchase');
+$router->add('PUT', "$t/rate-rules", [App\Modules\Transport\RateRules::class, 'save'], 'transport.rate.edit');
 $router->add('GET', "$t/rate-sets/{id}", [App\Modules\Transport\RateSetController::class, 'show'], 'transport.amount.sale');
 $router->add('POST', "$t/rate-sets", [App\Modules\Transport\RateSetController::class, 'store'], 'transport.rate.edit');
 $router->add('PUT', "$t/rate-sets/{id}", [App\Modules\Transport\RateSetController::class, 'update'], 'transport.rate.edit');

@@ -685,3 +685,6 @@ body.m [data-contract] .bh { flex-wrap: wrap; } body.m [data-contract] .bh > spa
 .cf .btn.link { flex: 1; min-width: 0; height: 26px; padding: 0; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; } .cf input { width: 18px; height: 18px; margin: 0; flex: none; accent-color: var(--navy); } .cf .sub { flex: none; }
 .cf-x { flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); font-size: 17px; line-height: 24px; cursor: pointer; } .cf-x:hover { background: #EEF1F6; color: var(--ink, #101828); }
 @media (max-height: 820px) and (min-width: 1001px) { .cf-list { max-height: 108px; } }
+/* 수송 단가 목록: 상차지 → 시도 제목, 시·군 제목, 그 아래 구·읍면동·센터 (12-31) */
+.t tr.rt-head td { background: var(--navy-l); color: var(--navy); text-align: left; } .t tr.rt-city td { background: #F8FAFC; text-align: left; }
+.t tr.rt-child td.rt-dest > .stack { padding-left: 14px; border-left: 2px solid #D6E0F5; }
