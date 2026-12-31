@@ -27,7 +27,7 @@ class ExtraController
         $rows = $wait = [];
         foreach (Db::all('SELECT e.*, l.id AS live, u.name AS created_name FROM settlement_extras e LEFT JOIN settlement_doc_lines l ON l.id = e.line_id LEFT JOIN users u ON u.id = e.created_by
             WHERE e.ym = ? OR l.id IS NULL ORDER BY e.ym DESC, e.id DESC', [$ym]) as $r) {
-            $v = ['id' => (int)$r['id'], 'src' => $r['fault_id'] === null ? 'extra' : 'fault', 'fault_id' => $r['fault_id'] === null ? null : (int)$r['fault_id'], 'applied' => $r['live'] !== null, 'removed' => $r['line_id'] !== null && $r['live'] === null,
+            $v = ['id' => (int)$r['id'], 'src' => $r['fault_id'] !== null ? 'fault' : (($r['fixed_bill_id'] ?? null) !== null ? 'fixed' : 'extra'), 'fault_id' => $r['fault_id'] === null ? null : (int)$r['fault_id'], 'applied' => $r['live'] !== null, 'removed' => $r['line_id'] !== null && $r['live'] === null,
                 'qty' => $r['qty'] === null ? null : (float)$r['qty'], 'unit_price' => $r['unit_price'] === null ? null : (float)$r['unit_price'], 'memo' => $r['memo'], 'created_name' => $r['created_name']] + self::line($r);
             if (!$v['applied']) {
                 $wait[] = $v;
@@ -73,7 +73,7 @@ class ExtraController
         self::guard();
         $in = $req->input();
         Db::transaction(function () use ($req, $in) {
-            $old = $this->waiting($req->id());
+            $old = self::own($this->waiting($req->id()));
             $data = $this->data($in, $old);
             Db::update('settlement_extras', $data + ['updated_by' => Auth::id(), 'updated_at' => date('Y-m-d H:i:s')], (int)$old['id']);
             Audit::log('settlement', 'extra', (int)$old['id'], 'update', Audit::diff($old, $data));
@@ -85,7 +85,7 @@ class ExtraController
     {
         self::guard();
         Db::transaction(function () use ($req) {
-            $old = $this->waiting($req->id());
+            $old = self::own($this->waiting($req->id()));
             Db::query('DELETE FROM settlement_extras WHERE id = ?', [$old['id']]);
             Audit::log('settlement', 'extra', (int)$old['id'], 'delete', $old);
         });
@@ -303,6 +303,15 @@ class ExtraController
     private function lock(int $id): array
     {
         return Db::one('SELECT * FROM settlement_extras WHERE id = ? FOR UPDATE', [$id]) ?? throw new HttpException(404, '이미 삭제한 줄입니다. 새로 고쳐 주세요.');
+    }
+
+    /** 고정비에서 넘어온 전표비는 고정비 관리에서만 고침 */
+    private static function own(array $r): array
+    {
+        if (($r['fixed_bill_id'] ?? null) !== null) {
+            throw new HttpException(409, '고정비 관리에서 넘어온 전표비입니다. 고정비 관리의 [출고 내역·고객사 청구]에서 고친 뒤 다시 넘겨 주세요.');
+        }
+        return $r;
     }
 
     /** 아직 정산서에 없는 줄 */

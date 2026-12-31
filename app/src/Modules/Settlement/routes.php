@@ -5,6 +5,7 @@ use App\Modules\Settlement\DocumentController;
 use App\Modules\Settlement\ExtraController;
 use App\Modules\Settlement\FaultController;
 use App\Modules\Settlement\FixedController;
+use App\Modules\Settlement\FixedMoves;
 use App\Modules\Settlement\FixedQuotes;
 use App\Modules\Settlement\MapController;
 use App\Modules\Settlement\ProgressController;
@@ -98,6 +99,9 @@ $router->add('PUT', "$x/layout", [FixedController::class, 'layout'], 'fixed.edit
 $router->add('GET', "$x/quotes", [FixedQuotes::class, 'index'], 'fixed.view');
 $router->add('PUT', "$x/quotes", [FixedQuotes::class, 'save'], 'fixed.edit');
 $router->add('DELETE', "$x/{id}", [FixedController::class, 'destroy'], 'fixed.edit');
+$router->add('GET', "$x/{id}/moves", [FixedMoves::class, 'show'], 'fixed.view');
+$router->add('PUT', "$x/{id}/moves", [FixedMoves::class, 'save'], 'fixed.edit');
+$router->add('POST', "$x/{id}/moves/send", [FixedMoves::class, 'send'], 'settle.edit');
 $router->add('POST', "$x/{id}/confirm", [FixedController::class, 'confirm'], 'fixed.edit');
 $router->add('POST', "$x/{id}/paid", [FixedController::class, 'paid'], 'fixed.edit');
 $router->add('POST', "$x/{id}/files", [FixedController::class, 'addFiles'], 'fixed.edit');

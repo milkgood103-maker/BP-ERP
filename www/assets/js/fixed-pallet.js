@@ -40,16 +40,16 @@ export function parseStatement(lines) {
   return { ok: { year, month, open, days, totals, supply } };
 }
 
-/** 엑셀 줄들 → {type: 'out', rows: [{date, type, qty}]} / {type: 'in', rows: [{date, type, kind, qty}]} / null (입고·출고 파일이 아님) */
+/** 엑셀 줄들 → {type: 'out', rows: [{date, type, qty, from, to, note}]} / {type: 'in', rows: [{date, type, kind, qty}]} / null (입고·출고 파일이 아님) */
 export function parseMoves(rows) {
   for (let h = 0; h < Math.min(rows.length, 15); h++) {
     const head = (rows[h] || []).map(flat), at = n => head.indexOf(n), date = c => { const m = String(c ?? '').match(/^(20\d\d)[-./]?(\d\d)[-./]?(\d\d)/); return m ? `${m[1]}-${m[2]}-${m[3]}` : ''; };
     if (at('유형') < 0) continue;
-    const status = head.flatMap((n, i) => n === '상태' ? [i] : []), dead = r => status.some(i => /취소|삭제|반려/.test(r[i] ?? '')), type = r => flat(r[at('유형')]).toUpperCase();
-    if (at('출하일자') >= 0 && at('수량') >= 0) return { type: 'out', rows: rows.slice(h + 1).filter(r => date(r[at('출하일자')]) && type(r) && !dead(r)).map(r => ({ date: date(r[at('출하일자')]), type: type(r), qty: num(r[at('수량')]) ?? 0 })) };
+    const status = head.flatMap((n, i) => n === '상태' ? [i] : []), dead = r => status.some(i => /취소|삭제|반려/.test(r[i] ?? '')), type = r => flat(r[at('유형')]).toUpperCase(), cell = (r, n) => at(n) < 0 ? '' : String(r[at(n)] ?? '').trim().slice(0, 100);
+    if (at('출하일자') >= 0 && at('수량') >= 0) return { type: 'out', rows: rows.slice(h + 1).filter(r => date(r[at('출하일자')]) && type(r) && !dead(r)).map(r => ({ date: date(r[at('출하일자')]), type: type(r), qty: num(r[at('수량')]) ?? 0, from: cell(r, '상차지명'), to: cell(r, '하차지명'), note: cell(r, '비고') })) };
     if (at('하차요청일자') >= 0) { // 머리글이 병합돼 뒤쪽 칸은 밀려 있음. 앞의 요청구분·날짜·유형만 믿음
       const q = at('수량');
-      return { type: 'in', rows: rows.slice(h + 1).filter(r => date(r[at('하차요청일자')]) && type(r) && !dead(r)).map(r => ({ date: date(r[at('하차요청일자')]), type: type(r), kind: /반납/.test(r[at('요청구분')] ?? '') ? 'ret' : 'in', qty: q >= 0 ? num(r[q]) : null })) };
+      return { type: 'in', rows: rows.slice(h + 1).filter(r => date(r[at('하차요청일자')]) && type(r) && !dead(r)).map(r => ({ date: date(r[at('하차요청일자')]), type: type(r), kind: /반납/.test(r[at('요청구분')] ?? '') ? 'ret' : 'in', qty: q >= 0 ? num(r[q]) : null, from: 'KPP', to: at('실도착지') < 0 ? '' : r.slice(at('실도착지')).map(c => String(c ?? '').trim()).find(c => /^[가-힣]+\s/.test(c)) || '', note: '' })) };
     }
   }
   return null;

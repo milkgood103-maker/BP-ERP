@@ -240,6 +240,7 @@ class FixedController
             }
             $names = array_column(Db::all('SELECT stored_name FROM fixed_cost_files WHERE bill_id = ?', [$b['id']]), 'stored_name');
             Audit::log('settlement', 'fixed_cost', (int)$b['id'], 'delete', ['ym' => $b['ym'], 'partner' => $b['partner_name'], 'supply' => (int)$b['supply'], 'lines' => self::lines((int)$b['id']), 'files' => count($names)]);
+            FixedMoves::clear((int)$b['id']);
             Db::query('DELETE FROM fixed_cost_bills WHERE id = ?', [$b['id']]);
             return $names;
         });
@@ -500,8 +501,8 @@ class FixedController
         if (!Auth::isInternal()) {
             throw new HttpException(403, '권한이 없습니다.');
         }
-        try { // 업로드 뒤 setup.php(172) 전
-            Db::value('SELECT stock_close FROM fixed_cost_bills LIMIT 1');
+        try { // 업로드 뒤 setup.php(173) 전
+            Db::value('SELECT charge FROM fixed_cost_bills LIMIT 1');
         } catch (\PDOException $e) {
             throw in_array($e->getCode(), ['42S02', '42S22'], true) ? new HttpException(409, '프로그램 업데이트(setup.php)를 마친 뒤 쓸 수 있습니다.') : $e;
         }

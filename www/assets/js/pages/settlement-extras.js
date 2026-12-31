@@ -5,7 +5,7 @@ import { download, makeStyledXlsx } from '../xlsx.js';
 import { commas, digits, money, monthOptions, named, submit, ymText } from './faults.js';
 
 const ROLE = { customer: ['고객사 청구', 'navy'], partner: ['협력사 지급', 'teal'] };
-const SRC = { extra: '', fault: '귀책 관리에서 넘어옴', doc: '정산서 출력에서 직접 추가' };
+const SRC = { extra: '', fault: '귀책 관리에서 넘어옴', fixed: '고정비 관리의 파레트 출고에서 넘어옴', doc: '정산서 출력에서 직접 추가' };
 const f = { ym: '', tab: 'wait', role: '', q: '' };
 
 export async function render(page, actions) {
@@ -77,7 +77,7 @@ export async function render(page, actions) {
     const doc = `#/settlement-docs/${x.ym}/${x.party_role}/${encodeURIComponent(x.customer_name)}/${encodeURIComponent(x.party_name)}`;
     const m = modal(`${x.customer_name} · ${x.item}`, `<div class="m-kv" style="display:flex;flex-direction:column;gap:9px">${kv('정산월', ymText(x.ym))}${kv('구분', `${pill(ROLE[x.party_role])} ${esc(x.party_name)}`)}${kv('항목', esc(S.sections[x.section]?.label || ''))}
         ${kv('금액', `<b>${won(x.amount)}원</b>${x.qty == null ? '' : ` <span class="sub">${num(x.qty)} × ${won(x.unit_price)}</span>`}`)}${kv('비고', esc(x.note || ''))}${kv('내부 메모', esc(x.memo || ''))}${kv('출처', SRC[x.src])}${kv('등록', esc(x.created_name || ''))}</div>`,
-    { footer: `<button type="button" class="btn" data-close>닫기</button>${x.applied ? b('doc', '정산서 보기') : ''}${edit && x.id && x.applied ? b('out', '정산서에서 빼기') : ''}${edit && x.id && !x.applied ? b('del', '삭제') + b('edit', '고치기') + b('in', '정산서에 넣기', ' primary') : ''}` });
+    { footer: `<button type="button" class="btn" data-close>닫기</button>${x.applied ? b('doc', '정산서 보기') : ''}${edit && x.id && x.applied ? b('out', '정산서에서 빼기') : ''}${edit && x.id && !x.applied ? (x.src === 'fixed' ? '' : b('del', '삭제') + b('edit', '고치기')) + b('in', '정산서에 넣기', ' primary') : ''}` });
     const quick = async (path, opt, msg) => { try { await api(path, opt); await again(msg); } catch (e) { fail(e); load(); } };
     const go = { doc: () => { location.hash = doc; }, edit: () => form(x), in: () => quick('/settlement-extras/apply', { method: 'POST', body: { ids: [x.id] } }, '정산서에 넣었습니다.'), out: () => quick(`/settlement-extras/${x.id}/unapply`, { method: 'POST', body: {} }, '정산서에서 뺐습니다.'),
       del: () => { if (confirm('이 줄을 삭제할까요?')) quick(`/settlement-extras/${x.id}`, { method: 'DELETE' }, '삭제했습니다.'); } };
