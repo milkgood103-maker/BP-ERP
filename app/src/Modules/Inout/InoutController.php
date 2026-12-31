@@ -9,6 +9,7 @@ use App\Core\Db;
 use App\Core\HttpException;
 use App\Core\Input;
 use App\Core\Request;
+use App\Modules\Attendance\LeaveController;
 use App\Modules\Core\Names;
 use App\Modules\Profit\ProfitController;
 use App\Modules\Settlement\SettlementController;
@@ -49,6 +50,7 @@ class InoutController
         return [
             'ym' => $ym, 'from' => $from, 'to' => $to,
             'items' => array_map([self::class, 'shown'], $rows),
+            'leaves' => $req->query('leaves') ? LeaveController::board($from, $to) : [], // 대시보드만 물음
             'can_edit' => Auth::can('inout.edit'), 'can_amount' => Auth::can('inout.amount'), 'can_link' => SyncController::allowed(),
             'sync' => SyncController::state(),
             'centers' => $centers,

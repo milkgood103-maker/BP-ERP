@@ -55,6 +55,29 @@ class LeaveController
     }
 
     /**
+     * 대시보드 주간 입출고에 보일 승인된 연차·휴가 (12-31 사용자). 사유와 유급·무급은 사생활이라 보내지 않음.
+     * 도급사·임시직에게는 본인 것만 @return array<int, array{date: string, name: string, kind: string}>
+     */
+    public static function board(string $from, string $to): array
+    {
+        $me = Auth::user();
+        if (!self::ready() || !Auth::isStaff($me)) {
+            return [];
+        }
+        $own = in_array($me['role'], ['outsource', 'worker'], true) ? ' AND r.user_id = ' . (int)$me['id'] : '';
+        $out = [];
+        foreach (Db::all("SELECT r.kind, r.dates, u.name FROM leave_requests r JOIN users u ON u.id = r.user_id
+            WHERE r.status = 'approved' AND u.active = 1 AND r.from_on <= ? AND r.to_on >= ?$own ORDER BY u.name, r.id", [$to, $from]) as $r) {
+            foreach (json_decode($r['dates'], true) ?: [] as $d) {
+                if ($d >= $from && $d <= $to) {
+                    $out[] = ['date' => $d, 'name' => $r['name'], 'kind' => ['annual' => '연차', 'half' => '반차'][$r['kind']] ?? '휴가'];
+                }
+            }
+        }
+        return $out;
+    }
+
+    /**
      * 그날의 구분. 근무조와 같은 규칙(Shifts::kind)이고, 구분과 급여 설정이 모두 없으면 도급 단가테이블을 봄
      * @return array<int, ?string> 직원 번호 => regular, temp, outsource, 알 수 없으면 null
      */

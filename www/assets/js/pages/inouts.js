@@ -35,10 +35,14 @@ export async function weekBoard(date) {
   const week = async from => {
     const to = addDays(from, 6);
     let r = got.find(g => g.from <= from && g.to >= to);
-    if (!r) got.push(r = await api('/inouts', { query: { ym: from.slice(0, 7) } }));
-    return r.items.filter(x => x.work_date >= from && x.work_date <= to);
+    if (!r) got.push(r = await api('/inouts', { query: { ym: from.slice(0, 7), leaves: 1 } }));
+    const list = r.items.filter(x => x.work_date >= from && x.work_date <= to);
+    list.off = (r.leaves || []).filter(x => x.date >= from && x.date <= to); // 승인된 연차·휴가 (12-31 사용자)
+    return list;
   };
   const isLive = x => x.status !== 'cancel' && !x.removed, n = (l, k) => l.filter(x => x.kind === k).length;
+  const offText = l => l.map(x => `${x.name} ${x.kind}`).join(', ');
+  const offRow = l => l.length ? `<span class="io-off" title="승인된 연차·휴가: ${esc(offText(l))}">${l.map(x => `<span><b>${esc(x.name)}</b> ${esc(x.kind)}</span>`).join('')}</span>` : '';
   const go = d => `href="#/inouts/${d}"`;
   const line = (label, from, list, full) => {
     const l = list.filter(isLive), late = k => n(l.filter(x => isLate(x, now)), k), li = late('in'), lo = late('out');
@@ -49,18 +53,18 @@ export async function weekBoard(date) {
   async function draw(from) {
     const to = addDays(from, 6), items = await week(from), days = [...Array(7).keys()].map(i => addDays(from, i)), md = d => `${Number(d.slice(5, 7))}/${Number(d.slice(8))}`;
     // 입출고가 없는 토·일은 좁혀서 평일 칸을 넓힘
-    const wide = small ? '' : ` style="grid-template-columns:${days.map((d, i) => i % 6 === 0 && !items.some(x => x.work_date === d) ? '56px' : 'minmax(0,1fr)').join(' ')}"`;
+    const wide = small ? '' : ` style="grid-template-columns:${days.map((d, i) => i % 6 === 0 && !items.some(x => x.work_date === d) && !items.off.some(x => x.date === d) ? '56px' : 'minmax(0,1fr)').join(' ')}"`;
     const cols = days.map((d, i) => {
-      const l = items.filter(x => x.work_date === d), on = l.filter(isLive), cut = l.length > SHOW + 1 ? SHOW : l.length;
-      const count = ['in', 'out'].filter(k => n(on, k)).map(k => `<span class="io-n ${k}">${small ? '' : KIND[k] + ' '}${n(on, k)}</span>`).join('');
-      return `<a class="io-day${d === now ? ' today' : ''}" ${go(d)} aria-label="${dayText(d)} 입고 ${n(on, 'in')}건 출고 ${n(on, 'out')}건"><span class="io-dh${i === 0 ? ' sun' : i === 6 ? ' sat' : ''}"><b>${small ? Number(d.slice(8)) : md(d)}</b><span>${count}</span></span>${small ? '' : l.slice(0, cut).map(x => chip(x)).join('') + (l.length > cut ? `<span class="io-more">${l.length - cut}건 더 보기</span>` : l.length ? '' : '<span class="sub io-none">없음</span>')}</a>`;
+      const l = items.filter(x => x.work_date === d), on = l.filter(isLive), cut = l.length > SHOW + 1 ? SHOW : l.length, off = items.off.filter(x => x.date === d);
+      const count = ['in', 'out'].filter(k => n(on, k)).map(k => `<span class="io-n ${k}">${small ? '' : KIND[k] + ' '}${n(on, k)}</span>`).join('') + (small && off.length ? `<span class="io-n off">휴 ${off.length}</span>` : '');
+      return `<a class="io-day${d === now ? ' today' : ''}" ${go(d)} aria-label="${dayText(d)} 입고 ${n(on, 'in')}건 출고 ${n(on, 'out')}건${off.length ? ` 휴가 ${esc(offText(off))}` : ''}"><span class="io-dh${i === 0 ? ' sun' : i === 6 ? ' sat' : ''}"><b>${small ? Number(d.slice(8)) : md(d)}</b><span>${count}</span></span>${small ? '' : offRow(off) + l.slice(0, cut).map(x => chip(x)).join('') + (l.length > cut ? `<span class="io-more">${l.length - cut}건 더 보기</span>` : l.length || off.length ? '' : '<span class="sub io-none">없음</span>')}</a>`;
     }).join('');
     const day = date >= from && date <= to ? date : days.find(d => items.some(x => x.work_date === d)) || from, on = items.filter(x => x.work_date === day);
     return `<section class="card io-cal io-board${small ? ' small' : ''}" aria-label="주간 입출고 현황"><div class="card-h"><h2>주간 입출고 현황</h2>
       <div class="io-nav"><button type="button" class="btn sm" data-week="${addDays(from, -7)}" aria-label="이전 주">‹</button><span aria-live="polite">${md(from)} ~ ${md(to)}</span><button type="button" class="btn sm" data-week="${addDays(from, 7)}" aria-label="다음 주">›</button>${from === home ? '' : `<button type="button" class="btn sm" data-week="${home}">${isNow ? '이번 주' : '처음 주'}</button>`}</div>
       <div class="io-sum">${sum.replaceAll(`data-week="${from}"`, `data-week="${from}" aria-current="true"`)}</div></div>
       <div class="io-week"${wide}>${[...WEEK].map((w, i) => `<span${i === 0 ? ' class="sun"' : i === 6 ? ' class="sat"' : ''}>${w}</span>`).join('')}</div><div class="io-days"${wide}>${cols}</div>
-      ${small ? `<div class="card-b"><b>${dayText(day)}</b>${on.length ? `<div class="io-list" style="margin-top:8px">${on.map(x => `<a ${go(day)}>${chip(x)}</a>`).join('')}</div>` : ' <span class="sub">입출고가 없습니다.</span>'}</div>` : ''}</section>`;
+      ${small ? `<div class="card-b"><b>${dayText(day)}</b>${on.length ? `<div class="io-list" style="margin-top:8px">${on.map(x => `<a ${go(day)}>${chip(x)}</a>`).join('')}</div>` : ' <span class="sub">입출고가 없습니다.</span>'}${items.off.length ? `<div class="io-offs"><b>이 주 연차·휴가</b>${days.map(d => [d, items.off.filter(x => x.date === d)]).filter(([, l]) => l.length).map(([d, l]) => `<div><span>${dayText(d)}</span>${offRow(l)}</div>`).join('')}</div>` : ''}</div>` : ''}</section>`;
   }
   let want = home;
   const bind = root => {
