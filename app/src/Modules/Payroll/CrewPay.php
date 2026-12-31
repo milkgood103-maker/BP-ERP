@@ -77,14 +77,14 @@ class CrewPay
         return array_values(array_unique(array_filter(is_array($in) ? $in : [], fn($k) => is_string($k) && preg_match('/^20\d\d-(0[1-9]|1[0-2])\|\d{1,10}$/', $k))));
     }
 
-    /** @return array<string, array> */
+    /** 급여에서 확정하지 않고 설치팀 정산에서 이미 지급 완료한 것(옮겨 적은 지난 달)은 다시 지급하지 않게 뺌 @return array<string, array> */
     private static function rows(): array
     {
         try {
             $list = Db::all('SELECT s.*, ' . self::NAME . ' AS name, p.name AS full_name, m.confirmed_at AS closed, t.payer, cp.name AS company_name, cp.short_name AS company_short, t.pay_month, t.pay_day, t.account IS NOT NULL AS has_account, c.result, c.pay_on AS paid_day
                 FROM crew_settlements s JOIN partners p ON p.id = s.partner_id LEFT JOIN crew_months m ON m.ym = s.ym LEFT JOIN crew_teams t ON t.partner_id = s.partner_id LEFT JOIN partners cp ON cp.id = t.company_id
                 LEFT JOIN crew_payrolls c ON c.ym = s.ym AND c.partner_id = s.partner_id
-                WHERE s.tax = \'income\' ORDER BY s.ym, name, s.partner_id');
+                WHERE s.tax = \'income\' AND (c.result IS NOT NULL OR s.paid_on IS NULL) ORDER BY s.ym, name, s.partner_id');
         } catch (\PDOException $e) {
             if (in_array($e->getCode(), ['42S02', '42S22'], true)) {
                 return []; // 업데이트 151 전
