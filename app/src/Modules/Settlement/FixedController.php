@@ -45,6 +45,12 @@ class FixedController
             FROM fixed_cost_bills b WHERE b.ym IN (?, ?)", [$ym, $before]) as $b) {
             $b['ym'] === $ym ? $bills[(int)$b['partner_id']] = $b : $last[(int)$b['partner_id']] = $b;
         }
+        // 운영 수량: 구분마다 수량 합계. 할인(단가 음수)은 물건이 아니라 뺌
+        $qty = [];
+        foreach (Db::all('SELECT b.ym, b.partner_id, l.category, SUM(l.qty) AS n FROM fixed_cost_lines l JOIN fixed_cost_bills b ON b.id = l.bill_id
+            WHERE b.ym IN (?, ?) AND COALESCE(l.price, 0) >= 0 GROUP BY b.ym, b.partner_id, l.category ORDER BY MIN(l.sort)', [$ym, $before]) as $q) {
+            $qty[$q['ym']][(int)$q['partner_id']][$q['category']] = (float)$q['n'];
+        }
         $rows = [];
         $ids = array_keys($bills) ?: [0];
         $in = implode(',', $ids);
@@ -58,7 +64,7 @@ class FixedController
         foreach ($seen as $id => $name) {
             $b = $bills[$id] ?? null;
             $l = $last[$id] ?? null;
-            $rows[] = ['partner_id' => $id, 'name' => $name, 'last' => $l ? (int)$l['supply'] : null, 'categories' => self::names(($b ?? $l)['categories'] ?? '')]
+            $rows[] = ['partner_id' => $id, 'name' => $name, 'qty' => (object)($qty[$ym][$id] ?? []), 'last_qty' => (object)($qty[$before][$id] ?? []), 'last' => $l ? (int)$l['supply'] : null, 'categories' => self::names(($b ?? $l)['categories'] ?? '')]
                 + ($b ? self::head($b) + ['files' => (int)$b['files'], 'blanks' => (int)$b['blanks']] : ['id' => null, 'status' => 'none']);
         }
         return ['ym' => $ym, 'items' => $rows, 'last_total' => array_sum(array_map(fn($b) => (int)$b['supply'], $last)), 'can_edit' => Auth::can('fixed.edit')];
@@ -78,7 +84,10 @@ class FixedController
             'partners' => $num(Db::all('SELECT b.partner_id AS k, COALESCE(' . self::NAME . ', b.partner_name) AS name, b.ym, b.supply AS won, b.confirmed_at IS NULL AS open
                 FROM fixed_cost_bills b LEFT JOIN partners p ON p.id = b.partner_id WHERE b.ym BETWEEN ? AND ? ORDER BY name, b.partner_id', $between)),
             'categories' => $num(Db::all('SELECT l.category AS k, l.category AS name, b.ym, SUM(l.supply) AS won, MAX(b.confirmed_at IS NULL) AS open
-                FROM fixed_cost_lines l JOIN fixed_cost_bills b ON b.id = l.bill_id WHERE b.ym BETWEEN ? AND ? GROUP BY l.category, b.ym ORDER BY l.category', $between))];
+                FROM fixed_cost_lines l JOIN fixed_cost_bills b ON b.id = l.bill_id WHERE b.ym BETWEEN ? AND ? GROUP BY l.category, b.ym ORDER BY l.category', $between)),
+            'qty' => array_map(fn($r) => ['n' => (float)$r['n'], 'open' => (int)$r['open']] + $r, Db::all('SELECT l.category, b.partner_id AS k, MAX(COALESCE(' . self::NAME . ', b.partner_name)) AS firm, b.ym, SUM(l.qty) AS n, MAX(b.confirmed_at IS NULL) AS open
+                FROM fixed_cost_lines l JOIN fixed_cost_bills b ON b.id = l.bill_id LEFT JOIN partners p ON p.id = b.partner_id
+                WHERE b.ym BETWEEN ? AND ? AND COALESCE(l.price, 0) >= 0 GROUP BY l.category, b.partner_id, b.ym ORDER BY l.category, firm, b.partner_id', $between))];
     }
 
     /** 한 업체의 한 달. 아직 없으면 지난번 품목·단가를 가져와 보여 줌(저장은 안 함) */
@@ -93,7 +102,7 @@ class FixedController
         $old = $prev ? self::lines((int)$prev['id']) : [];
         $used = fn(string $col) => array_column(Db::all("SELECT DISTINCT $col AS x FROM fixed_cost_lines WHERE $col IS NOT NULL ORDER BY 1 LIMIT 300"), 'x');
         return ['ym' => $ym, 'partner_id' => $pid, 'name' => $name, 'layout' => json_decode((string)Db::value('SELECT layout FROM fixed_cost_layouts WHERE partner_id = ?', [$pid]), true), 'prev' => $prev ? ['ym' => $prev['ym'], 'lines' => $old] : null,
-            'can_edit' => Auth::can('fixed.edit'), 'centers' => ProfitController::centers(), 'items' => $used('item'),
+            'months' => self::months($pid, $ym), 'can_edit' => Auth::can('fixed.edit'), 'centers' => ProfitController::centers(), 'items' => $used('item'),
             'categories' => array_values(array_unique([...self::CATEGORIES, ...$used('category')]))]
             + ($b ? self::head($b) + ['lines' => self::lines((int)$b['id']), 'files' => self::files((int)$b['id'])] : ['id' => null, 'status' => 'none', 'version' => 0, 'vat_manual' => 0, 'vat' => 0, 'memo' => null, 'lines' => $old, 'files' => []]);
     }
@@ -376,6 +385,14 @@ class FixedController
     {
         return array_map(fn($l) => ['qty' => (float)$l['qty'], 'price' => $l['price'] === null ? null : (float)$l['price'], 'extra' => (object)(json_decode((string)$l['extra'], true) ?: [])] + $l,
             Db::all('SELECT category, item, center, qty, unit, price, tax, note, extra FROM fixed_cost_lines WHERE bill_id = ? ORDER BY sort, id', [$id]));
+    }
+
+    /** 품목을 불러올 수 있는 이 업체의 다른 달 (12-31 사용자) */
+    private static function months(int $pid, string $ym): array
+    {
+        return array_map(fn($r) => ['ym' => $r['ym'], 'supply' => (int)$r['supply'], 'count' => (int)$r['n'], 'items' => $r['items'], 'open' => (int)$r['open']],
+            Db::all("SELECT b.ym, b.supply, b.confirmed_at IS NULL AS open, COUNT(*) AS n, SUBSTRING_INDEX(GROUP_CONCAT(COALESCE(l.item, l.category) ORDER BY l.sort, l.id SEPARATOR ', '), ', ', 3) AS items
+                FROM fixed_cost_bills b JOIN fixed_cost_lines l ON l.bill_id = b.id WHERE b.partner_id = ? AND b.ym <> ? GROUP BY b.id, b.ym, b.supply, b.confirmed_at ORDER BY b.ym DESC LIMIT 60", [$pid, $ym]));
     }
 
     private static function files(int $id): array

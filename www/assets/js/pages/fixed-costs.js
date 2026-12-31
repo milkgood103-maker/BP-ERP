@@ -39,6 +39,12 @@ export async function render(page, actions) {
   const seg = () => `<div class="seg" role="group" aria-label="보기">${[['month', '월별'], ['year', '연도별 현황']].map(([k, l]) => `<button type="button" data-tab="${k}" aria-pressed="${tab === k}">${l}</button>`).join('')}</div>`;
   const tabs = () => page.querySelectorAll('[data-tab]').forEach(b => { b.onclick = () => { if (tab === b.dataset.tab) return; tab = b.dataset.tab; bar(); load().catch(fail); }; });
 
+  /* 운영 수량: 그 달 정산서 품목의 수량 합계 (12-31 사용자). 구분이 여럿이면 지게차와 파레트를 더하지 않고 따로 */
+  const qtyCell = x => {
+    const list = Object.entries(x.qty || {}), many = list.length > 1;
+    if (!list.length) return '<span class="sub">—</span>';
+    return list.map(([c, n]) => { const d = Math.round((n - (x.last_qty?.[c] || 0)) * 100) / 100; return `<div>${many ? `<span class="sub">${esc(c)}</span> ` : ''}<b>${comma(n)}</b>${x.last == null || !d ? '' : ` <span class="sub">지난달보다 ${d > 0 ? '+' : '−'}${comma(Math.abs(d))}</span>`}</div>`; }).join('');
+  };
   function month() {
     const has = r.items.filter(x => x.id), sum = f => has.reduce((a, x) => a + f(x), 0), supply = sum(x => x.supply);
     const fixed = has.filter(x => x.status !== 'open'), unpaid = has.filter(x => x.status === 'done');
@@ -47,8 +53,9 @@ export async function render(page, actions) {
       <div class="kpi${fixed.length < r.items.length ? ' warn' : ''}"><span class="l">확정</span><span class="v">${fixed.length}<small> / ${r.items.length}곳</small></span><span class="sub">확정한 것만 손익에 들어감</span></div>
       <div class="kpi"><span class="l">지급할 금액</span><span class="v">${won(unpaid.reduce((a, x) => a + x.supply + x.vat, 0))}<small> 원</small></span><span class="sub">확정했지만 지급 전 ${unpaid.length}곳 · 부가세 포함</span></div></section>
       <section class="card"><div class="card-h">${seg()}<div class="spacer"></div><span class="sub">업체를 누르면 정산서를 붙이고 단가를 적습니다</span></div>
-      ${r.items.length ? `<div class="scroll-x"><table class="t"><thead><tr><th>업체</th><th>구분</th><th class="r">공급가</th><th class="r">부가세</th><th class="r">합계</th><th class="r">지난달과 차이</th><th>정산서</th><th>상태</th></tr></thead><tbody>
+      ${r.items.length ? `<div class="scroll-x"><table class="t"><thead><tr><th>업체</th><th>구분</th><th class="r">운영 수량</th><th class="r">공급가</th><th class="r">부가세</th><th class="r">합계</th><th class="r">지난달과 차이</th><th>정산서</th><th>상태</th></tr></thead><tbody>
         ${r.items.map((x, i) => `<tr class="click" data-i="${i}" tabindex="0"><td><b>${esc(x.name)}</b>${x.memo ? `<div class="sub">${esc(x.memo)}</div>` : ''}</td><td class="wrap" style="min-width:120px">${x.categories.map(c => `<span class="tag" style="margin:1px 0">${esc(c)}</span>`).join(' ') || '<span class="sub">—</span>'}</td>
+          <td class="r">${qtyCell(x)}</td>
           ${x.id ? `<td class="r"><b>${won(x.supply)}</b>${x.blanks ? '<div class="sub o">단가 빈 행 있음</div>' : ''}</td><td class="r">${won(x.vat)}</td><td class="r">${won(x.supply + x.vat)}</td><td class="r">${x.last == null ? '<span class="sub">지난달 없음</span>' : diff(x.supply - x.last)}</td><td>${x.files ? `${x.files}개` : '<span class="sub o">없음</span>'}</td>`
           : `<td class="r"><span class="sub">—</span></td><td></td><td></td><td class="r">${x.last == null ? '' : `<span class="sub">지난달 ${won(x.last)}</span>`}</td><td><span class="sub">—</span></td>`}<td>${pill(x.status)}${x.paid_on ? `<div class="sub">${esc(x.paid_on)}</div>` : ''}</td></tr>`).join('')}</tbody></table></div>`
       : `<div class="empty">고정비 거래처가 없습니다. ${can('master.edit') ? '[고정비 거래처 등록]을 누르거나, 이미 있는 거래처면 거래처 관리에서 협력사 종류의 "물류기기"를 체크하세요. 복합기·식대 업체도 같습니다.' : '거래처 관리에서 협력사 종류를 "물류기기"로 등록하면 여기에 나옵니다.'}</div>`}</section>`;
@@ -66,8 +73,20 @@ export async function render(page, actions) {
         ${list.map(x => `<tr><td><b>${esc(x.name)}</b></td>${ms.map(m => x.m[m] ? `<td class="r"><span${x.m[m].open ? ' style="color:var(--orange)" title="확정 전"' : ''}>${won(x.m[m].won)}</span></td>` : cell(0)).join('')}<td class="r"><b>${won(add(Object.values(x.m).map(v => v.won)))}</b></td></tr>`).join('')}
         <tr style="background:#FAFBFC"><td><b>합계</b></td>${ms.map(m => cell(add(list.map(x => x.m[m]?.won || 0)))).join('')}<td class="r"><b>${won(add(rows.map(x => x.won)))}</b></td></tr></tbody></table></div>`;
     };
+    /* 운영 수량 (12-31 사용자): 대수는 열두 달을 더하면 뜻이 없어 적은 달의 월평균. 한 구분에 업체가 여럿이면 구분 합계를 먼저 */
+    const counts = () => {
+      const cats = new Map();
+      r.qty.forEach(x => { if (!cats.has(x.category)) cats.set(x.category, new Map()); const c = cats.get(x.category); if (!c.has(x.k)) c.set(x.k, { name: x.firm, m: {} }); c.get(x.k).m[x.ym] = x; });
+      const row = (label, m, top) => { const v = Object.values(m); return `<tr${top ? ' style="background:#FAFBFC"' : ''}>${label}${ms.map(k => `<td class="r">${m[k] ? `<span${m[k].open ? ' style="color:var(--orange)" title="확정 전"' : ''}>${comma(m[k].n)}</span>` : '<span class="sub">—</span>'}</td>`).join('')}<td class="r"><b>${comma(Math.round(v.reduce((a, x) => a + x.n, 0) / v.length * 10) / 10)}</b></td></tr>`; };
+      return `<div class="scroll-x"><table class="t tight"><thead><tr><th>구분</th><th>업체</th>${ms.map(m => `<th class="r">${Number(m.slice(5))}월</th>`).join('')}<th class="r">월평균</th></tr></thead><tbody>${[...cats].map(([c, firms]) => {
+        const list = [...firms.values()], all = {};
+        list.forEach(f => Object.values(f.m).forEach(x => { const a = all[x.ym] ||= { n: 0, open: 0 }; a.n = Math.round((a.n + x.n) * 100) / 100; a.open ||= x.open; }));
+        return (list.length > 1 ? row(`<td><b>${esc(c)}</b></td><td><b>합계</b></td>`, all, true) : '') + list.map(f => row(`<td>${list.length > 1 ? '' : `<b>${esc(c)}</b>`}</td><td>${esc(f.name)}</td>`, f.m)).join('');
+      }).join('')}</tbody></table></div>`;
+    };
     page.innerHTML = `<section class="card"><div class="card-h">${seg()}<div class="spacer"></div><span class="sub">공급가 기준 · 주황색은 확정 전</span></div>${r.partners.length ? table('구분', r.categories) : `<div class="empty">${esc(year)}년에 적은 고정비가 없습니다.</div>`}</section>
-      ${r.partners.length ? `<section class="card"><div class="card-h"><h2>업체별</h2></div>${table('업체', r.partners)}</section>` : ''}`;
+      ${r.partners.length ? `<section class="card"><div class="card-h"><h2>업체별</h2></div>${table('업체', r.partners)}</section>` : ''}
+      ${r.qty.length ? `<section class="card"><div class="card-h"><h2>운영 수량</h2><div class="spacer"></div><span class="sub">정산서 품목의 수량 합계 · 월평균은 정산서를 적은 달만</span></div>${counts()}</section>` : ''}`;
     tabs();
   }
 
@@ -87,10 +106,12 @@ export async function render(page, actions) {
 function bill(b, quotes, reload, reopen) {
   const groups = quotes ? groupQuotes(quotes.items, b.ym) : [];
   const edit = b.can_edit && ['none', 'open'].includes(b.status), dis = edit ? '' : 'disabled', files0 = b.can_edit;
-  const rows = b.lines.length ? b.lines.map(l => ({ ...l, price: l.price ?? '' })) : [{ qty: 1, tax: 'add' }];
+  const fresh = list => list.length ? list.map(l => ({ ...l, price: l.price ?? '' })) : [{ qty: 1, tax: 'add' }];
+  let rows = fresh(b.lines);
   const kinds = [...new Set(rows.map(l => l.category).filter(Boolean))];
   let layout = layoutOf(b.layout, kinds.length ? (kinds.length === 1 ? kinds[0] : '') : b.categories.find(c => b.name.includes(c))), cols = [];
-  rows.forEach(l => { l.extra = { ...l.extra }; l.category ||= layout.category; });
+  const fill = () => rows.forEach(l => { l.extra = { ...l.extra }; l.category ||= layout.category; });
+  fill();
   const fromLast = b.status === 'none' && b.lines.length;
   let pending = [], dirty = false, busy = false, changed = false, manual = !!b.vat_manual;
   const dl = (id, list) => `<datalist id="${id}">${list.map(x => `<option value="${esc(x)}">`).join('')}</datalist>`;
@@ -99,7 +120,7 @@ function bill(b, quotes, reload, reopen) {
     ${fromLast ? `<div class="notice navy"><div>${ymText(b.prev.ym)}의 품목과 단가를 가져왔습니다. 받은 정산서와 수량·단가를 맞춰 본 뒤 저장하세요.</div></div>` : ''}
     <div><div class="card-h" style="padding:0 0 8px;border:0"><h2>정산서</h2><span class="sub">PDF, 엑셀, 워드, 한글, 사진 · 끌어다 놓아도 됩니다</span><div class="spacer"></div>${files0 ? '<label class="btn sm">파일 붙이기<input type="file" multiple data-file hidden accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.xlsx,.xls,.xlsb,.xlsm,.docx,.doc,.hwp,.hwpx"></label>' : ''}</div><div data-files style="display:flex;flex-direction:column;gap:6px"></div></div>
     ${quotes ? '<div><div class="card-h" style="padding:0 0 8px;border:0"><h2>견적서 품목</h2><span class="sub" data-qfrom></span><div class="spacer"></div><a class="btn sm" href="#/vendor-quotes/new" target="_blank" rel="noopener" style="text-decoration:none">협력사 견적 등록</a></div><div class="scroll-x" data-qlist style="max-height:34vh;overflow:auto"></div></div>' : ''}
-    <div class="card-h" style="padding:0;border:0"><h2>정산서 품목</h2>${b.can_edit ? '<span class="sub">머리글을 이 업체의 정산서 양식에 맞출 수 있습니다</span><div class="spacer"></div><button type="button" class="btn sm" data-layout>머리글 맞추기</button>' : ''}</div>
+    <div class="card-h" style="padding:0;border:0"><h2>정산서 품목</h2>${b.can_edit ? '<span class="sub">머리글을 이 업체의 정산서 양식에 맞출 수 있습니다</span><div class="spacer"></div>' + (edit ? '<button type="button" class="btn sm" data-pull>지난 정산서 불러오기</button>' : '') + '<button type="button" class="btn sm" data-layout>머리글 맞추기</button>' : ''}</div>
     <div class="scroll-x"><table class="t q-grid"><thead></thead><tbody></tbody></table></div>
     ${quotes ? '<div data-vs hidden></div>' : ''}
     <div style="display:flex;flex-wrap:wrap;gap:12px 20px;align-items:flex-start">${edit ? '<button type="button" class="btn sm" data-row>+ 행 추가</button>' : ''}<label class="field" style="flex:1 1 260px">이 달 메모<input class="inp" data-memo maxlength="500" value="${esc(b.memo || '')}" ${dis}></label>
@@ -222,6 +243,24 @@ function bill(b, quotes, reload, reopen) {
   tbody.oninput = onEdit;
   tbody.onclick = e => { const pk = e.target.closest('[data-pick]'); if (pk) { if (b.can_edit) pickQuote(rows[pk.dataset.pick]); return; } const x = e.target.closest('[data-rm]'); if (!x) return; rows.splice(Number(x.dataset.rm), 1); if (!rows.length) rows.push({ qty: 1, tax: 'add', category: layout.category, extra: {} }); dirty = true; draw(); };
   $('[data-row]')?.addEventListener('click', () => { const l = rows.at(-1); rows.push({ extra: {}, category: l?.category || layout.category, center: l?.center || '', tax: l?.tax || 'add', qty: 1 }); dirty = true; draw(); tbody.rows[rows.length - 1].querySelector('[data-k=item]').focus(); });
+  /* 전월이나 고른 달의 품목을 이 달로 가져옴 (12-31 사용자). 붙인 파일과 메모는 달마다 다른 것이라 가져오지 않고, 저장해야 남음 */
+  $('[data-pull]')?.addEventListener('click', () => {
+    const [y, mo] = b.ym.split('-').map(Number), before = mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, '0')}`;
+    const list = [...b.months].sort((a, z) => (z.ym === before) - (a.ym === before));
+    const p = modal('지난 정산서 불러오기', `<div class="sub">고른 달의 품목, 수량, 단가를 ${ymText(b.ym)}로 가져옵니다. 붙인 정산서 파일은 가져오지 않습니다.</div>${list.length ? `<div class="scroll-x" style="max-height:52vh;overflow:auto"><table class="t tight"><thead><tr><th>정산월</th><th>품목</th><th class="r">공급가</th><th></th></tr></thead><tbody>${list.map(x => `<tr><td><b>${ymText(x.ym)}</b>${x.ym === before ? ' <span class="pill navy">전월</span>' : ''}${x.open ? '<div class="sub o">확정 전</div>' : ''}</td><td class="wrap">${esc(x.items)}${x.count > 3 ? ` 외 ${x.count - 3}개` : ''}</td><td class="r">${won(x.supply)}</td><td><button type="button" class="btn sm" data-ym="${x.ym}">불러오기</button></td></tr>`).join('')}</tbody></table></div>` : `<div class="empty">불러올 달이 없습니다. ${esc(b.name)}의 다른 달에 품목을 저장하면 여기에 나옵니다.</div>`}`,
+      { footer: '<button type="button" class="btn" data-close>닫기</button>' });
+    p.el.addEventListener('click', async e => {
+      const t = e.target.closest('[data-ym]');
+      if (!t || t.disabled) return;
+      if (rows.some(l => l.item || String(l.price ?? '') !== '') && !confirm(`지금 적혀 있는 품목 ${rows.length}행을 ${ymText(t.dataset.ym)} 품목으로 바꿀까요? 저장하기 전에는 닫으면 그대로입니다.`)) return;
+      t.disabled = true;
+      try {
+        rows = fresh((await api('/fixed-costs/bill', { query: { ym: t.dataset.ym, partner_id: b.partner_id } })).lines);
+        fill(); manual = false; dirty = true;
+        p.close(); draw(); toast(`${ymText(t.dataset.ym)} 품목을 불러왔습니다. 정산서와 맞춰 본 뒤 저장하세요.`);
+      } catch (err) { t.disabled = false; toast(words(err), true); }
+    });
+  });
   $('[data-layout]')?.addEventListener('click', () => editLayout(b, layout, kinds[0] || '', got => { layout = got; rows.forEach(l => { l.category ||= layout.category; }); draw(); }));
   $('[data-memo]').oninput = () => { dirty = true; };
   vat.oninput = () => { liveComma(vat); manual = true; dirty = true; sums(); };
