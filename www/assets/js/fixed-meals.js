@@ -58,6 +58,7 @@ export function amounts(stmt) {
  * @param data {stmt, rule: {center, extra}, adj: {일: 근태에 없는 인원}}
  * 토·일·공휴일(off)은 식수를 신청하지 않아 출근한 사람이 있어도 0 (12-31 사용자)
  * @param att {off: [일], today, people: [{d, kind, eat}]}
+ * state 의 over = 정산서가 많음(더 냄, diff −), under = 정산서가 적음(덜 냄, diff +)
  * @returns {{days: {d, off, meal: {lunch..}, price, eat, add, want, diff, state: ok|over|under|wait|none, people}[], sum: {stmt, want, over, under, won, overWon, underWon, bad}, seen}}
  */
 export function compareMeals(data, att, ym) {
@@ -65,8 +66,8 @@ export function compareMeals(data, att, ym) {
   const prices = Object.values(data.stmt.days).map(x => x.price).filter(Boolean), usual = prices.at(-1) || 0;
   for (let d = 1; d <= last; d++) {
     const people = att.people.filter(p => p.d === d), meal = data.stmt.days[d] || {}, lunch = meal.lunch || 0;
-    const rest = off.has(d), eat = rest ? 0 : people.filter(p => p.eat).length, auto = eat ? data.rule.extra : 0, add = rest ? 0 : data.adj[d] ?? auto, want = eat + add, diff = lunch - want;
-    const later = `${ym}-${String(d).padStart(2, '0')}` > att.today, state = later ? 'wait' : !lunch && !want ? 'none' : diff > 0 ? 'over' : diff < 0 ? 'under' : 'ok', price = meal.price || usual;
+    const rest = off.has(d), eat = rest ? 0 : people.filter(p => p.eat).length, auto = eat ? data.rule.extra : 0, add = rest ? 0 : data.adj[d] ?? auto, want = eat + add, diff = want - lunch; // 우리 쪽에서 본 부호 (12-31 사용자): 정산서가 많으면 더 낸 것이라 −
+    const later = `${ym}-${String(d).padStart(2, '0')}` > att.today, state = later ? 'wait' : !lunch && !want ? 'none' : diff < 0 ? 'over' : diff > 0 ? 'under' : 'ok', price = meal.price || usual;
     out.push({ d, off: rest, meal, price, eat, auto, add, want, diff, state, people });
     if (state === 'wait') continue;
     sum.stmt += lunch; sum.want += want;

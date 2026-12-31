@@ -322,7 +322,7 @@ body.m .dmap { flex: none; height: 200px; min-height: 0; }
 .t.q-grid td.act .btn { width: 26px; height: 30px; padding: 0; font-size: 15px; }
 .q-grid .cost { background: #F2F4F7; }
 .q-grid td.neg { color: var(--orange); font-weight: 700; }
-.t.q-grid.fx td { vertical-align: top; } .t.q-grid.fx td:first-child, .t.q-grid.fx td[data-calc], .t.q-grid.fx td[data-last] { line-height: 36px; } .t.q-grid.fx td div { line-height: 1.4; } .t.q-grid.fx td.act .btn { height: 36px; } [data-qlist] tr.hit td { vertical-align: top; } [data-qlist] tr.hit select, [data-qlist] tr.hit input { margin-top: 4px; }
+.t.q-grid.fx td { vertical-align: top; } .t.q-grid.fx td:first-child, .t.q-grid.fx td[data-calc], .t.q-grid.fx td[data-last] { line-height: 36px; } .t.q-grid.fx td div { line-height: 1.4; } .t.q-grid.fx td.act .btn { height: 36px; } .ml-sum tfoot td { position: sticky; bottom: 0; z-index: 1; vertical-align: top; border-top: 2px solid var(--navy); } [data-qlist] tr.hit td { vertical-align: top; } [data-qlist] tr.hit select, [data-qlist] tr.hit input { margin-top: 4px; }
 .vq-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 0 20px 14px; }
 .t.vq-cmp td { padding: 9px 12px; } .t.vq-cmp td.r .stack { align-items: flex-end; } .t.vq-cmp td[rowspan] { vertical-align: top; } .t.vq-cmp tr.g0:not(:first-child) td { border-top: 1px solid var(--line); }
 .t.vq-cmp tr.cur td:not([rowspan]) { background: var(--navy-ll); } .vq-g { color: var(--green); } .vq-o { color: var(--orange); }
