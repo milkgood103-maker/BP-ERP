@@ -112,6 +112,31 @@ class ProfitController
 
     // ───────── 모으기 ─────────
 
+    /**
+     * 정산 진행 화면에 보일 고객사별 매출·매입 (12-31 사용자). 손익 관리와 같은 줄을 써서 금액이 같음. 급여·센터·지출 등은 넣지 않음.
+     * 권한은 부르는 쪽에서 확인
+     * @return array{0:array<string,array{customer:string,sale:int,cost:int,kinds:array<string,int[]>}>,1:string[]} [고객사 키 → 금액, 빠진 것]
+     */
+    public static function trade(string $ym): array
+    {
+        $out = $gaps = [];
+        $add = function (string $kind, ?string $customer, ?string $center, $sale, $cost) use (&$out): void {
+            [$s, $b] = [(int)round((float)$sale), (int)round((float)$cost)];
+            if (!$s && !$b) {
+                return;
+            }
+            $c = &$out[Settle::plain((string)$customer)];
+            $c ??= ['customer' => (string)$customer, 'sale' => 0, 'cost' => 0, 'kinds' => []];
+            $c['sale'] += $s;
+            $c['cost'] += $b;
+            $c['kinds'][$kind] = [($c['kinds'][$kind][0] ?? 0) + $s, ($c['kinds'][$kind][1] ?? 0) + $b];
+        };
+        $me = new self();
+        [$trips, $all] = $me->settled($ym, $add, $gaps);
+        $me->transport("$ym-01", date('Y-m-t', strtotime("$ym-01")), $trips, $all, $add);
+        return [$out, array_column($gaps, 'text')];
+    }
+
     /** @return array{0:array,1:array<string,string>,2:array} [줄, 고객사 키 → 이름, 빠진 것] */
     private function collect(string $ym): array
     {

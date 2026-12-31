@@ -1,13 +1,14 @@
-// 정산 진행 (12-29): 한 달 정산이 고객사마다 어디까지 왔는지. 자료·확정·메일은 저절로, 계산서와 입금(지급)은 여기서 적음
-import { api, can, esc, fail, formData, modal, pad, showErrors, toast, today, won } from '../core.js';
+// 정산 진행 (12-29): 한 달 정산이 고객사마다 어디까지 왔는지와 고객사별 매출·매입·손익. 적는 것은 없음 (계산서·입금은 경리나라, 12-31 사용자)
+import { api, can, esc, fail, pad, won } from '../core.js';
 import { settleMonth } from '../settle-import.js';
-import { liveComma } from './quotes.js';
 
 const STATE = { none: ['자료 전', ''], data: ['자료 있음', 'navy'], draft: ['확인 중', 'orange'], done: ['확정', 'green'] };
 const ymText = ym => `${ym.slice(0, 4)}년 ${Number(ym.slice(5))}월`;
 const md = d => d ? `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}` : '';
-const SIDE = { customer: { inv: '계산서 발행', due: '입금 예정일', paid: '입금', wait: '미입금', on: '입금일' }, partner: { ask: '계산서 받기', inv: '계산서 받음', due: '지급 예정일', paid: '지급', wait: '미지급', on: '지급일' } };
-let ym = '', side = 'customer', open = false;
+const pct = (a, b) => (b > 0 ? `${(a / b * 100).toFixed(1)}%` : '—');
+const red = v => (v < 0 ? ' style="color:var(--orange)"' : '');
+let ym = '', open = false;
+const opened = new Set();
 
 export async function render(page, actions) {
   if (!can('contract.cost')) { page.innerHTML = '<section class="card"><div class="empty">정산 진행을 보려면 "계약 하불 단가·손익 보기" 권한도 있어야 합니다. 대표에게 요청하세요.</div></section>'; return; }
@@ -37,74 +38,39 @@ export async function render(page, actions) {
     }
     return list.sort((a, b) => a.customer.localeCompare(b.customer, 'ko'));
   }
-  /** 다음에 할 일. 자료가 먼저, 그다음 문서 순서 */
-  function todo(c) {
-    const S = SIDE[side], out = [], by = s => Object.entries(c.sections).filter(([, v]) => v === s).map(([k]) => r.names[k] || k).join('·');
-    if (by('none')) out.push(`${by('none')} 자료 올리기`);
-    if (by('data')) out.push(`${by('data')} 정산에 넣기`);
-    if (by('draft')) out.push(`${by('draft')} 확정`);
-    if (out.length) return out;
-    for (const d of c.docs.filter(y => y.role === side)) {
-      const m = d.mark || {}, who = c.docs.filter(y => y.role === side).length > 1 ? `${d.party} ` : '';
-      if (m.paid_on) continue;
-      if (side === 'customer' && !d.mailed_at && !m.invoiced_on) out.push(`${who}정산서 보내기`);
-      else if (d.mail_changed && !m.invoiced_on) out.push(`${who}금액이 바뀜, 정산서 다시 보내기`);
-      else if (!m.invoiced_on) out.push(`${who}${S.ask || S.inv}`);
-      else out.push(`${who}${S.paid} 확인${m.due_on ? ` (${md(m.due_on)}${m.due_on < today() ? ' 지남' : ''})` : ''}`);
-    }
-    return out;
-  }
+  /** 확정하지 않은 정산 항목이 있는 고객사 */
+  function left(c) { return Object.values(c.sections).some(v => v !== 'done'); }
   function draw() {
-    const S = SIDE[side], list = rows().map(c => ({ ...c, todo: todo(c), mine: c.docs.filter(d => d.role === side) }));
-    const docs = list.flatMap(c => c.mine), amount = d => d.mark?.amount ?? d.total;
-    const sum = f => docs.filter(f).reduce((a, d) => a + amount(d), 0);
-    const settled = list.filter(c => Object.values(c.sections).length && Object.values(c.sections).every(v => v === 'done')).length;
-    const shown = open ? list.filter(c => c.todo.length) : list, unlinked = waiting.filter(w => !w.customer).reduce((a, w) => a + w.cnt, 0);
-    const step = (d, i) => {
-      const m = d.mark || {}, late = m.due_on && !m.paid_on && m.due_on < today();
-      return `<tr class="click" data-doc="${i}"><td></td><td style="padding-left:24px"><span class="stack"><b>${esc(d.party)}</b><span class="sub">${side === 'customer' ? '계약사' : esc(d.levels.map(l => `${l}차`).join(', ') || '협력사')}${d.unknown ? ` · 금액 모르는 ${won(d.unknown)}건 제외` : ''}</span></span></td>
-        <td class="r"><b>${won(d.total)}</b>${m.amount != null && m.amount !== d.total ? `<div class="sub o">계산서 ${won(m.amount)}</div>` : ''}</td>
-        <td>${d.mailed_at ? `${md(d.mailed_at)}${d.mail_changed ? '<div class="sub o">그 뒤 금액 바뀜</div>' : ''}` : '<span class="sub">—</span>'}</td><td>${md(m.invoiced_on) || '<span class="sub">—</span>'}</td>
-        <td>${m.paid_on ? `<span class="pill green">${md(m.paid_on)} ${S.paid}</span>` : m.due_on ? `<span class="pill ${late ? 'orange' : ''}">${md(m.due_on)} 예정${late ? ' 지남' : ''}</span>` : '<span class="sub">—</span>'}${m.memo ? `<div class="sub">${esc(m.memo)}</div>` : ''}</td>
-        <td class="r">${can('settle.edit') ? '<button type="button" class="btn sm">적기</button>' : ''}</td></tr>`;
+    const list = rows(), planned = list.filter(c => Object.keys(c.sections).length), shown = open ? list.filter(left) : list;
+    const unlinked = waiting.filter(w => !w.customer).reduce((a, w) => a + w.cnt, 0);
+    const total = l => l.reduce(([s, b], c) => [s + (c.money?.sale || 0), b + (c.money?.cost || 0)], [0, 0]);
+    const [sale, cost] = total(list), none = '<span class="sub">—</span>', big = v => (r.can_money ? `${won(v)}<small> 원</small>` : '—');
+    const cells = (s, b, bold = '') => (r.can_money && (s || b) ? `<td class="r">${won(s)}</td><td class="r">${won(b)}</td><td class="r"${red(s - b)}>${bold ? `<b>${won(s - b)}</b>` : won(s - b)}</td><td class="r"${red(s - b)}>${pct(s - b, s)}</td>` : `<td class="r">${none}</td>`.repeat(4));
+    const mail = d => (d.mailed_at ? `${md(d.mailed_at)} 보냄${d.mail_changed ? '<div class="sub o">그 뒤 금액 바뀜</div>' : ''}` : '<span class="sub">보내기 전</span>');
+    const detail = c => Object.entries(c.money?.kinds || {}).map(([k, [s, b]]) => `<tr><td></td><td class="sub">${esc(r.names[k] || k)}${k === 'transport' && c.sections.transport !== 'done' ? ' (배차에 적은 금액)' : k === 'fault' ? ' (당사 귀책 배차)' : ''}</td>${cells(s, b)}<td></td></tr>`).join('')
+      + c.docs.map(d => `<tr><td></td><td colspan="5"><span class="sub">정산서</span> ${esc(d.party)} <span class="sub">${d.role === 'customer' ? '고객사 청구' : esc(d.levels.map(l => `${l}차`).join(', ') || '협력사')} · 부가세 포함 ${won(d.total)}${d.unknown ? ` · 금액 모르는 ${won(d.unknown)}건 제외` : ''}</span></td><td>${mail(d)}</td></tr>`).join('');
+    const line = c => {
+      const bills = c.docs.filter(d => d.role === 'customer'), more = c.docs.length || Object.keys(c.money?.kinds || {}).length, on = opened.has(c.customer);
+      return `<tr${more ? ` class="click" data-c="${esc(c.customer)}" tabindex="0" aria-expanded="${on}"` : ''}><td><b>${esc(c.customer)}</b></td><td class="wrap">${Object.entries(c.sections).map(([k, v]) => `<span class="pill ${STATE[v][1]}" style="margin:2px 4px 2px 0">${esc(r.names[k] || k)} ${STATE[v][0]}</span>`).join('') || '<span class="sub">배차만 있음</span>'}</td>
+        ${cells(c.money?.sale || 0, c.money?.cost || 0, 'b')}<td>${bills.map(mail).join('<br>') || none}</td></tr>${on ? detail(c) : ''}`;
     };
-    let i = 0; const flat = [];
-    const late = r.late.filter(m => m.role === side);
+    const [s1, b1] = total(shown);
     page.innerHTML = `<section class="kpis" aria-label="정산 진행 요약">
-      <div class="kpi"><span class="l">정산 확정</span><span class="v">${settled}<small> / ${list.length}곳</small></span><span class="sub">모든 항목을 확정한 고객사</span></div>
-      <div class="kpi"><span class="l">${S.inv} 전</span><span class="v">${won(sum(d => !d.mark?.invoiced_on))}<small> 원</small></span><span class="sub">${docs.filter(d => !d.mark?.invoiced_on).length}건 · 부가세 포함</span></div>
-      <div class="kpi${sum(d => d.mark?.invoiced_on && !d.mark.paid_on) ? ' warn' : ''}"><span class="l">${S.wait}</span><span class="v">${won(sum(d => d.mark?.invoiced_on && !d.mark.paid_on))}<small> 원</small></span><span class="sub">계산서는 있고 ${S.paid} 확인 전</span></div>
-      <div class="kpi"><span class="l">${S.paid} 확인</span><span class="v">${won(sum(d => d.mark?.paid_on))}<small> 원</small></span><span class="sub">${docs.filter(d => d.mark?.paid_on).length}건</span></div></section>
-    ${late.length ? `<section class="card"><div class="card-h"><h2>지난달까지 ${S.wait}</h2><span class="pill orange">${late.length}건</span></div><div class="scroll-x"><table class="t"><tbody>${late.map((m, k) => `<tr class="click" data-late="${k}"><td>${ymText(m.ym)}</td><td><b>${esc(m.customer)}</b> <span class="sub">${esc(m.party)}</span></td><td class="r">${m.amount == null ? '' : won(m.amount)}</td><td>계산서 ${md(m.invoiced_on)}</td><td>${m.due_on ? `${md(m.due_on)} 예정${m.due_on < today() ? ' <span class="sub o">지남</span>' : ''}` : ''}</td></tr>`).join('')}</tbody></table></div></section>` : ''}
+      <div class="kpi"><span class="l">정산 확정</span><span class="v">${planned.filter(c => !left(c)).length}<small> / ${planned.length}곳</small></span><span class="sub">모든 항목을 확정한 고객사</span></div>
+      <div class="kpi"><span class="l">매출</span><span class="v">${big(sale)}</span><span class="sub">부가세 제외</span></div>
+      <div class="kpi"><span class="l">매입</span><span class="v">${big(cost)}</span><span class="sub">부가세 제외</span></div>
+      <div class="kpi dark"><span class="l">손익금</span><span class="v">${big(sale - cost)}</span><span class="sub">손익률 ${r.can_money ? pct(sale - cost, sale) : '—'}</span></div></section>
+    ${r.can_money ? '' : '<div class="notice">매출·매입·손익을 보려면 수송의 "매출 금액 보기"와 "매입 금액 보기" 권한도 있어야 합니다.</div>'}
+    ${r.gaps.length ? `<div class="notice">매출과 매입에 아직 다 들어가지 않았습니다. ${esc(r.gaps.join(', '))}</div>` : ''}
     ${unlinked ? `<div class="notice">청구데이터에 고객사를 정하지 않은 줄이 ${unlinked.toLocaleString('ko-KR')}건 있습니다. 청구데이터에서 고객사를 정해야 정산에 들어갑니다.</div>` : ''}
-    <section class="card"><div class="card-h"><div class="seg" role="tablist" aria-label="정산 방향"><button type="button" role="tab" data-side="customer" aria-pressed="${side === 'customer'}">고객사 청구</button><button type="button" role="tab" data-side="partner" aria-pressed="${side === 'partner'}">협력사 지급</button></div>
-      <label class="ck"><input type="checkbox" data-open${open ? ' checked' : ''}> 할 일이 남은 곳만</label><div class="spacer"></div><span class="sub">자료·확정·메일은 저절로 바뀌고, 계산서와 ${S.paid}은 줄을 눌러 적습니다</span></div>
-      ${shown.length ? `<div class="scroll-x"><table class="t"><thead><tr><th>고객사</th><th>정산 항목</th><th class="r">합계 (부가세 포함)</th><th>정산서 메일</th><th>${S.inv}</th><th>${S.paid}</th><th></th></tr></thead><tbody>
-      ${shown.map(c => `<tr style="background:#FAFBFC"><td><b>${esc(c.customer)}</b></td><td class="wrap">${Object.entries(c.sections).map(([k, v]) => `<span class="pill ${STATE[v][1]}" style="margin:2px 4px 2px 0">${esc(r.names[k] || k)} ${STATE[v][0]}</span>`).join('') || '<span class="sub">계약 항목 없음</span>'}</td>
-        <td colspan="5" class="wrap">${c.todo.length ? `<b style="color:var(--orange)">할 일</b> ${esc(c.todo.join(', '))}` : c.mine.length ? '<span class="pill green">마침</span>' : '<span class="sub">할 일 없음</span>'}</td></tr>${c.mine.map(d => { flat.push({ ...d, customer: c.customer, ym }); return step(d, i++); }).join('')}`).join('')}
-      </tbody></table></div>` : `<div class="empty">${list.length ? '남은 할 일이 없습니다.' : '이 달에 정산할 계약이나 자료가 없습니다.'}</div>`}</section>`;
-    page.querySelectorAll('[data-side]').forEach(b => { b.onclick = () => { side = b.dataset.side; draw(); }; });
+    <section class="card"><div class="card-h"><label class="ck"><input type="checkbox" data-open${open ? ' checked' : ''}> 미확정</label><div class="spacer"></div><span class="sub">확정한 정산과 배차 금액입니다. 급여·임대료 등은 손익 관리에서 봅니다. 줄을 누르면 항목별 금액과 정산서가 나옵니다</span></div>
+      ${shown.length ? `<div class="scroll-x"><table class="t"><thead><tr><th>고객사</th><th>정산 항목</th><th class="r">매출</th><th class="r">매입</th><th class="r">손익금</th><th class="r">손익률</th><th>정산서 메일</th></tr></thead><tbody>
+      ${shown.map(line).join('')}
+      <tr style="background:#FAFBFC"><td><b>합계</b></td><td class="sub">${shown.length}곳</td>${cells(s1, b1, 'b')}<td></td></tr></tbody></table></div>` : `<div class="empty">${list.length ? '모두 확정했습니다.' : '이 달에 정산할 계약이나 배차가 없습니다.'}</div>`}</section>`;
     page.querySelector('[data-open]').onchange = e => { open = e.target.checked; draw(); };
-    if (can('settle.edit')) {
-      page.querySelectorAll('[data-doc]').forEach(tr => { tr.onclick = () => edit(flat[tr.dataset.doc]); });
-      page.querySelectorAll('[data-late]').forEach(tr => { tr.onclick = () => { const m = late[tr.dataset.late]; edit({ ...m, mark: m, total: m.amount }); }; });
-    }
-  }
-  function edit(d) {
-    const S = SIDE[d.role], m = d.mark || {}, day = (k, l) => `<label class="field">${l}<input type="date" class="inp" name="${k}" value="${m[k] || ''}"${k === 'due_on' ? '' : ` max="${today()}"`}></label>`;
-    const box = modal(`${d.customer} · ${ymText(d.ym)}`, `<form class="grid g2"><span class="sub" style="grid-column:1/-1">${esc(d.party)}${d.total == null ? '' : ` · 정산서 합계 ${won(d.total)}원 (부가세 포함)`}</span>${day('invoiced_on', S.inv)}<label class="field">계산서 금액 (비우면 정산서 합계)<input class="inp num" name="amount" inputmode="numeric" value="${m.amount == null ? '' : won(m.amount)}"></label>
-      ${day('due_on', S.due)}${day('paid_on', S.on)}<label class="field" style="grid-column:1/-1">메모<input class="inp" name="memo" maxlength="300" value="${esc(m.memo || '')}"></label></form>`,
-    { footer: '<button type="button" class="btn" data-close>닫기</button><button type="button" class="btn primary" data-ok>저장</button>' });
-    const form = box.el.querySelector('form'), ok = box.el.querySelector('[data-ok]');
-    form.elements.amount.oninput = e => liveComma(e.target);
-    const go = async () => {
-      if (ok.disabled) return;
-      ok.disabled = true;
-      const v = formData(form);
-      if (v.invoiced_on && !v.amount && d.total != null) v.amount = d.total; // 계산서를 낸 뒤 정산이 바뀌어도 낸 금액을 알 수 있게
-      try { await api('/settlement-progress', { method: 'PUT', body: { ...v, ym: d.ym, customer: d.customer, party: d.party, role: d.role } }); box.close(); toast('저장했습니다.'); await load(); } catch (e) { showErrors(form, e); }
-      ok.disabled = false;
-    };
-    ok.onclick = go; form.onsubmit = e => { e.preventDefault(); go(); };
+    page.querySelectorAll('[data-c]').forEach(tr => {
+      const go = () => { const k = tr.dataset.c; opened.has(k) ? opened.delete(k) : opened.add(k); draw(); };
+      tr.onclick = go; tr.onkeydown = e => { if (e.key === 'Enter') go(); };
+    });
   }
 }

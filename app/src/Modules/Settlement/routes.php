@@ -71,7 +71,6 @@ $router->add('POST', "$d/logs", [DocumentController::class, 'log'], 'settle.view
 
 // 월 정산 진행판
 $router->add('GET', '/settlement-progress', [ProgressController::class, 'index'], 'settle.view');
-$router->add('PUT', '/settlement-progress', [ProgressController::class, 'save'], 'settle.edit');
 
 // 정산운영: 귀책 관리, 추가 정산 관리
 $f = '/faults';
