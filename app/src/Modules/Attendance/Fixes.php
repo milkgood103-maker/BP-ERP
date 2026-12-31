@@ -40,7 +40,7 @@ class Fixes
         $rows = Hours::stamp($rows);
         $fixes = self::ready() ? Db::all('SELECT f.*, b.name AS by_name FROM attendance_fixes f LEFT JOIN users b ON b.id = f.updated_by WHERE f.work_date BETWEEN ? AND ?', [$from, $to]) : [];
         if (!$fixes) {
-            return $rows;
+            return Quota::apply($rows, $only);
         }
         $ids = array_values(array_unique(array_filter(array_column($fixes, 'user_id'))));
         $who = [];
@@ -70,7 +70,7 @@ class Fixes
         }
         $out = Hours::stamp(array_merge(...array_values($group))); // 기록이 없던 날에 새로 만든 줄에도
         usort($out, fn($a, $b) => [$a['work_date'], $a['scanned_at']] <=> [$b['work_date'], $b['scanned_at']]);
-        return $out;
+        return Quota::apply($out, $only);
     }
 
     /** 기록이 없던 날의 본보기 줄: 그 사람의 앞선 기록(없으면 뒤 기록) 가운데 적은 출근 시각에 가장 가까운 근무조, 같으면 가까운 날 */

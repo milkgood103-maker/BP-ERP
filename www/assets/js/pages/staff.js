@@ -2,6 +2,7 @@
 import { addCompany, companiesModal } from '../companies.js';
 import { api, bindPhone, can, esc, fail, formData, icon, lookups, modal, nameOptions, options, phoneNo, saveStaff, showErrors, state, toast, today } from '../core.js';
 import { LIMITED } from '../account.js';
+import { assignModal, assignedText, shiftSetup } from '../shift-setup.js';
 import { photoBox, photoCount } from '../photo-box.js';
 import { profileFields } from '../signature.js';
 
@@ -23,17 +24,19 @@ const filter = { q: '', state: 'all' };
 export const leavingRank = u => !u.active ? 2 : u.left_on ? 1 : 0;
 
 export async function render(page, actions) {
-  const [r, L] = await Promise.all([api('/staff'), lookups()]);
+  // 근무조 지정은 근태를 고칠 수 있는 직원만
+  const [r, L, A] = await Promise.all([api('/staff'), lookups(), can('attendance.edit') ? api('/attendance/assign').catch(e => { fail(e); return null; }) : null]);
   const reload = () => render(page, actions);
-  actions.innerHTML = `<button type="button" class="btn" data-companies>소속 목록</button><button type="button" class="btn primary" data-new>${icon.plus}직원 등록</button>`;
+  actions.innerHTML = `${A ? `<button type="button" class="btn" data-shifts>${icon.clock}근무조 관리</button>` : ''}<button type="button" class="btn" data-companies>소속 목록</button><button type="button" class="btn primary" data-new>${icon.plus}직원 등록</button>`;
+  actions.querySelector('[data-shifts]')?.addEventListener('click', () => shiftSetup(reload).catch(fail));
   actions.querySelector('[data-companies]').onclick = () => companiesModal(reload);
   actions.querySelector('[data-new]').onclick = () => edit({});
   const count = { all: r.items.length, on: r.items.filter(u => u.active).length, before: r.items.filter(u => u.active && u.no_login).length, off: r.items.filter(u => !u.active).length };
   page.innerHTML = `${r.waiting ? `<a class="notice navy" href="#/users" style="text-decoration:none">${icon.shield}<div><b>새로 가입한 사람 ${r.waiting}명</b>이 있습니다. 눌러서 누구인지 확인하고 등록한 직원과 연결해 주세요.</div></a>` : ''}
   ${r.missing.length ? `<section class="card"><div class="card-h"><h2>미등록 출퇴근 이름 ${r.missing.length}명</h2><span class="sub">최근 60일 · 누르면 등록</span></div><div class="card-b"><div style="display:flex;gap:8px;flex-wrap:wrap">${r.missing.map((x, i) => `<button type="button" class="btn sm" data-miss="${i}" style="flex:none">+ ${esc(x.name)}${x.company ? ` <span class="sub">${esc(x.company)}</span>` : ''}</button>`).join('')}</div></div></section>` : ''}
-  <section class="card"><div class="card-h"><h2>직원</h2><span class="pill">사진 등록 ${r.items.filter(u => u.active && (u.photos || u.files)).length}/${count.on}명</span><button type="button" class="btn sm" data-bulk disabled>고른 직원 소속 바꾸기</button><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><input class="inp sm" type="search" data-q placeholder="이름, 사원번호, 소속, 연락처" aria-label="직원 찾기" value="${esc(filter.q)}" style="width:230px">
+  <section class="card"><div class="card-h"><h2>직원</h2><span class="pill">사진 등록 ${r.items.filter(u => u.active && (u.photos || u.files)).length}/${count.on}명</span><button type="button" class="btn sm" data-bulk disabled>고른 직원 소속 바꾸기</button>${A ? '<button type="button" class="btn sm" data-assign disabled>고른 직원 구분·근무조</button>' : ''}<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><input class="inp sm" type="search" data-q placeholder="이름, 사원번호, 소속, 연락처" aria-label="직원 찾기" value="${esc(filter.q)}" style="width:230px">
     <div class="seg" role="group" aria-label="상태">${[['all', `전체 ${count.all}`], ['on', `재직 ${count.on}`], ['before', `가입 전 ${count.before}`], ['off', `퇴사 ${count.off}`]].map(([k, l]) => `<button type="button" data-s="${k}">${l}</button>`).join('')}</div></div></div>
-  <div class="scroll-x"><table class="t"><thead><tr><th><input type="checkbox" data-all aria-label="모두 고르기"></th><th>이름</th><th>사원번호</th><th>소속</th><th>직급</th><th>센터</th><th>연락처</th><th>입사일</th><th>근무연수</th><th>앱 가입</th><th>급여 설정</th><th>사진 수량</th></tr></thead><tbody data-rows></tbody></table></div></section>`;
+  <div class="scroll-x"><table class="t"><thead><tr><th><input type="checkbox" data-all aria-label="모두 고르기"></th><th>이름</th><th>사원번호</th><th>소속</th><th>직급</th><th>센터</th>${A ? '<th>구분·근무조</th>' : ''}<th>연락처</th><th>입사일</th><th>근무연수</th><th>앱 가입</th><th>급여 설정</th><th>사진 수량</th></tr></thead><tbody data-rows></tbody></table></div></section>`;
 
   const rows = page.querySelector('[data-rows]');
   const draw = () => {
@@ -41,14 +44,17 @@ export async function render(page, actions) {
     const list = r.items.filter(u => (filter.state === 'all' || (filter.state === 'off' ? !u.active : u.active && (filter.state === 'on' || u.no_login)))
       && words.every(w => [u.name, u.emp_no, u.company, u.phone, (u.phone || '').replace(/\D/g, ''), u.center_name, u.role_label].join(' ').toLowerCase().includes(w))).sort((a, b) => leavingRank(a) - leavingRank(b));
     page.querySelectorAll('[data-s]').forEach(b => b.setAttribute('aria-pressed', b.dataset.s === filter.state));
-    rows.innerHTML = list.map(u => `<tr class="click" data-u="${u.id}"${u.active ? '' : ' style="background:#F4F5F7;color:var(--muted)"'}><td data-stop><input type="checkbox" data-pick aria-label="${esc(u.name)} 고르기"></td><td><div class="stack"><b>${esc(u.name)}</b>${u.active ? '' : '<span class="pill">퇴사</span>'}${u.attendance_name && u.attendance_name !== u.name ? `<span class="sub">근태 이름 ${esc(u.attendance_name)}</span>` : ''}</div></td><td>${esc(u.emp_no || '—')}</td><td>${esc(u.company || '—')}</td><td>${esc(u.role_label)}</td><td>${esc(u.center_name || '—')}</td><td>${esc(u.phone ? phoneNo(u.phone) : '—')}</td><td>${esc(u.hired_on || '—')}</td><td>${u.active || u.left_on ? tenure(u.hired_on, u.left_on) || '—' : '—'}${u.left_on ? `<div class="sub">퇴사 ${esc(u.left_on)}</div>` : ''}</td>
-      <td>${u.no_login ? '<span class="pill">가입 전</span>' : '<span class="pill green">연결됨</span>'}</td><td>${u.payroll ? '<span class="pill green">있음</span>' : '<span class="pill orange">없음</span>'}</td><td style="text-align:center">${photoCount(u)}</td></tr>`).join('') || '<tr><td colspan="12"><div class="empty">맞는 직원이 없습니다.</div></td></tr>';
-    rows.querySelectorAll('[data-u]').forEach(tr => { tr.onclick = e => { if (!e.target.closest('[data-stop]')) edit(r.items.find(u => String(u.id) === tr.dataset.u)); }; tr.querySelector('[data-pick]').onchange = mark; });
+    rows.innerHTML = list.map(u => `<tr class="click" data-u="${u.id}"${u.active ? '' : ' style="background:#F4F5F7;color:var(--muted)"'}><td data-stop><input type="checkbox" data-pick aria-label="${esc(u.name)} 고르기"></td><td><div class="stack"><b>${esc(u.name)}</b>${u.active ? '' : '<span class="pill">퇴사</span>'}${u.attendance_name && u.attendance_name !== u.name ? `<span class="sub">근태 이름 ${esc(u.attendance_name)}</span>` : ''}</div></td><td>${esc(u.emp_no || '—')}</td><td>${esc(u.company || '—')}</td><td>${esc(u.role_label)}</td><td>${esc(u.center_name || '—')}</td>${A ? `<td data-stop><button type="button" data-shift-of title="누르면 구분과 근무조를 정합니다" aria-label="${esc(u.name)} 구분·근무조" style="border:0;background:none;padding:4px 6px;margin:-4px -6px;font:inherit;color:inherit;text-align:left;cursor:pointer">${u.active ? assignedText(A.items[u.id], u.id, A) : '—'}</button></td>` : ''}<td>${esc(u.phone ? phoneNo(u.phone) : '—')}</td><td>${esc(u.hired_on || '—')}</td><td>${u.active || u.left_on ? tenure(u.hired_on, u.left_on) || '—' : '—'}${u.left_on ? `<div class="sub">퇴사 ${esc(u.left_on)}</div>` : ''}</td>
+      <td>${u.no_login ? '<span class="pill">가입 전</span>' : '<span class="pill green">연결됨</span>'}</td><td>${u.payroll ? '<span class="pill green">있음</span>' : '<span class="pill orange">없음</span>'}</td><td style="text-align:center">${photoCount(u)}</td></tr>`).join('') || '<tr><td colspan="13"><div class="empty">맞는 직원이 없습니다.</div></td></tr>';
+    rows.querySelectorAll('[data-u]').forEach(tr => { tr.onclick = e => { if (!e.target.closest('[data-stop]')) edit(r.items.find(u => String(u.id) === tr.dataset.u)); }; tr.querySelector('[data-pick]').onchange = mark; tr.querySelector('[data-shift-of]')?.addEventListener('click', () => assign([Number(tr.dataset.u)])); });
     all.checked = false; mark();
   };
   const all = page.querySelector('[data-all]'), bulk = page.querySelector('[data-bulk]');
   const picked = () => [...rows.querySelectorAll('[data-u]')].filter(t => t.querySelector('[data-pick]').checked).map(t => Number(t.dataset.u));
-  const mark = () => { bulk.disabled = !picked().length; };
+  const assignBtn = page.querySelector('[data-assign]');
+  const mark = () => { bulk.disabled = !picked().length; if (assignBtn) assignBtn.disabled = bulk.disabled; };
+  const assign = ids => assignModal(r.items.filter(u => ids.includes(u.id)), A, reload);
+  assignBtn?.addEventListener('click', () => assign(picked()));
   all.onchange = () => { rows.querySelectorAll('[data-pick]').forEach(c => { c.checked = all.checked; }); mark(); };
   bulk.onclick = () => {
     const ids = picked();

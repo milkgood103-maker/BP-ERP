@@ -16,6 +16,8 @@ namespace App\Modules\Attendance;
  * - 정해진 근무시간(scans 의 hours, Hours::stamp)이 있는 직원은 설문의 근무조 대신 그 시간 안에서만 셈 (12-28 사용자). 끝난 뒤는 연장도 미신청도 아님.
  *   요청사항에 더 늦은 출근이나 더 이른 퇴근을 적었으면 그 시각을 따름. 연장은 앱에서 승인했거나 화면에서 고친 것만
  * - 화면에서 고친 날(scans 의 fix, Fixes::apply): 고친 연장 시간이 있으면 그대로 쓰고, 시각을 고쳤으면 확인 필요를 지움
+ * - 지정된 근무조나 정원이 차서 옮겨진 근무조(scans 의 shift_set, Quota)는 요청사항에 더 이른 출근을 적어도 그 근무조의 시작부터 셈 (12-31 사용자)
+ * - 근무조보다 일찍 찍어도 근무조 시작부터 셈 (12-31 사용자: 야간조 17시가 15시에 나와도 17시 출근). 이의는 추가 근무 신청으로 받고, 승인된 시간만 더함
  * - 3시간 넘게 차이 나는 기록은 지각으로 치지 않고 확인 필요로 둠 (근무조를 잘못 고른 경우가 많음)
  */
 class Judge
@@ -100,6 +102,9 @@ class Judge
                 $said[$k] = $t;
             }
         }
+        if (!empty($base['shift_set']) && !$strict && $start !== null && $said['in'] !== null && $said['in'] < $start) {
+            $said['in'] = null;
+        }
         $noteText = implode(' ', $notes);
         $extra = implode(' ', array_filter(array_column($scans, 'extra')));
         $holiday = mb_strpos($extra, '휴일') !== false;
@@ -164,6 +169,19 @@ class Judge
             $flags[] = 'half';
         }
 
+        // 일찍 찍은 출근: 세기 시작하는 때는 근무조 시작. 근무조가 시작하기도 전에 퇴근했으면 근무조를 잘못 고른 것으로 보고 찍은 때부터
+        $from = $inAt;
+        $ahead = 0;
+        if ($inAt !== null && $start !== null && $inAt < $start) {
+            $far = $start - $inAt >= self::FAR && empty($base['shift_set']) && !$hours;
+            $from = $far && $outAt !== null && $outAt <= $start ? $inAt : $start;
+            $ahead = $from - $inAt;
+            if ($far) {
+                $flags[] = 'check';
+                $why[] = '근무조' . ($said['in'] === null ? "({$base['shift']})" : '') . ' 시작보다 3시간 넘게 일찍 출근함';
+            }
+        }
+
         // 추가근무
         $ot = $over = 0;
         $payEnd = $outAt;
@@ -204,7 +222,7 @@ class Judge
                 }
                 $extraAt = self::merge($extraAt);
                 $ot = self::sum($extraAt);
-                $paid = self::merge(array_merge([[$start !== null && $start - $inAt < self::FAR ? max($inAt, $start) : $inAt, $payEnd]], $extraAt));
+                $paid = self::merge(array_merge([[$from, $payEnd]], $extraAt));
                 if ($until === null) {
                     $over = $shiftEnd !== null ? max(0, $outAt - $after) - self::sum(self::merge(array_map(fn($x) => [max($x[0], $shiftEnd), $x[1]], $extraAt))) : 0;
                     $over += $sooner ? max(0, $start - $inAt) - self::sum(self::merge(array_map(fn($x) => [$x[0], min($x[1], $start)], $extraAt))) : 0;
@@ -222,7 +240,6 @@ class Judge
         // 인정 시간: 근무 시작 전 대기와 신청하지 않은 연장은 빼고, 휴게시간도 뺌
         $work = null;
         if ($inAt !== null && $payEnd !== null) {
-            $from = $start !== null && $start - $inAt < self::FAR ? max($inAt, $start) : $inAt;
             $work = $paid !== null ? self::sum($paid) : max(0, $payEnd - $from);
             foreach (self::BREAKS as [$over8, $rest]) {
                 if ($work > $over8) {
@@ -254,6 +271,19 @@ class Judge
             $why = [];
         }
 
+        if (!$off && !$hours && (string)($base['shift'] ?? '') === '') {
+            // 고를 근무조가 없던 직원. 직원 등록에서 근무조를 지정하면 그 근무조로 다시 계산됨
+            $flags[] = 'check';
+            $why[] = '근무조 없음';
+        }
+        $quota = $base['quota'] ?? null;
+        if ($quota) {
+            $why[] = "{$quota['from']} 정원 {$quota['n']}명이 차서 " . ($quota['none'] ? '넘쳤는데 옮길 다음 근무조가 없음' : "{$base['shift']} 근무조로 인정");
+            if ($quota['none'] && !($fix && ($fix['in'] || $fix['out']))) {
+                $flags[] = 'check';
+            }
+        }
+
         if ($outAt === null) {
             $nowMin = intdiv($now - $zero, 60);
             $flags[] = $nowMin < max(1440, ($end ?? 0) + self::FAR) && $date === date('Y-m-d', $now) ? 'working' : 'no_out';
@@ -261,6 +291,9 @@ class Judge
         if ($inAt === null) {
             $flags[] = 'no_in';
         }
+
+        // 급여의 주말·야간도 같은 때부터. 승인된 이른 시간이 있으면 그때부터
+        $countAt = $ahead ? min([$from, ...array_map(fn($x) => max($x[0], $inAt), $ok)]) : $inAt;
 
         return [
             'date' => $date,
@@ -288,7 +321,10 @@ class Judge
           + ($ok ? ['approved' => implode(', ', array_map(fn($x) => self::hm($x[0]) . '~' . self::hm($x[1]), $ok))] : [])
           + ($survey ? ['survey' => $survey] : [])
           + ($strict ? ['strict' => true] : [])
-          + ($inAt !== $clock ? ['count_from' => self::hm($inAt)] : [])
+          + ($quota ? ['quota' => $quota] : [])
+          + (!empty($base['shift_set']) && !$quota && ($base['shift_was'] ?? null) && $base['shift_was'] !== $base['shift'] ? ['picked' => $base['shift_was']] : []) // 지정 근무조와 다르게 고른 것
+          + ($countAt !== $clock ? ['count_from' => self::hm($countAt)] : [])
+          + ($ahead >= 30 ? ['ahead' => ['from' => self::hm($inAt), 'to' => self::hm($from)]] : []) // 일찍 나와서 세지 않은 시간
           + ($unpaid !== null ? ['unpaid' => $unpaid] : []) // 고친 연장에 들지 않은 시간 (급여의 야간 계산에서 뺌)
           + ($fix ? ['fix' => array_diff_key($fix, ['raw' => 1])] : []);
     }

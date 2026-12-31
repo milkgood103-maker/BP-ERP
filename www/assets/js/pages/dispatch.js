@@ -1,4 +1,5 @@
 // 배차 관리: 목록(필터·상태) + 배차 등록/상세/수정 팝업
+import { dateTime24 } from '../time-input.js';
 import { api, bindPhone, can, esc, fail, formData, icon, lookups, md, mdhm, modal, nameOptions, num, options, showErrors, state, STATUS_PILL, toast, today, toLocalInput, won } from '../core.js';
 import { openCarrierLinkModal, openSendModal, shareKakao } from '../share.js';
 import { addrField, addressRow, bindAddr, bindPlace, boxAddress, boxContact, centerContacts, findPlace, placeInfo, placeList, regionLabel, splitAddress } from '../address.js';
@@ -458,7 +459,7 @@ async function openPanel(page, id, editing = false, prefill = null) {
         </div>
         ${editable ? `<div class="sub" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span data-route>${L.route_enabled ? '상차지와 하차지를 넣으면 거리, 도착 시간, 하차 일시가 계산됩니다.' : '지도 키를 등록하기 전이라 거리와 도착 시간은 직접 적어 주세요.'}</span>${L.route_enabled ? '<button type="button" class="btn link" data-calc style="height:28px;font-size:12px">다시 계산</button>' : ''}</div>` : ''}
         ${L.map_key ? '<div class="dmap" data-map hidden></div>' : ''}
-        ${v.status === 'delivered' || v.arrived_at ? `<label class="field">실제 도착<input class="inp" type="datetime-local" name="arrived_at" value="${esc(toLocalInput(v.arrived_at))}" ${dis}></label>` : ''}
+        ${v.status === 'delivered' || v.arrived_at ? `<div class="field">실제 도착${dateTime24('arrived_at', toLocalInput(v.arrived_at), dis, '실제 도착')}</div>` : ''}
 
     </div><div class="dcol" data-step="2">
     <div class="grid g3">
@@ -492,7 +493,7 @@ async function openPanel(page, id, editing = false, prefill = null) {
         <label class="field">기사 연락처<input class="inp" name="driver_phone" inputmode="tel" value="${esc(v.driver_phone)}" ${dis}></label>
       </div>
       <div class="grid g3">
-        <label class="field" style="grid-column:span 2;white-space:nowrap" title="상차지 입차 예정 시각 (협력사가 링크로 입력)">입차 예정 시간<input class="inp" type="datetime-local" name="entry_at" value="${esc(toLocalInput(v.entry_at))}" ${dis}></label>
+        <div class="field" style="grid-column:span 2;white-space:nowrap" title="상차지 입차 예정 시각 (협력사가 링크로 입력)">입차 예정 시간${dateTime24('entry_at', toLocalInput(v.entry_at), dis, '입차 예정')}</div>
         ${state.user.internal ? `<label class="field">비고<input class="inp" name="vehicle_note" maxlength="300" value="${esc(v.vehicle_note)}" ${dis}></label>` : ''}
         ${showSale ? `<label class="field" data-sale-wrap hidden>고객사 운임 (안내 단가)${commaInput('sale_amount', v.sale_amount, dis)}</label>` : ''}
         ${showSale && state.user.internal ? `<label class="field" title="다른 고객사가 같은 구간을 문의할 때 안내하는 단가 (내부 직원만, 정산에는 안 들어감)">목표단가 (내부)${commaInput('target_amount', v.target_amount, dis)}</label>` : ''}

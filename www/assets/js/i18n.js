@@ -93,6 +93,14 @@ const TEXT = [
   ['승인을 요청했습니다. 승인되면 {0} 출근으로 인정됩니다.', 'So‘rov yuborildi. Tasdiqlansa, kelish vaqti {0} bo‘ladi.', 'Request sent. Once approved, your clock-in time will be {0}.'],
   ['승인을 요청했습니다. 승인되면 {0} 퇴근으로 인정됩니다.', 'So‘rov yuborildi. Tasdiqlansa, ketish vaqti {0} bo‘ladi.', 'Request sent. Once approved, your clock-out time will be {0}.'],
   ['{0} 출근했습니다.', '{0} — ishga keldingiz.', '{0} Clocked in.'], ['{0} 퇴근했습니다.', '{0} — ishdan ketdingiz.', '{0} Clocked out.'],
+  // 근무조 정원 (12-31)
+  ['정원 초과', 'Joy to‘lgan', 'Shift full'], ['지정 근무조', 'Belgilangan smena', 'Assigned shift'],
+  ['{0} 근무조는 정원이 찼습니다.', '{0} smenasida joy to‘lgan.', 'The {0} shift is already full.'],
+  ['{0} 근무조로 인정됩니다.', 'Siz {0} smenasida hisoblanasiz.', 'You are counted in the {0} shift.'],
+  ['고를 수 있는 근무조가 없습니다. 출퇴근은 그대로 찍히고, 근무조는 관리자가 정합니다.', 'Siz uchun smena yo‘q. Kelish-ketish baribir yoziladi, smenani administrator belgilaydi.', 'There is no shift for you to choose. You can still clock in and out, and a manager will set your shift.'],
+  ['{0}부터 인정', '{0} dan hisoblanadi', 'Counted from {0}'], ['이의 신청', 'E’tiroz bildirish', 'Appeal'],
+  ['일찍 찍어도 근무조가 시작하는 시각부터 인정됩니다. 일찍 일한 시간이 있으면 [이의 신청]을 눌러 사유를 적어 주세요. 승인된 시간만 더해집니다.', 'Erta belgilasangiz ham vaqt smena boshlanishidan hisoblanadi. Erta ishlagan bo‘lsangiz, «E’tiroz bildirish»ni bosib sababini yozing. Faqat tasdiqlangan vaqt qo‘shiladi.', 'Even if you clock in early, time is counted from the start of your shift. If you worked before that, press [Appeal] and write the reason. Only approved time is added.'],
+  ['관리자가 확인합니다.', 'Administrator tekshiradi.', 'A manager will check it.'],
   ['{0}에서 찍었습니다.', 'Joy: {0}.', 'Place: {0}.'],
   ["근무지에서 {0} 떨어져 있어 '센터 밖'으로 남습니다.", 'Ish joyidan {0} uzoqdasiz, «markazdan tashqarida» deb yoziladi.', 'You are {0} from the workplace, so it is recorded as outside the center.'],
   ["위치를 알 수 없어 '위치 모름'으로 남습니다.", 'Joylashuv aniqlanmadi, «joylashuv noma’lum» deb yoziladi.', 'Your location could not be found, so it is recorded as unknown.'],
@@ -141,7 +149,7 @@ const TEXT = [
   ['신청했습니다. 승인되면 계산에 들어갑니다.', 'Ariza yuborildi. Tasdiqlansa, hisobga olinadi.', 'Request sent. It will be counted once approved.'],
   ['날짜', 'Sana', 'Date'], ['시작 시각', 'Boshlanish vaqti', 'Start time'], ['끝 시각', 'Tugash vaqti', 'End time'], ['사유', 'Sabab', 'Reason'],
   ['예: 물량이 많아 상차 마무리', 'Masalan: yuk ko‘p, yuklashni tugatish', 'For example: many goods, finishing loading'],
-  ['평일은 정해진 근무가 끝난 뒤의 시간만, 토요일·휴일은 일할 시간 전체를 적어 주세요. 자정을 넘기면 시작한 날짜로 신청합니다.', 'Ish kunlari faqat smenadan keyingi vaqtni, shanba va dam olish kunlari butun ish vaqtini yozing. Yarim tundan o‘tsa, boshlangan sana bilan ariza bering.', 'On weekdays, enter only the time after your shift. On Saturdays and holidays, enter the whole time. If it goes past midnight, use the start date.'],
+  ['평일은 근무조가 시작하기 전이나 끝난 뒤의 시간만, 토요일·휴일은 일할 시간 전체를 적어 주세요. 자정을 넘기면 시작한 날짜로 신청합니다.', 'Ish kunlari faqat smenadan oldingi yoki keyingi vaqtni, shanba va dam olish kunlari butun ish vaqtini yozing. Yarim tundan o‘tsa, boshlangan sana bilan ariza bering.', 'On weekdays, enter only the time before or after your shift. On Saturdays and holidays, enter the whole time. If it goes past midnight, use the start date.'],
   ['{0} 근무', '{0}: ish', '{0}: work'],
   // 매니저 이상도 보는 메뉴와 승인 안내 (직원 화면에 두 언어가 섞이지 않게)
   ['대시보드', 'Boshqaruv paneli', 'Dashboard'], ['수송관리', 'Tashish', 'Transport'], ['배차 관리', 'Reyslar', 'Dispatch'], ['배차', 'Reyslar', 'Dispatch'], ['배차 등록', 'Yangi reys', 'Add'], ['모두', 'Hammasi', 'All'],

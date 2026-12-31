@@ -8,6 +8,8 @@ use App\Modules\Attendance\PunchController;
 $router->add('GET', '/attendance', [AttendanceController::class, 'index'], 'attendance.view');
 $router->add('PUT', '/attendance/days', [AttendanceController::class, 'saveDays'], 'attendance.edit');
 $router->add('PUT', '/attendance/hours', [AttendanceController::class, 'saveHours'], 'attendance.edit');
+$router->add('GET', '/attendance/assign', [AttendanceController::class, 'assigned'], 'attendance.edit');
+$router->add('PUT', '/attendance/assign', [AttendanceController::class, 'assign'], 'attendance.edit');
 $router->add('GET', '/attendance/usage', [AttendanceController::class, 'usage'], 'attendance.view');
 $router->add('PUT', '/attendance/usage', [AttendanceController::class, 'saveUsage'], 'attendance.edit');
 $router->add('GET', '/attendance/settings', [AttendanceController::class, 'settings'], 'attendance.edit');

@@ -220,6 +220,91 @@ class AttendanceController
         return ['ok' => true];
     }
 
+    /** 직원마다 지정한 근무조와 고를 수 있는 근무조 (12-31 사용자, 직원 등록 화면) */
+    public function assigned(Request $req): array
+    {
+        $this->ready();
+        $items = [];
+        foreach (Db::all("SELECT name, value FROM attendance_settings WHERE name LIKE 'hours\\_%'") as $r) {
+            if ($list = json_decode((string)$r['value'], true)) {
+                $items[(int)substr($r['name'], 6)] = $list;
+            }
+        }
+        // 지정한 근무조도, 자기 구분에 만들어 둔 근무조도 없는 직원 (앱에서 고를 것이 없음)
+        $shifts = Shifts::all() ?? [];
+        $users = Db::all("SELECT * FROM users WHERE role NOT IN ('carrier', 'customer')");
+        $kinds = Shifts::kindsOf($users, date('Y-m-d'));
+        $picked = array_filter(array_combine(array_column($users, 'id'), array_map(fn($u) => Shifts::picked()[PunchController::workerKey($u)] ?? null, $users)));
+        return ['items' => (object)$items, 'shifts' => $shifts, 'kinds' => (object)$kinds, 'picked' => (object)$picked, 'labels' => Shifts::KINDS, 'sites' => Db::all('SELECT id, name FROM attendance_sites WHERE active = 1 ORDER BY name')];
+    }
+
+    /**
+     * 고른 직원들의 구분과 지정 근무조. kind 나 shift 를 보내지 않으면 그것은 그대로 둠
+     * kind: 구분, 비우면 자동(급여 설정 기준). 식대 맞춰 보기와 같이 씀. shift: 적용일자부터의 근무조, 비우면 그날부터 다시 직접 고름
+     */
+    public function assign(Request $req): array
+    {
+        $this->ready();
+        $ids = array_values(array_unique(array_filter(array_map('intval', (array)$req->get('ids', [])))));
+        $in = $req->input();
+        $shift = array_key_exists('shift', $in) ? (string)$in['shift'] : null;
+        $kind = array_key_exists('kind', $in) ? (string)$in['kind'] : null;
+        if ($kind !== null && $kind !== '' && !isset(Shifts::KINDS[$kind])) {
+            throw new HttpException(422, '구분을 다시 골라 주세요.');
+        }
+        if ($shift === null && $kind === null) {
+            throw new HttpException(422, '바꿀 구분이나 근무조를 골라 주세요.');
+        }
+        if (!$ids || count($ids) > 300) {
+            throw new HttpException(422, '근무조를 지정할 직원을 골라 주세요.');
+        }
+        if ($shift !== null && !$req->get('from')) {
+            throw new HttpException(422, '적용일자를 적어 주세요.');
+        }
+        $from = $this->date($req->get('from'), date('Y-m-d'));
+        if ((string)$shift !== '' && !in_array($shift, array_column(Shifts::all() ?? [], 'shift'), true)) {
+            throw new HttpException(422, '등록한 근무조에서 골라 주세요. 없으면 [근무조 관리]에서 먼저 만들어 주세요.');
+        }
+        $start = $end = null;
+        if ((string)$shift !== '') {
+            [$start, $end] = array_map(fn($t) => Fixes::minutes($t, '근무조'), explode('~', $shift));
+            $end += $end <= $start ? 1440 : 0;
+        }
+        Db::transaction(function () use ($ids, $from, $start, $end, $shift, $kind) {
+            foreach ($ids as $id) {
+                $user = Db::one("SELECT * FROM users WHERE id = ? AND role NOT IN ('carrier', 'customer')", [$id]);
+                if (!$user) {
+                    throw new HttpException(404, '없는 직원입니다. 새로고침한 뒤 다시 해 주세요.');
+                }
+                if (!$this->mayFix($id)) {
+                    throw new HttpException(403, '본인 근무조는 다른 수석이나 대표가 지정해야 합니다.');
+                }
+                if ($kind !== null) {
+                    $key = PunchController::workerKey($user);
+                    $was = Shifts::picked()[$key] ?? null;
+                    if ($was !== ($kind ?: null)) {
+                        Db::query('DELETE FROM meal_kinds WHERE worker_key = ?', [$key]);
+                        if ($kind !== '') {
+                            Db::insert('meal_kinds', ['worker_key' => $key, 'kind' => $kind, 'updated_by' => Auth::id()]);
+                        }
+                        Audit::log('attendance', 'kind', $id, 'update', ['kind' => [$was, $kind ?: null]]);
+                    }
+                }
+                if ($shift === null) {
+                    continue;
+                }
+                $old = json_decode((string)Db::value('SELECT value FROM attendance_settings WHERE name = ? FOR UPDATE', ["hours_$id"]), true) ?: [];
+                $new = Hours::put($old, $from, $start, $end, true);
+                if (count($new) > Hours::MAX) {
+                    throw new HttpException(422, "{$user['name']}님의 근무조를 바꾼 기록이 너무 많습니다. 같은 적용일자로 고쳐 주세요.");
+                }
+                $this->save(["hours_$id" => $new ? json_encode($new) : null]);
+                Audit::log('attendance', 'hours', $id, 'update', ['before' => $old, 'after' => $new]);
+            }
+        });
+        return ['ok' => true];
+    }
+
     public function settings(Request $req): array
     {
         $this->ready();

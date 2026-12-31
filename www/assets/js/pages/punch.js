@@ -43,7 +43,7 @@ export async function render(page, actions, rest, at) {
       <div class="card-b"><div class="punch-sum">${[['출근', `${mine.length}일`], ['지각', `${count('late')}회`], ['추가근무', dur(mine.reduce((a, x) => a + (x.ot || 0), 0))], ['기록 빠짐', `${count('no_in') + count('no_out')}일`]].map(([l, v]) => `<div><span class="sub">${l}</span><b>${v}</b></div>`).join('')}</div>
       ${can('attendance.view') ? `<a class="btn" href="#/attendance">${icon.clock}전 직원 근태 관리</a>` : ''}${state.hasPayslips && !isMobile() ? `<a class="btn" href="#/my-payslips">${icon.doc}급여명세서</a>` : ''}</div></section>
     ${r.recent.length ? `<section class="card"><div class="card-h"><h2>최근 찍은 기록</h2></div><div class="card-b punch-list">${r.recent.slice(0, 6).map(x => `<div><b>${esc(md(x.scanned_at))} ${esc(hm(x.scanned_at))}</b><span>${KIND[x.kind]}</span><span class="sub">${placeText(x)}</span></div>`).join('')}</div></section>` : ''}
-    ${mine.length ? `<section class="card"><div class="card-h"><h2>날짜별 기록</h2></div><div class="card-b punch-list">${mine.map(x => `<div><b>${esc(md(x.date + ' 00:00:00'))} (${WEEK[d(x.date + ' 00:00:00').getDay()]})</b><span>${x.in || '—'} ~ ${x.out || '—'}</span>${pills({ ...x, app: [] })}</div>`).join('')}<span class="sub">잘못된 기록은 관리자에게 알려 주세요.</span></div></section>` : ''}
+    ${mine.length ? `<section class="card"><div class="card-h"><h2>날짜별 기록</h2></div><div class="card-b punch-list">${mine.map(x => `<div><b>${esc(md(x.date + ' 00:00:00'))} (${WEEK[d(x.date + ' 00:00:00').getDay()]})</b><span>${x.in || '—'} ~ ${x.out || '—'}</span>${pills({ ...x, app: [] })}${x.quota && !x.quota.none ? `<span class="sub">${esc(x.shift.replace('~', ' ~ '))} 근무조로 인정됩니다.</span>` : ''}${ot && x.ahead && !x.approved ? `<a class="btn sm" href="#/overtime/${x.date}/${x.ahead.from.slice(-5).replace(':', '')}/${x.ahead.to.slice(-5).replace(':', '')}">이의 신청</a>` : ''}</div>`).join('')}<span class="sub">일찍 찍어도 근무조가 시작하는 시각부터 인정됩니다. 일찍 일한 시간이 있으면 [이의 신청]을 눌러 사유를 적어 주세요. 승인된 시간만 더해집니다.</span><span class="sub">잘못된 기록은 관리자에게 알려 주세요.</span></div></section>` : ''}
     <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn" data-pw>비밀번호 바꾸기</button>${r.point_ready && r.consent ? '<button type="button" class="btn" data-point>위치 저장 동의</button>' : ''}</div>`;
 
   const clock = page.querySelector('[data-clock]'), date = page.querySelector('[data-date]');
@@ -70,7 +70,7 @@ export async function render(page, actions, rest, at) {
   function drawPick() {
     const c = setup(), many = r.centers.length > 1, list = r.fixed ? [r.fixed] : c.shifts;
     pickBox.innerHTML = `${many ? `<span>센터</span><div class="pick-btns" role="group" aria-label="센터">${r.centers.map(x => `<button type="button" data-center="${esc(x.name)}" aria-pressed="${x.name === center}">${esc(x.name)}</button>`).join('')}</div>` : ''}
-      <span>근무조</span>${list.length ? `<div class="pick-btns" role="group" aria-label="근무조">${list.map(x => `<button type="button" data-shift="${esc(x)}" aria-pressed="${x === shift}">${esc(x.replace('~', ' ~ '))}</button>`).join('')}</div>` : '<span class="sub">센터를 먼저 골라 주세요.</span>'}`;
+      <span>근무조</span>${list.length ? `<div class="pick-btns" role="group" aria-label="근무조">${list.map(x => `<button type="button" data-shift="${esc(x)}" aria-pressed="${x === shift}">${esc(x.replace('~', ' ~ '))}</button>`).join('')}</div>` : `<span class="sub">${center || !many ? '고를 수 있는 근무조가 없습니다. 출퇴근은 그대로 찍히고, 근무조는 관리자가 정합니다.' : '센터를 먼저 골라 주세요.'}</span>`}`;
     pickBox.querySelectorAll('[data-center]').forEach(b => { b.onclick = () => choose(b.dataset.center); });
     pickBox.querySelectorAll('[data-shift]').forEach(b => { b.onclick = () => { shift = b.dataset.shift; drawPick(); }; });
   }
@@ -81,7 +81,7 @@ export async function render(page, actions, rest, at) {
   buttons.forEach(b => { b.onclick = () => start(b.dataset.punch); });
 
   async function start(kind) {
-    if (kind === 'in' && !shift) { toast('근무조를 골라 주세요.', true); pickBox.scrollIntoView({ block: 'center' }); return; }
+    if (kind === 'in' && !shift && (setup().shifts.length || (!center && r.centers.length !== 1))) { toast('근무조를 골라 주세요.', true); pickBox.scrollIntoView({ block: 'center' }); return; }
     if (!r.consent && !await askConsent()) return;
     r.consent = true;
     if (r.point_ready && r.point === null) r.point = await askPoint(false);
@@ -114,7 +114,7 @@ export async function render(page, actions, rest, at) {
       await render(page, actions);
       const box = document.createElement('div');
       box.className = `notice${done.place === 'in' ? ' navy' : ''}`; box.setAttribute('role', 'status');
-      box.innerHTML = `${icon.clock}<div><b>${esc(hm(done.scanned_at))} ${KIND[done.kind]}했습니다.</b> ${done.place === 'in' ? `${esc(done.center)}에서 찍었습니다.` : done.place === 'out' ? `근무지에서 ${far(done.distance_m)} 떨어져 있어 '센터 밖'으로 남습니다.` : "위치를 알 수 없어 '위치 모름'으로 남습니다."}</div>`;
+      box.innerHTML = `${icon.clock}<div><b>${esc(hm(done.scanned_at))} ${KIND[done.kind]}했습니다.</b> ${done.place === 'in' ? `${esc(done.center)}에서 찍었습니다.` : done.place === 'out' ? `근무지에서 ${far(done.distance_m)} 떨어져 있어 '센터 밖'으로 남습니다.` : "위치를 알 수 없어 '위치 모름'으로 남습니다."}${done.quota ? `<br><b>${esc(done.quota.from.replace('~', ' ~ '))} 근무조는 정원이 찼습니다.</b> ${done.quota.none ? '관리자가 확인합니다.' : `<b>${esc(done.quota.shift.replace('~', ' ~ '))} 근무조로 인정됩니다.</b>`}` : ''}</div>`;
       page.prepend(box); window.scrollTo(0, 0);
     } catch (e) {
       fail(e);

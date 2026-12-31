@@ -60,6 +60,9 @@ export function pills(x) {
   }
   if ((x.app || []).some(a => a.shared)) list.push('<span class="pill orange" title="같은 날 이 휴대폰으로 다른 직원도 찍었습니다">같은 휴대폰</span>');
   if (x.fix) list.push(`<span class="pill navy"${x.fix.by ? ` title="${esc([`${x.fix.by} ${x.fix.at.slice(0, 16)}`, x.fix.reason].filter(Boolean).join(' · '))}"` : ''}>시간 고침</span>`);
+  if (x.ahead) list.push(`<span class="pill" title="근무조가 시작하는 시각부터 셉니다. 승인된 추가 근무가 있으면 그 시간은 더합니다">${esc(x.ahead.to)}부터 인정</span>`);
+  if (x.quota) list.push(`<span class="pill orange" title="${esc(x.why)}">정원 초과</span>`);
+  if (x.picked) list.push(`<span class="pill" title="고른 근무조 ${esc(x.picked)}">지정 근무조</span>`);
   if (x.holiday) list.push('<span class="pill violet">휴일특근</span>');
   return `<div style="display:flex;gap:4px;flex-wrap:wrap">${list.join('')}</div>`;
 }
@@ -86,7 +89,7 @@ export async function render(page, actions) {
   const drawn = new Map(); // 승인 요청 번호 → 이미 그린 지도 칸 (보기만 바꿀 때 다시 그리지 않게)
 
   // 휴대폰은 보기만: 엑셀 저장과 시트 연결은 PC 에서
-  const sitesBtn = editable ? `<button type="button" class="btn" data-sites>${icon.pin}근무지 위치</button><button type="button" class="btn" data-shifts>${icon.clock}근무조 설정</button>` : '';
+  const sitesBtn = editable ? `<button type="button" class="btn" data-sites>${icon.pin}근무지 위치</button><button type="button" class="btn" data-shifts>${icon.clock}근무조 관리</button>` : '';
   const usageBtn = `<button type="button" class="btn" data-usage>앱 사용 현황</button>`;
   const urlBtn = `<button type="button" class="btn" data-app-url>${icon.link}앱설치주소공유</button>`;
   actions.innerHTML = isMobile() ? urlBtn + usageBtn + sitesBtn : `<button type="button" class="btn" data-app-pdf>${icon.down}앱설치메뉴얼</button>${urlBtn}${usageBtn}${sitesBtn}<button type="button" class="btn" data-xlsx>${icon.down}월간 근태 엑셀</button>${editable ? `<button type="button" class="btn" data-link>${icon.link}시트 연결</button>` : ''}`;
@@ -96,7 +99,7 @@ export async function render(page, actions) {
   actions.querySelector('[data-xlsx]')?.addEventListener('click', excel);
   actions.querySelector('[data-link]')?.addEventListener('click', () => connect().catch(fail));
   actions.querySelector('[data-sites]')?.addEventListener('click', () => sites().catch(fail));
-  actions.querySelector('[data-shifts]')?.addEventListener('click', () => shiftSetup().catch(fail));
+  actions.querySelector('[data-shifts]')?.addEventListener('click', () => shiftSetup(() => load(true)).catch(fail));
 
   /** 앱과 설문 가운데 무엇으로 찍는지 (12-29: 앱 출퇴근 통일) */
   async function usage() {
@@ -363,9 +366,9 @@ export async function render(page, actions) {
 
   /** 설문에 맞는 근무조가 없는 직원의 정해진 근무시간 (12-28 사용자) */
   function workHours(w, id, ym, done) {
-    const list = data.hours?.[w.key] || [], now = list.at(-1);
+    const list = data.hours?.[w.key] || [], last = list.at(-1), now = last?.[3] ? null : last; // 지정 근무조는 직원 등록에서 바꿈
     const m = modal(`${w.worker} 근무시간 정하기`, `<form style="display:grid;gap:14px"><span class="sub">설문에서 고른 근무조 대신 이 시간으로 지각과 근무시간을 계산합니다. 정한 시간 밖은 연장으로 세지 않습니다. 요청사항에 더 늦은 출근을 적은 날은 그 시각부터 셉니다.</span>
-      ${list.length ? `<div>${list.map(h => `<div class="sub">${esc(h[0])}부터 ${h[1] == null ? '설문의 근무조' : `${clock(h[1])} ~ ${clock(h[2])}`}</div>`).join('')}</div>` : ''}
+      ${list.length ? `<div>${list.map(h => `<div class="sub">${esc(h[0])}부터 ${h[1] == null ? '설문의 근무조' : `${clock(h[1])} ~ ${clock(h[2])}${h[3] ? ' (직원 등록에서 지정한 근무조)' : ''}`}</div>`).join('')}</div>` : ''}
       <div class="grid g3"><label class="field">시작<input class="inp" name="start" value="${now?.[1] != null ? clock(now[1]) : ''}" placeholder="예: 17:00" autocomplete="off"></label><label class="field">끝<input class="inp" name="end" value="${now?.[1] != null ? clock(now[2]) : ''}" placeholder="예: 21:00" autocomplete="off"></label><label class="field">언제부터<input class="inp" type="date" name="from" value="${now?.[0] || `${ym}-01`}" required></label></div>
       <span class="sub">설문의 근무조로 되돌리려면 시작과 끝을 비우고 저장하세요. 확정한 급여와 도급비 금액은 바뀌지 않습니다.</span></form>`,
     { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>저장</button>' });

@@ -118,9 +118,6 @@ class PunchController
         if ($kind === 'in') {
             $shift = Shifts::fixed($key, date('Y-m-d')) ?? $shift;
         }
-        if ($kind === 'in' && $shift === null) {
-            throw HttpException::validation(['shift' => '근무조를 골라 주세요.']);
-        }
         // 퇴근은 20시간 안의 출근과 같은 근무조로 봄
         $open = $last && strtotime($now) - strtotime($last['scanned_at']) < 20 * 3600 ? $last : null;
         if ($kind === 'out' && $open && $open['shift']) {
@@ -129,8 +126,8 @@ class PunchController
         [$place, $site, $distance, $accuracy] = $this->locate($in);
         // 근무지 밖이거나 위치를 모르면 직원이 고른 센터로 봄
         $center = $place === 'in' ? $site : ($kind === 'in' ? self::chosen($in) : null);
-        if ($kind === 'in' && $center !== null) {
-            $this->assertShift($u, $key, $center, $shift);
+        if ($kind === 'in') {
+            $shift = $this->allowed($u, $key, $center, $shift);
         }
         $early = SheetRows::previousDay($now, $kind, $shift);
         $extra = array_values(array_intersect(['추가근무', '휴일특근'], is_array($in['extra'] ?? null) ? $in['extra'] : []));
@@ -152,17 +149,25 @@ class PunchController
         }
         Db::insert('attendance_scans', $row);
         PunchPoints::add($u, $kind, $now, self::point($in), $accuracy);
-        return array_intersect_key($row, array_flip(['scanned_at', 'kind', 'center', 'place', 'distance_m']));
+        return array_intersect_key($row, array_flip(['scanned_at', 'kind', 'center', 'place', 'distance_m'])) + ($kind === 'in' ? ['quota' => self::over($key, $row['work_date'])] : []);
     }
 
-    /** 앱에서 고를 센터와 그 센터의 근무조. 등록하지 않은 센터·구분은 예전처럼 $common 을 모두 보여 줌 @return array [{name, shifts, main}] */
+    /** 방금 찍은 출근이 정원을 넘었으면 {from, n, none, shift: 인정할 근무조}. 아니면 null */
+    private static function over(string $key, string $date): ?array
+    {
+        $rows = Db::all('SELECT * FROM attendance_scans WHERE worker_key = ? AND work_date = ? AND removed_at IS NULL ORDER BY scanned_at', [$key, $date]);
+        $s = Fixes::apply($rows, $date, $date, $key)[0] ?? [];
+        return isset($s['quota']) ? $s['quota'] + ['shift' => $s['shift']] : null;
+    }
+
+    /** 앱에서 고를 센터와 그 센터의 근무조. 자기 구분에 등록한 것만 나옴 (12-31 사용자). $common 은 업데이트 133 전에만 @return array [{name, shifts, main}] */
     private static function places(array $u, array $common): array
     {
-        $rows = Shifts::all() ?? [];
+        $rows = Shifts::all();
         $kind = $rows ? Shifts::kindOf($u) : null;
         return array_map(function ($s) use ($rows, $kind, $common) {
-            $p = Shifts::pick($rows, (int)$s['id'], $kind);
-            return ['name' => $s['name'], 'shifts' => $p['shifts'] ?: $common, 'main' => $p['main']];
+            $p = Shifts::pick($rows ?? [], (int)$s['id'], $kind);
+            return ['name' => $s['name'], 'shifts' => $rows === null ? $common : $p['shifts'], 'main' => $p['main']];
         }, Db::all('SELECT id, name FROM attendance_sites WHERE active = 1 ORDER BY name'));
     }
 
@@ -184,17 +189,34 @@ class PunchController
         return $name === null ? null : (Db::value('SELECT name FROM attendance_sites WHERE active = 1 AND name = ?', [$name]) ?: null);
     }
 
-    /** 그 센터에 등록한 근무조만 받음. 다른 센터를 고르고 왔으면 앱이 실제 센터의 근무조로 바꿔 다시 고르게 함 */
-    private function assertShift(array $u, string $key, string $center, string $shift): void
+    /**
+     * 그 센터에서 고를 수 있는 근무조만 받음. 다른 센터를 고르고 왔으면 앱이 실제 센터의 근무조로 바꿔 다시 고르게 함.
+     * 고를 근무조가 하나도 없는 직원은 막지 않고 근무조 없이 기록함(확인 필요로 보이고, 직원 등록에서 근무조를 지정하면 다시 계산됨)
+     */
+    private function allowed(array $u, string $key, ?string $center, ?string $shift): ?string
     {
+        if (($fixed = Shifts::fixed($key, date('Y-m-d'))) !== null) {
+            return $fixed;
+        }
         $rows = Shifts::all();
-        if (!$rows || Shifts::fixed($key, date('Y-m-d')) !== null) {
-            return;
+        $places = $rows === null ? [] : self::places($u, []);
+        if ($rows === null || !$places || $center === null) {
+            if ($shift === null && (!$places || array_filter(array_column($places, 'shifts')))) {
+                throw HttpException::validation(['shift' => '근무조를 골라 주세요.']);
+            }
+            return $shift;
         }
         $list = Shifts::pick($rows, (int)Db::value('SELECT id FROM attendance_sites WHERE name = ?', [$center]), Shifts::kindOf($u))['shifts'];
-        if ($list && !in_array($shift, $list, true)) {
+        if (!$list) {
+            return null;
+        }
+        if (count($list) === 1) {
+            return $list[0]; // 하나뿐이면 고르지 않아도 그 근무조 (12-31 사용자)
+        }
+        if (!in_array($shift, $list, true)) {
             throw new HttpException(422, "지금 계신 곳은 {$center}입니다. {$center}의 근무조를 골라 다시 눌러 주세요.", ['center' => $center]);
         }
+        return $shift;
     }
 
     // ───────── 앱에 나올 근무조 (근태 수정 권한) ─────────
@@ -202,7 +224,7 @@ class PunchController
     public function shifts(Request $req): array
     {
         $this->ready();
-        return ['ready' => Shifts::all() !== null, 'kinds' => Shifts::KINDS, 'items' => Shifts::all() ?? [],
+        return ['ready' => Shifts::all() !== null, 'quotas' => Quota::all(), 'kinds' => Shifts::KINDS, 'items' => Shifts::all() ?? [],
             'sites' => Db::all('SELECT id, name FROM attendance_sites WHERE active = 1 ORDER BY name')];
     }
 
@@ -211,7 +233,16 @@ class PunchController
         $before = Shifts::all() ?? throw new HttpException(503, '근무조를 저장할 표가 아직 없습니다. setup.php 로 DB 업데이트(133)를 먼저 실행해 주세요.');
         $sites = array_map('intval', array_column(Db::all('SELECT id FROM attendance_sites WHERE active = 1'), 'id'));
         $items = Shifts::clean((array)$req->get('items', []), $sites);
-        Db::transaction(function () use ($items, $sites) {
+        // 정원(191). 예전 화면은 보내지 않으므로 그때는 그대로 둠
+        $was = is_array($req->get('quotas')) ? Quota::all() ?? throw new HttpException(503, '정원을 저장할 표가 아직 없습니다. setup.php 로 DB 업데이트(191)를 먼저 실행해 주세요.') : null;
+        $quotas = $was === null ? [] : Quota::clean($req->get('quotas'), $sites);
+        Db::transaction(function () use ($items, $sites, $was, $quotas) {
+            foreach ($was === null ? [] : $sites as $id) {
+                Db::query('DELETE FROM attendance_shift_quotas WHERE site_id = ?', [$id]);
+            }
+            foreach ($quotas as $x) {
+                Db::insert('attendance_shift_quotas', $x);
+            }
             foreach ($sites as $id) { // 쓰지 않는 근무지의 근무조는 그대로 둠
                 Db::query('DELETE FROM attendance_shifts WHERE site_id = ?', [$id]);
             }
@@ -219,7 +250,7 @@ class PunchController
                 Db::insert('attendance_shifts', $x);
             }
         });
-        Audit::log('attendance', 'shifts', null, 'update', ['before' => $before, 'after' => $items]);
+        Audit::log('attendance', 'shifts', null, 'update', ['before' => $before, 'after' => $items] + ($was === null ? [] : ['quota_before' => $was, 'quota_after' => $quotas]));
         return ['ok' => true];
     }
 

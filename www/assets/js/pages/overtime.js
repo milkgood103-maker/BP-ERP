@@ -8,7 +8,8 @@ const day = s => `${md(`${s} 00:00:00`)} (${WEEK[d(`${s} 00:00:00`).getDay()]})`
 const dur = m => [Math.floor(m / 60) && `${Math.floor(m / 60)}시간`, m % 60 && `${m % 60}분`].filter(Boolean).join(' ');
 const TABS = [['wait', '승인 대기'], ['', '모두'], ['mine', '내 신청']];
 
-export async function render(page, actions) {
+/** rest: 출퇴근 화면의 [이의 신청]에서 온 날짜와 시간 (예: 2026-12-31/1500/1700) */
+export async function render(page, actions, rest = []) {
   const r = await api('/attendance/overtime');
   const again = async msg => { await render(page, actions); if (msg) toast(msg); window.dispatchEvent(new Event('bp:overtime')); };
   let tab = r.all ? 'wait' : 'mine';
@@ -29,6 +30,10 @@ export async function render(page, actions) {
   page.querySelectorAll('[data-late]').forEach(b => { b.onclick = () => apply(r.unapproved[b.dataset.late]); });
   page.querySelectorAll('[data-tab]').forEach(b => { b.onclick = () => { tab = b.dataset.tab; draw(); }; });
   draw();
+  if (/^\d{4}-\d\d-\d\d$/.test(rest[0]) && [rest[1], rest[2]].every(t => /^\d{4}$/.test(t))) {
+    history.replaceState(null, '', '#/overtime');
+    apply(null, { date: rest[0], from: rest[1].replace(/(..)$/, ':$1'), to: rest[2].replace(/(..)$/, ':$1') });
+  }
 
   function draw() {
     page.querySelectorAll('[data-tab]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tab === tab));
@@ -67,14 +72,14 @@ export async function render(page, actions) {
   }
 
   /** late: 미승인 근무 한 줄. 승인하는 사람이 열면 바로 승인됨 */
-  function apply(late) {
+  function apply(late, first = late) {
     const forOther = late && late.user_id !== r.me, direct = late && (forOther || r.role === 'ceo');
     const m = modal(late ? `${late.name} ${day(late.date)} 근무` : '추가 근무 신청', `<form style="display:contents">
       ${!late && r.approver ? `<label class="field">직원<select class="inp" name="user_id">${options(r.people, r.me)}</select></label>` : ''}
-      <label class="field">날짜<input type="date" class="inp" name="date" value="${esc(late?.date || r.today)}"${late ? ' readonly' : ''}></label>
-      <div class="grid g2"><label class="field">시작 시각<input type="time" class="inp" name="from" value="${esc(late?.from || '')}"></label><label class="field">끝 시각<input type="time" class="inp" name="to" value="${esc(late?.to || '')}"></label></div>
-      <label class="field">사유<input class="inp" name="reason" maxlength="300" placeholder="예: 물량이 많아 상차 마무리"></label>
-      <p class="sub" style="margin:0">평일은 정해진 근무가 끝난 뒤의 시간만, 토요일·휴일은 일할 시간 전체를 적어 주세요. 자정을 넘기면 시작한 날짜로 신청합니다.</p></form>`,
+      <label class="field">날짜<input type="date" class="inp" name="date" value="${esc(first?.date || r.today)}"${late ? ' readonly' : ''}></label>
+      <div class="grid g2"><label class="field">시작 시각<input type="time" class="inp" name="from" value="${esc(first?.from || '')}"></label><label class="field">끝 시각<input type="time" class="inp" name="to" value="${esc(first?.to || '')}"></label></div>
+      <label class="field">사유<input class="inp" name="reason" maxlength="300" placeholder="${first && !late ? '예: 급한 입고로 15시부터 작업' : '예: 물량이 많아 상차 마무리'}"></label>
+      <p class="sub" style="margin:0">평일은 근무조가 시작하기 전이나 끝난 뒤의 시간만, 토요일·휴일은 일할 시간 전체를 적어 주세요. 자정을 넘기면 시작한 날짜로 신청합니다.</p></form>`,
     { footer: `<button type="button" class="btn" data-close>닫기</button><button type="button" class="btn primary" data-ok>${direct ? '승인' : '신청'}</button>` });
     const send = async () => {
       const ok = m.el.querySelector('[data-ok]');
