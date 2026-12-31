@@ -23,6 +23,8 @@ class VendorQuoteController
     private const CATEGORIES = ['택배비', '도급비', '인력비', '지게차', '파레트 임대', '창고·보관 임대', '입출고·작업비', '설치비', '시설·장비', '부자재', '시스템', '폐기물 처리', '기타'];
     private const UNITS = ['건', '박스', '개', '파레트', '대/월', '개/월', '평/월', '인/일', '인/월', '시간', '월', '식'];
     private const MAX_ROWS = 300;
+    /** 카테고리마다 단가 하나가 한 줄이라 행보다 많음 (170) */
+    private const MAX_PRICES = 2000;
     private const MAX_FILES = 10;
     private const MAX_BYTES = 15 * 1024 * 1024;
     private const EXTS = ['pdf', 'jpg', 'jpeg', 'png', 'webp', 'heic', 'xlsx', 'xls', 'xlsb', 'xlsm', 'docx', 'doc', 'pptx', 'hwp', 'hwpx'];
@@ -41,6 +43,7 @@ class VendorQuoteController
             'units' => array_values(array_unique(array_merge(self::UNITS, $used('unit')))),
             'items' => $used('item'),
             'specs' => $used('spec'),
+            'kinds' => $used('price_kind'),
             'vendors' => array_values(array_unique(array_merge(
                 array_column(array_filter($partners, fn($p) => $p['is_carrier'] || $p['is_operator'] || $p['is_labor']), 'name'),
                 array_column(Db::all('SELECT DISTINCT vendor_name FROM vendor_quotes WHERE vendor_partner_id IS NULL'), 'vendor_name')
@@ -56,7 +59,7 @@ class VendorQuoteController
         $p = [];
         if ($q = trim((string)$req->query('q', ''))) {
             $like = '%' . addcslashes($q, '%_\\') . '%';
-            $where .= " AND (CONCAT_WS(' ', " . self::VENDOR . ', v.title, v.customer_name, v.memo) LIKE ? OR EXISTS (SELECT 1 FROM vendor_quote_items i WHERE i.quote_id = v.id AND CONCAT_WS(\' \', i.category, i.item, i.spec, i.note) LIKE ?))';
+            $where .= " AND (CONCAT_WS(' ', " . self::VENDOR . ', v.title, v.customer_name, v.memo) LIKE ? OR EXISTS (SELECT 1 FROM vendor_quote_items i WHERE i.quote_id = v.id AND CONCAT_WS(\' \', i.category, i.item, i.spec, i.price_kind, i.note) LIKE ?))';
             array_push($p, $like, $like);
         }
         if (isset(self::STATUSES[$status = (string)$req->query('status', '')])) {
@@ -80,7 +83,7 @@ class VendorQuoteController
     public function lines(Request $req): array
     {
         self::allow();
-        $rows = Db::all('SELECT i.id, i.quote_id, i.category, i.item, i.spec, i.unit, i.price, i.note, v.vat_included, v.quote_date, v.valid_until, v.status, v.title, v.customer_name, ' . self::VENDOR . ' AS vendor
+        $rows = Db::all('SELECT i.id, i.quote_id, i.category, i.item, i.spec, i.price_kind, i.unit, i.price, i.note, v.vat_included, v.quote_date, v.valid_until, v.status, v.title, v.customer_name, ' . self::VENDOR . ' AS vendor
             FROM vendor_quote_items i JOIN vendor_quotes v ON v.id = i.quote_id LEFT JOIN partners p ON p.id = v.vendor_partner_id
             WHERE i.price IS NOT NULL ORDER BY v.quote_date DESC, v.id DESC, i.sort LIMIT 5000');
         return ['items' => array_map(fn($r) => ['id' => (int)$r['id'], 'quote_id' => (int)$r['quote_id'], 'vat_included' => (int)$r['vat_included'],
@@ -93,7 +96,7 @@ class VendorQuoteController
         $v = self::find($req->id());
         $id = (int)$v['id'];
         return ['id' => $id, 'version' => (int)$v['version'], 'vat_included' => (int)$v['vat_included'],
-            'items' => array_map(fn($r) => ['price' => $r['price'] === null ? null : $r['price'] + 0] + $r, Db::all('SELECT category, item, spec, unit, price, note FROM vendor_quote_items WHERE quote_id = ? ORDER BY sort, id', [$id])),
+            'items' => array_map(fn($r) => ['price' => $r['price'] === null ? null : $r['price'] + 0] + $r, Db::all('SELECT category, item, spec, price_kind, unit, price, note FROM vendor_quote_items WHERE quote_id = ? ORDER BY sort, id', [$id])),
             'files' => self::files($id),
         ] + array_intersect_key($v, array_flip(['vendor_name', 'title', 'quote_date', 'valid_until', 'customer_name', 'contact', 'memo', 'status']));
     }
@@ -122,7 +125,7 @@ class VendorQuoteController
             if ((int)($in['version'] ?? 0) !== (int)$v['version']) {
                 throw new HttpException(409, '다른 직원이 먼저 고친 견적입니다. 새로 열어 확인한 뒤 다시 저장하세요.');
             }
-            $before = Db::all('SELECT category, item, spec, unit, price, note FROM vendor_quote_items WHERE quote_id = ? ORDER BY sort, id', [$id]);
+            $before = Db::all('SELECT category, item, spec, price_kind, unit, price, note FROM vendor_quote_items WHERE quote_id = ? ORDER BY sort, id', [$id]);
             Db::update('vendor_quotes', $head + ['version' => (int)$v['version'] + 1, 'updated_by' => Auth::id(), 'updated_at' => date('Y-m-d H:i:s')], $id);
             Db::query('DELETE FROM vendor_quote_items WHERE quote_id = ?', [$id]);
             self::insertItems($id, $rows);
@@ -156,7 +159,7 @@ class VendorQuoteController
         $id = $req->id();
         $v = self::find($id);
         $files = Db::all('SELECT stored_name FROM vendor_quote_files WHERE quote_id = ?', [$id]);
-        $items = Db::all('SELECT category, item, spec, unit, price, note FROM vendor_quote_items WHERE quote_id = ? ORDER BY sort, id', [$id]);
+        $items = Db::all('SELECT category, item, spec, price_kind, unit, price, note FROM vendor_quote_items WHERE quote_id = ? ORDER BY sort, id', [$id]);
         Db::query('DELETE FROM vendor_quotes WHERE id = ?', [$id]);
         foreach ($files as $f) {
             @unlink(self::dir() . '/' . $f['stored_name']);
@@ -251,18 +254,19 @@ class VendorQuoteController
         }
         $head['vendor_partner_id'] = Db::value("SELECT id FROM partners WHERE COALESCE(NULLIF(short_name, ''), name) = ? ORDER BY status = 'active' DESC, id LIMIT 1", [$head['vendor_name']]) ?: null;
         $list = is_array($in['items'] ?? null) ? array_values($in['items']) : [];
-        if (count($list) > self::MAX_ROWS) {
-            throw HttpException::validation(['items' => '한 견적은 ' . self::MAX_ROWS . '행까지 적을 수 있습니다.']);
+        $no = fn($r, int $i) => is_array($r) && is_int($r['row'] ?? null) && $r['row'] > 0 ? $r['row'] : $i + 1; // 화면의 행 번호
+        if (count($list) > self::MAX_PRICES || count(array_unique(array_map($no, $list, array_keys($list)))) > self::MAX_ROWS) {
+            throw HttpException::validation(['items' => '한 견적은 ' . self::MAX_ROWS . '행, 단가 ' . self::MAX_PRICES . '개까지 적을 수 있습니다.']);
         }
         $rows = [];
         foreach ($list as $i => $r) {
+            $at = $no($r, $i) . '번째 행: ';
             $r = is_array($r) ? array_filter($r, 'is_scalar') : [];
-            $row = ['category' => Input::str($r, 'category', 30), 'item' => Input::str($r, 'item', 100), 'spec' => Input::str($r, 'spec', 100), 'unit' => Input::str($r, 'unit', 30), 'price' => null, 'note' => Input::str($r, 'note', 300)];
+            $row = ['category' => Input::str($r, 'category', 30), 'item' => Input::str($r, 'item', 100), 'spec' => Input::str($r, 'spec', 100), 'price_kind' => Input::str($r, 'price_kind', 50), 'unit' => Input::str($r, 'unit', 30), 'price' => null, 'note' => Input::str($r, 'note', 300)];
             $price = str_replace([',', ' ', '원'], '', (string)($r['price'] ?? ''));
-            if ($price === '' && !array_filter(array_diff_key($row, ['category' => 1, 'unit' => 1]))) {
-                continue; // 분류·단위만 남은 빈 행
+            if ($price === '' && !array_filter(array_diff_key($row, ['category' => 1, 'unit' => 1, 'price_kind' => 1]))) {
+                continue; // 분류·단위·카테고리만 남은 빈 행
             }
-            $at = ($i + 1) . '번째 행: ';
             if ($price !== '') {
                 if (!preg_match('/^\d{1,11}(\.\d{1,2})?$/', $price)) {
                     throw HttpException::validation(['items' => $at . '단가에는 0 이상의 숫자만 적을 수 있습니다. 숫자가 아니면 조건 칸에 적어 주세요.']);

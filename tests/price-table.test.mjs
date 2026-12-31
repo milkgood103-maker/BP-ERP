@@ -1,0 +1,28 @@
+// node tests/price-table.test.mjs (금액은 모두 예시)
+import { dropKind, parseHead, parsePrice, readTable, split, toGrid, toItems } from '../www/assets/js/price-table.js';
+let bad = 0;
+const check = (name, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) bad++; console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : ' → ' + JSON.stringify(got)}`); };
+const grid = s => s.split('\n').map(l => l.split('\t'));
+check('단가와 단위', [parsePrice('30  원/매,일'), parsePrice('2,100 원/매'), parsePrice('700'), parsePrice('₩1,500.5'), parsePrice('1,100 * 1,100 * 150'), parsePrice('협의'), parsePrice('')], [{ price: '30', unit: '매,일' }, { price: '2100', unit: '매' }, { price: '700', unit: '' }, { price: '1500.5', unit: '' }, null, null, null]);
+check('머리글의 단위', [parseHead('구내용(원/매,일)'), parseHead('규격 ( mm )')], [{ name: '구내용', unit: '매,일' }, { name: '규격 ( mm )', unit: '' }]);
+const t = readTable(grid('유형\t규격 ( mm )\t구내용\t수송용\t입고/반납 운반비\t비 고\nA1\t1,100 * 1,100\t10 원/매,일\t1,000 원/매\t200 원/매\t100매 기준, 이하 실비\nB2\t1,200 * 1,000\t20 원/매,일\t2,000 원/매\t\t'));
+check('카테고리 셋', t.kinds, [{ name: '구내용', unit: '매,일' }, { name: '수송용', unit: '매' }, { name: '입고/반납 운반비', unit: '매' }]);
+check('행', t.rows.map(r => [r.item, r.spec, r.prices.join('/'), r.note]), [['A1', '1,100 * 1,100', '10/1000/200', '100매 기준, 이하 실비'], ['B2', '1,200 * 1,000', '20/2000', '']]);
+check('단가가 하나인 표', readTable(grid('품목\t규격\t단위\t단가\t비고\n리치\t2톤\t대/월\t500,000\t정비')), { kinds: [], rows: [{ item: '리치', spec: '2톤', unit: '대/월', price: '500000', note: '정비', prices: [] }] });
+check('모르는 열은 조건으로, 수량은 단가가 아님', readTable(grid('품목\t단가\t원산지\t최소수량\n박스\t300\t국내\t500')).rows[0].note, '원산지: 국내, 최소수량: 500');
+check('이름이 단가로 끝나는 열이 둘', readTable(grid('품목\t구내용 단가\t수송용 단가\nA\t10\t20')).kinds.map(k => k.name), ['구내용 단가', '수송용 단가']);
+check('구분만 있으면 품목', readTable(grid('구분\t보관\t하역\nA\t1000\t500')).rows[0].item, 'A');
+check('머리글이 없으면 읽지 않음', [readTable(grid('파레트 임대\tKPP\t1100\t개/월\t2,400원\t최소\n파레트 임대\tAJ\t1200\t개/월\t2600\t')), readTable(grid('가\t나\n다\t라')), readTable(grid('품목\t규격'))], [null, null, null]);
+const saved = toItems(t.kinds, t.rows.map(r => ({ category: '파레트', item: r.item, spec: r.spec, note: r.note, p0: r.prices[0], p1: r.prices[1], p2: r.prices[2] })));
+check('저장할 줄', saved.map(x => [x.row, x.item, x.price_kind, x.unit, x.price]), [[1, 'A1', '구내용', '매,일', '10'], [1, 'A1', '수송용', '매', '1000'], [1, 'A1', '입고/반납 운반비', '매', '200'], [2, 'B2', '구내용', '매,일', '20'], [2, 'B2', '수송용', '매', '2000']]);
+const back = toGrid(saved);
+check('다시 열기', [back.kinds, back.rows.length, back.rows[1].p1, back.rows[1].p2], [t.kinds, 2, '2000', undefined]);
+check('다시 저장해도 같음', toItems(back.kinds, back.rows), saved);
+check('카테고리 없는 견적은 그대로', toGrid([{ item: 'a', unit: '건', price: 1, price_kind: null }]), { kinds: [], rows: [{ item: 'a', unit: '건', price: 1 }] });
+check('단가 없는 행도 남음', toGrid([{ item: 'a', price_kind: '구내용', unit: '매', price: 1 }, { item: 'b', price_kind: null, unit: null, price: null, note: '협의' }]).rows.length, 2);
+const s = split([{ item: 'a', unit: '건', price: 1 }, { item: 'b', unit: '월', price: 2 }, { item: 'c' }]);
+check('처음 나눌 때 단위마다', [s.kinds.map(k => k.unit), s.rows], [['건', '월'], [{ item: 'a', p0: 1 }, { item: 'b', p1: 2 }, { item: 'c' }]]);
+const d = dropKind(t.kinds, back.rows, 0);
+check('하나 빼면 당겨짐', [d.kinds.length, d.rows[0].p0, d.rows[0].p1, d.rows[1].p1], [2, '1000', '200', undefined]);
+check('마지막을 빼면 단가 하나로', dropKind([{ name: 'x', unit: '매' }], [{ item: 'a', p0: 5 }], 0), { kinds: [], rows: [{ item: 'a', unit: '매', price: 5 }] });
+process.exit(bad ? 1 : 0);

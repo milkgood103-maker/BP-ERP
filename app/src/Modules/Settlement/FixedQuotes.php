@@ -24,14 +24,14 @@ class FixedQuotes
         $me = Db::one('SELECT id, name, short_name, biz_no FROM partners WHERE id = ?', [$pid]) ?? throw new HttpException(404, '거래처가 없습니다.');
         $names = array_filter([self::plain($me['name']), self::plain($me['short_name'])], 'strlen');
         $items = [];
-        foreach (Db::all("SELECT i.id, i.quote_id, i.category, i.item, i.spec, i.unit, i.price, i.note, v.vat_included, v.quote_date, v.valid_until, v.status, v.vendor_partner_id, v.vendor_name,
+        foreach (Db::all("SELECT i.id, i.quote_id, i.category, i.item, i.spec, i.price_kind, i.unit, i.price, i.note, v.vat_included, v.quote_date, v.valid_until, v.status, v.vendor_partner_id, v.vendor_name,
                 COALESCE(NULLIF(p.short_name, ''), p.name, v.vendor_name) AS vendor, p.name AS full_name, p.biz_no
             FROM vendor_quote_items i JOIN vendor_quotes v ON v.id = i.quote_id LEFT JOIN partners p ON p.id = v.vendor_partner_id
             WHERE i.price IS NOT NULL AND v.status <> 'rejected' ORDER BY v.quote_date DESC, v.id DESC, i.sort LIMIT 5000") as $r) {
             $mine = (int)$r['vendor_partner_id'] === $pid || ($me['biz_no'] && $me['biz_no'] === $r['biz_no'])
                 || in_array(self::plain($r['full_name'] ?? $r['vendor_name']), $names, true);
             $items[] = ['id' => (int)$r['id'], 'quote_id' => (int)$r['quote_id'], 'ref' => self::ref($r), 'mine' => $mine, 'vat_included' => (int)$r['vat_included'],
-                'price' => $r['vat_included'] ? (int)round($r['price'] / 1.1) : $r['price'] + 0] + array_intersect_key($r, array_flip(['vendor', 'category', 'item', 'spec', 'unit', 'note', 'quote_date', 'valid_until', 'status']));
+                'price' => $r['vat_included'] ? (int)round($r['price'] / 1.1) : $r['price'] + 0] + array_intersect_key($r, array_flip(['vendor', 'category', 'item', 'spec', 'price_kind', 'unit', 'note', 'quote_date', 'valid_until', 'status']));
         }
         return ['items' => $items] + $this->links($pid);
     }
@@ -49,7 +49,7 @@ class FixedQuotes
         $id = Input::int($in, 'item_id');
         $ref = '';
         if ($id) {
-            $r = Db::one('SELECT i.category, i.item, i.spec, i.unit, v.vendor_partner_id, v.vendor_name FROM vendor_quote_items i JOIN vendor_quotes v ON v.id = i.quote_id WHERE i.id = ?', [$id])
+            $r = Db::one('SELECT i.category, i.item, i.spec, i.price_kind, i.unit, v.vendor_partner_id, v.vendor_name FROM vendor_quote_items i JOIN vendor_quotes v ON v.id = i.quote_id WHERE i.id = ?', [$id])
                 ?? throw new HttpException(409, '그 사이 견적이 바뀌었습니다. 창을 닫았다가 다시 골라 주세요.');
             $ref = self::ref($r);
         }
@@ -67,10 +67,11 @@ class FixedQuotes
         return ['links' => (object)array_column(Db::all('SELECT line_key, quote_ref FROM fixed_cost_quotes WHERE partner_id = ?', [$pid]), 'quote_ref', 'line_key')];
     }
 
+    /** 카테고리(170)는 있을 때만 넣어, 전에 골라 둔 견적의 표시가 바뀌지 않게 함 */
     private static function ref(array $r): string
     {
         $who = $r['vendor_partner_id'] ? '#' . (int)$r['vendor_partner_id'] : self::plain($r['vendor_name']);
-        return md5(implode('|', [$who, ...array_map(fn($k) => mb_strtolower(preg_replace('/\s+/u', '', (string)$r[$k])), ['category', 'item', 'spec', 'unit'])]));
+        return md5(implode('|', [$who, ...array_map(fn($k) => mb_strtolower(preg_replace('/\s+/u', '', (string)$r[$k])), ['category', 'item', 'spec', 'unit', ...((string)$r['price_kind'] === '' ? [] : ['price_kind'])])]));
     }
 
     private static function plain(?string $s): string

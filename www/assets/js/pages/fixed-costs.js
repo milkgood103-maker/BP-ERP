@@ -181,7 +181,7 @@ function bill(b, quotes, reload, reopen) {
   }
   const link = async (l, item_id) => {
     const all = rows.map(x => withSpec(x, layout)), keys = linkKeys(l, all);
-    if (!keys) throw new Error('같은 품목명인데 금액이 다른 줄이 있습니다. S/N을 먼저 적으면 대마다 다른 견적과 맞출 수 있습니다.');
+    if (!keys) throw new Error('같은 품목명인데 금액이 다른 줄이 있습니다. S/N을 적거나, 파레트처럼 단가 카테고리가 나뉜 것은 품목명에 구내용·수송용을 함께 적으면 따로 맞출 수 있습니다.');
     // 이름으로 기억할 때는 전에 S/N 으로 따로 고른 것을 지워 하나로
     const byName = keys[0] === lineKey(l), todo = byName ? [[keys[0], item_id], ...keys.slice(1).filter(k => k in quotes.links).map(k => [k, null])] : keys.map(k => [k, item_id]);
     for (const [line_key, id] of todo) quotes.links = (await api('/fixed-costs/quotes', { method: 'PUT', body: { partner_id: b.partner_id, line_key, item_id: id } })).links;

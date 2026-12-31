@@ -30,7 +30,8 @@ export function groupQuotes(items, ym) {
     const past = list.filter(x => x.quote_date <= `${ym}-31`), pool = past.length ? past : list;
     const date = pool.reduce((a, x) => past.length ? (x.quote_date > a ? x.quote_date : a) : (x.quote_date < a ? x.quote_date : a), pool[0].quote_date);
     const quote = pool.find(x => x.quote_date === date).quote_id, rows = pool.filter(x => x.quote_id === quote);
-    return { ...rows[0], rows, expired: !!rows[0].valid_until && rows[0].valid_until < `${ym}-01`, later: !past.length };
+    // 단가 카테고리(구내용·수송용 등)는 규격 뒤에 붙여 이름·검색·비슷한 정도에 함께 쓰임
+    return { ...rows[0], base: rows[0].spec, spec: [rows[0].spec, rows[0].price_kind].filter(Boolean).join(' · '), rows, expired: !!rows[0].valid_until && rows[0].valid_until < `${ym}-01`, later: !past.length };
   });
 }
 
@@ -42,8 +43,10 @@ export function score(l, g) {
 }
 /** 저절로 맞출 것: 이 업체의 견적 가운데 구분·낱말이 같은 것이 꼭 하나일 때만. 정산서에는 단위 칸이 없어(메모, 12-31) 단위는 보지 않음 */
 function auto(l, groups) {
-  const a = words(l.item, l.category).sort().join('|');
-  const list = groups.filter(g => g.mine && sameCategory(l.category, g.category) && words(`${g.item} ${g.spec ?? ''}`, g.category).sort().join('|') === a);
+  const a = words(l.item, l.category).sort().join('|'), memo = flat([l.unit, l.note].filter(Boolean).join(' '));
+  // 카테고리가 있는 견적은 정산서의 품목명이나 메모·비고에 그 카테고리가 적혀 있을 때만. 규격은 안 적혀 있어도 됨
+  const names = g => (g.price_kind ? [[g.item, g.base, g.price_kind], [g.item, g.price_kind], ...(memo.includes(flat(g.price_kind)) ? [[g.item, g.base], [g.item]] : [])] : [[g.item, g.spec]]).map(t => words(t.filter(Boolean).join(' '), g.category).sort().join('|'));
+  const list = groups.filter(g => g.mine && sameCategory(l.category, g.category) && names(g).includes(a));
   const now = price(l), fits = g => g.rows.some(x => x.price === now);
   // 이름은 맞아도 단가가 다르고, 단가가 꼭 맞는 다른 견적이 있으면 직원이 고름
   if (list.length === 1 && now != null && !fits(list[0]) && groups.some(g => g.mine && sameCategory(l.category, g.category) && fits(g))) return null;

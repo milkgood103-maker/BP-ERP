@@ -35,4 +35,10 @@ check('기억: 단가가 모두 같으면 이름으로', linkKeys(u('A', 1), [u(
 check('기억: 단가가 다르면 같은 단가의 S/N 으로', linkKeys(u('A', 1), [u('A', 1), u('B', 1), u('C', 2)]), [`${key2}|#a`, `${key2}|#b`]);
 check('기억: 단가가 다른데 S/N 이 없으면 못 나눔', linkKeys(u('', 1), [u('', 1), u('C', 2)]), null);
 check('S/N 으로 고른 것이 이름보다 먼저', run(u('A', 380000), [q('a', 410000), q('b', 380000)], { [key2]: 'a', [`${key2}|#a`]: 'b' }), ['match', 380000, 0]);
+const pal = (ref, price_kind, price) => q(ref, price, { category: '파레트 임대', item: 'A1', spec: '1100*1100', price_kind, unit: '매' }), three = [pal('a', '구내용', 10), pal('b', '수송용', 1000), pal('c', '입고/반납 운반비', 200)];
+const pl = (item, price, x = {}) => ({ category: '파레트', item, price, tax: 'add', ...x });
+check('카테고리: 품목명에 적힌 것과 맞음', [run(pl('A1 수송용', 1100), three), run(pl('A1 1100*1100 구내용', 10), three), run(pl('A1 입고/반납 운반비', 150), three)], [['match', 1000, 100], ['match', 10, 0], ['match', 200, -50]]);
+check('카테고리: 메모에 적혀도 맞음', run(pl('A1', 1100, { unit: '수송용' }), three), ['match', 1000, 100]);
+check('카테고리: 어느 것인지 모르면 직원이 고름', run(pl('A1', 1100), three), ['pick', undefined, undefined]);
+check('카테고리: 이름에 함께 보임', groupQuotes(three, '2026-12').map(x => x.spec), ['1100*1100 · 구내용', '1100*1100 · 수송용', '1100*1100 · 입고/반납 운반비']);
 process.exit(bad ? 1 : 0);

@@ -9,8 +9,8 @@ export async function editCurrent(x, done) {
   let source = x.source || '';
   const inp = (name, label, list, more = '') => `<label class="field">${label}<input class="inp" name="${name}" value="${esc(x[name] ?? '')}" autocomplete="off" ${list ? `list="${list}"` : ''} ${more}></label>`;
   const m = modal(x.id ? '현재 운영 단가 고치기' : '현재 운영 단가 적기', `<form data-f onsubmit="return false" style="display:flex;flex-direction:column;gap:16px">
-      <div class="grid g2">${inp('category', '분류', 'vq-category', 'maxlength="30"')}${inp('item', '품목', 'vq-item', 'maxlength="100"')}${inp('spec', '규격', 'vq-spec', 'maxlength="100"')}${inp('unit', '단위', 'vq-unit', 'maxlength="30"')}</div>
-      <span class="sub">받은 견적과 분류·품목·규격·단위가 같아야 비교됩니다.</span>
+      <div class="grid g2">${inp('category', '분류', 'vq-category', 'maxlength="30"')}${inp('item', '품목', 'vq-item', 'maxlength="100"')}${inp('spec', '규격', 'vq-spec', 'maxlength="100"')}${inp('price_kind', '단가 카테고리 (있으면)', 'vq-kind', 'maxlength="50" placeholder="예: 구내용, 수송용"')}${inp('unit', '단위', 'vq-unit', 'maxlength="30"')}</div>
+      <span class="sub">받은 견적과 분류·품목·규격·카테고리·단위가 같아야 비교됩니다.</span>
       <div class="box"><div class="bh"><span style="flex:1">ERP에 있는 단가에서 고르기 <span class="sub">그 화면에서 단가를 고치면 여기도 따라 바뀝니다</span></span></div>
         <div style="padding:12px 14px;display:flex;flex-direction:column;gap:8px"><div data-picked></div><input class="inp sm" data-find placeholder="협력사, 고객사, 품목으로 찾기" aria-label="ERP 단가 찾기"><div data-found style="max-height:190px;overflow:auto"></div></div></div>
       <div class="grid g2">${inp('vendor_name', '현재 협력사', 'vq-vendor', 'maxlength="100"')}<label class="field">현재 단가 (부가세 별도)<input class="inp num" name="price" inputmode="decimal" value="${esc(comma(x.price))}" autocomplete="off"></label>
@@ -44,7 +44,7 @@ export async function editCurrent(x, done) {
   const send = async (b, go, text) => { b.disabled = true; try { await go(); m.close(); toast(text); await done(); } catch (e) { b.disabled = false; e.fields ? showErrors(f, e) : fail(e); } };
   m.el.querySelector('[data-ok]').onclick = e => {
     const body = { source };
-    for (const k of ['category', 'item', 'spec', 'unit', 'place', 'vendor_name', 'price', 'qty', 'note']) body[k] = el(k).value;
+    for (const k of ['category', 'item', 'spec', 'price_kind', 'unit', 'place', 'vendor_name', 'price', 'qty', 'note']) body[k] = el(k).value;
     send(e.currentTarget, () => api(x.id ? `/vendor-currents/${x.id}` : '/vendor-currents', { method: x.id ? 'PUT' : 'POST', body }), '현재 운영 단가를 저장했습니다.');
   };
   m.el.querySelector('[data-del]')?.addEventListener('click', e => { if (confirm('이 현재 운영 단가를 지울까요? 받은 견적은 그대로 남습니다.')) send(e.currentTarget, () => api(`/vendor-currents/${x.id}`, { method: 'DELETE' }), '지웠습니다.'); });

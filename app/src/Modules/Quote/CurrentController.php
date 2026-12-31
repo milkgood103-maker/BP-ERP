@@ -35,7 +35,7 @@ class CurrentController
         $rows = Db::all('SELECT * FROM vendor_currents ORDER BY category, item, spec, place, id');
         $src = array_filter(array_column($rows, 'source')) ? self::candidates() : [];
         return array_map(function ($r) use ($src) {
-            $out = ['id' => (int)$r['id'], 'qty' => $r['qty'] === null ? null : $r['qty'] + 0] + array_intersect_key($r, array_flip(['category', 'item', 'spec', 'unit', 'place', 'note']));
+            $out = ['id' => (int)$r['id'], 'qty' => $r['qty'] === null ? null : $r['qty'] + 0] + array_intersect_key($r, array_flip(['category', 'item', 'spec', 'price_kind', 'unit', 'place', 'note']));
             $kind = self::kind($r['source']);
             if ($kind && !Auth::can(self::PERMS[$kind])) {
                 return $out + ['hidden' => true, 'source_name' => self::NAMES[$kind]];
@@ -77,7 +77,7 @@ class CurrentController
     private static function validate(array $in, ?array $old): array
     {
         $in = array_filter($in, 'is_scalar');
-        $d = ['category' => Input::str($in, 'category', 30), 'item' => Input::str($in, 'item', 100), 'spec' => Input::str($in, 'spec', 100), 'unit' => Input::str($in, 'unit', 30),
+        $d = ['category' => Input::str($in, 'category', 30), 'item' => Input::str($in, 'item', 100), 'spec' => Input::str($in, 'spec', 100), 'price_kind' => Input::str($in, 'price_kind', 50), 'unit' => Input::str($in, 'unit', 30),
             'place' => Input::str($in, 'place', 100), 'vendor_name' => Input::str($in, 'vendor_name', 100), 'note' => Input::str($in, 'note', 300), 'source' => Input::str($in, 'source', 50)];
         foreach (['price' => '단가', 'qty' => '월 사용량'] as $k => $label) {
             $n = str_replace([',', ' ', '원'], '', (string)($in[$k] ?? ''));
@@ -99,8 +99,8 @@ class CurrentController
             }
         }
         Input::required($d, ['category' => '분류', 'item' => '품목', 'vendor_name' => '현재 협력사', 'price' => '현재 단가']);
-        $key = fn(array $x) => implode('|', array_map(fn($k) => mb_strtolower((string)preg_replace('/\s+/u', '', (string)$x[$k])), ['category', 'item', 'spec', 'unit', 'place']));
-        foreach (Db::all('SELECT id, category, item, spec, unit, place FROM vendor_currents') as $r) {
+        $key = fn(array $x) => implode('|', array_map(fn($k) => mb_strtolower((string)preg_replace('/\s+/u', '', (string)$x[$k])), ['category', 'item', 'spec', 'price_kind', 'unit', 'place']));
+        foreach (Db::all('SELECT id, category, item, spec, price_kind, unit, place FROM vendor_currents') as $r) {
             if ((int)$r['id'] !== (int)($old['id'] ?? 0) && $key($r) === $key($d)) {
                 throw HttpException::validation(['place' => '같은 품목의 현재 단가가 이미 있습니다. 센터나 고객사마다 다르면 적용처를 다르게 적어 주세요.']);
             }

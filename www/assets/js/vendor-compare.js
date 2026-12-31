@@ -4,10 +4,10 @@ import { api, can, esc, fail, today, won } from './core.js';
 const key = s => String(s ?? '').replace(/\s+/g, '').toLowerCase();
 export const expired = x => !!x.valid_until && x.valid_until < today();
 
-const groupKey = x => [x.category, x.item, x.spec, x.unit].map(key).join('|');
+const groupKey = x => [x.category, x.item, x.spec, x.price_kind, x.unit].map(key).join('|');
 
 /**
- * 같은 분류·품목·규격·단위끼리 묶음. 협력사마다 가장 최근 견적의 단가만 쓰고, 그 앞 견적의 단가는 prev 로.
+ * 같은 분류·품목·규격·단가 카테고리·단위끼리 묶음. 협력사마다 가장 최근 견적의 단가만 쓰고, 그 앞 견적의 단가는 prev 로.
  * 최저가는 유효기한이 지나지 않은 단가 가운데서 (모두 지났으면 없음). lines 는 최근 견적부터 옴.
  * currents = 현재 운영 단가. extra 에 맞는 것은 받은 견적이 없어도 묶음으로 나옴
  */
@@ -25,7 +25,7 @@ export function groupLines(lines, currents = [], extra = () => false) {
     const valid = rows.filter(x => !expired(x)).map(x => x.price);
     const low = valid.length ? Math.min(...valid) : null;
     rows.sort((a, b) => expired(a) - expired(b) || a.price - b.price);
-    return { category: g.category, item: g.item, spec: g.spec, unit: g.unit, low, many: g.vendors.size > 1, rows, currents: g.currents };
+    return { category: g.category, item: g.item, spec: g.spec, price_kind: g.price_kind, unit: g.unit, low, many: g.vendors.size > 1, rows, currents: g.currents };
   }).sort((a, b) => a.category.localeCompare(b.category, 'ko') || a.item.localeCompare(b.item, 'ko', { numeric: true }) || String(a.spec ?? '').localeCompare(String(b.spec ?? ''), 'ko', { numeric: true }));
 }
 
@@ -76,7 +76,7 @@ const versus = (x, currents) => currents.filter(c => !c.hidden).map(c => {
 
 /** 비교 표. use: 견적 등록에서 단가를 원가로 넣는 버튼, edit: 현재 운영 단가를 적고 고치는 버튼 */
 export function compareTable(groups, { use = false, edit = false } = {}) {
-  const row = (g, i, cells, cls = '') => `<tr class="${i ? '' : 'g0'} ${cls}">${i ? '' : (n => `<td rowspan="${n}"><span class="tag">${esc(g.category)}</span></td><td rowspan="${n}" class="wrap"><div class="stack"><b>${esc(g.item)}</b>${g.spec ? `<span class="sub">${esc(g.spec)}</span>` : ''}</div></td><td rowspan="${n}">${esc(g.unit || '—')}</td>`)(g.currents.length + g.rows.length)}${cells}</tr>`;
+  const row = (g, i, cells, cls = '') => `<tr class="${i ? '' : 'g0'} ${cls}">${i ? '' : (n => `<td rowspan="${n}"><span class="tag">${esc(g.category)}</span></td><td rowspan="${n}" class="wrap"><div class="stack"><b>${esc(g.item)}</b>${g.spec ? `<span class="sub">${esc(g.spec)}</span>` : ''}${g.price_kind ? `<span><span class="pill">${esc(g.price_kind)}</span></span>` : ''}</div></td><td rowspan="${n}">${esc(g.unit || '—')}</td>`)(g.currents.length + g.rows.length)}${cells}</tr>`;
   return `<table class="t vq-cmp"><thead><tr><th>분류</th><th>품목 · 규격</th><th>단위</th><th>협력사</th><th class="r">단가 (부가세 별도)</th><th class="r">현재 운영 대비</th><th class="r">최저가 대비</th><th class="r">이전 단가</th><th>견적일 · 유효기한</th><th>조건</th>${use ? '<th></th>' : ''}</tr></thead><tbody>
     ${groups.map((g, gi) => g.currents.map((c, i) => row(g, i, c.hidden
       ? `<td><span class="pill navy">현재</span></td><td colspan="6"><span class="sub">${esc(c.source_name)} 단가를 볼 수 있는 직원에게만 보입니다${c.place ? ` · ${esc(c.place)}` : ''}</span></td>${use ? '<td></td>' : ''}`
@@ -95,17 +95,18 @@ export function compareTable(groups, { use = false, edit = false } = {}) {
     }).join('')).join('')}</tbody></table>`;
 }
 
-export const matches = (x, q) => !q || [x.vendor, x.category, x.item, x.spec, x.unit, x.note, x.title, x.customer_name].join(' ').toLowerCase().includes(q.toLowerCase());
+export const matches = (x, q) => !q || [x.vendor, x.category, x.item, x.spec, x.price_kind, x.unit, x.note, x.title, x.customer_name].join(' ').toLowerCase().includes(q.toLowerCase());
 
 /** 견적 항목마다 먼저 보여 줄 분류. 여기 없는 분류도 [분류]에서 고르면 나옴 */
 const RELATED = { parcel: ['택배비'], install: ['설치비', '인력비'], handling: ['입출고·작업비', '도급비', '인력비', '지게차'], storage: ['창고·보관 임대', '파레트 임대', '지게차', '시설·장비'] };
 /** 원가 칸이 있는 항목: 협력사 단가 → 새 행. 협력사 이름과 단가는 직원만 보는 원가 칸에만 들어감 */
+const named = x => [x.item, x.price_kind].filter(Boolean).join(' ');
 const TO_ROW = {
   parcel: x => ({ size: String(x.spec || x.item).match(/\d+/)?.[0], courier: x.vendor, cost: Math.round(x.price) }),
-  install: x => ({ item: x.item, spec: x.spec, team: Math.round(x.price) }),
-  handling: x => ({ load: x.item, basis: x.spec || x.unit, sub: Math.round(x.price) }),
-  transport: x => ({ dest: x.item, ton: x.spec, haul1: x.vendor, haul1_price: Math.round(x.price) }),
-  as: x => ({ item: x.item, type: x.spec, price: Math.round(x.price) }),
+  install: x => ({ item: named(x), spec: x.spec, team: Math.round(x.price) }),
+  handling: x => ({ load: named(x), basis: x.spec || x.unit, sub: Math.round(x.price) }),
+  transport: x => ({ dest: named(x), ton: x.spec, haul1: x.vendor, haul1_price: Math.round(x.price) }),
+  as: x => ({ item: named(x), type: x.spec, price: Math.round(x.price) }),
 };
 
 /** 견적 등록 화면의 참조 상자. 화면을 다시 그려도 고른 분류·검색은 그대로. 원가 권한이 없거나 아직 표(135)가 없으면 아무것도 안 그림 */
