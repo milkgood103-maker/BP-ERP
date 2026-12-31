@@ -13,6 +13,18 @@ export async function readCapture() {
   return got;
 }
 
+const MIMES = { 'image/jpeg': ['JPG', /\.(jpe?g|jfif)$/], 'image/png': ['PNG', /\.png$/], 'image/webp': ['WEBP', /\.webp$/], 'application/pdf': ['PDF', /\.pdf$/] };
+const parts = accept => (accept || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
+/** 파일 칸의 accept 에 맞는지. 확장자(.pdf)와 형식(image/png, image/*) 모두 봄 (12-31: 형식으로 적은 사진을 끌어다 놓으면 거절하던 오류) */
+export function accepts(accept, file) {
+  const list = parts(accept), name = file.name.toLowerCase(), type = (file.type || '').toLowerCase();
+  return !list.length || list.some(x => x.startsWith('.') ? name.endsWith(x) : x.endsWith('/*') ? type.startsWith(x.slice(0, -1)) : type === x || !!MIMES[x]?.[1].test(name));
+}
+/** 받는 형식을 읽기 쉽게: JPG, PNG, PDF … */
+export const acceptText = accept => [...new Set(parts(accept).map(x => x === 'image/*' ? '사진' : MIMES[x]?.[0] || (x.startsWith('.') ? x.slice(1).toUpperCase().replace(/^(JPEG|JFIF)$/, 'JPG') : '')).filter(Boolean))].join(', ');
+/** 받을 수 없는 파일이 있을 때의 안내. 예전 엑셀 안내는 .xls 를 놓았고 그 칸이 .xls 를 받지 않을 때만 */
+export const refuse = (accept, files) => `${acceptText(accept)} 파일만 올릴 수 있습니다.${parts(accept).includes('.xlsx') && files.some(f => /\.xls$/i.test(f.name) && !accepts(accept, f)) ? ' 예전 엑셀(.xls)은 .xlsx로 저장한 뒤 놓아 주세요.' : ''}`;
+
 /**
  * 탐색기에서 파일을 끌어다 화면에 놓으면 그 화면의 파일 칸에 넣음 (12-24 사용자).
  * 고른 것과 똑같이 change 로 이어지므로 화면마다 따로 만들 것이 없음. 파일 칸이 하나일 때만 받고, 창이 떠 있으면 맨 위 창의 칸.
@@ -31,11 +43,9 @@ export function initDropFile() {
     if (cover) return;
     cover = document.createElement('div');
     cover.className = 'drop-cover';
-    cover.innerHTML = `<b>여기에 파일을 놓으세요</b>${input.accept ? `<span>${esc(kinds(input))}</span>` : ''}`;
+    cover.innerHTML = `<b>여기에 파일을 놓으세요</b>${input.accept ? `<span>${esc(acceptText(input.accept))}</span>` : ''}`;
     document.body.append(cover);
   };
-  const exts = input => input.accept.split(',').map(x => x.trim().toLowerCase()).filter(x => x.startsWith('.'));
-  const kinds = input => exts(input).join(', ');
 
   document.addEventListener('dragover', e => {
     if (!hasFile(e)) return;
@@ -53,8 +63,7 @@ export function initDropFile() {
     const input = target(), files = [...e.dataTransfer.files];
     if (!input || !files.length) return;
     if (files.length > 1 && !input.multiple) { toast('파일은 하나씩 놓아 주세요.', true); return; }
-    const ok = exts(input);
-    if (ok.length && files.some(f => !ok.some(x => f.name.toLowerCase().endsWith(x)))) { toast(`${ok.join(', ')} 파일만 올릴 수 있습니다.${ok.includes('.xlsx') ? ' 예전 엑셀(.xls)은 .xlsx로 저장한 뒤 놓아 주세요.' : ''}`, true); return; }
+    if (files.some(f => !accepts(input.accept, f))) { toast(refuse(input.accept, files), true); return; }
     const data = new DataTransfer();
     files.forEach(f => data.items.add(f));
     input.files = data.files;

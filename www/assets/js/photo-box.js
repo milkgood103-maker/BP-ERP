@@ -7,6 +7,9 @@ export const photoCount = x => `${x.photos ? `${x.photos}장` : x.files ? '' : '
 
 const MAX_PHOTOS = 10, MAX_FILES = 10, MAX_MB = 10;
 const PHOTO = ['image/jpeg', 'image/png', 'image/webp'], DOCS = ['pdf', 'xlsx', 'xls', 'docx', 'doc', 'hwp', 'hwpx', 'pptx', 'ppt', 'csv', 'txt']; // 서버 Photos::DOCS 와 같게
+const PHOTO_EXT = ['jpg', 'jpeg', 'jfif', 'png', 'webp'], ext = f => f.name.split('.').pop().toLowerCase(); // 컴퓨터에 따라 형식(type)이 비거나 다르게 와서 확장자도 봄
+const isPhoto = f => PHOTO.includes(f.type) || (PHOTO_EXT.includes(ext(f)) && !DOCS.some(x => f.type.endsWith(`/${x}`)));
+const ACCEPT = [...PHOTO, ...[...PHOTO_EXT, ...DOCS].map(x => `.${x}`)].join(',');
 const size = n => n < 1048576 ? `${Math.max(1, Math.round(n / 1024))}KB` : `${(n / 1048576).toFixed(1)}MB`;
 /** 카페24가 한 사무실에서 1분 80회 넘게 접속하면 막으므로, 올리는 접속은 최근 1분에 40회까지만. 창을 닫았다 열어도 이어서 셈 */
 const sentAt = [];
@@ -34,15 +37,16 @@ async function toJpg(file, max, quality) {
 }
 /**
  * 사진과 파일 (설치팀 12-30, 직원·거래처 12-31 사용자). 사진 10장은 줄여서 작은 그림으로, 파일 10개는 원본 그대로 이름으로 보임. 고르면 바로 저장.
+ * at 이 없으면 아직 등록 전(12-31 사용자): 고른 것을 창에 들고 있다가 저장한 뒤 flush(주소)로 올림.
  * at = 목록·올리기 주소, one = 사진 하나의 주소. 올리고 지울 수 있는지(edits)는 서버가 알려 줌. 창 오른쪽에서 등록·크게 보기·전체/선택 내려받기. 사진 원본과 파일은 눌렀을 때만 받음
  */
 export function photoBox(box, { name: owner, at: path, one, tip = '' }, lock) {
-  const me = { changed: false, busy: false, stop: () => { live = false; document.removeEventListener('paste', paste); Object.values(big).forEach(x => URL.revokeObjectURL(x)); } };
-  let live = true, items = null, hidden = 0, edits = false, note = '';
+  const me = { changed: false, busy: false, waiting: () => path ? 0 : items.length, flush, stop: () => { live = false; document.removeEventListener('paste', paste); Object.values(big).forEach(x => URL.revokeObjectURL(x)); } };
+  let live = true, items = path ? null : [], hidden = 0, edits = !path, note = '', seq = 0;
   const photos = () => items.filter(p => !p.name), docs = () => items.filter(p => p.name), put = r => { items = r.items; hidden = r.hidden; edits = r.edits; };
   const big = {};
   const picked = new Set();
-  const src = async id => big[id] ||= URL.createObjectURL(await (await api(`${one}/${id}`, { raw: true })).blob());
+  const src = async id => big[id] ||= URL.createObjectURL(items.find(p => p.id === id)?.file || await (await api(`${one}/${id}`, { raw: true })).blob());
   /** 크게 보기. 옆 사진은 넘길 때 하나씩 받음 */
   const show = async id => {
     const b = document.createElement('div'), list = photos(), many = list.length > 1;
@@ -90,24 +94,25 @@ export function photoBox(box, { name: owner, at: path, one, tip = '' }, lock) {
     const n = items?.length || 0, P = items ? photos() : [], D = items ? docs() : [], room = P.length < MAX_PHOTOS || D.length < MAX_FILES;
     for (const id of picked) if (!items?.some(p => p.id === id)) picked.delete(id);
     const top = box.querySelector('.cf-list')?.scrollTop || 0;
-    box.innerHTML = `<div class="cp-h"><b>사진·파일</b>${edits && items && room && !me.busy ? `<label class="btn sm primary">${icon.plus}사진·파일 등록<input type="file" accept="${[...PHOTO, ...DOCS.map(x => `.${x}`)].join(',')}" multiple hidden></label>` : ''}</div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><button type="button" class="btn sm" data-get-all${me.busy || !n ? ' disabled' : ''}>${icon.down}전체 다운로드</button><button type="button" class="btn sm" data-get disabled>${icon.down}선택 다운로드</button></div>
-      <div style="display:flex;justify-content:space-between;gap:8px"><span class="sub" data-num>${items ? `사진 ${P.length}/${MAX_PHOTOS}장${edits ? ` · 파일 ${D.length}/${MAX_FILES}개` : hidden ? ` · 파일 ${hidden}개` : ''}` : ''}</span>${n ? '<label class="ck"><input type="checkbox" data-all> 모두 고르기</label>' : ''}</div>
-      ${P.length ? `<div class="cp-list">${P.map((p, i) => `<div class="cp"><button type="button" class="cp-see" data-see="${p.id}" aria-label="사진 ${i + 1} 크게 보기">${p.thumb ? `<img src="data:image/jpeg;base64,${esc(p.thumb)}" alt="">` : '보기'}</button><label class="cp-ck"><input type="checkbox" data-pick="${p.id}" aria-label="사진 ${i + 1} 고르기"${picked.has(p.id) ? ' checked' : ''}></label>${me.busy || !edits ? '' : `<button type="button" class="cp-x" data-del="${p.id}" aria-label="사진 ${i + 1} 지우기">×</button>`}</div>`).join('')}</div>` : ''}
-      ${D.length ? `<div class="cf-list">${D.map(p => `<div class="cf"><input type="checkbox" data-pick="${p.id}" aria-label="${esc(p.name)} 고르기"${picked.has(p.id) ? ' checked' : ''}><button type="button" class="btn link sm" data-doc="${p.id}" title="${esc(p.name)} 내려받기">${esc(p.name)}</button><span class="sub">${size(p.size)}</span>${me.busy || !edits ? '' : `<button type="button" class="cf-x" data-del="${p.id}" aria-label="${esc(p.name)} 지우기">×</button>`}</div>`).join('')}</div>` : ''}
+    box.innerHTML = `<div class="cp-h"><b>사진·파일</b>${edits && items && room && !me.busy ? `<label class="btn sm primary">${icon.plus}사진·파일 등록<input type="file" accept="${ACCEPT}" multiple hidden></label>` : ''}</div>
+      <div style="display:${path ? 'grid' : 'none'};grid-template-columns:1fr 1fr;gap:8px"><button type="button" class="btn sm" data-get-all${me.busy || !n ? ' disabled' : ''}>${icon.down}전체 다운로드</button><button type="button" class="btn sm" data-get disabled>${icon.down}선택 다운로드</button></div>
+      <div style="display:flex;justify-content:space-between;gap:8px"><span class="sub" data-num>${items ? `사진 ${P.length}/${MAX_PHOTOS}장${edits ? ` · 파일 ${D.length}/${MAX_FILES}개` : hidden ? ` · 파일 ${hidden}개` : ''}` : ''}</span>${n && path ? '<label class="ck"><input type="checkbox" data-all> 모두 고르기</label>' : ''}</div>
+      ${P.length ? `<div class="cp-list">${P.map((p, i) => `<div class="cp"><button type="button" class="cp-see" data-see="${p.id}" aria-label="사진 ${i + 1} 크게 보기">${p.thumb ? `<img src="data:image/jpeg;base64,${esc(p.thumb)}" alt="">` : '보기'}</button>${path ? `<label class="cp-ck"><input type="checkbox" data-pick="${p.id}" aria-label="사진 ${i + 1} 고르기"${picked.has(p.id) ? ' checked' : ''}></label>` : ''}${me.busy || !edits ? '' : `<button type="button" class="cp-x" data-del="${p.id}" aria-label="사진 ${i + 1} 지우기">×</button>`}</div>`).join('')}</div>` : ''}
+      ${D.length ? `<div class="cf-list">${D.map(p => `<div class="cf">${path ? `<input type="checkbox" data-pick="${p.id}" aria-label="${esc(p.name)} 고르기"${picked.has(p.id) ? ' checked' : ''}><button type="button" class="btn link sm" data-doc="${p.id}" title="${esc(p.name)} 내려받기">${esc(p.name)}</button>` : `<span title="${esc(p.name)}" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.name)}</span>`}<span class="sub">${size(p.size)}</span>${me.busy || !edits ? '' : `<button type="button" class="cf-x" data-del="${p.id}" aria-label="${esc(p.name)} 지우기">×</button>`}</div>`).join('')}</div>` : ''}
       ${items && !n ? '<div class="cp-none">등록한 사진이나 파일이 없습니다</div>' : ''}
-      <span class="sub" role="status">${esc(note || (!items ? '불러오는 중' : edits ? `캡처한 화면은 Ctrl+V로 붙여 넣으세요. 등록하면 바로 저장됩니다. 파일은 PDF·엑셀·워드·한글·파워포인트, 하나에 ${MAX_MB}MB까지입니다.${tip ? ` ${tip}` : ''}` : hidden ? '파일은 등록·수정 권한이 있어야 열 수 있습니다.' : ''))}</span>`;
+      <span class="sub" role="status">${esc(note || (!items ? '불러오는 중' : edits ? `끌어다 놓거나 캡처한 화면을 Ctrl+V로 붙여 넣어도 됩니다. ${path ? '등록하면 바로 저장됩니다.' : '이 창을 저장할 때 함께 올라갑니다.'} 파일은 PDF·엑셀·워드·한글·파워포인트, 하나에 ${MAX_MB}MB까지입니다.${tip ? ` ${tip}` : ''}` : hidden ? '파일은 등록·수정 권한이 있어야 열 수 있습니다.' : ''))}</span>`;
     if (top) box.querySelector('.cf-list')?.scrollTo(0, top);
     box.querySelectorAll('[data-doc]').forEach(x => { x.onclick = () => get([Number(x.dataset.doc)], x); });
     box.querySelectorAll('[data-see]').forEach(x => { x.onclick = () => show(Number(x.dataset.see)); });
     box.querySelectorAll('[data-del]').forEach(x => { x.onclick = async () => {
       const p = items.find(i => i.id === Number(x.dataset.del));
+      if (!path) { items = items.filter(i => i !== p); draw(); return; }
       if (!confirm(`${p.name ? `"${p.name}" 파일을` : '이 사진을'} 지울까요? 되돌릴 수 없습니다.`)) return;
       try { put(await api(`${one}/${p.id}`, { method: 'DELETE' })); me.changed = true; draw(); } catch (e) { fail(e); }
     }; });
     const input = box.querySelector('input[type=file]');
-    if (input) input.onchange = () => send([...input.files]);
-    if (!n) return;
+    if (input) input.onchange = () => { const files = [...input.files]; input.value = ''; send(files); };
+    if (!n || !path) return;
     const some = box.querySelector('[data-get]'), all = box.querySelector('[data-all]'), whole = box.querySelector('[data-get-all]');
     const sync = () => { some.disabled = !picked.size || me.busy; some.innerHTML = `${icon.down}선택 다운로드${picked.size ? ` (${picked.size})` : ''}`; all.checked = picked.size === n; all.indeterminate = picked.size > 0 && picked.size < n; };
     box.querySelectorAll('[data-pick]').forEach(x => { x.onchange = () => { picked[x.checked ? 'add' : 'delete'](Number(x.dataset.pick)); sync(); }; });
@@ -120,8 +125,8 @@ export function photoBox(box, { name: owner, at: path, one, tip = '' }, lock) {
     const bad = [], over = [];
     let p = MAX_PHOTOS - photos().length, d = MAX_FILES - docs().length;
     const list = files.filter(f => {
-      const photo = PHOTO.includes(f.type);
-      if (!photo && !DOCS.includes(f.name.split('.').pop().toLowerCase())) bad.push(`${f.name}: 올릴 수 없는 형식입니다. 사진(JPG·PNG)이나 PDF·엑셀·워드·한글·파워포인트·CSV·TXT 파일을 올려 주세요.`);
+      const photo = isPhoto(f);
+      if (!photo && !DOCS.includes(ext(f))) bad.push(`${f.name}: 올릴 수 없는 형식입니다. 사진(JPG·PNG)이나 PDF·엑셀·워드·한글·파워포인트·CSV·TXT 파일을 올려 주세요.`);
       else if (!photo && f.size > MAX_MB * 1048576) bad.push(`${f.name}: ${size(f.size)}입니다. 파일은 ${MAX_MB}MB까지 올릴 수 있습니다.`);
       else if (!f.size) bad.push(`${f.name}: 빈 파일입니다.`);
       else if ((photo ? p-- : d--) > 0) return true;
@@ -131,11 +136,34 @@ export function photoBox(box, { name: owner, at: path, one, tip = '' }, lock) {
     if (over.length) bad.push(`사진은 ${MAX_PHOTOS}장, 파일은 ${MAX_FILES}개까지입니다. ${over.length}개는 올리지 않았습니다.`);
     if (bad.length) toast(bad.join(' '), true);
     if (!list.length) return;
+    if (!path) { await keep(list); return; }
+    const sent = await upload(list);
+    if (sent) toast(`${sent}개를 올렸습니다.`);
+  };
+  /** 등록 전: 창에만 들고 있음. 읽을 수 없는 사진은 여기서 미리 알림 */
+  const keep = async list => {
+    me.busy = true; lock(true); // 읽는 동안 저장하면 빠지지 않게
+    for (const file of list) {
+      try {
+        const photo = isPhoto(file), item = { id: --seq, name: photo ? null : file.name.normalize('NFC'), size: file.size, file, thumb: photo ? (await toJpg(file, 240, 0.7)).url().split(',')[1] : null };
+        items = [...items, item];
+      } catch (e) { toast(e.message, true); }
+    }
+    me.busy = false; lock(false);
+    if (live) draw();
+  };
+  /** 등록한 뒤 들고 있던 것을 올림. 못 올린 개수를 돌려줌 */
+  async function flush(at) {
+    const list = items.map(p => p.file);
+    path = at;
+    return list.length ? list.length - await upload(list) : 0;
+  }
+  const upload = async list => {
     me.busy = true; lock(true);
     let sent = 0;
     for (const [i, file] of list.entries()) {
-      if (!live) return;
-      const photo = PHOTO.includes(file.type), say = x => { const v = `올리는 중 ${i + 1}/${list.length}${x}`; if (v !== note) { note = v; const el = box.querySelector('[role=status]'); if (el) el.textContent = v; } };
+      if (!live) return sent;
+      const photo = isPhoto(file), say = x => { const v = `올리는 중 ${i + 1}/${list.length}${x}`; if (v !== note) { note = v; const el = box.querySelector('[role=status]'); if (el) el.textContent = v; } };
       note = `올리는 중 ${i + 1}/${list.length}`; draw();
       try {
         const body = new FormData();
@@ -149,11 +177,11 @@ export function photoBox(box, { name: owner, at: path, one, tip = '' }, lock) {
         const r = await api(path, { method: 'POST', body, pace });
         sentAt.push(Date.now());
         put(r); me.changed = true; sent++;
-      } catch (e) { if (!live) return; toast(e.fields?.files || e.message, true); }
+      } catch (e) { if (!live) return sent; toast(e.fields?.files || e.message, true); }
     }
     me.busy = false; lock(false); note = '';
     if (live) draw();
-    if (sent) toast(`${sent}개를 올렸습니다.`);
+    return sent;
   };
   /** 캡처한 화면이나 복사한 파일 붙여넣기 (12-30 사용자). 글자가 함께 있으면(엑셀 칸 등) 글 붙여넣기로 두고, 위에 다른 창이 떠 있으면 받지 않음 */
   function paste(e) {
@@ -165,6 +193,6 @@ export function photoBox(box, { name: owner, at: path, one, tip = '' }, lock) {
   }
   document.addEventListener('paste', paste);
   draw();
-  api(path).then(r => { put(r); if (live) draw(); }).catch(e => { note = e.message; if (live) draw(); });
+  if (path) api(path).then(r => { put(r); if (live) draw(); }).catch(e => { note = e.message; if (live) draw(); });
   return me;
 }

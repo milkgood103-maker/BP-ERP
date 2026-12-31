@@ -19,7 +19,6 @@ export function tenure(from, left, now = today()) {
 }
 
 const filter = { q: '', state: 'on' };
-let openNext = 0; // [등록하고 사진 넣기]로 막 등록한 직원
 
 export async function render(page, actions) {
   const [r, L] = await Promise.all([api('/staff'), lookups()]);
@@ -63,9 +62,6 @@ export async function render(page, actions) {
     edit({ name: x.name, company: x.company === '없음' ? '' : x.company, center_id: L.centers.find(c => c.name === x.center)?.id });
   }; });
   draw();
-  const next = openNext && r.items.find(u => u.id === openNext);
-  openNext = 0;
-  if (next) edit(next);
 
   function edit(u) {
     const joined = u.id && !u.no_login, ceo = state.user.role === 'ceo';
@@ -74,7 +70,7 @@ export async function render(page, actions) {
     const roles = [...Object.entries(r.roles).reverse(), ...(joined && ceo ? [['ceo', '대표']] : [])].map(([id, name]) => ({ id, name }));
     let shots = null, done = false;
     const lock = u.payroll ? ' disabled title="급여 관리에서 바꿉니다"' : '';
-    const m = modal(u.id ? `${u.name} 직원 정보` : '직원 등록', `<div${u.id ? ' class="crew-cols"' : ''}><form data-f style="display:grid;gap:14px;min-width:0"><div class="grid ${u.id ? 'g3' : 'g2'}">
+    const m = modal(u.id ? `${u.name} 직원 정보` : '직원 등록', `<div class="crew-cols"><form data-f style="display:grid;gap:14px;min-width:0"><div class="grid g3">
       <label class="field">이름<input class="inp" name="name" maxlength="50" value="${esc(u.name || '')}"></label>
       <label class="field">휴대폰 번호<input class="inp" name="phone" maxlength="13" value="${esc(u.phone || '')}" placeholder="가입할 번호와 같게"></label>
       <div class="field"><label for="st-company">소속</label><div style="display:flex;gap:6px"><select class="inp" id="st-company" name="company" style="flex:1;min-width:0">${nameOptions(r.companies, u.company, '선택 안 함')}</select><button type="button" class="btn" data-add-company>+ 추가</button></div>
@@ -87,14 +83,12 @@ export async function render(page, actions) {
       ${u.id ? `<label class="field">재직 상태<select class="inp" name="active"><option value="1">재직</option><option value="0"${u.active ? '' : ' selected'}>퇴사${joined ? ' (로그인 차단)' : ''}</option></select></label>` : ''}</div>
       <fieldset data-mail-info style="border:0;margin:0;padding:0;min-width:0;display:grid;gap:8px"><b>메일 주소 (정규직)</b><div class="grid g2">${profileFields(u, ['mail_bp', 'mail_chunil'])}</div><span class="sub">메일 서명에 들어갑니다. BP프렌즈 서명의 부서는 모두 "운영본부", 직책은 위의 직급으로 자동으로 나옵니다.</span></fieldset>
       <span class="sub" data-mail-none>메일 주소는 정규직만 적습니다. ${u.regular === false ? '이 직원은 급여 설정이 임시직(3.3%)입니다.' : '직급을 매니저 이상으로 고르면 칸이 나옵니다.'}</span>
-      <span class="sub">근태 관리 이름은 출퇴근 설문에 적는 이름과 같아야 근무일수가 이어집니다.${u.payroll ? ' 사원번호와 입사일은 급여 관리에서 바꿉니다.' : ''}${joined ? ' 비밀번호는 권한 관리에서 바꿉니다.' : ' 직원이 나중에 앱에서 가입하면 권한 관리에서 확인하고 이 직원과 연결합니다.'}</span><div class="notice" data-role-note role="status" hidden></div></form>${u.id ? '<aside class="crew-photos" data-photos aria-label="사진·파일"></aside>' : ''}</div>`,
-    { canClose: () => !shots?.busy || confirm('사진이나 파일을 올리는 중입니다. 그만두고 닫을까요?'), onClose: () => { shots?.stop(); if (shots?.changed && !done) reload().catch(fail); },
-      footer: `${u.id && u.no_login && !u.payroll ? '<button type="button" class="btn" data-del style="margin-right:auto">삭제</button>' : ''}${u.id && can('payroll.manage') ? '<a class="btn" href="#/payroll/staff" data-pay>급여 설정으로</a>' : ''}<button type="button" class="btn" data-close>취소</button>${u.id ? '' : '<button type="button" class="btn" data-ok="photo">저장하고 사진 넣기</button>'}<button type="button" class="btn primary" data-ok>저장</button>` });
+      <span class="sub">근태 관리 이름은 출퇴근 설문에 적는 이름과 같아야 근무일수가 이어집니다.${u.payroll ? ' 사원번호와 입사일은 급여 관리에서 바꿉니다.' : ''}${joined ? ' 비밀번호는 권한 관리에서 바꿉니다.' : ' 직원이 나중에 앱에서 가입하면 권한 관리에서 확인하고 이 직원과 연결합니다.'}</span><div class="notice" data-role-note role="status" hidden></div></form><aside class="crew-photos" data-photos aria-label="사진·파일"></aside></div>`,
+    { canClose: () => shots?.busy ? confirm('사진이나 파일을 올리는 중입니다. 그만두고 닫을까요?') : !shots?.waiting() || confirm('고른 사진·파일이 저장되지 않았습니다. 닫을까요?'), onClose: () => { shots?.stop(); if (shots?.changed && !done) reload().catch(fail); },
+      footer: `${u.id && u.no_login && !u.payroll ? '<button type="button" class="btn" data-del style="margin-right:auto">삭제</button>' : ''}${u.id && can('payroll.manage') ? '<a class="btn" href="#/payroll/staff" data-pay>급여 설정으로</a>' : ''}<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>저장</button>` });
     const f = m.el.querySelector('[data-f]'), oks = [...m.el.querySelectorAll('[data-ok]')], hold = on => oks.forEach(b => { b.disabled = on; });
-    if (u.id) {
-      m.el.classList.add('big-pop');
-      shots = photoBox(m.el.querySelector('[data-photos]'), { name: u.name, at: `/staff/${u.id}/photos`, one: '/staff-photos', tip: '주민등록증·등본은 주민번호 뒷자리를 가리고 올려 주세요.' }, hold);
-    }
+    m.el.classList.add('big-pop');
+    shots = photoBox(m.el.querySelector('[data-photos]'), { name: u.name, at: u.id ? `/staff/${u.id}/photos` : null, one: '/staff-photos', tip: '주민등록증·등본은 주민번호 뒷자리를 가리고 올려 주세요.' }, hold);
     bindPhone(f.phone);
     // 메일 주소는 정규직만, 직책은 직급을 쓰고 부서는 모두 운영본부라 칸이 없음 (12-26 사용자). 급여 설정이 있으면 그 구분, 없으면 매니저 이상을 정규직으로 봄. 감춘 칸은 보내지 않아 적어 둔 값이 지워지지 않음
     const mailInfo = () => {
@@ -141,8 +135,11 @@ export async function render(page, actions) {
       if (joined && !changed()) delete body.role; // 그대로 둔 직급은 보내지 않음 (그사이 권한 관리에서 바꾼 것을 되돌리지 않게)
       try {
         const x = await saveStaff(u.id ? `/staff/${u.id}` : '/staff', u.id ? 'PUT' : 'POST', body);
-        if (b.dataset.ok === 'photo') openNext = x.id;
-        done = true; m.close(); toast('저장했습니다.'); reload();
+        done = true;
+        const left = u.id ? 0 : await shots.flush(`/staff/${x.id}/photos`);
+        m.close();
+        toast(left ? `직원은 등록했지만 사진·파일 ${left}개를 올리지 못했습니다. 직원을 열어 다시 올려 주세요.` : '저장했습니다.', !!left);
+        reload();
       } catch (e) { hold(false); showErrors(f, e); }
     }; });
   }
