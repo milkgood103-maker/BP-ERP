@@ -81,10 +81,10 @@ class Fees
             if ($level === null && ($r['calc']['levels'] ?? [])) {
                 $noTier[$r['customer']] = ($noTier[$r['customer']] ?? 0) + 1;
             }
-            $open = ($r['calc']['settled'] ?? null) === null && array_diff($r['calc']['issues'] ?? [], ['crewrate']); // 중복 등 아직 확인할 주문
+            $pending = ($r['calc']['settled'] ?? null) === null && array_diff($r['calc']['issues'] ?? [], ['crewrate']); // 중복 등 아직 확인할 주문
             $extra = $level ? (float)array_sum(array_map('floatval', $level['extras'] ?? [])) : 0.0;
             $gross = $level ? $level['base'] ?? ($level['amount'] === null ? null : $level['amount'] - $extra) : null; // 수수료를 떼기 전. v416 전에 확정한 줄은 금액이 곧 설치금액
-            if ($open || $gross === null || $r['resolve'] === 'manual' || !isset(Settle::REGIONS[$region ?? '']) || empty($r['calc']['contract_id'])) {
+            if ($pending || $gross === null || $r['resolve'] === 'manual' || !isset(Settle::REGIONS[$region ?? '']) || empty($r['calc']['contract_id'])) {
                 $t['missing']++; // 단가·권역·계약을 아직 못 찾았거나 금액을 직접 적은 주문
                 unset($t);
                 continue;
