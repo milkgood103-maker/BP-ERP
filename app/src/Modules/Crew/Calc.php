@@ -31,6 +31,12 @@ class Calc
         return ['gross' => $gross, 'supply' => $supply, 'vat' => $vat, 'income' => $income, 'total' => $total, 'pay' => $total - (int)($r['cod'] ?? 0)];
     }
 
+    /** 수수료 = 설치금액 × 수수료율 % (12-31 사용자). 원 단위 반올림. 화면의 feeOf 와 같음 */
+    public static function fee(float $amount, float $rate): int
+    {
+        return (int)round($amount * round($rate * 1000) / 100000);
+    }
+
     /** 정산월과 지급일 조건 → 지급일. 그 달에 없는 날이면 말일 @param ?int $day 31 = 말일 */
     public static function due(string $ym, int $months, ?int $day): ?string
     {

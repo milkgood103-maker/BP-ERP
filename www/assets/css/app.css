@@ -390,6 +390,8 @@ select.q-st { font-weight: 600; } select.q-st.orange { color: #C2410C; } select.
 .t.ct-price.wide td.tx { min-width: 60px; } .t.ct-price.wide td.tx .inp { min-width: 74px; }
 .t.ct-price.wide td.cost, .t.ct-price.wide td.g { min-width: 70px; } .t.ct-price.wide td .inp.num { min-width: 66px; }
 .t.ct-price.wide .mg { min-width: 54px; }
+.t.ct-price .net { min-width: 78px; background: #EEF7F0; font-variant-numeric: tabular-nums; } .t.ct-price th .o, .t.ct-price td .o { color: var(--orange); }
+.ct-crew { align-items: center; gap: 6px 14px; } .ct-crew label { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; } .ct-crew .inp { width: 64px; text-align: right; } .ct-crew .inp.bad { border-color: var(--orange); }
 .qp-h { padding: 14px 20px 8px; font-weight: 700; font-size: 14px; } .qp-h small { font-weight: 400; color: var(--muted); }
 .t.qp th, .t.qp td { text-align: center; } .t.qp td.p { font-weight: 600; font-variant-numeric: tabular-nums; }
 .stack-cards { display: flex; flex-direction: column; gap: 16px; }

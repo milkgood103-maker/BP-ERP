@@ -336,5 +336,20 @@ check('경유지를 적은 줄은 그 경유지일 때만', [$top($ride($via)), 
 $only = $lanes([$lane(400000, ['from' => '이천센터'])]);
 check('다른 상차지 단가만 있으면 쓰지 않음', $ride($only)['issues'] === ['item']);
 
+// 설치팀 단계는 수수료율을 뺀 실지급액 (12-31 사용자)
+$fc = fn(?array $rates, array $crew = [2]) => ['id' => 9, 'contract_name' => '계약택배', 'chains' => ['install' => ['structure' => 'seq', 'tiers' => ['가나로지스', '설치팀'], 'crew' => $crew, 'crew_rates' => $rates], 'extra' => ['structure' => 'seq', 'tiers' => ['가나로지스', '설치팀']]], 'items' => [
+    'install' => [['data' => ['settle' => '피아노', 'item' => '피아노', 'metro' => 100000], 'subs' => ['metro' => [90000, 50000]]]],
+    'extra' => [['data' => ['kind' => '사다리차', 'price' => 60000], 'subs' => ['price' => [60000, 60000]]]]]];
+$fr = fn(?array $rates, ?string $how = null, array $data = [], array $crew = [2]) => Calc::settle(Calc::row('install', ['item' => '피아노', 'qty' => 2, 'amount' => 200000, 'order_type' => '설치', 'status' => '배송완료', 'address' => '경기 광주시', 'ladder' => 60000], null, $fc($rates, $crew), fn() => null), $how, $data);
+$r = $fr(['metro' => 13, 'local' => 10]);
+check('설치팀은 설치금액에서 수수료를 빼고 추가비는 그대로', array_column($r['levels'], 'amount') === [260000.0, 240000.0, 147000.0] && $r['levels'][2]['base'] === 100000.0 && $r['levels'][2]['fee'] === 13000.0 && $r['settled'] === 260000.0 && !isset($r['levels'][1]['fee']));
+$r = $fr(['metro' => null, 'local' => 10]);
+check('요율이 비었으면 0%로 보지 않고 확인할 것으로', $r['issues'] === ['crewrate'] && $r['settled'] === null && $r['levels'][2]['amount'] === null && $r['levels'][2]['base'] === 100000.0 && $fr(null, 'contract')['settled'] === null);
+$r = $fr(['metro' => 0]);
+check('0으로 적으면 수수료 없이 그대로', $r['levels'][2]['amount'] === 160000.0 && $r['issues'] === []);
+$r = $fr(['metro' => 13], 'manual', ['manual' => [1, 2, 3]]);
+check('직접 적은 금액에서는 다시 빼지 않음', array_column($r['levels'], 'amount') === [1.0, 2.0, 3.0] && !isset($r['levels'][2]['fee']) && !isset($r['levels'][2]['base']));
+check('설치팀 단계가 없으면 전과 같음', $fr(null, null, [], [])['levels'][2]['amount'] === 160000.0);
+
 echo $fail ? "실패 $fail\n" : "모두 통과\n";
 exit($fail ? 1 : 0);

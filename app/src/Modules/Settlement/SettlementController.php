@@ -9,6 +9,7 @@ use App\Core\Db;
 use App\Core\HttpException;
 use App\Core\Input;
 use App\Core\Request;
+use App\Modules\Crew\Fees;
 use App\Modules\Core\CenterController;
 use App\Modules\Quote\QuoteController;
 
@@ -27,6 +28,24 @@ class SettlementController
     private const NUM = ['qty', 'rate', 'unit', 'amount', 'cod', 'days', 'ladder', 'lift', 'lower', 'toll', 'region_fee', 'bs', 'other', 'stock', 'per_plt', 'no_amount'];
     private const RESOLVE = ['contract', 'real', 'manual', 'exclude'];
     private const MAX_ROWS = 5000;
+
+    /** 그 달 설치비 정산의 주문. 확정한 정산은 저장한 결과, 아니면 지금 계약으로 계산 (설치팀 정산 Crew/Fees.php) @return array{0:array,1:int} [줄, 확정 전 정산 수] */
+    public static function installRows(string $ym): array
+    {
+        self::guard();
+        $rows = [];
+        $open = 0;
+        foreach (Db::all("SELECT s.* FROM partner_settlements s WHERE s.ym = ? AND EXISTS (SELECT 1 FROM partner_settlement_rows r WHERE r.settlement_id = s.id AND r.section = 'install') ORDER BY s.id", [$ym]) as $s) {
+            $done = $s['status'] === 'confirmed';
+            $open += $done ? 0 : 1;
+            foreach ($done ? self::fixed($s, true)[0] : self::evaluate($s)['rows'] as $r) {
+                if ($r['section'] === 'install' && $r['resolve'] !== 'exclude') {
+                    $rows[] = $r;
+                }
+            }
+        }
+        return [$rows, $open];
+    }
 
     /** 정산월 목록 + 합계 */
     public function index(Request $req): array
@@ -880,6 +899,7 @@ class SettlementController
                 in_array('twin', $calc['issues'], true) && Calc::base($section) === 'transport' => ["계약에 \"{$calc['base']}\" 운송비가 단가가 다르게 여러 줄 있습니다. 계약에서 줄마다 상차지명을 적어 주세요", $contract['id']],
                 in_array('twin', $calc['issues'], true) => ["계약의 정산등급 \"{$calc['base']}\"에 단가가 다른 줄이 여러 개 있습니다. 정산등급이나 구분을 다르게 적어 주세요", $contract['id']],
                 in_array('price', $calc['issues'], true) => ["계약의 {$label} 항목에 " . implode(', ', $calc['blank']) . ' 단가가 비어 있습니다', $contract['id']],
+                in_array('crewrate', $calc['issues'], true) => ['계약에 설치팀 ' . Calc::REGIONS[$calc['region']] . ' 수수료율이 없습니다. 계약의 설치비 표에서 적어 주세요 (없으면 0)', $contract['id']],
                 default => null,
             };
         }
@@ -1173,7 +1193,11 @@ class SettlementController
         $ids = implode(',', array_keys($list));
         foreach (Db::all("SELECT * FROM contract_sections WHERE contract_id IN ($ids)") as $s) {
             $list[(int)$s['contract_id']]['chains'][$s['section']] = ['structure' => $s['structure'],
-                'tiers' => array_values(array_filter([$s['tier1_name'], $s['tier2_name'], $s['tier3_name'], $s['tier4_name']], fn($x) => $x !== null))];
+                'tiers' => $tiers = array_values(array_filter([$s['tier1_name'], $s['tier2_name'], $s['tier3_name'], $s['tier4_name']], fn($x) => $x !== null))];
+            if ($s['section'] === 'install') { // 설치팀 단계는 권역별 수수료율을 뺀 금액이 매입
+                $crew ??= Fees::names();
+                $list[(int)$s['contract_id']]['chains']['install'] += ['crew' => array_keys(array_filter(['', ...$tiers], fn($t) => $t !== '' && Fees::isCrew($t, $crew))), 'crew_rates' => self::json($s['crew_rates'] ?? null) ?: null];
+            }
         }
         foreach (Db::all("SELECT contract_id, section, data, subs FROM contract_items WHERE contract_id IN ($ids) ORDER BY sort, id") as $r) {
             // 택배비 표의 기타비용 줄은 정산단가가 아니므로 따로 (12-24 사용자)

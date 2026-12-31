@@ -164,7 +164,7 @@ class CrewController
         foreach ([...array_keys(Calc::INPUT), ...Calc::RESULT] as $k) {
             $out[$k] = (int)($r[$k] ?? 0);
         }
-        return $out + ['tax' => $r['tax'], 'memo' => $r['memo'] ?? null];
+        return $out + ['tax' => $r['tax'], 'memo' => $r['memo'] ?? null, 'lines' => empty($r['fee_lines']) ? null : (Auth::can('contract.cost') ? json_decode((string)$r['fee_lines'], true) : true)];
     }
 
     /** 바뀐 팀만 저장 {ym, rows:[{partner_id, 금액 칸, tax, pay_on, memo}]}. 금액도 메모도 없으면 그 달에서 지움 */
@@ -183,6 +183,7 @@ class CrewController
             }
             $names = array_column(Db::all('SELECT p.id, ' . self::NAME . ' AS name FROM partners p WHERE ' . self::TEAM . ' OR p.id IN (SELECT partner_id FROM crew_settlements WHERE ym = ?)', [$ym]), 'name', 'id');
             $ids = [];
+            $old = array_column(Db::all('SELECT partner_id, fee_lines FROM crew_settlements WHERE ym = ?', [$ym]), 'fee_lines', 'partner_id');
             foreach ($rows as $r) {
                 $id = is_array($r) ? (int)($r['partner_id'] ?? 0) : 0;
                 if (!isset($names[$id])) {
@@ -198,6 +199,7 @@ class CrewController
                     $data[$k] = (int)$v;
                     $empty = $empty && $data[$k] === 0;
                 }
+                $data['fee_lines'] = Fees::lines($r['lines'] ?? null, $old[$id] ?? null, $data, $names[$id], $ym);
                 $ids[] = $id;
                 if ($empty) {
                     Db::query('DELETE FROM crew_settlements WHERE ym = ? AND partner_id = ?', [$ym, $id]);
@@ -334,6 +336,15 @@ class CrewController
         return Transfer::run(ProfitController::ym((string)$req->get('ym')), $req);
     }
 
+    /** 고객사 계약의 수수료율과, 정산 검증의 설치 주문에서 모은 팀별 설치금액 (12-31 사용자) */
+    public function fees(Request $req): array
+    {
+        self::guard();
+        $ym = ProfitController::ym((string)$req->query('ym'));
+        Auth::require('contract.cost');
+        return ['rates' => Fees::rates($ym)] + ($req->query('orders') ? Fees::orders($ym) : []);
+    }
+
     /** 급여 관리에서 확정할 때 적은 실제 지급일 */
     private static function payrollDay(array $c): string
     {
@@ -406,9 +417,9 @@ class CrewController
         if (!Auth::isInternal()) {
             throw new HttpException(403, '권한이 없습니다.');
         }
-        try { // 업로드 뒤 setup.php(146~153) 전
+        try { // 업로드 뒤 setup.php(146~179) 전
             Db::value('SELECT contract_end FROM crew_teams LIMIT 1');
-            Db::value('SELECT paid_on FROM crew_settlements LIMIT 1');
+            Db::value('SELECT fee_lines, paid_on FROM crew_settlements LIMIT 1');
         } catch (\PDOException $e) {
             throw in_array($e->getCode(), ['42S02', '42S22'], true) ? new HttpException(409, '프로그램 업데이트(setup.php)를 마친 뒤 쓸 수 있습니다.') : $e;
         }

@@ -11,6 +11,7 @@ $router->add('POST', '/crew/release', [CrewController::class, 'release'], 'crew.
 $router->add('POST', '/crew/paid', [CrewController::class, 'paid'], 'crew.settle.confirm');
 $router->add('POST', '/crew/unpaid', [CrewController::class, 'unpaid'], 'crew.settle.confirm');
 $router->add('POST', '/crew/transfer', [CrewController::class, 'transfer'], 'crew.settle.confirm'); // 계좌 전체가 들어가므로 crew.account 도 봄
+$router->add('GET', '/crew/fees', [CrewController::class, 'fees'], 'crew.settle.view'); // 하불 단가라 contract.cost 도 봄
 $router->add('GET', '/crew/year', [CrewController::class, 'year'], 'crew.settle.view');
 $router->add('GET', '/crew/teams', [CrewController::class, 'teams'], 'crew.view');
 $router->add('PUT', '/crew/teams/{id}', [CrewController::class, 'saveTeam'], 'crew.edit');

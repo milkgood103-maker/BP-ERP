@@ -350,7 +350,7 @@ class Documents
             'detail' => ($type ? ['size' => $type['type']] : []) + array_intersect_key($data, array_flip(self::DETAIL)) + ['settlement' => $r['settlement_id'], 'form' => $items ? array_key_last($items) : null, 'items' => $items, 'carrier' => $courier,
                 'extra_names' => implode(', ', array_intersect_key(Calc::EXTRAS, $extras)), 'plt' => $calc['pallet']['plt'] ?? null, 'per_plt' => $calc['pallet']['per_plt'] ?? null, 'qty_unit' => $calc['qty_unit'] ?? null] + [
                 'region' => $region ? Calc::REGIONS[$region] : null, 'cod' => $group === 'install' ? ($data['cod'] ?? null) : null, 'extra' => array_sum($extras) ?: null,
-                'unit' => $claimed ? ($data['unit'] ?? null) : ($level['unit'] ?? null), 'rate' => $claimed && !isset($calc['pay']['rate']) ? ($data['rate'] ?? $level['rate'] ?? null) : ($level['rate'] ?? null), 'pay' => $calc['pay']['label'] ?? null,
+                'unit' => $claimed ? ($data['unit'] ?? null) : (isset($level['unit'], $level['fee_rate']) ? round($level['unit'] * (1 - $level['fee_rate'] / 100), 2) : ($level['unit'] ?? null)), 'rate' => $claimed && !isset($calc['pay']['rate']) ? ($data['rate'] ?? $level['rate'] ?? null) : ($level['rate'] ?? null), 'pay' => $calc['pay']['label'] ?? null,
                 'charge_qty' => $level['qty'] ?? $calc['qty'] ?? null, 'amount' => $amount,
             ],
         ];

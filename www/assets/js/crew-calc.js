@@ -18,6 +18,10 @@ export function calc(r) {
   const vat = r.tax === 'vat' ? round(supply / 10) : 0, income = r.tax === 'income' && supply > 0 ? 0 - round(supply * 33 / 1000) : 0, total = supply + vat + income;
   return { gross, supply, vat, income, total, pay: total - n('cod') };
 }
+/** 수수료 = 설치금액 × 수수료율 % (12-31 사용자). 서버 Calc::fee 와 같음 */
+export const feeOf = (amount, rate) => round(amount * round(rate * 1000) / 100000);
+/** 고객사·권역별 내역 → 월 정산의 설치비와 수수료 */
+export const fromLines = lines => ({ prepaid: sum(lines, 'amount'), fee: sum(lines, 'fee') });
 export const sum = (rows, k) => rows.reduce((a, r) => a + (r[k] || 0), 0);
 
 /** 칸의 글자 → 정수. 빈칸·'-' 는 0, 읽지 못하면 null. (1,000)·△1,000 은 음수 */

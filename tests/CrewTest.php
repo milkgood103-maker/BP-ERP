@@ -5,6 +5,8 @@ require dirname(__DIR__) . '/app/src/Modules/Crew/Calc.php';
 require dirname(__DIR__) . '/app/src/Modules/Payroll/CrewPay.php';
 require dirname(__DIR__) . '/app/src/Modules/Supply/Photos.php';
 require dirname(__DIR__) . '/app/src/Modules/Crew/Photos.php';
+require dirname(__DIR__) . '/app/src/Modules/Crew/Fees.php';
+require_once dirname(__DIR__) . '/app/src/Modules/Settlement/Calc.php';
 
 use App\Modules\Crew\Calc;
 
@@ -36,4 +38,8 @@ $okDoc = !$bad('계약서.PDF', "%PDF-1.7") && !$bad('표.xlsx', "PK\x03\x04") &
     && $bad('a.exe', 'MZ') && $bad('a.pdf', 'MZ') && $bad('a.txt', "<?php echo 1;") && $bad('a.xlsx', '<html>') && $bad('a.pdf.html', '<html>') && $bad('이름없음', '%PDF')
     && \App\Modules\Crew\Photos::docName("C:\\폴더\\../사업자\u{202E}등록증?.pdf") === '사업자등록증.pdf' && mb_strlen(\App\Modules\Crew\Photos::docName(str_repeat('가', 300) . '.pdf')) === 154;
 echo ($okDoc ? 'PASS ' : 'FAIL ') . "설치팀 파일 형식과 이름\n";
-exit(!$okDoc || $fail || !$ok || !$okDue || !$okPay ? 1 : 0);
+// 수수료 = 설치금액 × 수수료율 (12-31 사용자). crew.test.mjs 와 같은 값
+$okFee = array_map(fn($x) => Calc::fee(...$x), [[1000000, 13], [333333, 12.5], [150, 1], [-150, 1], [1234567, 0], [99999, 13.333]]) === [130000, 41667, 2, -2, 0, 13333];
+$okFee = $okFee && \App\Modules\Crew\Fees::isCrew('설치팀', []) && \App\Modules\Crew\Fees::isCrew('(주)가나 다', ['가나다']) && !\App\Modules\Crew\Fees::isCrew('가나로지스', ['가나다']);
+echo ($okFee ? 'PASS ' : 'FAIL ') . "수수료율로 수수료 계산, 설치팀 단계 이름\n";
+exit(!$okFee || !$okDoc || $fail || !$ok || !$okDue || !$okPay ? 1 : 0);

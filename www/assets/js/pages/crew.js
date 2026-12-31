@@ -1,6 +1,6 @@
 // 설치팀 정산 (12-30 사용자): 거래처 관리의 직영설치팀을 불러와 달마다 정산하고, 연도별 누계를 봄. 칸 순서는 사용자 엑셀 양식 그대로
 import { api, bizNo, can, esc, fail, formData, icon, modal, nameOptions, options, phoneNo, showErrors, state, toast, today, won } from '../core.js';
-import { COLS, INPUT, RESULT, TAX, calc, cells, match, money, parse, sum, whyNot } from '../crew-calc.js';
+import { COLS, INPUT, RESULT, TAX, calc, cells, feeOf, fromLines, match, money, parse, sum, whyNot } from '../crew-calc.js';
 import { combo } from '../combo.js';
 import { STATE, contractBox, contractPill } from '../crew-contract.js';
 import { comma, liveComma } from './quotes.js';
@@ -17,6 +17,7 @@ const ymText = s => `${s.slice(0, 4)}년 ${Number(s.slice(5))}월`;
 const head = c => c.k === 'total' ? '합계(세금 포함)' : c.l;
 const accText = t => `${esc(t.bank)} ${esc(t.account)}${t.holder ? ` ${esc(t.holder)}` : ''}`;
 const amount = v => v ? `<span${v < 0 ? ' style="color:var(--orange)"' : ''}>${won(v)}</span>` : '<span class="sub">0</span>';
+const REGIONS = { metro: '수도권', local: '지방권', jeju: '제주권' };
 const STRONG = ['gross', 'supply', 'total', 'pay'];
 // 드물게 적는 칸은 좁게, 실지급은 화면이 좁아도 오른쪽에 늘 보이게
 const FEW = ['missed', 'support', 'defect', 'extra', 'etc'], pin = k => k === 'pay' ? ' pin' : '';
@@ -68,6 +69,7 @@ function payState(v, r) {
 async function monthly(box, actions, ym, go) {
   let r = await api('/crew/month', { query: { ym } });
   const draft = drafts[ym] ||= {}; // { 팀 id: { 칸: 값 } } 저장하지 않은 것만
+  const byRate = can('contract.cost'); // 고객사 계약의 수수료율을 볼 수 있는 직원만
   const locked = () => !!r.confirmed_at, edits = can('crew.settle.edit'), confirms = can('crew.settle.confirm');
   const rowOf = t => { const v = { ...t, ...draft[t.id] }; return { ...v, ...(draft[t.id] ? calc(v) : {}) }; };
   let only = ''; // 지급일 하나만 보기 ('-' = 지급일 없음)
@@ -88,8 +90,10 @@ async function monthly(box, actions, ym, go) {
   const setup = t => editTeam(t, r, () => reload('저장했습니다.'));
   const set = (id, k, v) => {
     const t = r.items.find(x => x.id === id), d = { ...draft[id], [k]: v };
-    if ([...INPUT, 'tax', 'memo', 'pay_on'].every(x => !(x in d) || (d[x] ?? '') === (t[x] ?? ''))) delete draft[id]; else draft[id] = d;
+    if (k === 'prepaid' || k === 'fee') d.lines = ['prepaid', 'fee'].every(x => !(x in d) || d[x] === t[x]) ? t.lines : null; // 손으로 고치면 권역별 내역과 맞지 않으므로 직접 입력으로
+    if ([...INPUT, 'tax', 'memo', 'pay_on'].every(x => !(x in d) || (d[x] ?? '') === (t[x] ?? '')) && (!('lines' in d) || JSON.stringify(d.lines ?? null) === JSON.stringify(t.lines ?? null))) delete draft[id]; else draft[id] = d;
   };
+  const setLines = (id, lines) => { const f = fromLines(lines); set(id, 'prepaid', f.prepaid); set(id, 'fee', f.fee); set(id, 'lines', lines); };
   draw();
 
   function draw() {
@@ -112,10 +116,10 @@ async function monthly(box, actions, ym, go) {
     if (!companies(r.items).includes(co)) co = '';
     const list = r.items.filter(shown);
     box.innerHTML = `<div data-kpis></div>
-      <section class="card"><div class="card-h"><h2>${ymText(ym)} 설치팀 정산</h2>${coSelect(companies(r.items), co)}${days.some(d => d !== '-') ? `<select class="inp sm" data-only aria-label="지급일로 보기" style="width:190px"><option value="">지급일 전체</option>${days.map(d => `<option value="${d}"${d === only ? ' selected' : ''}>${d === '-' ? '지급일 없음' : d} (${r.items.filter(t => (rowOf(t).pay_on || '-') === d).length}팀)</option>`).join('')}</select>` : ''}${locked() ? `<span class="pill green">확정</span><span class="sub">${esc(r.confirmed_at.slice(0, 16))}${r.confirmed_by ? ` · ${esc(r.confirmed_by)}` : ''}</span>` : '<span class="sub" data-dirty></span>'}${r.can_add && !locked() ? `<button type="button" class="btn sm primary" data-new style="margin-left:auto">${icon.plus}설치팀 등록</button>` : ''}</div>
+      <section class="card"><div class="card-h"><h2>${ymText(ym)} 설치팀 정산</h2>${coSelect(companies(r.items), co)}${days.some(d => d !== '-') ? `<select class="inp sm" data-only aria-label="지급일로 보기" style="width:190px"><option value="">지급일 전체</option>${days.map(d => `<option value="${d}"${d === only ? ' selected' : ''}>${d === '-' ? '지급일 없음' : d} (${r.items.filter(t => (rowOf(t).pay_on || '-') === d).length}팀)</option>`).join('')}</select>` : ''}${locked() ? `<span class="pill green">확정</span><span class="sub">${esc(r.confirmed_at.slice(0, 16))}${r.confirmed_by ? ` · ${esc(r.confirmed_by)}` : ''}</span>` : '<span class="sub" data-dirty></span>'}${r.can_add && !locked() ? `<button type="button" class="btn sm primary" data-new style="margin-left:auto">${icon.plus}설치팀 등록</button>` : ''}${byRate && edits && !locked() ? `<button type="button" class="btn sm" data-orders${r.can_add ? '' : ' style="margin-left:auto"'}>정산 검증에서 설치비 가져오기</button>` : ''}</div>
       <div class="card-b" data-paybar style="display:flex;flex-flow:row wrap;align-items:center;gap:8px 20px;padding:12px 24px"></div>
       <div class="scroll-x"><table class="t crew"><thead><tr><th>설치팀</th>${COLS.map(c => `<th class="r${pin(c.k)}">${head(c)}</th>`).join('')}<th>지급일</th><th>지급 방식</th><th>지급 상태</th><th>계좌</th><th>계약일</th><th>메모</th></tr></thead>
-      <tbody>${list.map((t, y) => { const v = rowOf(t); return `<tr data-id="${t.id}"${t.ended ? ' class="ended"' : ''}><td><b>${esc(t.name)}</b>${t.ended ? ENDED : ''}${belong(t)}${!editsTeams() || (t.company && t.team_name) ? '' : '<button type="button" class="btn link sm" data-team style="height:22px;padding:0;font-size:12px">소속사·팀명 넣기</button>'}${t.off ? `<div class="sub" style="color:var(--orange)">${esc(t.off)}</div>` : ''}<div class="sub" data-hand></div></td>${COLS.map(c => c.in
+      <tbody>${list.map((t, y) => { const v = rowOf(t); return `<tr data-id="${t.id}"${t.ended ? ' class="ended"' : ''}><td><b>${esc(t.name)}</b>${t.ended ? ENDED : ''}${belong(t)}${!editsTeams() || (t.company && t.team_name) ? '' : '<button type="button" class="btn link sm" data-team style="height:22px;padding:0;font-size:12px">소속사·팀명 넣기</button>'}${t.off ? `<div class="sub" style="color:var(--orange)">${esc(t.off)}</div>` : ''}<div class="sub" data-hand></div><div class="sub" data-lines-at></div></td>${COLS.map(c => c.in
         ? `<td><input class="inp sm num${FEW.includes(c.k) ? ' few' : ''}" data-k="${c.k}" data-y="${y}" value="${v[c.k] ? comma(v[c.k]) : ''}" inputmode="text" ${dis} aria-label="${esc(t.name)} ${c.l}"></td>`
         : `<td class="r${pin(c.k)}" data-o="${c.k}"></td>`).join('')}
         <td><input class="inp sm" type="date" data-k="pay_on" value="${esc(v.pay_on || '')}" ${dis} aria-label="${esc(t.name)} 지급일" style="width:140px"></td><td><select class="inp sm" data-k="tax" ${dis} aria-label="${esc(t.name)} 지급 방식" style="width:172px">${Object.entries(TAX).map(([k, l]) => `<option value="${k}"${v.tax === k ? ' selected' : ''}>${l}</option>`).join('')}</select></td><td data-paid style="white-space:nowrap"></td><td>${editsTeams() ? `<button type="button" class="btn ${t.account ? 'link ' : ''}sm" data-team title="계좌·계약일 넣기와 고치기">${t.account ? accText(t) : usesAccounts() ? '계좌 넣기' : '계좌 없음'}</button>` : t.account ? accText(t) : '<span class="sub">—</span>'}</td><td>${esc(t.contract_on || '—')}</td>
@@ -123,6 +127,7 @@ async function monthly(box, actions, ym, go) {
       <tfoot><tr><td>합계 ${list.length}팀</td>${COLS.map(c => `<td class="r${pin(c.k)}" data-s="${c.k}"></td>`).join('')}<td></td><td></td><td></td><td></td><td></td><td></td></tr></tfoot></table></div>
       <div class="card-b"><span class="sub">${FORMULA}</span></div></section>${r.items.some(t => t.company) ? '<section class="card"><div class="card-h"><h2>소속사별 소계</h2></div><div class="scroll-x" data-cos></div></section>' : ''}`;
     box.querySelector('[data-new]')?.addEventListener('click', addTeam);
+    box.querySelector('[data-orders]')?.addEventListener('click', e => fromOrders(e.currentTarget));
     const tb = box.querySelector('tbody'), idOf = el => Number(el.closest('tr').dataset.id);
     tb.addEventListener('input', e => {
       const k = e.target.dataset.k;
@@ -135,6 +140,7 @@ async function monthly(box, actions, ym, go) {
     box.querySelector('[data-only]')?.addEventListener('change', e => { only = e.target.value; draw(); });
     tb.addEventListener('change', e => { const k = e.target.dataset.k; if (k === 'tax' || k === 'pay_on') { set(idOf(e.target), k, e.target.value || null); refresh(idOf(e.target)); } });
     tb.addEventListener('focusout', e => { const k = e.target.dataset.k; if (INPUT.includes(k)) e.target.classList.toggle('bad', money(e.target.value) === null); });
+    tb.addEventListener('click', e => { if (e.target.closest('[data-lines]')) lineBox(r.items.find(t => t.id === idOf(e.target))); });
     tb.querySelectorAll('[data-team]').forEach(b => { b.onclick = () => setup(r.items.find(t => t.id === idOf(b))); });
     // Enter 는 아래 팀의 같은 칸으로. 엑셀에서 여러 칸을 복사해 칸에 붙이면 표 붙여넣기 창으로
     tb.addEventListener('keydown', e => {
@@ -219,6 +225,7 @@ async function monthly(box, actions, ym, go) {
     tr.querySelectorAll('[data-o]').forEach(td => { const k = td.dataset.o, x = amount(v[k]); td.innerHTML = STRONG.includes(k) ? `<b>${x}</b>` : x; });
     // 임시직은 급여 관리에서 지급 (12-30 사용자)
     tr.querySelector('[data-hand]').innerHTML = v.tax !== 'income' ? '' : v.payroll ? `<a href="#/payroll/run/${v.payroll}">급여 관리에서 확정함</a>` : locked() && v.saved && v.pay_on ? `<a href="#/payroll/run/${v.pay_on}">급여 관리로 넘김</a>` : '급여 관리에서 지급';
+    tr.querySelector('[data-lines-at]').innerHTML = byRate && (v.lines || (edits && !locked())) ? `<button type="button" class="btn link sm" data-lines style="height:22px;padding:0;font-size:12px">${v.lines ? `고객사별 수수료 ${v.lines.length}줄` : '고객사별 수수료 계산'}</button>` : '';
     const [st, late] = payState(v, r), over = late ? '<span class="pill orange">지급일 지남</span> ' : '';
     tr.querySelector('[data-paid]').innerHTML = {
       none: '<span class="sub">—</span>', open: `${over}<span class="sub">확정 전</span>`,
@@ -254,10 +261,75 @@ async function monthly(box, actions, ym, go) {
     if (wrong) { toast(`${wrong.name}의 금액에 숫자가 아닌 글자가 있습니다.`, true); return; }
     e.target.disabled = true;
     try {
-      await api('/crew/month', { method: 'PUT', body: { ym, rows: list.map(v => ({ partner_id: v.id, tax: v.tax, pay_on: v.pay_on, memo: v.memo, ...Object.fromEntries(INPUT.map(k => [k, v[k]])) })) } });
+      await api('/crew/month', { method: 'PUT', body: { ym, rows: list.map(v => ({ partner_id: v.id, tax: v.tax, pay_on: v.pay_on, memo: v.memo, lines: v.lines ?? null, ...Object.fromEntries(INPUT.map(k => [k, v[k]])) })) } });
       for (const k of Object.keys(draft)) delete draft[k];
       await reload('저장했습니다.');
     } catch (err) { fail(err); totals(); }
+  }
+  /** 고객사·권역마다 설치금액을 적으면 그 고객사 계약의 수수료율로 계산 (12-31 사용자). 직접 입력도 그대로 쓸 수 있음 */
+  async function lineBox(t) {
+    let fees; try { fees = (await api('/crew/fees', { query: { ym } })).rates; } catch (e) { fail(e); return; }
+    const v = rowOf(t), ro = locked() || !edits, saved = v.lines || [];
+    const at = l => fees.find(f => f.id === l.contract_id), rateOf = l => ro ? l.rate : at(l)?.rates[l.region] ?? null;
+    const changed = !ro && saved.some(l => rateOf(l) !== l.rate);
+    let list = saved.map(l => ({ ...l }));
+    if (!list.length) list = [{ contract_id: fees[0]?.id, region: 'metro', amount: 0 }];
+    const m = modal(`${t.name} · ${ymText(ym)} 고객사별 수수료`, '<div data-out></div>', { wide: true, footer: ro ? '<button type="button" class="btn" data-close>닫기</button>' : `${v.lines ? '<button type="button" class="btn" data-free style="margin-right:auto">직접 입력으로 바꾸기</button>' : ''}<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>적용</button>` });
+    const out = m.el.querySelector('[data-out]'), full = l => ({ contract_id: l.contract_id, customer: at(l)?.customer ?? l.customer, region: l.region, amount: l.amount, rate: rateOf(l), fee: rateOf(l) == null ? 0 : feeOf(l.amount || 0, rateOf(l)) });
+    const nums = () => {
+      const all = list.map(full), f = fromLines(all);
+      all.forEach((x, i) => { const tr = out.querySelector(`[data-i="${i}"]`); tr.querySelector('[data-r]').innerHTML = x.rate == null ? `<a href="#/contracts/${x.contract_id}" style="color:var(--orange)">수수료율 없음</a>` : `${x.rate}%${changed && saved[i] && saved[i].contract_id === x.contract_id && saved[i].region === x.region && saved[i].rate !== x.rate ? `<div class="sub">저장할 때 ${saved[i].rate}%</div>` : ''}`; tr.querySelector('[data-f]').innerHTML = x.rate == null ? '—' : amount(x.fee); tr.querySelector('[data-p]').innerHTML = x.rate == null ? '—' : `<b>${amount(x.amount - x.fee)}</b>`; });
+      out.querySelector('[data-sum]').innerHTML = `<td colspan="2">합계</td><td class="r">${amount(f.prepaid)}</td><td></td><td class="r">${amount(f.fee)}</td><td class="r"><b>${amount(f.prepaid - f.fee)}</b></td>${ro ? '' : '<td></td>'}`;
+    };
+    const show = () => {
+      out.innerHTML = !fees.length && !saved.length ? '<div class="empty">이 달에 쓰는 계약 가운데 설치비의 계약 구조에 "설치팀"이 있는 고객사가 없습니다.</div>' : `${changed ? '<div class="notice" style="margin-bottom:10px">저장한 뒤 계약의 수수료율이 바뀌었습니다. [적용]을 누르면 지금 수수료율로 다시 계산하고, [취소]하면 저장한 금액 그대로 둡니다.</div>' : ''}
+        <div class="scroll-x"><table class="t tight"><thead><tr><th>고객사</th><th>권역</th><th class="r">설치금액</th><th class="r">수수료율</th><th class="r">수수료</th><th class="r">지급액</th>${ro ? '' : '<th></th>'}</tr></thead><tbody>${list.map((l, i) => `<tr data-i="${i}"><td>${ro ? esc(l.customer) : `<select class="inp sm" data-c style="min-width:120px" aria-label="${i + 1}번째 줄 고객사">${at(l) ? '' : `<option value="">${esc(l.customer || '고르세요')}</option>`}${fees.map(f => `<option value="${f.id}"${f.id === l.contract_id ? ' selected' : ''}>${esc(f.customer)}${fees.filter(x => x.customer === f.customer).length > 1 ? ` (${f.start}부터)` : ''}</option>`).join('')}</select>`}</td>
+        <td>${ro ? REGIONS[l.region] : `<select class="inp sm" data-g style="min-width:92px" aria-label="${i + 1}번째 줄 권역">${Object.entries(REGIONS).map(([k, x]) => `<option value="${k}"${k === l.region ? ' selected' : ''}>${x}</option>`).join('')}</select>`}</td><td class="r">${ro ? amount(l.amount) : `<input class="inp sm num" data-a value="${l.amount ? comma(l.amount) : ''}" aria-label="${i + 1}번째 줄 설치금액" style="width:130px">`}</td><td class="r" data-r></td><td class="r" data-f></td><td class="r" data-p></td>${ro ? '' : `<td><button type="button" class="btn sm" data-x aria-label="${i + 1}번째 줄 삭제">×</button></td>`}</tr>`).join('')}</tbody><tfoot><tr data-sum></tr></tfoot></table></div>
+        ${ro ? '' : '<div style="margin-top:10px"><button type="button" class="btn sm" data-add>+ 줄 추가</button></div>'}<p class="sub">지급액 = 설치금액 − 설치금액 × 수수료율. 수수료율은 고객사 계약의 설치비 표에서 정합니다.</p>`;
+      if (!out.querySelector('table')) { m.el.querySelector('[data-ok]')?.remove(); return; }
+      out.querySelectorAll('[data-i]').forEach(tr => {
+        const l = list[tr.dataset.i];
+        tr.querySelector('[data-c]')?.addEventListener('change', e => { l.contract_id = Number(e.target.value) || 0; nums(); });
+        tr.querySelector('[data-g]')?.addEventListener('change', e => { l.region = e.target.value; nums(); });
+        tr.querySelector('[data-a]')?.addEventListener('input', e => { liveComma(e.target); const x = money(e.target.value); e.target.classList.toggle('bad', x === null); l.amount = x ?? NaN; nums(); });
+        tr.querySelector('[data-x]')?.addEventListener('click', () => { list.splice(tr.dataset.i, 1); show(); });
+      });
+      out.querySelector('[data-add]')?.addEventListener('click', () => { list.push({ contract_id: list.at(-1)?.contract_id ?? fees[0]?.id, region: 'metro', amount: 0 }); show(); });
+      nums();
+    };
+    show();
+    m.el.querySelector('[data-free]')?.addEventListener('click', () => { set(t.id, 'lines', null); m.close(); refresh(t.id); toast('금액은 그대로 두고 직접 입력으로 바꿨습니다. [저장]을 눌러 주세요.'); });
+    m.el.querySelector('[data-ok]')?.addEventListener('click', () => {
+      const all = list.map(full).filter(l => l.amount !== 0);
+      if (all.some(l => Number.isNaN(l.amount))) { toast('설치금액에 숫자가 아닌 글자가 있습니다.', true); return; }
+      const none = all.find(l => l.rate == null);
+      if (none) { toast(`${none.customer || '고객사'} ${REGIONS[none.region]} 수수료율이 없습니다. 계약에서 먼저 정해 주세요.`, true); return; }
+      if (!all.length) { toast('설치금액을 적어 주세요.', true); return; }
+      setLines(t.id, all); m.close(); draw(); toast('채웠습니다. 확인하고 [저장]을 눌러 주세요.');
+    });
+  }
+
+  /** 정산 검증의 설치 주문에서 팀마다 고객사·권역별 설치금액을 가져와 화면에만 채움 (저장은 따로) */
+  async function fromOrders(btn) {
+    btn.disabled = true;
+    let a; try { a = await api('/crew/fees', { query: { ym, orders: 1 } }); } catch (e) { fail(e); return; } finally { btn.disabled = false; }
+    const rate = l => a.rates.find(f => f.id === l.contract_id)?.rates[l.region] ?? null;
+    const list = a.teams.map(x => {
+      const team = r.items.find(t => t.id === x.id), lines = x.lines.filter(l => l.amount).map(l => ({ ...l, rate: rate(l), fee: rate(l) == null ? 0 : feeOf(l.amount, rate(l)) })), none = lines.filter(l => l.rate == null);
+      return { ...x, team, lines, none, ...fromLines(lines), ok: !!team && lines.length > 0 && !none.length };
+    });
+    list.forEach(x => { if (x.ok && list.filter(y => y.team === x.team).length > 1) { x.ok = false; x.twice = true; } });
+    const tier = Object.entries(a.no_tier), notes = [a.open && `아직 확정하지 않은 설치비 정산이 ${a.open}건 있어 금액이 바뀔 수 있습니다.`, a.no_team && `설치팀(시공기사) 이름이 없는 주문 ${won(a.no_team)}건은 뺐습니다. 이름이 있는 원자료를 정산 검증에 다시 올리면 읽습니다.`, tier.length && `계약 구조에 설치팀이 없는 고객사: ${tier.map(([k, n]) => `${k} ${won(n)}건`).join(', ')}`].filter(Boolean);
+    const m = modal(`${ymText(ym)} 정산 검증에서 설치비 가져오기`, `${notes.length ? `<div class="notice" style="margin-bottom:10px"><div>${notes.map(x => `<div>${esc(x)}</div>`).join('')}</div></div>` : ''}${!list.length ? `<div class="empty">${a.orders ? '설치팀 이름이 적힌 설치 주문이 없습니다.' : '이 달 정산 검증에 설치 주문이 없습니다.'}</div>` : `<div class="scroll-x" style="max-height:52vh;overflow:auto"><table class="t tight"><thead><tr><th></th><th>원자료 이름</th><th>설치팀</th><th class="r">주문</th><th class="r">설치금액</th><th class="r">수수료</th><th class="r">지급액</th><th class="r">지금 설치비</th><th>확인할 것</th></tr></thead><tbody>${list.map((x, i) => {
+      const say = [!x.team && '등록한 설치팀에서 찾지 못함', x.twice && '같은 팀이 다른 이름으로 또 있음', x.none.length && `수수료율 없음: ${x.none.map(l => `${l.customer} ${REGIONS[l.region]}`).join(', ')}`, x.missing && `금액을 정하지 못한 주문 ${won(x.missing)}건 빠짐`, x.extra && `추가비 ${won(x.extra)}원은 따로 적어 주세요`].filter(Boolean);
+      return `<tr><td><input type="checkbox" data-pick="${i}" aria-label="${esc(x.name)} 고르기"${x.ok ? x.missing ? '' : ' checked' : ' disabled'} style="width:18px;height:18px;accent-color:var(--navy)"></td><td>${esc(x.name)}</td><td>${x.team ? esc(x.team.name) : '—'}</td><td class="r">${won(x.orders)}</td><td class="r">${amount(x.prepaid)}</td><td class="r">${x.none.length ? '—' : amount(x.fee)}</td><td class="r">${x.none.length ? '—' : `<b>${amount(x.prepaid - x.fee)}</b>`}</td><td class="r">${x.team ? amount(rowOf(x.team).prepaid) : ''}</td><td class="wrap" style="min-width:200px;color:var(--orange)">${say.map(esc).join('<br>')}</td></tr>`;
+    }).join('')}</tbody></table></div><p class="sub">고른 팀의 설치비와 수수료가 이 금액으로 바뀝니다. 다른 칸은 그대로입니다.</p>`}`, { wide: true, footer: `<button type="button" class="btn" data-close>취소</button>${list.some(x => x.ok) ? '<button type="button" class="btn primary" data-ok>화면에 채우기</button>' : ''}` });
+    m.el.querySelector('[data-ok]')?.addEventListener('click', () => {
+      const pick = [...m.el.querySelectorAll('[data-pick]:checked')].map(c => list[c.dataset.pick]);
+      if (!pick.length) { toast('채울 팀을 골라 주세요.', true); return; }
+      pick.forEach(x => setLines(x.team.id, x.lines));
+      m.close(); only = ''; co = ''; draw(); toast(`${pick.length}팀을 채웠습니다. 확인하고 [저장]을 눌러 주세요.`);
+    });
   }
   async function mark(what, ask, done) {
     if (!confirm(ask)) return;

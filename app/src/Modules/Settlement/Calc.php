@@ -1026,6 +1026,7 @@ class Calc
         $round = fn($v) => $v === null ? null : round($v, 2);
         $out['levels'] = array_map(fn($k) => ['level' => $k, 'name' => $names[$k], 'amount' => $round($base[$k]), 'known' => $round($known[$k]),
             'unit' => $units[$k] ?? null, 'rate' => $section === 'install' ? $rates[$k] : $pay] + (isset($extras[$k]) ? ['extras' => $extras[$k]] : []) + (isset($parts[$k]) ? ['parts' => $parts[$k]] : []) + (isset($qtys[$k]) ? ['qty' => $qtys[$k]] : []), $path);
+        self::crewFee(self::chain($contract, $section), $base, $extras, $out);
         $out['expected'] = $round($base[0]);
         if ($ref !== null) {
             self::compare($section, $row, $ref, $names[$ref], $units[$ref] ?? null, $section === 'install' ? $rates[$ref] : null, $round($base[$ref]), $out);
@@ -1034,6 +1035,37 @@ class Calc
         $out['blank'] = array_values(array_unique($out['blank']));
         $out['notes'] = array_values(array_unique($out['notes']));
         return $out;
+    }
+
+    /**
+     * 설치팀 단계는 설치금액에서 그 고객사 계약의 권역별 수수료율을 뺀 실지급액으로 (12-31 사용자 "수수료율을 뺀 금액으로 손익율이 나오게").
+     * 추가비는 수수료를 떼지 않음. 요율이 비어 있으면 0%로 보지 않고 확인할 것으로 둠. base = 수수료를 떼기 전 설치금액, unit 은 계약 단가 그대로
+     */
+    private static function crewFee(array $chain, array $base, array $extras, array &$out): void
+    {
+        foreach ($out['levels'] as &$l) {
+            $k = $l['level'];
+            if (!in_array($k, $chain['crew'] ?? [], true) || !$out['region']) {
+                continue;
+            }
+            $gross = $l['known'] === null ? null : round($l['known'] - array_sum(array_map('floatval', $extras[$k] ?? [])), 2);
+            $rate = $chain['crew_rates'][$out['region']] ?? null;
+            $l['base'] = $gross;
+            if ($gross === null) {
+                continue;
+            }
+            if ($rate === null && $gross != 0.0) {
+                $l['amount'] = $l['known'] = null;
+                $out['issues'][] = 'crewrate';
+                continue;
+            }
+            $l['fee_rate'] = (float)$rate;
+            $l['fee'] = round($gross * (float)$rate / 100, 2);
+            foreach (['amount', 'known'] as $n) {
+                $l[$n] = $l[$n] === null ? null : round($l[$n] - $l['fee'], 2);
+            }
+        }
+        unset($l);
     }
 
     /** 택배 줄에 지불조건의 청구율을 적용: 원자료 금액에 곱하고, 0%면 기타비용도 청구하지 않음. file = 파일에 적힌 금액 */
@@ -1351,6 +1383,7 @@ class Calc
         foreach ($calc['levels'] as &$l) {
             if ($resolve === 'manual') {
                 $v = $data['manual'][$l['level']] ?? null;
+                unset($l['base'], $l['fee'], $l['fee_rate']); // 직접 적은 금액이 곧 지급 금액
                 $l = ['amount' => is_numeric($v) ? round((float)$v, 2) : null, 'unit' => null, 'rate' => null, 'extras' => [], 'parts' => null] + $l;
             } elseif ($resolve === 'real' && $l['known'] !== null) {
                 $l['amount'] = $l['known'];

@@ -320,6 +320,11 @@ function detail(page, actions, c) {
   }
   /* 배송구분 청구율·양중비외 실비는 설치비의 계약 구조를 그대로 따라감 (12-22 사용자). [따로 정하기]를 누른 항목(apart)만 예외.
      이미 다르게 저장된 계약은 몰래 바꾸지 않고 따로 정한 것으로 봄 */
+  /* 설치팀 수수료율 (12-31 사용자): 고객사 계약마다 권역별로 정하고, 설치팀 단가 옆에 수수료를 뺀 실지급액을 보여 줌. 손익도 실지급액으로.
+     비어 있으면 0%로 보지 않고 "수수료율 없음" */
+  const isCrew = name => !!name && (plainName(name).includes('설치팀') || (c.crew_names || []).some(x => plainName(x) === plainName(name)));
+  const crewRate = key => { const v = c.chains.install?.crew_rates?.[key]; return empty(v) ? null : Number(v); };
+  const crewNet = (key, v) => crewRate(key) == null || n(v) == null ? null : Math.round(n(v) * (100 - crewRate(key))) / 100;
   const FOLLOW = ['delivery', 'extra'];
   const same = (a, b) => c.chains[a].structure === c.chains[b].structure && JSON.stringify(tiersOf(a)) === JSON.stringify(tiersOf(b));
   const apart = new Set(c.sections.includes('install') ? FOLLOW.filter(k => c.sections.includes(k) && tiersOf(k).length && !same(k, 'install')) : []);
@@ -436,7 +441,7 @@ function detail(page, actions, c) {
       const from = c.chains[c.sections[0]];
       const rest = c.sections.slice(1).filter(k => !follows(k));
       if (rest.some(k => tiersOf(k).length) && !confirm('다른 항목에 적힌 협력사도 첫 행과 똑같이 바뀝니다. 바꿀까요?')) return;
-      rest.forEach(k => withRules(k, () => { c.chains[k] = { ...structuredClone(from), fee_rules: c.chains[k].fee_rules }; }));
+      rest.forEach(k => withRules(k, () => { c.chains[k] = { ...structuredClone(from), fee_rules: c.chains[k].fee_rules, crew_rates: c.chains[k].crew_rates }; }));
       syncFollow();
       touch(); drawChains(); drawPrices();
     });
@@ -542,11 +547,12 @@ function detail(page, actions, c) {
     const prices = byRegion && region !== 'all' ? every.filter(x => x.key === region) : every;
     const note = def(cur).cols.filter(x => x.key === 'note' && used(x));
     const steps = (from, make) => Array.from({ length: slots + 1 - from }, (_, i) => make(i + from));
-    const split = list => list.flatMap(p => [...steps(0, t => ({ p, t })), ...(wide ? steps(1, t => ({ p, t, m: true })) : [])]);
+    const crewAt = t => wide && t > 0 && isCrew(tiers[t - 1]), nets = tiers.filter((_, i) => crewAt(i + 1)).length; // 설치팀 단계 (단가 옆에 실지급 칸)
+    const split = list => list.flatMap(p => [...steps(0, t => crewAt(t) ? [{ p, t }, { p, t, net: true }] : [{ p, t }]).flat(), ...(wide ? steps(1, t => ({ p, t, m: true })) : [])]);
     // 표의 칸 전체. t: -1 품목 등 설명 칸 / 0 계약사(고객사) 단가 / 1~4 하불 단가. m: 그 단계의 손익 칸
     const layout = list => [...info.map(p => ({ p, t: -1 })), ...split(perTier), ...split(list), ...note.map(p => ({ p, t: -1 }))];
     const pcols = [...split(perTier), ...split(prices)], cols = layout(prices);
-    const canType = ({ p, t, m }, r) => edit && !m && p.key !== 'total' && p.key !== SUPPLY && (t > 0 ? t <= tiers.length : own(r) || grades.includes(p.key));
+    const canType = ({ p, t, m, net }, r) => edit && !m && !net && p.key !== 'total' && p.key !== SUPPLY && (t > 0 ? t <= tiers.length : own(r) || grades.includes(p.key));
     const fmt = (p, v) => empty(v) ? '' : n(v) == null || p.type === 'text' ? String(v) : comma(n(v)) + (p.type === 'pct' ? '%' : '');
     /** 택배비 정산등급은 "세변합-운임타입-계약단가"로 보여 줌. 예) 60-S-2164 (12-24 사용자). 저장하는 값은 운임타입 그대로라 정산 검증의 매칭은 바뀌지 않음.
      *  계약단가는 고객사(계약사) 택배비. 비어 있으면 세변합과 타입만 */
@@ -568,20 +574,24 @@ function detail(page, actions, c) {
     };
     /** t차에 적용되는 반영평수. 평 단위로 청구하는 줄만 */
     const areaOf = (r, t) => (/평/.test(`${r.data.basis || ''}${r.data.apply || ''}`) || !/plt|파렛|파레|팔레|개(?!월)|ea|박스|box/i.test(`${r.data.basis || ''}${r.data.apply || ''}`)) ? n(t && !empty(r.subs?.area?.[t - 1]) ? r.subs.area[t - 1] : r.data.area) : null;
+    /** 손익에 쓰는 금액: 설치팀이 받는 단가는 수수료를 뺀 실지급액 */
+    const money = (r, p, t) => crewAt(t) ? crewNet(p.key, val(r, p, t)) : n(val(r, p, t));
     const marginOf = (r, p, t) => {
       if (tierKeys.includes(p.key)) return null;
       const from = payer(st, t), a = tierKeys.length ? areaOf(r, from) : null, b = tierKeys.length ? areaOf(r, t) : null, w = a && b && a !== b ? b / a : 1; // 평수가 다르면 평수까지 곱한 금액으로 비교
-      const get = n(val(r, p, from)), raw = n(val(r, p, t)), pay = raw == null ? null : raw * w; return get && pay != null ? (get - pay) / get : null;
+      const get = money(r, p, from), raw = money(r, p, t), pay = raw == null ? null : raw * w; return get && pay != null ? (get - pay) / get : null;
     };
     const marginHtml = (r, p, t) => { const m = marginOf(r, p, t); return m == null ? '' : `<small class="${m < 0 ? 'neg' : ''}">${pctText(m)}</small>`; };
-    const profitHtml = (r, p, t) => { const m = marginOf(r, p, t); return m == null ? '' : `<b class="${m < 0 ? 'neg' : ''}">${pctText(m)}</b><small class="${m < 0 ? 'neg' : ''}">${comma(Math.round((n(val(r, p, payer(st, t))) - n(val(r, p, t))) * 100) / 100)}</small>`; };
+    const profitHtml = (r, p, t) => { const m = marginOf(r, p, t); return m == null ? '' : `<b class="${m < 0 ? 'neg' : ''}">${pctText(m)}</b><small class="${m < 0 ? 'neg' : ''}">${comma(Math.round((money(r, p, payer(st, t)) - money(r, p, t)) * 100) / 100)}</small>`; };
+    const netHtml = (r, p, t) => n(val(r, p, t)) == null ? '—' : crewRate(p.key) == null ? '<span class="sub o">수수료율 없음</span>' : `<b>${comma(crewNet(p.key, val(r, p, t)))}</b>`;
+    const netHead = key => crewRate(key) == null ? '<em>수수료율 없음</em>' : `수수료 ${crewRate(key)}%`;
     const names = [c.contract_name, ...tiers];
     const checks = edit && cost && list.length > 0; // 고른 행만 규칙대로 계산할 때 씀
     [...picked].forEach(r => { if (!list.includes(r)) picked.delete(r); });
     const chosen = () => picked.size ? list.filter(r => picked.has(r)) : list;
     const group = slots > 0;
     const tierName = t => t ? `${t}차` : '계약사';
-    const th2 = ({ p, t, m }) => tierKeys.includes(p.key) ? `<th class="${t ? 'cost' : 'g'} tk" title="${esc(names[t] || '')}">${tierName(t)}</th>` : m ? `<th class="mg${t === 1 ? ' first' : ''}">손익${t}<br><span>${tierName(payer(st, t))}→${t}차</span></th>`
+    const th2 = ({ p, t, m, net }) => net ? `<th class="net">실지급<br><span>${esc(names[t])}<br><span data-net-h="${p.key}">${netHead(p.key)}</span></span></th>` : tierKeys.includes(p.key) ? `<th class="${t ? 'cost' : 'g'} tk" title="${esc(names[t] || '')}">${tierName(t)}</th>` : m ? `<th class="mg${t === 1 ? ' first' : ''}">손익${t}<br><span>${tierName(payer(st, t))}→${t}차</span></th>`
       : `<th class="${t ? 'cost' : 'g'}">${wide ? `${esc(head(cur, p))}${t + 1}` : tierName(t)}<br><span>${wide ? `${tierName(t)}<br>` : ''}${names[t] ? esc(names[t]) : t ? '미입력' : ''}${ruleText(p, t)}</span></th>`;
     const ruleText = (p, t) => {
       const all = edit && t >= firstTier(cur) && keys.includes(p.key) ? list.map(x => ruleAt(cur, p.key, t, x)) : [], r = all.find(Boolean);
@@ -605,17 +615,20 @@ function detail(page, actions, c) {
     const haulBtn = haul ? '<button type="button" class="btn sm" data-haul>수송 단가에서 가져오기</button>' : parcel ? '<button type="button" class="btn sm" data-parcel>견적 기준에서 가져오기</button>' : '';
     const ruleBar = !edit && haulBtn ? `<span class="ct-rule">${haulBtn}</span>` : edit && cost ? `<span class="ct-rule">${haulBtn}<button type="button" class="btn sm" data-rules>단가 규칙</button>${hasRule ? `<button type="button" class="btn sm" data-recalc>${recalcText()}</button>` : ''}</span>` : '';
     const regionTabs = tabs || ruleBar ? `<div class="ct-region"${tabs ? ' role="group" aria-label="지역"' : ''}>${tabs}${ruleBar}</div>` : '';
-    box.innerHTML = `${regionTabs}
+    // 수수료율은 설치팀이 계약 구조에 있을 때만. 원가 권한이 없으면 tiers 가 비어 있어 나오지 않음
+    const rateBar = !nets ? '' : `<div class="ct-region ct-crew"><b>설치팀 수수료율</b>${every.map(p => `<label>${esc(head(cur, p))} ${edit ? `<input class="inp sm num" data-crew-rate="${p.key}" value="${crewRate(p.key) ?? ''}" inputmode="decimal" autocomplete="off" aria-label="${esc(head(cur, p))} 설치팀 수수료율"> %` : `<b>${crewRate(p.key) == null ? '<span class="sub o">수수료율 없음</span>' : `${crewRate(p.key)}%`}</b>`}</label>`).join('')}<span class="sub">이 고객사에만 적용됩니다. 실지급 = 설치팀 단가 − 단가 × 수수료율${edit ? '. 수수료가 없는 권역은 0을 적으세요' : ''}</span></div>`;
+    box.innerHTML = `${regionTabs}${rateBar}
       ${list.length ? `<div class="scroll-x"><table class="t ct-price${wide ? ' wide' : ''}"><thead>
-        <tr>${checks ? `<th class="ck"${group ? ' rowspan="2"' : ''}><input type="checkbox" data-all aria-label="모든 행 선택"></th>` : ''}${info.map(x => `<th class="${stick(x)}"${group ? ' rowspan="2"' : ''}>${esc(head(cur, x))}</th>`).join('')}${perTier.map(p => `<th class="g" colspan="${slots + 1}">${esc(head(cur, p))}</th>`).join('')}${prices.map(p => `<th class="g" colspan="${slots + 1}">${esc(head(cur, p))}${wide ? ' 단가' : ''}</th>${wide && slots ? `<th class="mg first" colspan="${slots}">${esc(head(cur, p))} 손익</th>` : ''}`).join('')}${note.map(x => `<th${group ? ' rowspan="2"' : ''}>${esc(head(cur, x))}</th>`).join('')}${open1 ? `<th${group ? ' rowspan="2"' : ''}></th>` : ''}</tr>
+        <tr>${checks ? `<th class="ck"${group ? ' rowspan="2"' : ''}><input type="checkbox" data-all aria-label="모든 행 선택"></th>` : ''}${info.map(x => `<th class="${stick(x)}"${group ? ' rowspan="2"' : ''}>${esc(head(cur, x))}</th>`).join('')}${perTier.map(p => `<th class="g" colspan="${slots + 1}">${esc(head(cur, p))}</th>`).join('')}${prices.map(p => `<th class="g" colspan="${slots + 1 + nets}">${esc(head(cur, p))}${wide ? ' 단가' : ''}</th>${wide && slots ? `<th class="mg first" colspan="${slots}">${esc(head(cur, p))} 손익</th>` : ''}`).join('')}${note.map(x => `<th${group ? ' rowspan="2"' : ''}>${esc(head(cur, x))}</th>`).join('')}${open1 ? `<th${group ? ' rowspan="2"' : ''}></th>` : ''}</tr>
         ${group ? `<tr>${pcols.map(th2).join('')}</tr>` : ''}</thead><tbody>
         ${list.map((r, y) => `<tr data-y="${y}">${checks ? `<td class="ck"><input type="checkbox" data-pick-row="${y}"${picked.has(r) ? ' checked' : ''} aria-label="${y + 1}번째 행 선택"></td>` : ''}${cols.map((col, x) => {
-          const { p, t, m } = col, v = p.key === 'settle' ? gradeText(r) : fmt(p, val(r, p, t));
+          const { p, t, m, net } = col, v = p.key === 'settle' ? gradeText(r) : fmt(p, val(r, p, t));
           if (m) return `<td class="mg${t === 1 ? ' first' : ''}" data-c="${x}">${profitHtml(r, p, t)}</td>`;
+          if (net) return `<td class="net" data-c="${x}">${netHtml(r, p, t)}</td>`;
           if (t > tiers.length) return `<td class="off" data-c="${x}"></td>`;
           return `<td class="${tierKeys.includes(p.key) ? 'tk ' : ''}${t > 0 ? 'cost' : t === 0 ? 'g' : p.type === 'text' ? `tx${stick(p)}` : ''}" data-c="${x}">${p.key === 'center' ? centerCell(r, x, y, canType(col, r)) : canType(col, r) ? `<input class="inp sm${p.type === 'text' ? '' : ' num'}" data-x="${x}"${grades.includes(p.key) ? ` list="ct-g-${p.key}" maxlength="300"${cur === 'parcel' && p.key === 'settle' ? ' style="min-width:136px"' : ''}` : ''} value="${esc(v)}"${t > 0 && tierKeys.includes(p.key) ? ` placeholder="${esc(fmt(p, r.data[p.key]))}"` : ''} aria-label="${y + 1}번째 행 ${esc(head(cur, p))}${t >= 0 ? ` ${esc(names[t])}` : ''}" autocomplete="off">` : t < 0 ? esc(v) : t > 0 && tierKeys.includes(p.key) && !v ? `<span class="sub">${esc(fmt(p, r.data[p.key])) || '—'}</span>` : `<b>${esc(v) || '—'}</b>`}${t > 0 && !wide ? `<span data-m>${marginHtml(r, p, t)}</span>` : ''}</td>`;
         }).join('')}${open1 ? `<td>${own(r) ? `<button type="button" class="btn sm" data-rm="${y}" aria-label="${y + 1}번째 행 삭제" title="행 삭제">×</button>` : ''}</td>` : ''}</tr>`).join('')}</tbody></table></div>` : '<div class="empty">이 항목에는 단가 행이 없습니다.</div>'}
-      <div class="card-b">${edit && USUAL[cur] && tiers.length ? `<div><button type="button" class="btn sm" data-usual>빈 칸을 기본값으로 채우기</button></div><span class="sub">${cur === 'delivery' ? '기본값: 1차는 고객사 청구율과 같고, 2차부터 출발 후 취소와 교환회수는 50%, 설치 후 회수는 150%까지입니다. 이동 설치는 직접 적어 주세요.' : '기본값: 양중비(계단배송비), 사다리차, 내림서비스는 모든 단계가 고객사 단가와 같습니다. 통행료 등 나머지는 직접 적어 주세요.'}</span>` : ''}${edit && cur === 'transport' ? '<span class="sub">하차지와 톤수가 같은데 단가가 다르면 상차지명을 적어 나눠 주세요. 정산 파일의 상차지와 같은 이름이어야 하고, 비우면 모든 상차지에 씁니다.</span>' : ''}${edit && cur === 'storage' ? '<span class="sub">반영평수는 파렛트 1개를 몇 평으로 청구할지 정한 값입니다 (예: 0.8). 보관비 정산에서 파렛트 수 × 반영평수 × 단가로 계산합니다. 정산 검증이나 매칭 관리에서 품목에 따로 적은 평수가 있으면 고객사 평수 대신 그 값을 씁니다. 협력사 칸은 고객사와 다를 때만 적으세요. 비우면 고객사와 같은 평수로 계산합니다. 평수가 다르면 손익률도 평수를 곱한 금액으로 계산합니다.</span>' : ''}${edit ? `<div><button type="button" class="btn sm" data-row${list.length >= 300 ? ' disabled' : ''}>+ 행 추가</button></div>${cur === FEE ? '<span class="sub">기타비용(부가합계)에는 택배사가 청구하는 추가 운임을 부가세까지 넣어 적습니다. 공급가액은 부가합계 ÷ 1.1로 저절로 나옵니다. 정산 검증은 부가합계가 같은 행의 정산등급을 가져와 계약사와 1~4차 단가를 넣습니다. 협력사는 택배비의 계약 구조를 따릅니다.</span>' : ''}` : ''}${wide && edit && tiers.length < TIERS ? '<span class="sub">회색 칸은 협력사가 없는 단계입니다. 위 계약 구조에 협력사를 적으면 열립니다.</span>' : ''}${group ? `<span class="sub">${wide ? '손익의 금액은 한 건에 남는 돈,' : '금액 아래'} %는 손익률입니다. (주는 업체가 받는 단가 − 주는 단가) ÷ 받는 단가${edit ? ' · 엑셀에서 복사한 금액을 칸에 붙여 넣으면 여러 행이 한 번에 들어갑니다' : ''}</span>` : edit ? `<span class="sub">위 계약 구조에 협력사를 적으면 하불 단가 칸이 생깁니다.${free ? ' 엑셀에서 복사한 표를 붙여 넣으면 여러 행이 한 번에 들어갑니다.' : ''}</span>` : ''}</div>`;
+      <div class="card-b">${edit && USUAL[cur] && tiers.length ? `<div><button type="button" class="btn sm" data-usual>빈 칸을 기본값으로 채우기</button></div><span class="sub">${cur === 'delivery' ? '기본값: 1차는 고객사 청구율과 같고, 2차부터 출발 후 취소와 교환회수는 50%, 설치 후 회수는 150%까지입니다. 이동 설치는 직접 적어 주세요.' : '기본값: 양중비(계단배송비), 사다리차, 내림서비스는 모든 단계가 고객사 단가와 같습니다. 통행료 등 나머지는 직접 적어 주세요.'}</span>` : ''}${edit && cur === 'transport' ? '<span class="sub">하차지와 톤수가 같은데 단가가 다르면 상차지명을 적어 나눠 주세요. 정산 파일의 상차지와 같은 이름이어야 하고, 비우면 모든 상차지에 씁니다.</span>' : ''}${edit && cur === 'storage' ? '<span class="sub">반영평수는 파렛트 1개를 몇 평으로 청구할지 정한 값입니다 (예: 0.8). 보관비 정산에서 파렛트 수 × 반영평수 × 단가로 계산합니다. 정산 검증이나 매칭 관리에서 품목에 따로 적은 평수가 있으면 고객사 평수 대신 그 값을 씁니다. 협력사 칸은 고객사와 다를 때만 적으세요. 비우면 고객사와 같은 평수로 계산합니다. 평수가 다르면 손익률도 평수를 곱한 금액으로 계산합니다.</span>' : ''}${edit ? `<div><button type="button" class="btn sm" data-row${list.length >= 300 ? ' disabled' : ''}>+ 행 추가</button></div>${cur === FEE ? '<span class="sub">기타비용(부가합계)에는 택배사가 청구하는 추가 운임을 부가세까지 넣어 적습니다. 공급가액은 부가합계 ÷ 1.1로 저절로 나옵니다. 정산 검증은 부가합계가 같은 행의 정산등급을 가져와 계약사와 1~4차 단가를 넣습니다. 협력사는 택배비의 계약 구조를 따릅니다.</span>' : ''}` : ''}${wide && edit && tiers.length < TIERS ? '<span class="sub">회색 칸은 협력사가 없는 단계입니다. 위 계약 구조에 협력사를 적으면 열립니다.</span>' : ''}${group ? `<span class="sub">${wide ? '손익의 금액은 한 건에 남는 돈,' : '금액 아래'} %는 손익률입니다. (주는 업체가 받는 단가 − 주는 단가) ÷ 받는 단가${nets ? '. 설치팀은 수수료를 뺀 실지급액으로 계산합니다' : ''}${edit ? ' · 엑셀에서 복사한 금액을 칸에 붙여 넣으면 여러 행이 한 번에 들어갑니다' : ''}</span>` : edit ? `<span class="sub">위 계약 구조에 협력사를 적으면 하불 단가 칸이 생깁니다.${free ? ' 엑셀에서 복사한 표를 붙여 넣으면 여러 행이 한 번에 들어갑니다.' : ''}</span>` : ''}</div>`;
     box.querySelectorAll('[data-region]').forEach(b => b.onclick = () => { region = b.dataset.region; drawPrices(); });
     box.querySelector('[data-haul]')?.addEventListener('click', () => haulPrices(chosen()).catch(fail));
     box.querySelector('[data-parcel]')?.addEventListener('click', () => parcelPrices().catch(fail));
@@ -662,7 +675,8 @@ function detail(page, actions, c) {
 
     const tbody = box.querySelector('tbody');
     const refresh = y => tbody.querySelectorAll(`tr[data-y="${y}"] [data-c]`).forEach(td => {
-      const { p, t, m } = cols[td.dataset.c];
+      const { p, t, m, net } = cols[td.dataset.c];
+      if (net) { td.innerHTML = netHtml(list[y], p, t); return; }
       if (m) { td.innerHTML = profitHtml(list[y], p, t); return; }
       if (t > 0 && !wide) td.querySelector('[data-m]').innerHTML = marginHtml(list[y], p, t);
       if (p.key === 'settle') { const i = td.querySelector('input'); if (i && i !== document.activeElement) i.value = gradeText(list[y]); return; }
@@ -672,6 +686,16 @@ function detail(page, actions, c) {
       if (inp && tierKeys.includes(p.key)) inp.placeholder = fmt(p, list[y].data[p.key]);
       if (inp && inp !== document.activeElement) inp.value = fmt(p, val(list[y], p, t));
     });
+    box.querySelectorAll('[data-crew-rate]').forEach(i => i.oninput = () => {
+      const key = i.dataset.crewRate, text = i.value.replace(/[\s%]/g, ''), bad = text !== '' && !(/^\d+(\.\d{1,3})?$/.test(text) && Number(text) <= 100);
+      i.classList.toggle('bad', bad);
+      if (bad) return;
+      c.chains.install.crew_rates = { ...c.chains.install.crew_rates, [key]: text === '' ? null : Number(text) };
+      touch();
+      box.querySelectorAll(`[data-net-h="${key}"]`).forEach(x => { x.innerHTML = netHead(key); });
+      list.forEach((_, y) => refresh(y));
+    });
+    box.querySelectorAll('[data-crew-rate]').forEach(i => i.onblur = () => { if (i.classList.contains('bad')) { toast('수수료율은 0에서 100 사이의 숫자로 적어 주세요.', true); i.classList.remove('bad'); i.value = crewRate(i.dataset.crewRate) ?? ''; } });
     const put = (y, { p, t }, text) => {
       const raw = (p.key === 'settle' ? gradeName(String(text)) : String(text)).trim(), plain = raw.replace(/[,\s원%]/g, '');
       const v = p.type === 'text' || (p.type === 'any' && !/^\d+(\.\d+)?$/.test(plain)) ? raw : plain;
@@ -721,7 +745,7 @@ function detail(page, actions, c) {
         const lines = text.split('\n').map(l => l.split('\t'));
         let to = cols.slice(a.x).filter(x => canType(x, list[a.y]) || (x.p.key === SUPPLY && lines.some(l => l[1]?.trim() && Math.abs(n(l[1].replace(/[,\s원]/g, '')) - n((l[0] || '').replace(/[,\s원]/g, '')) / 1.1) < 1))); // 입력할 수 있는 칸에만 차례로. 공급가액까지 복사한 표면 그 칸은 건너뜀
         if (wide) { // 화면과 엑셀의 칸 순서가 같으므로 자리 그대로(한 지역만 보고 있어도 다음 지역까지). 손익 자리에 금액이 오면 손익 없이 복사한 표로 봄
-          const full = layout(every), me = cols[a.x], all = full.slice(full.findIndex(x => x.p === me.p && x.t === me.t && !x.m));
+          const full = layout(every).filter(x => !x.net), me = cols[a.x], all = full.slice(full.findIndex(x => x.p === me.p && x.t === me.t && !x.m));
           const isRate = v => { const x = n((v || '').trim().replace(/,/g, '')); return x == null || Math.abs(x) <= 1; };
           to = lines.every(l => l.every((v, dx) => !all[dx]?.m || isRate(v))) ? all : all.filter(x => !x.m);
         }

@@ -1,6 +1,6 @@
 // 실행: node tests/crew.test.mjs  (금액·이름은 시험용 값). 식은 서버(CrewTest.php)와 같은 crew-cases.json 으로 견줌
 import { readFileSync } from 'node:fs';
-import { calc, cells, match, money, parse, whyNot } from '../www/assets/js/crew-calc.js';
+import { calc, cells, feeOf, fromLines, match, money, parse, whyNot } from '../www/assets/js/crew-calc.js';
 
 let bad = 0;
 const check = (name, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) bad++; console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : ' → ' + JSON.stringify(got)}`); };
@@ -24,4 +24,7 @@ const teams = [{ id: 1, name: '02.가나다', full_name: '가나다' }, { id: 2,
 check('이름으로 팀 찾기', ['02.가나다', '가나다', '02. 가나다', '9.사아자', '08.김철', '김철', '16.라마바', '없음'].map(x => match(x, teams)?.id ?? null), [1, 1, 1, 3, 5, null, null, null]);
 const co = [{ name: '가온', full_name: '(주)가온물류' }, { name: '나래', full_name: '나래' }, { name: '나래', full_name: '나래설치' }], no = [{ name: '다온', full_name: '다온상사', why: '구분에 협력사가 없음' }];
 check('소속사를 못 고른 까닭', ['다온', '(주)다온상사', '나래', '가온물', '라온'].map(x => whyNot(x, co, no)).map(x => ['고를 수 없습니다', '이름이 같은', '비슷한', '등록되지 않은'].findIndex(w => x.includes(w))), [0, 0, 1, 2, 3]);
+// 수수료 = 설치금액 × 수수료율 (12-31). CrewTest.php 와 같은 값
+check('수수료율로 수수료 계산', [[1000000, 13], [333333, 12.5], [150, 1], [-150, 1], [1234567, 0], [99999, 13.333]].map(([a, r]) => feeOf(a, r)), [130000, 41667, 2, -2, 0, 13333]);
+check('고객사별 내역의 합계', fromLines([{ amount: 1000, fee: 130 }, { amount: 500, fee: 50 }]), { prepaid: 1500, fee: 180 });
 process.exit(bad ? 1 : 0);

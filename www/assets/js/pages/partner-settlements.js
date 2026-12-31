@@ -18,6 +18,7 @@ const ISSUES = {
   item: ['단가 매칭 필요', '원자료의 품목이 계약의 어느 단가인지 매칭해 주세요'],
   split: ['구분 확인', '계약 단가가 세트·배송·등급구분으로 나뉘어 있는데, 이 주문이 어느 구분인지 알 수 없습니다. [구분 규칙]에서 찾을 말을 정하거나 [구분 선택]으로 직접 고르세요'],
   price: ['단가 없음', '계약에 단가가 비어 있는 단계가 있습니다'],
+  crewrate: ['수수료율 없음', '계약에 설치팀이 있는데 이 권역의 수수료율이 비어 있어 실지급액을 계산할 수 없습니다. 고객사 계약의 설치비 표에서 적어 주세요. 수수료가 없으면 0을 적습니다'],
   rate: ['청구율 매칭 필요', '주문유형·상태에 맞는 청구율을 매칭해 주세요'],
   region: ['권역 확인', '주소가 없어 권역을 정하지 못했습니다'],
   extra: ['추가비 확인', '계약의 추가비 항목에 같은 금액이 없습니다. 추가비의 [매칭]에서 계약 항목을 고르거나, 금액을 적거나, 추가비 없음으로 정하세요'],
@@ -791,7 +792,7 @@ async function detail(page, actions, id, from) {
       }
       if (!x) return `<td class="r"><span class="sub">${c.issues.includes('worker') && c.peers.some(p => p.level === l) ? '선택 전' : '—'}</span></td>`;
       const how = [x.unit == null ? '' : won(x.unit), x.rate == null || x.rate === 1 ? '' : pct(x.rate), x.qty == null || x.qty === c.qty ? '' : `${dec(x.qty)}평`].filter(Boolean).join(' × '); // 고객사와 평수가 다른 협력사는 그 평수도
-      return `<td class="r">${r.resolve === 'exclude' ? '<span class="sub">제외</span>' : x.amount == null ? `<span class="tag o">${c.blank.includes(x.name) ? '단가 없음' : '모름'}</span>` : `<b>${won(Math.round(x.amount))}</b>`}${how && (c.qty ?? d.qty ?? 1) != 1 || x.rate != null && x.rate !== 1 || x.amount == null && how ? `<div class="sub">${how}</div>` : ''}</td>`;
+      return `<td class="r">${r.resolve === 'exclude' ? '<span class="sub">제외</span>' : x.amount == null ? `<span class="tag o">${c.blank.includes(x.name) ? '단가 없음' : x.base != null && c.issues.includes('crewrate') ? '수수료율 없음' : '모름'}</span>` : `<b>${won(Math.round(x.amount))}</b>`}${x.fee ? `<div class="sub">${won(Math.round(x.base))} − ${x.fee_rate}%</div>` : ''}${how && (c.qty ?? d.qty ?? 1) != 1 || x.rate != null && x.rate !== 1 || x.amount == null && how ? `<div class="sub">${how}</div>` : ''}</td>`;
     };
     return `<tr${picked.has(r.id) ? ' class="sel"' : ''}>${edit ? `<td><input type="checkbox" data-pick="${r.id}" aria-label="순번 ${r.no}"${picked.has(r.id) ? ' checked' : ''}></td>` : ''}<td>${r.no}</td><td>${esc(d.date?.slice(5) || '—')}${d.reg_date && d.reg_date !== d.date ? `<div class="sub">등록 ${esc(d.reg_date.slice(5))}</div>` : ''}</td>${many ? `<td>${esc(r.customer)}</td>` : ''}
       <td><span class="stack"><button type="button" class="ct-link" data-order="${r.id}" title="주소와 메모 보기">${esc(d.recipient || '상세')}</button>${d.address ? `<span class="sub">${esc(d.address.split(' ').slice(0, 2).join(' '))}</span>` : ''}</span></td>
@@ -1044,7 +1045,7 @@ async function detail(page, actions, id, from) {
       [MEMO_SECTIONS.includes(r.section) ? '정산등급' : '계약 단가 항목', c.base || c.grade ? esc(shortName(c.base || c.grade)) : '<span class="tag o">미정</span>'],
       ...(MEMO_SECTIONS.includes(r.section) ? Object.entries(SPLITS).map(([k, l]) => { const x = c.split?.find(y => y.key === k); return [l, !x ? c.base ? '구분 없음' : '<span class="tag o">미정</span>' : `${x.value == null ? '<span class="tag o">미정</span>' : esc(x.value || '일반')}${x.from ? ` <span class="sub">${esc(x.from)}</span>` : ''}`]; }) : []), ...(r.section === 'install' ? [['청구율', `${esc(c.rate_name || '')} ${pct(c.rate)}`.trim()]] : []),
       ...(c.extras || []).map(e => [`${extraWord()} · ${extraName(e)}`, `${e.claim == null ? '' : isParcel(r) ? `부가합계 ${withVat(e.claim)}원, 공급가액 ${won(Math.round(e.claim))}원 · ` : `원자료 ${won(Math.round(e.claim))}원 · `}${extraRule(r, e)} ${who(e)}<div class="sub">${c.levels.map(l => `${STAGES[l.level].replace(' 협력사', '')} ${extraOf(r, e, l.level) == null ? '모름' : won(extraOf(r, e, l.level))}`).join(' / ')}</div>`]),
-      ...c.levels.map(l => [`${STAGES[l.level]} ${esc(l.name)}`, off ? '제외' : l.amount == null ? '모름' : `${won(Math.round(l.amount))}원${isParcel(r) && feeAt(l) && r.resolve !== 'manual' ? ` <span class="sub">단가 ${won(Math.round(l.amount - feeAt(l)))}원 + 기타비용 ${won(Math.round(feeAt(l)))}원</span>` : ''}`]), [isParcel(r) ? '원자료 청구단가' : '원자료 금액', c.claim == null ? '' : `${won(Math.round(c.claim - feeOf(r)))}원${feeOf(r) ? ` · 기타비용 ${won(Math.round(feeOf(r)))}원` : ''}`],
+      ...c.levels.map(l => [`${STAGES[l.level]} ${esc(l.name)}`, off ? '제외' : l.amount == null ? '모름' : `${won(Math.round(l.amount))}원${isParcel(r) && feeAt(l) && r.resolve !== 'manual' ? ` <span class="sub">단가 ${won(Math.round(l.amount - feeAt(l)))}원 + 기타비용 ${won(Math.round(feeAt(l)))}원</span>` : ''}${l.fee ? ` <span class="sub">설치금액 ${won(Math.round(l.base))}원 − 수수료 ${l.fee_rate}% ${won(Math.round(l.fee))}원</span>` : ''}`]), [isParcel(r) ? '원자료 청구단가' : '원자료 금액', c.claim == null ? '' : `${won(Math.round(c.claim - feeOf(r)))}원${feeOf(r) ? ` · 기타비용 ${won(Math.round(feeOf(r)))}원` : ''}`],
     ].filter(x => x[1]);
     modal(`순번 ${r.no}${d.recipient ? ` · ${d.recipient}` : ''}`, `<table class="t ps-order"><tbody>${list.map(([k, v]) => `<tr><th style="width:150px;text-align:left">${k}</th><td class="wrap">${v}</td></tr>`).join('')}</tbody></table>`, { footer: '<button type="button" class="btn" data-close>닫기</button>' });
   }
