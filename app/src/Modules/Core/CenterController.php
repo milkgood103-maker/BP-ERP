@@ -17,10 +17,11 @@ class CenterController
 
     public function index(Request $req): array
     {
-        return ['items' => Db::all(
+        $photos = CenterPhotos::counts();
+        return ['items' => array_map(fn($c) => $c + ($photos[(int)$c['id']] ?? ['photos' => 0, 'files' => 0]), Db::all(
             'SELECT ce.*, COALESCE(op.short_name, op.name) AS operator_name FROM centers ce LEFT JOIN partners op ON op.id = ce.operator_id
              ORDER BY ce.active DESC, ce.name'
-        )];
+        ))];
     }
 
     public function store(Request $req): array
@@ -135,6 +136,36 @@ class CenterController
         Db::update('centers', $data, $id);
         Audit::log('core', 'center', $id, 'update', Audit::diff($before, $data));
         return ['ok' => true];
+    }
+
+    /** 센터 사진·파일 (12-31 사용자) */
+    public function photos(Request $req): array
+    {
+        return CenterPhotos::list((int)CenterPhotos::center($req->id())['id']);
+    }
+
+    public function addPhoto(Request $req): array
+    {
+        $id = (int)CenterPhotos::center($req->id())['id'];
+        CenterPhotos::upload($id, $req->files('files') ?: throw HttpException::validation(['files' => '올릴 사진이나 파일을 골라 주세요.']), $req->get('thumb'), (bool)$req->get('doc'));
+        return CenterPhotos::list($id);
+    }
+
+    public function photoZip(Request $req): void
+    {
+        $c = CenterPhotos::center($req->id());
+        $ids = (string)$req->query('ids', '');
+        CenterPhotos::sendZip((int)$c['id'], $c['name'], $ids === '' ? null : array_map('intval', explode(',', $ids)));
+    }
+
+    public function photo(Request $req): void
+    {
+        CenterPhotos::send(CenterPhotos::one($req->id()));
+    }
+
+    public function deletePhoto(Request $req): array
+    {
+        return CenterPhotos::list(CenterPhotos::delete($req->id()));
     }
 
     /**

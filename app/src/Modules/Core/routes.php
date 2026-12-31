@@ -54,6 +54,11 @@ $router->add('POST', '/centers', [CenterController::class, 'store'], 'master.edi
 $router->add('POST', '/centers/import', [CenterController::class, 'import'], 'master.edit');
 $router->add('POST', '/centers/fill-alt', [CenterController::class, 'fillAlt'], 'master.edit');
 $router->add('PUT', '/centers/{id}', [CenterController::class, 'update'], 'master.edit');
+$router->add('GET', '/centers/{id}/photos', [CenterController::class, 'photos'], 'master.view');
+$router->add('POST', '/centers/{id}/photos', [CenterController::class, 'addPhoto'], 'master.edit');
+$router->add('GET', '/centers/{id}/photos/zip', [CenterController::class, 'photoZip'], 'master.view');
+$router->add('GET', '/center-photos/{id}', [CenterController::class, 'photo'], 'master.view');
+$router->add('DELETE', '/center-photos/{id}', [CenterController::class, 'deletePhoto'], 'master.edit');
 
 // 화면에서 쓰는 공개 설정 (비밀값 없음)
 $router->add('GET', '/config', function () {

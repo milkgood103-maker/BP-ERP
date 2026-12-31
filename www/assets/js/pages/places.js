@@ -3,12 +3,13 @@ import { api, bindPhone, can, esc, fail, formData, icon, lookups, modal, options
 import { joinAddress, openOnClick, regionLabel, roadFirst, searchAddress, searchText } from '../address.js';
 import { download, makeXlsx, readSheet } from '../xlsx.js';
 import { editPartner } from './partners.js';
+import { photoBox, photoCount } from '../photo-box.js';
 
 const filter = { q: '', op: '', sido: '', active: '' }; // 다른 메뉴에 갔다 와도 검색 조건 유지
 
 export async function render(page, actions) {
   const editable = can('master.edit');
-  const L = await lookups(true);
+  const L = editable ? await lookups(true) : {}; // 조회만 되면 고를 목록이 필요 없음 (배차 권한이 없어도 열리게)
   if (editable) {
     actions.innerHTML = `<button type="button" class="btn" data-import>엑셀 일괄 등록</button><button type="button" class="btn primary" data-new>${icon.plus}센터 등록</button>`;
     actions.querySelector('[data-new]').onclick = () => edit(null);
@@ -33,11 +34,11 @@ export async function render(page, actions) {
     const words = searchText(filter.q).split(/\s+/).filter(Boolean);
     const rows = items.filter(c => (!filter.op || opName(c) === filter.op) && (!filter.sido || c.sido === filter.sido) && (filter.active === '' || String(c.active) === filter.active)
       && words.every(w => [c.name, c.memo, c.address, c.address_alt, c.address_detail, c.contact_name, c.contact_phone, opName(c), regionLabel(c.sido, c.sigungu, c.dong)].map(searchText).join('|').replace(/\s+/g, '').includes(w)));
-    $('[data-count]').textContent = rows.length === items.length ? `${items.length}곳` : `${rows.length}곳 / 전체 ${items.length}곳`;
-    $('[data-list]').innerHTML = rows.length ? `<table class="t mid"><thead><tr><th class="r">순번</th><th>센터명</th><th>운영사</th><th>주소</th><th>주소구분</th><th>담당자</th><th>연락처</th><th>메모</th><th>상태</th></tr></thead><tbody>
-      ${rows.map((c, i) => `<tr class="${editable ? 'click' : ''}" data-c="${c.id}"><td class="r sub">${i + 1}</td><td><b style="${c.active == 1 ? '' : 'color:var(--muted)'}">${esc(c.name)}</b></td><td>${c.operator_name ? esc(c.operator_name) : '<span class="pill orange">운영사 없음</span>'}</td><td class="wrap">${addrCell(c)}</td><td>${esc(regionLabel(c.sido, c.sigungu, c.dong) || '—')}</td><td>${esc(c.contact_name || '—')}</td><td>${esc(c.contact_phone || '—')}</td><td class="wrap sub">${esc(c.memo || '')}</td><td>${c.active == 1 ? '<span class="pill green">사용</span>' : '<span class="pill">중지</span>'}</td></tr>`).join('')}
+    $('[data-count]').textContent = (rows.length === items.length ? `${items.length}곳` : `${rows.length}곳 / 전체 ${items.length}곳`) + ` · 사진 등록 ${rows.filter(c => c.photos || c.files).length}곳`;
+    $('[data-list]').innerHTML = rows.length ? `<table class="t mid"><thead><tr><th class="r">순번</th><th>센터명</th><th>운영사</th><th>주소</th><th>주소구분</th><th>담당자</th><th>연락처</th><th>메모</th><th>상태</th><th>사진 수량</th></tr></thead><tbody>
+      ${rows.map((c, i) => `<tr class="click" data-c="${c.id}"><td class="r sub">${i + 1}</td><td><b style="${c.active == 1 ? '' : 'color:var(--muted)'}">${esc(c.name)}</b></td><td>${c.operator_name ? esc(c.operator_name) : '<span class="pill orange">운영사 없음</span>'}</td><td class="wrap">${addrCell(c)}</td><td>${esc(regionLabel(c.sido, c.sigungu, c.dong) || '—')}</td><td>${esc(c.contact_name || '—')}</td><td>${esc(c.contact_phone || '—')}</td><td class="wrap sub">${esc(c.memo || '')}</td><td>${c.active == 1 ? '<span class="pill green">사용</span>' : '<span class="pill">중지</span>'}</td><td style="text-align:center">${photoCount(c)}</td></tr>`).join('')}
       </tbody></table>` : `<div class="empty">${items.length ? '조건에 맞는 센터가 없습니다.' : '등록된 센터가 없습니다.'}</div>`;
-    if (editable) $('[data-list]').querySelectorAll('[data-c]').forEach(tr => { tr.onclick = () => edit(items.find(x => String(x.id) === tr.dataset.c)); });
+    $('[data-list]').querySelectorAll('[data-c]').forEach(tr => { tr.onclick = () => edit(items.find(x => String(x.id) === tr.dataset.c)); });
   }
   async function load() {
     ({ items } = await api('/centers'));
@@ -61,9 +62,11 @@ export async function render(page, actions) {
 const opList = ops => (ops || []).map(o => ({ ...o, name: `${o.name} · ${[o.is_customer == 1 && '고객사', o.is_operator == 1 && '운영사', o.is_carrier == 1 && '협력사'].filter(Boolean).join('·')}` }));
 export function editCenter(x, { L, onSaved } = {}) {
   x = x || { active: 1 };
-  const m = modal(`센터 ${x.id ? '수정' : '등록'}`, `<form class="grid g2" data-f>
+  const editable = can('master.edit'); // 조회만 되면 내용과 사진만 봄
+  let shots = null, done = false;
+  const m = modal(`센터 ${!editable ? '정보' : x.id ? '수정' : '등록'}`, `<div class="crew-cols"><form class="grid g2" data-f>
     <label class="field">센터명<input class="inp" name="name" value="${esc(x.name || '')}" placeholder="예: 이천센터, 다온 부산 사상 DC"></label>
-    <label class="field">운영사 (필수)<select class="inp" name="operator_id">${options(opList(L.operators), x.operator_id, { empty: '선택' })}</select><span class="sub">거래처 관리의 고객사·운영사·협력사</span></label>
+    <label class="field">운영사 (필수)<select class="inp" name="operator_id">${options(editable ? opList(L.operators) : [{ id: x.operator_id, name: x.operator_name || '' }], x.operator_id, { empty: '선택' })}</select><span class="sub">거래처 관리의 고객사·운영사·협력사</span></label>
     <div class="field" style="grid-column:1/-1"><span>주소</span><div style="display:flex;gap:6px"><input class="inp" name="address" value="${esc(x.address || '')}" style="flex:1"><button type="button" class="btn" data-search>주소 검색</button></div>
       <input type="hidden" name="sido" value="${esc(x.sido || '')}"><input type="hidden" name="sigungu" value="${esc(x.sigungu || '')}"><input type="hidden" name="dong" value="${esc(x.dong || '')}"><input type="hidden" name="address_alt" value="${esc(x.address_alt || '')}">
       <span class="sub" data-region>${x.sido ? '주소구분: ' + esc(regionLabel(x.sido, x.sigungu, x.dong)) : '주소 검색으로 고르세요. 주소구분이 읍면동까지 잡혀야 등록됩니다'}</span></div>
@@ -72,8 +75,15 @@ export function editCenter(x, { L, onSaved } = {}) {
     <label class="field">연락처<input class="inp" name="contact_phone" value="${esc(x.contact_phone || '')}"></label>
     <label class="field" style="grid-column:1/-1">메모<input class="inp" name="memo" value="${esc(x.memo || '')}" placeholder="예: 하차 07~16시, 도크 3번"></label>
     <label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" name="active" ${x.active == 1 ? 'checked' : ''}>사용</label>
-  </form>`, { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>저장</button>' });
-  const form = m.el.querySelector('[data-f]');
+  </form><aside class="crew-photos" data-photos aria-label="사진·파일"></aside></div>`, {
+    wide: true, footer: editable ? '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>저장</button>' : '<button type="button" class="btn" data-close>닫기</button>',
+    canClose: () => shots?.busy ? confirm('사진이나 파일을 올리는 중입니다. 그만두고 닫을까요?') : done || !shots?.waiting() || confirm('고른 사진·파일이 저장되지 않았습니다. 닫을까요?'),
+    onClose: () => { shots?.stop(); if (shots?.changed && !done) Promise.resolve(onSaved?.()).catch(fail); },
+  });
+  m.el.classList.add('center-pop');
+  const form = m.el.querySelector('[data-f]'), ok = m.el.querySelector('[data-ok]'), hold = on => { if (ok) ok.disabled = on; };
+  shots = photoBox(m.el.querySelector('[data-photos]'), { name: x.name || '센터', at: x.id ? `/centers/${x.id}/photos` : null, one: '/center-photos' }, hold);
+  if (!editable) { form.querySelectorAll('input, select, button').forEach(i => { i.disabled = true; i.placeholder = ''; }); return; }
   bindPhone(form.contact_phone);
   openOnClick(form.address, m.el.querySelector('[data-search]'));
   form.address.oninput = () => { form.address_alt.value = ''; form.sido.value = ''; form.sigungu.value = ''; form.dong.value = ''; m.el.querySelector('[data-region]').textContent = '저장할 때 주소에서 지역을 읽습니다'; };
@@ -84,12 +94,19 @@ export function editCenter(x, { L, onSaved } = {}) {
       m.el.querySelector('[data-region]').textContent = '주소구분: ' + regionLabel(a.sido, a.sigungu, a.dong);
     } catch (e) { fail(e); }
   };
-  m.el.querySelector('[data-ok]').onclick = async () => {
+  ok.onclick = async () => {
+    hold(true);
+    let made;
     try {
       if (x.id) await api(`/centers/${x.id}`, { method: 'PUT', body: formData(form) });
-      else await api('/centers', { method: 'POST', body: formData(form) });
-      m.close(); toast('저장했습니다.'); await lookups(true); await onSaved?.();
-    } catch (e) { showErrors(form, e); }
+      else made = await api('/centers', { method: 'POST', body: formData(form) });
+    } catch (e) { hold(false); showErrors(form, e); return; }
+    done = true;
+    const left = made ? await shots.flush(`/centers/${made.id}/photos`) : 0;
+    m.close();
+    if (left) toast(`센터는 등록했지만 사진·파일 ${left}개를 올리지 못했습니다. 센터를 열어 다시 올려 주세요.`, true);
+    else toast('저장했습니다.');
+    try { await lookups(true); await onSaved?.(); } catch (e) { fail(e); }
   };
 }
 

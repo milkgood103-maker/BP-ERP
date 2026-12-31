@@ -673,6 +673,8 @@ body.m .at-kpis { grid-template-columns: repeat(4, 1fr); gap: 6px; } body.m .at-
 body.m .crew-cols, body.m .crew-cars { grid-template-columns: minmax(0, 1fr); } body.m .crew-photos { position: static; padding: 18px 0 0; border-left: 0; border-top: 1px solid var(--line); }
 
 /* 큰 창(거래처 등록, 설치팀 정보): PC 에서 스크롤 없이 한눈에, 넘쳐도 [저장]은 늘 보임 (12-30 사용자) */
+/* 센터 등록: 왼쪽 정보, 오른쪽 사진 (12-31 사용자) */
+.modal.center-pop { max-width: min(1120px, calc(100vw - 32px)); } .center-pop .cp-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .modal.big-pop { max-width: min(1480px, calc(100vw - 32px)); } .modal.big-pop .mf { position: sticky; bottom: 0; z-index: 3; background: #fff; border-top: 1px solid var(--line); padding: 12px 20px; }
 .big-pop #partner-form { display: flex; flex-direction: column; gap: 14px; } .big-pop textarea.inp { height: auto; min-height: 40px; padding-top: 9px; }
 .grid.g4 { grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: start; } .g4 > .s2 { grid-column: span 2; } .g4 > .s4 { grid-column: 1 / -1; }

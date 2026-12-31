@@ -1,4 +1,4 @@
-// 창 오른쪽의 사진·파일 칸: 설치팀 정보, 직원 정보, 거래처 정보가 같이 씀
+// 창 오른쪽의 사진·파일 칸: 설치팀 정보, 직원 정보, 거래처 정보, 센터 등록이 같이 씀
 import { api, esc, fail, icon, toast } from './core.js';
 import { download } from './xlsx.js';
 
