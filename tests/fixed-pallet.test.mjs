@@ -31,6 +31,7 @@ const g = (item, kind, price, note = '') => ({ item, base: '규격 ' + item + '-
 const rates = palletRates([g('A', '구내용', 10), g('A', '수송용', 1000), g('A', '입고/반납 운반비', 500, '100매 기준, 이하 실비'), g('B', '구내용', 20), g('B', '수송용', 2000), g('B', '입고/반납 운반비', 700)], ['A', 'B', 'Z']);
 check('견적 단가', rates, { A: { yard: 10, trans: 1000, freight: 500, min: 100 }, B: { yard: 20, trans: 2000, freight: 700 } });
 
+check('카테고리 이름이 출고비·입고/반품비·임대료여도', palletRates([g('A', '임대료', 10), g('A', '출고비', 1000), g('A', '입고/반품비', 500)], ['A']), { A: { yard: 10, trans: 1000, freight: 500 } });
 const p = { stmt: s, out, ins }, r = checkPallet(p, rates, { stock: 1000, yard: 10000 }), st = x => Object.fromEntries(x.checks.map(c => [c.name, c.state]));
 check('유형 목록', typesOf(p), ['A', 'B', 'Z']);
 check('판정', st(r), { '전월 재고': 'ok', '월말 재고': 'ok', '정산서 합계': 'ok', '출고 수량': 'ok', '입고 내역': 'ok', '수송용 금액': 'ok', '운반비 금액': 'bad', '구내용 금액': 'ok' });

@@ -71,7 +71,7 @@ export function palletRates(groups, types) {
   for (const t of types) for (const g of groups) {
     const name = [g.item, g.base ?? g.spec].filter(Boolean).join(' ').toUpperCase(), kind = `${g.price_kind || ''} ${g.price_kind ? '' : name}`;
     if (!name.split(/[^A-Z0-9가-힣]+/).includes(t)) continue;
-    const k = /구내/.test(kind) ? 'yard' : /수송/.test(kind) ? 'trans' : /운반|입고|반납/.test(kind) ? 'freight' : null;
+    const k = /운반|입고|반납|반품|회수/.test(kind) ? 'freight' : /수송|출고/.test(kind) ? 'trans' : /구내|보관|임대|사용/.test(kind) ? 'yard' : null;
     if (!k || rates[t]?.[k] != null) continue;
     (rates[t] ||= {})[k] = Math.min(...g.rows.map(x => x.price));
     const m = k === 'freight' && g.rows.map(x => String(x.note || '').match(/(\d+)\s*매\s*기준/)).find(Boolean);

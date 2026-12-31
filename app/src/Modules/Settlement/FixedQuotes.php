@@ -30,7 +30,9 @@ class FixedQuotes
             WHERE i.price IS NOT NULL AND v.status <> 'rejected' ORDER BY v.quote_date DESC, v.id DESC, i.sort LIMIT 5000") as $r) {
             $mine = (int)$r['vendor_partner_id'] === $pid || ($me['biz_no'] && $me['biz_no'] === $r['biz_no'])
                 || in_array(self::plain($r['full_name'] ?? $r['vendor_name']), $names, true);
-            $items[] = ['id' => (int)$r['id'], 'quote_id' => (int)$r['quote_id'], 'ref' => self::ref($r), 'mine' => $mine, 'vat_included' => (int)$r['vat_included'],
+            // own = 바로 이 거래처의 견적. 한 회사를 KPP_파레트·KPP_지게차 처럼 나눠 등록하면 사업자번호가 같아 mine 은 둘 다 참 (12-31 사용자)
+            $own = $r['vendor_partner_id'] ? (int)$r['vendor_partner_id'] === $pid : self::plain($r['vendor_name']) === self::plain($me['short_name'] ?: $me['name']);
+            $items[] = ['id' => (int)$r['id'], 'quote_id' => (int)$r['quote_id'], 'ref' => self::ref($r), 'mine' => $mine, 'own' => $own, 'vat_included' => (int)$r['vat_included'],
                 'price' => $r['vat_included'] ? (int)round($r['price'] / 1.1) : $r['price'] + 0] + array_intersect_key($r, array_flip(['vendor', 'category', 'item', 'spec', 'price_kind', 'unit', 'note', 'quote_date', 'valid_until', 'status']));
         }
         return ['items' => $items] + $this->links($pid);

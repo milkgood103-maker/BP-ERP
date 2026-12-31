@@ -19,7 +19,7 @@ export function words(text, category = '') {
   const cat = flat(category);
   return [...new Set(String(text ?? '').toLowerCase().replace(/(\d+(?:\.\d+)?)\s*(?:톤|ton|t)(?![a-z])/g, ' $1톤 ').split(/[\s,·/()[\]_+-]+/).filter(w => w && !NOISE.has(w) && w !== cat))];
 }
-const cat = s => flat(s).replace(/임대|렌탈/g, '');
+const cat = s => flat(s).replace(/임대|렌탈/g, '').replace(/파렛트|팔레트|팔렛트/g, '파레트');
 export const sameCategory = (a, b) => { const x = cat(a), y = cat(b); return !!x && !!y && (x.includes(y) || y.includes(x)); };
 
 /** 견적 줄들을 같은 협력사·품목(ref)끼리 묶고, 그 달에 맞는 견적 하나를 고름: 그 달 말까지 받은 것 가운데 가장 최근, 없으면 그 뒤 가장 이른 것 */
@@ -41,6 +41,8 @@ export function score(l, g) {
   const a = words(l.item, l.category), b = words(`${g.item} ${g.spec ?? ''}`, g.category), hit = a.filter(w => b.includes(w)).length;
   return (g.mine ? 100 : 0) + (sameCategory(l.category, g.category) ? 50 : 0) + (a.length ? hit / Math.max(a.length, b.length) * 40 : 0);
 }
+/** 조건에 "1.8톤 동일" 이라고 적힌 견적: 톤수를 그 값으로 바꾼 이름들 */
+const twins = g => [...new Set(g.rows.flatMap(x => [...String(x.note ?? '').matchAll(/(\d+(?:\.\d+)?)\s*(?:톤|t)\s*(?:과|와)?\s*(?:동일|같음)/gi)].map(m => Number(m[1]))))].map(n => words(`${g.item} ${g.spec ?? ''}`, g.category).map(w => /^\d+(\.\d+)?톤$/.test(w) ? `${n}톤` : w).sort().join('|'));
 /** 저절로 맞출 것: 이 업체의 견적 가운데 구분·낱말이 같은 것이 꼭 하나일 때만. 정산서에는 단위 칸이 없어(메모, 12-31) 단위는 보지 않음 */
 function auto(l, groups) {
   const a = words(l.item, l.category).sort().join('|'), memo = flat([l.unit, l.note].filter(Boolean).join(' '));
@@ -48,6 +50,11 @@ function auto(l, groups) {
   const names = g => (g.price_kind ? [[g.item, g.base, g.price_kind], [g.item, g.price_kind], ...(memo.includes(flat(g.price_kind)) ? [[g.item, g.base], [g.item]] : [])] : [[g.item, g.spec]]).map(t => words(t.filter(Boolean).join(' '), g.category).sort().join('|'));
   const list = groups.filter(g => g.mine && sameCategory(l.category, g.category) && names(g).includes(a));
   const now = price(l), fits = g => g.rows.some(x => x.price === now);
+  // "2.0톤 동일" 처럼 조건에 같은 값이라고 적힌 톤수도, 단가가 꼭 맞는 것이 하나면 맞춤
+  if (a && now != null && !(list.length === 1 && fits(list[0]))) {
+    const same = groups.filter(g => g.mine && sameCategory(l.category, g.category) && fits(g) && twins(g).includes(a));
+    if (same.length === 1) return same[0];
+  }
   // 이름은 맞아도 단가가 다르고, 단가가 꼭 맞는 다른 견적이 있으면 직원이 고름
   if (list.length === 1 && now != null && !fits(list[0]) && groups.some(g => g.mine && sameCategory(l.category, g.category) && fits(g))) return null;
   return a && list.length === 1 ? list[0] : null;
@@ -70,6 +77,14 @@ const firm = s => flat(s).replace(/\(주\)|㈜|주식회사/g, '');
 export function sameFirm(a, b) {
   const [x, y] = [firm(a), firm(b)].sort((p, q) => p.length - q.length);
   return x.length >= 2 && y.startsWith(x);
+}
+/**
+ * 이 창에서 견줄 견적만 남김 (12-31 사용자: 파레트 창에 지게차 견적이 같이 나옴). 이 거래처의 견적이 있으면 그것만(구분이 맞는 것 먼저),
+ * 없으면 같은 구분의 견적만. 직원이 이미 맞춘 견적(refs)은 늘 남김
+ */
+export function scopeQuotes(groups, categories, refs = []) {
+  const kind = g => categories.some(c => sameCategory(c, g.category)), own = groups.filter(g => g.own), kept = own.some(kind) ? own.filter(kind) : own.length ? own : groups.filter(kind);
+  return groups.filter(g => kept.includes(g) || refs.includes(g.ref)).map(g => ({ ...g, mine: kept.includes(g) && g.mine }));
 }
 /** 창 위쪽에 늘어놓을 견적 품목: 이 업체 것과 이미 맞춘 것. 하나도 없으면 이름이 이어지는 업체, 그것도 없으면 같은 구분의 다른 협력사 */
 export function quoteList(groups, name, category, usedRefs = []) {

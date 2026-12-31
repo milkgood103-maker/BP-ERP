@@ -2,7 +2,7 @@
 import { api, can, esc, fail, icon, modal, toast, today, won } from '../core.js';
 import { line, total } from '../fixed-calc.js';
 import { BASE, canSplit, isExtra, layoutOf, nextExtra, splitRows, term, visible, withSpec } from '../fixed-layout.js';
-import { compare, groupQuotes, lineKey, linkKeys, quoteList, score } from '../fixed-quotes.js';
+import { compare, groupQuotes, lineKey, linkKeys, quoteList, scopeQuotes, score } from '../fixed-quotes.js';
 import { isPalletLine, palletLines } from '../fixed-pallet.js';
 import { settleMonth } from '../settle-import.js';
 import { download } from '../xlsx.js';
@@ -108,7 +108,7 @@ export async function render(page, actions) {
 
 /** 업체 한 곳의 한 달 */
 function bill(b, quotes, reload, reopen) {
-  const groups = quotes ? groupQuotes(quotes.items, b.ym) : [];
+  const everyQuote = quotes ? groupQuotes(quotes.items, b.ym) : [];
   const edit = b.can_edit && ['none', 'open'].includes(b.status), dis = edit ? '' : 'disabled', files0 = b.can_edit;
   const fresh = list => list.length ? list.map(l => ({ ...l, price: l.price ?? '' })) : [{ qty: 1, tax: 'add' }];
   let rows = fresh(b.lines);
@@ -116,6 +116,9 @@ function bill(b, quotes, reload, reopen) {
   const kinds = [...new Set(rows.map(l => l.category).filter(Boolean))];
   const kind = kinds.length ? (kinds.length === 1 ? kinds[0] : '') : b.categories.find(c => b.name.includes(c)) || '';
   let layout = layoutOf(b.layout, kind), cols = [];
+  /* 이 업체의 견적만 견줌. 한 회사를 파레트와 지게차로 나눠 등록해도 섞이지 않게 (12-31 사용자) */
+  const scope = () => scopeQuotes(everyQuote, [...new Set([...kinds, layout.category, kind].filter(Boolean))], quotes ? Object.values(quotes.links) : []);
+  let groups = scope();
   const fill = () => rows.forEach(l => { l.extra = { ...l.extra }; l.category ||= layout.category; });
   /* 한 대에 한 줄인 양식(S/N 칸이 보임)이면 묶어 적은 지난 줄을 대수만큼 나눠 가져옴 */
   const byUnit = () => layout.columns.some(c => c.k === 'serial' && c.on);
@@ -196,6 +199,7 @@ function bill(b, quotes, reload, reopen) {
     // 이름으로 기억할 때는 전에 S/N 으로 따로 고른 것을 지워 하나로
     const byName = keys[0] === lineKey(l), todo = byName ? [[keys[0], item_id], ...keys.slice(1).filter(k => k in quotes.links).map(k => [k, null])] : keys.map(k => [k, item_id]);
     for (const [line_key, id] of todo) quotes.links = (await api('/fixed-costs/quotes', { method: 'PUT', body: { partner_id: b.partner_id, line_key, item_id: id } })).links;
+    groups = scope();
   };
   if (quotes) $('[data-qlist]').onchange = async e => {
     const t = e.target.closest('[data-join]');
@@ -206,20 +210,20 @@ function bill(b, quotes, reload, reopen) {
   };
   function pickQuote(row) {
     const l = withSpec(row, layout);
-    const list = groups.map(g => ({ g, s: score(l, g) })).sort((a, z) => z.s - a.s || a.g.price - z.g.price), now = compare(l, groups, quotes.links);
-    let all = !list.some(x => x.s >= 50);
+    const list = everyQuote.map(x => groups.find(g => g.ref === x.ref) || { ...x, mine: false }).map(g => ({ g, s: score(l, g), in: groups.some(x => x.ref === g.ref) })).sort((a, z) => z.in - a.in || z.s - a.s || a.g.price - z.g.price), now = compare(l, groups, quotes.links);
+    let all = !list.some(x => x.in);
     const p = modal('비교할 견적 고르기', `<div><b>${esc([l.category, l.item].filter(Boolean).join(' · '))}</b> <span class="sub">정산서 단가 ${l.price === '' || l.price == null ? '아직 없음' : `${comma(l.price)}원${l.tax === 'in' ? ' (부가세 포함)' : ''}`}. 한 번 고르면 다음 달에도 같은 견적과 비교하고, 새 견적을 등록하면 새 단가를 따라갑니다.</span></div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap"><input class="inp" data-q placeholder="협력사, 품목, 규격 검색" aria-label="견적 검색" style="flex:1 1 220px"><label class="ck"><input type="checkbox" data-all${all ? ' checked' : ''}> 다른 분류도 보기</label></div><div class="scroll-x" data-out style="max-height:52vh;overflow:auto"></div>`,
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><input class="inp" data-q placeholder="협력사, 품목, 규격 검색" aria-label="견적 검색" style="flex:1 1 220px"><label class="ck"><input type="checkbox" data-all${all ? ' checked' : ''}> 다른 업체·구분의 견적도 보기</label></div><div class="scroll-x" data-out style="max-height:52vh;overflow:auto"></div>`,
     { wide: true, footer: `<a class="btn" href="#/vendor-quotes/new" target="_blank" rel="noopener" style="text-decoration:none;margin-right:auto">협력사 견적 등록</a>${now.picked || now.state === 'off' ? '<button type="button" class="btn" data-set="auto">자동으로 되돌리기</button>' : ''}${now.state === 'off' ? '' : '<button type="button" class="btn" data-set="off">비교 안 함</button>'}<button type="button" class="btn" data-close>닫기</button>` });
     p.el.classList.add('xwide');
     const out = p.el.querySelector('[data-out]'), q = p.el.querySelector('[data-q]');
     const show = () => {
-      const t = q.value.trim().toLowerCase(), found = list.filter(x => (all || x.s >= 50) && (!t || [x.g.vendor, x.g.category, x.g.item, x.g.spec, x.g.note].join(' ').toLowerCase().includes(t))).slice(0, 100);
+      const t = q.value.trim().toLowerCase(), found = list.filter(x => (all || x.in) && (!t || [x.g.vendor, x.g.category, x.g.item, x.g.spec, x.g.note].join(' ').toLowerCase().includes(t))).slice(0, 100);
       out.innerHTML = found.length ? `<table class="t tight"><thead><tr><th>협력사</th><th>분류</th><th>품목 · 규격</th><th>단위</th><th class="r">견적 단가 (별도)</th><th class="r">정산서와 차이</th><th>견적일 · 기한</th><th>조건</th><th></th></tr></thead><tbody>${found.map(({ g }) => {
         const c = compare(l, [g], { [lineKey(l)]: g.ref }), on = now.quote?.ref === g.ref;
         return `<tr><td><b>${esc(g.vendor)}</b>${g.mine ? ' <span class="pill navy">이 업체</span>' : ''}</td><td>${esc(g.category)}</td><td class="wrap" style="min-width:140px">${esc(g.item)}${g.spec ? `<div class="sub">${esc(g.spec)}</div>` : ''}</td><td>${esc(g.unit || '—')}</td><td class="r"><b>${comma(c.price)}</b>${g.vat_included ? '<div class="sub">포함가 ÷ 1.1</div>' : ''}${g.rows.length > 1 ? `<div class="sub">조건별 ${g.rows.length}개</div>` : ''}</td><td class="r">${versus(c.diff, c.price) || '<span class="sub">—</span>'}</td>
           <td>${esc(g.quote_date)}<div class="sub${g.expired ? ' o' : ''}">${g.valid_until ? `~ ${esc(g.valid_until)}${g.expired ? ' 기한 지남' : ''}` : '기한 없음'}</div></td><td class="wrap" style="min-width:110px">${esc(g.note || '')}</td><td>${on ? '<span class="pill green">비교 중</span>' : `<button type="button" class="btn sm" data-set="${g.rows[0].id}">고르기</button>`}</td></tr>`;
-      }).join('')}</tbody></table>` : `<div class="empty">${groups.length ? '맞는 견적이 없습니다. 검색을 바꾸거나 [다른 분류도 보기]를 켜 보세요.' : '등록된 협력사 견적이 없습니다.'}</div>`;
+      }).join('')}</tbody></table>` : `<div class="empty">${everyQuote.length ? '맞는 견적이 없습니다. 검색을 바꾸거나 [다른 업체·구분의 견적도 보기]를 켜 보세요.' : '등록된 협력사 견적이 없습니다.'}</div>`;
     };
     q.oninput = show;
     p.el.querySelector('[data-all]').onchange = e => { all = e.target.checked; show(); };

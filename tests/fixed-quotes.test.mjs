@@ -1,5 +1,5 @@
 // node tests/fixed-quotes.test.mjs
-import { compare, groupQuotes, lineKey, linkKeys, quoteList, sameFirm, words } from '../www/assets/js/fixed-quotes.js';
+import { compare, groupQuotes, lineKey, linkKeys, quoteList, sameFirm, scopeQuotes, words } from '../www/assets/js/fixed-quotes.js';
 
 let bad = 0;
 const check = (name, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) bad++; console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : ' → ' + JSON.stringify(got)}`); };
@@ -41,4 +41,13 @@ check('카테고리: 품목명에 적힌 것과 맞음', [run(pl('A1 수송용',
 check('카테고리: 메모에 적혀도 맞음', run(pl('A1', 1100, { unit: '수송용' }), three), ['match', 1000, 100]);
 check('카테고리: 어느 것인지 모르면 직원이 고름', run(pl('A1', 1100), three), ['pick', undefined, undefined]);
 check('카테고리: 이름에 함께 보임', groupQuotes(three, '2026-12').map(x => x.spec), ['1100*1100 · 구내용', '1100*1100 · 수송용', '1100*1100 · 입고/반납 운반비']);
+const S = (list, cats, refs) => scopeQuotes(groupQuotes(list, '2026-12'), cats, refs).map(x => x.ref + (x.mine ? '*' : '')).join(' ');
+const both = [q('p', 1, { own: true, category: '파렛트 임대' }), q('f', 2, { own: false }), q('o', 3, { mine: false, own: false, category: '파레트' })];
+check('같은 회사의 파레트·지게차 거래처: 자기 견적만', [S(both, ['파레트']), S(both.map(x => ({ ...x, own: x.ref === 'f' })), ['지게차'])], ['p*', 'f*']);
+check('자기 견적이 없으면 같은 구분만', S(both.map(x => ({ ...x, own: false })), ['지게차']), 'f*');
+check('한 거래처에 두 구분이 있으면 이 창의 구분만', S(both.map(x => ({ ...x, own: x.mine })), ['파레트']), 'p*');
+check('구분 이름이 달라도 자기 견적은 보임', S([q('p', 1, { own: true, category: '물류용품' }), q('f', 2, { own: false })], ['파레트']), 'p*');
+check('이미 맞춘 견적은 남김', S(both, ['파레트'], ['f']), 'p* f');
+const twin = [q('a', 360000, { spec: '1.5톤', note: '3단 / 1.8톤 동일' }), q('b', 380000, { spec: '1.8톤', note: '3단 / 2.0톤 동일' }), q('c', 410000, { spec: '2톤' })];
+check('"2.0톤 동일" 조건: 단가가 맞는 견적으로', [run(l({ item: '전동2톤리치', price: 380000 }), twin), run(l({ item: '전동2톤리치', price: 410000 }), twin), run(l({ item: '전동2톤리치', price: '' }), twin), run(l({ item: '전동2톤리치', price: 390000 }), twin)], [['match', 380000, 0], ['match', 410000, 0], ['match', 410000, null], ['match', 410000, -20000]]);
 process.exit(bad ? 1 : 0);
