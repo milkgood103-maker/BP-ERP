@@ -396,7 +396,7 @@ function bill(b, quotes, reload, reopen) {
       }
       if (t.dataset.do === 'confirm' && meals?.data()?.stmt) {
         const r = meals.result(), s = meals.data().stmt, a = amounts(s), n = total(nums()), sum = n.supply, want = s.supply ?? (a.tax === 'add' ? a.won : null);
-        const say = [...(want !== null && sum !== want && n.supply + n.vat !== s.total ? [`품목 합계 ${won(sum)}원이 정산서 공급가 ${won(want)}원과 다릅니다.`] : []), ...(r?.sum.bad ? [`식수가 출근 인원과 다른 날이 ${r.sum.bad}일 있습니다.`] : [])];
+        const say = [...(want !== null && sum !== want && n.supply + n.vat !== s.total ? [`품목 합계 ${won(sum)}원이 정산서 공급가 ${won(want)}원과 다릅니다.`] : []), ...(r?.sum.bad ? [`식수가 출근 인원과 다른 날이 ${r.sum.bad}일 있습니다.`] : []), ...(r?.sum.blank ? [`근태 기록이 없어 비교하지 못한 날이 ${r.sum.blank}일(${r.sum.blankMeals}식) 있습니다.`] : [])];
         if (say.length && !confirm(`${say.join('\n')}\n그래도 확정할까요?`)) return;
       }
       const c = t.dataset.do === 'confirm' && quotes ? checked() : null;

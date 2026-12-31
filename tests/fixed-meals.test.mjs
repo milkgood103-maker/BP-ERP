@@ -31,5 +31,12 @@ assert.deepEqual([c.days[2].state, c.days[4].want], ['ok', 0]);
 c = compareMeals({ ...data, stmt: { days: { 5: { lunch: 4, price: 7000 } } } }, att, '2026-12');
 assert.deepEqual([c.days[4].state, c.days[4].diff], ['over', -4]);
 
+// 출근 기록이 한 건도 없는 평일은 차이가 아니라 "근태 기록 없음". 인원을 직접 적으면 비교
+const gone = { ...att, people: att.people.filter(x => x.d !== 2) };
+c = compareMeals(data, gone, '2026-12');
+assert.deepEqual([c.days[1].state, c.sum.blank, c.sum.blankMeals, c.sum.over, c.sum.stmt], ['blank', 1, 6, 0, 9]);
+c = compareMeals({ ...data, adj: { 2: 4 } }, gone, '2026-12');
+assert.deepEqual([c.days[1].state, c.days[1].diff, c.sum.blank], ['over', -2, 0]);
+
 assert.deepEqual(mealLines(r, '가센터').map(l => [l.item, l.qty, l.price, l.tax, l.center]), [['중식', 18, 7000, 'add', '가센터'], ['석식', 2, 7000, 'add', '가센터']]);
 console.log('fixed-meals ok');
