@@ -226,9 +226,10 @@ export function matchPlaces(places, q, limit = 30) {
 
 /**
  * 센터명을 적으면 맞는 센터 목록이 나오는 입력 칸.
+ * onPick: 목록에서 고른 센터를 받음 (운영사까지 같은 센터가 있어도 고른 곳을 알 수 있게)
  * float: 옆으로 넘기는 표 안에서도 잘리지 않게 화면 위에 띄움. 빈칸을 눌러도 목록이 나옴
  */
-export function bindSuggest(text, places, float = false) {
+export function bindSuggest(text, places, float = false, onPick = null) {
   const wrap = text.parentElement;
   if (!float) wrap.style.position = 'relative';
   const list = document.createElement('div');
@@ -247,9 +248,11 @@ export function bindSuggest(text, places, float = false) {
     window.addEventListener('scroll', moved, true);
   };
   const mark = i => { on = i; list.querySelectorAll('[data-i]').forEach((el, k) => el.classList.toggle('on', k === on)); list.querySelector('.on')?.scrollIntoView({ block: 'nearest' }); };
-  const open = () => {
+  /** 이미 고른 센터와 이름이 같은 다른 센터까지 (base 를 받은 목록만): 칸을 누르면 바꿔 고를 수 있게 */
+  const twins = () => { const me = places.find(p => p.base && p.name === text.value.trim()), all = me ? places.filter(p => p.base === me.base) : []; return all.length > 1 ? all : null; };
+  const open = (same = null) => {
     if (picking || text.disabled || text.readOnly) return; // 고른 직후의 input 이벤트로 목록이 다시 열리지 않게
-    items = float && !text.value.trim() ? places : matchPlaces(places, text.value);
+    items = same || (float && !text.value.trim() ? places : matchPlaces(places, text.value));
     // 이미 등록 센터명을 정확히 적었고 비슷한 센터가 그것뿐이면 목록을 띄우지 않음
     if (!items.length || (items.length === 1 && items[0].name === text.value.trim())) { close(); return; }
     list.innerHTML = items.map((p, i) => `<div class="pl-opt" data-i="${i}"><b>${esc(p.name)}</b><span class="pl-op${p.operator ? "" : " none"}">${p.operator ? "운영사 · " + esc(p.operator) : "운영사 없음"}</span>
@@ -265,10 +268,11 @@ export function bindSuggest(text, places, float = false) {
     try {
       text.dispatchEvent(new Event('input', { bubbles: true }));
       text.dispatchEvent(new Event('change', { bubbles: true }));
+      onPick?.(p);
     } finally { picking = false; }
   };
-  text.addEventListener('input', open);
-  text.addEventListener('focus', () => { if (text.value.trim() ? !findPlace(places, text.value) : float) open(); });
+  text.addEventListener('input', () => open());
+  text.addEventListener('focus', () => { const v = text.value.trim(), same = twins(); if (same) open(same); else if (v ? !(float ? places.some(p => p.name === v) : findPlace(places, v)) : float) open(); });
   text.addEventListener('blur', close);
   text.addEventListener('keydown', e => {
     if (list.hidden) { if (e.key === 'ArrowDown' && text.value.trim()) { open(); e.preventDefault(); } return; }

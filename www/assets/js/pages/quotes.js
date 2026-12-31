@@ -1,6 +1,7 @@
 // 견적 등록 (12-22 사용자, 엑셀 "고객사별 견적 관리 내역" 참조): 목록 · 작성(항목별 단가 + 원가·손익) · 견적서 미리보기/인쇄(PDF)
 // 항목별 칸은 서버(Modules/Quote/Sections.php)가 알려 준 대로 그림. 원가 칸은 quote.cost 권한만 내려옴
 import { api, can, esc, fail, icon, modal, nameOptions, state, toast, today, won } from '../core.js';
+import { bindSuggest, joinAddress } from '../address.js';
 import { askContract } from './contracts.js';
 import { editPartner } from './partners.js';
 import { bindSignature, signatureField } from '../signature.js';
@@ -92,9 +93,13 @@ const autoRules = meta => ({
   handling: [['operator', r => n(r.price) == null ? null : Math.ceil(tidy(r.price * 0.98 / 500)) * 500], ['sub', r => n(r.operator) == null ? null : Math.floor(tidy(r.operator * 0.75 / 1000)) * 1000]],
   transport: [
     ['trip', r => r.dest ? '1회전' : null],
-    ['address', r => { const c = meta.centers.find(x => x.name === r.dest); return c ? [c.address, c.address_detail].filter(Boolean).join(' ') : null; }],
+    ['address', r => { const c = meta.centers.find(x => x.name === r.dest); return c ? joinAddress(c.address, c.address_detail) : null; }],
   ],
 });
+/** 이름만 적혀 어느 센터인지 모르는 하차지면 그 이름의 센터들 (12-31 사용자: 같은 이름의 센터가 여러 곳이면 고르게) */
+const twins = (meta, name) => name && !meta.centers.some(c => c.name === name) ? meta.centers.filter(c => c.base === name) : [];
+/** 이름만 적힌 줄도 세부주소가 그중 한 곳과 같으면 그 센터로 */
+const settleDest = (meta, r) => { const hit = twins(meta, r.dest).filter(c => joinAddress(c.address, c.address_detail) === r.address); if (hit.length === 1) r.dest = hit[0].name; };
 const MARGINS = {
   install: [['지방 손익', r => margin(r.local, r.local_base)], ['제주 손익', r => margin(r.jeju, r.jeju_base)]],
   parcel: [['택배 손익', r => margin(r.fee, r.cost)]],
@@ -114,7 +119,7 @@ function applyAuto(rules, before, row, edited) {
   }
 }
 /** 단가 표 칸의 최소 너비 */
-const WIDTH = { address: 220, apply: 220, item: 90, note: 70, haul1: 108, haul2: 108, dest: 92, ton: 76, trip: 66, floor: 64, payer: 64, pct: 64 };
+const WIDTH = { address: 220, apply: 220, item: 90, note: 70, haul1: 108, haul2: 108, dest: 132, ton: 76, trip: 66, floor: 64, payer: 64, pct: 64 };
 const width = c => WIDTH[c.key] || (c.type === 'text' ? 74 : 76);
 /** 머리글: 이 견적에서 바꾼 이름이 있으면 그 이름 */
 const head = (q, k, c) => q.labels?.[k]?.[c.key] || c.label;
@@ -150,7 +155,7 @@ async function editor(page, actions, idText) {
   window.addEventListener('beforeunload', onUnload);
 
   // 이미 저장된 이름은 등록되지 않았어도 표시만 하고 저장을 막지 않음
-  const firms = ['haul1', 'haul2', 'courier'], was = { customer_name: isNew ? '' : q.customer_name, contract_name: isNew ? '' : q.contract_name, firms: isNew ? '' : [...new Set(Object.values(q.items).flat().flatMap(r => firms.map(k => r[k])).filter(Boolean))].join('\n') };
+  const firms = ['haul1', 'haul2', 'courier'], was = { customer_name: isNew ? '' : q.customer_name, contract_name: isNew ? '' : q.contract_name, firms: isNew ? '' : [...new Set(Object.values(q.items).flat().flatMap(r => firms.map(k => r[k])).filter(Boolean))].join('\n'), dests: isNew ? new Map() : new Map((q.items.transport || []).map(r => [r.id, r.dest])) };
   const dl = (id, list) => `<datalist id="${id}">${[...new Set(list.filter(Boolean))].map(v => `<option value="${esc(v)}">`).join('')}</datalist>`;
   const partner = name => meta.partners.find(p => p.name === name);
 
@@ -283,15 +288,25 @@ async function editor(page, actions, idText) {
         <div class="card-b"><textarea class="inp" data-remark rows="${Math.max(3, (q.remarks[cur] || []).length + 1)}" ${dis} aria-label="운영 비고">${esc((q.remarks[cur] || []).join('\n'))}</textarea>
         ${editable ? `<div class="q-remarks">${remarkPresets.map((t, x) => `<label><input type="checkbox" data-rp="${x}" ${(q.remarks[cur] || []).includes(t) ? 'checked' : ''}>${esc(t)}</label>`).join('')}</div>
         <div><button type="button" class="btn sm" data-remark-save>새 비고를 기준으로 저장</button></div>` : ''}</div></section>
-      ${dl('q-ton', meta.tons)}${dl('q-center', meta.centers.map(c => c.name))}${dl('q-haul', firmNames)}${dl('q-courier', [...new Set([...(meta.presets.parcel || []).map(p => p.courier), ...firmNames])].filter(Boolean))}`;
+      ${dl('q-ton', meta.tons)}${dl('q-haul', firmNames)}${dl('q-courier', [...new Set([...(meta.presets.parcel || []).map(p => p.courier), ...firmNames])].filter(Boolean))}`;
 
     if (vendors && showCost) vendors.draw(box.querySelector('[data-vendor]'), cur, editable ? row => { addRows([row]); toast('새 행의 원가 칸에 넣었습니다. 고객사 단가를 적어 주세요.'); } : null);
+    if (editable && cur === 'transport') list.forEach(r => settleDest(meta, r));
     const tbody = box.querySelector('.q-grid tbody');
-    const lists = { ton: 'q-ton', dest: 'q-center', haul1: 'q-haul', haul2: 'q-haul', courier: 'q-courier' };
+    const lists = { ton: 'q-ton', haul1: 'q-haul', haul2: 'q-haul', courier: 'q-courier' };
     const shown = (c, v) => empty(v) ? '' : c.type !== 'text' && n(v) != null ? Number(v).toLocaleString('ko-KR', { maximumFractionDigits: 2 }) + (c.type === 'pct' ? '%' : '') : v;
+    const markDest = (inp, r) => { const many = twins(meta, r.dest).length; inp.classList.toggle('bad', many > 0); inp.title = many ? `"${r.dest}" 센터가 ${many}곳입니다. 칸을 눌러 어느 센터인지 고르세요.` : r.dest || ''; };
     const drawRows = () => {
       tbody.innerHTML = list.map((r, y) => `<tr data-y="${y}"><td class="sub r">${y + 1}</td>${cols.map((c, x) => `<td class="${c.cost ? 'cost' : ''}"><input class="inp sm${c.type === 'text' ? '' : ' num'}" data-x="${x}" value="${esc(shown(c, r[c.key]))}" ${dis} aria-label="${esc(head(q, cur, c))}" ${lists[c.key] ? `list="${lists[c.key]}"${firms.includes(c.key) ? ` data-known="carrier" data-was="${esc(was.firms)}"` : ''}` : ''} ${c.type === 'num' || c.type === 'pct' ? 'inputmode="numeric"' : ''} title="${esc(shown(c, r[c.key]))}"></td>`).join('')}${margins.map(([, fn], m) => `<td class="r cost m" data-m="${m}">${pctText(fn(r))}</td>`).join('')}
         <td class="act">${editable ? `<button type="button" class="btn sm" data-dup="${y}" aria-label="${y + 1}번째 행 복사" title="행 복사">⧉</button> <button type="button" class="btn sm" data-rm="${y}" aria-label="${y + 1}번째 행 삭제" title="행 삭제">×</button>` : ''}</td></tr>`).join('');
+      if (editable && cur === 'transport') {
+        const x = cols.findIndex(c => c.key === 'dest');
+        tbody.querySelectorAll(`[data-x="${x}"]`).forEach(inp => {
+          const y = Number(inp.closest('tr').dataset.y);
+          markDest(inp, list[y]);
+          bindSuggest(inp, meta.centers, true, p => { list[y].address = joinAddress(p.address, p.address_detail); refresh(y); markDest(inp, list[y]); }); // 고른 센터의 주소로
+        });
+      }
       const chip = page.querySelector(`[data-open="${cur}"] small`);
       if (chip) chip.textContent = `${list.length}행`;
     };
@@ -321,9 +336,10 @@ async function editor(page, actions, idText) {
       const bad = (c.type === 'num' || c.type === 'pct') && !empty(v) && !/^\d+(\.\d+)?$/.test(v);
       p.inp.classList.toggle('bad', bad);
       if (!bad) p.inp.value = shown(c, v);
+      if (cur === 'transport' && c.key === 'dest') markDest(p.inp, list[p.y]);
     });
     tbody.addEventListener('keydown', e => {
-      if (e.key !== 'Enter' || e.isComposing) return;
+      if (e.key !== 'Enter' || e.isComposing || e.defaultPrevented) return; // 센터 목록에서 Enter 로 고른 것은 다음 행으로 넘기지 않음
       const p = at(e); if (!p) return;
       e.preventDefault();
       if (p.y === list.length - 1) { list.push({}); touch(); p.inp.blur(); drawRows(); list.forEach((r, y) => refresh(y)); }
@@ -473,7 +489,7 @@ async function editor(page, actions, idText) {
         const [name, region] = place(s, 'd'), c = meta.centers.find(x => Number(x.id) === Number(s.dest_center_id));
         for (const t of [...s.tons].sort((a, b) => order(a) - order(b))) {
           const hauls = cost ? (s.haul_carriers || []).filter(h => t.subs?.[h.id] != null).slice(0, 2) : [];
-          add.push({ dest: name || region, address: c ? [c.address, c.address_detail].filter(Boolean).join(' ') : region, ton: t.vehicle_type, trip: '1회전', price: price(s, t),
+          add.push({ dest: c?.name || name || region, address: c ? [c.address, c.address_detail].filter(Boolean).join(' ') : region, ton: t.vehicle_type, trip: '1회전', price: price(s, t),
             haul1: hauls[0]?.name, haul1_price: hauls[0] && t.subs[hauls[0].id], haul2: hauls[1]?.name, haul2_price: hauls[1] && t.subs[hauls[1].id] });
         }
         const [oName, oRegion] = place(s, 'o'), line = `- 출발지 : ${[oName, oRegion].filter(Boolean).join(' / ')}`;
@@ -497,6 +513,17 @@ async function editor(page, actions, idText) {
 
   async function save() {
     if (busy) return;
+    if (q.sections.includes('transport')) {
+      rows('transport').forEach(r => settleDest(meta, r));
+      const y = rows('transport').findIndex(r => twins(meta, r.dest).length && !(r.id && was.dests.get(r.id) === r.dest)); // 전에 이름만 저장된 줄은 막지 않음
+      if (y >= 0) {
+        const { dest } = rows('transport')[y];
+        cur = 'transport'; view = 'edit'; draw();
+        toast(`운송비 ${y + 1}번째 행: "${dest}" 센터가 여러 곳입니다. 어느 센터인지 골라 주세요.`, true);
+        page.querySelector(`.q-grid tr[data-y="${y}"] .bad`)?.focus();
+        return;
+      }
+    }
     busy = true;
     try {
       const body = { ...q, customer_partner_id: partner(q.customer_name)?.id, contract_partner_id: partner(q.contract_name)?.id };
@@ -574,8 +601,10 @@ async function editor(page, actions, idText) {
  * 비고 열은 표마다 칸 수를 맞추려고 둠: 내용이 있거나, 다른 표보다 칸이 적으면 맨 끝에 두고 남는 칸을 채움. 둘 다 아니면 뺌
  */
 function layout(q, meta) {
+  // 견적서에는 센터를 구분하려고 붙인 "(운영사)" 를 빼고 센터명만. 어느 곳인지는 세부주소로 나감
+  const outName = v => meta.centers?.find(c => c.name === v)?.base || v;
   const blocks = q.sections.map(k => {
-    const s = meta.sections.find(x => x.key === k), list = (q.items[k] || []).filter(r => s.cols.some(c => c.print && !empty(r[c.key])));
+    const s = meta.sections.find(x => x.key === k), list = (q.items[k] || []).filter(r => s.cols.some(c => c.print && !empty(r[c.key]))).map(r => k === 'transport' ? { ...r, dest: outName(r.dest) } : r);
     const base = s.cols.filter(c => c.print && c.key !== 'note' && list.some(r => !empty(r[c.key])));
     const note = s.cols.find(c => c.print && c.key === 'note');
     return { k, s, list, remarks: q.remarks[k] || [], base, note, noteUsed: !!note && list.some(r => !empty(r.note)) };

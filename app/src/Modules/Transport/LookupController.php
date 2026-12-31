@@ -69,7 +69,7 @@ class LookupController
     }
 
     /** 같은 이름이 둘 이상이면 "약칭 (상호명)" 으로 바꿈 */
-    private static function distinct(array $rows, callable $full): array
+    public static function distinct(array $rows, callable $full): array
     {
         $count = array_count_values(array_map(fn($r) => (string)$r['name'], $rows));
         foreach ($rows as &$r) {

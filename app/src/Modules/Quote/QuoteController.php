@@ -10,6 +10,7 @@ use App\Core\HttpException;
 use App\Core\Input;
 use App\Core\Request;
 use App\Modules\Core\Names;
+use App\Modules\Transport\LookupController;
 use App\Modules\Transport\OptionController;
 use App\Modules\Settlement\Calc;
 
@@ -41,7 +42,9 @@ class QuoteController
                                    FROM partners WHERE status = 'active' ORDER BY 2"),
             // 약칭 → 상호명 (거래종료 포함). 견적서·메일·파일 이름에는 상호명 (12-23 사용자: 약칭은 내부에서만)
             'full_names' => (object)array_column(Db::all("SELECT COALESCE(NULLIF(short_name, ''), name) AS name, name AS full_name FROM partners ORDER BY status = 'active', id DESC"), 'full_name', 'name'),
-            'centers' => Db::all('SELECT id, name, address, address_detail FROM centers WHERE active = 1 ORDER BY name'),
+            // 같은 센터명이 여럿이면 name 은 "센터명 (운영사)" (배차와 같게), base 는 원래 센터명 (12-31 사용자)
+            'centers' => LookupController::distinct(Db::all('SELECT c.id, c.name, c.name AS base, c.address, c.address_detail, c.address_alt, c.sido, c.sigungu, c.dong, COALESCE(o.short_name, o.name) AS operator
+                FROM centers c LEFT JOIN partners o ON o.id = c.operator_id WHERE c.active = 1 ORDER BY c.name, c.id'), fn($r) => $r['operator']),
         ];
     }
 
