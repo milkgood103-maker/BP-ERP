@@ -458,6 +458,23 @@ class LaborController
         return $out;
     }
 
+    /** 그날 외국인 임시직인지 (식대 맞춰 보기에서 씀, 12-31). 판단은 daily() 와 같게: 급여 관리에서 고른 구분이 먼저, 그다음 직접 넣고 뺀 이름, 직원 등록·도급 단가테이블, 설문의 소속 @return callable(string, string, ?string): bool */
+    public function isLabor(string $ym): callable
+    {
+        $kinds = Groups::byKey();
+        try {
+            $pick = $this->at($ym)['data']['pick'] ?? [];
+            $listed = $this->listed();
+        } catch (HttpException | \PDOException $e) { // 임시직·도급 표가 없는 곳
+            $pick = [];
+            $listed = array_fill_keys(array_keys(Affiliation::byWorker()), '직원 등록');
+        }
+        return function (string $key, string $date, ?string $company) use ($kinds, $pick, $listed): bool {
+            $kind = Groups::at($kinds[$key]['rows'] ?? [], $date)['kind'] ?? null;
+            return $kind ? $kind === 'labor' : LaborCalc::skip($pick[$key] ?? null, $listed[$key] ?? null, $company) === null;
+        };
+    }
+
     /** 임시직이 아닌 것으로 보는 이름 {근태 이름 키: 어디에 있는지} */
     private function listed(): array
     {

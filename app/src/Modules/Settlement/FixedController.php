@@ -120,7 +120,7 @@ class FixedController
         $old = $prev ? self::lines((int)$prev['id']) : [];
         $used = fn(string $col) => array_column(Db::all("SELECT DISTINCT $col AS x FROM fixed_cost_lines WHERE $col IS NOT NULL ORDER BY 1 LIMIT 300"), 'x');
         return ['ym' => $ym, 'partner_id' => $pid, 'name' => $name, 'layout' => json_decode((string)Db::value('SELECT layout FROM fixed_cost_layouts WHERE partner_id = ?', [$pid]), true), 'prev' => $prev ? ['ym' => $prev['ym'], 'lines' => $old] : null,
-            'months' => self::months($pid, $ym), 'pallet_prev' => self::palletPrev($pid, $ym), 'pallet' => $b ? json_decode((string)$b['pallet'], true) : null, 'can_edit' => Auth::can('fixed.edit'), 'centers' => ProfitController::centers(), 'items' => $used('item'),
+            'months' => self::months($pid, $ym), 'pallet_prev' => self::palletPrev($pid, $ym), 'pallet' => $b ? json_decode((string)$b['pallet'], true) : null, 'meals' => $b ? json_decode((string)$b['meals'], true) : null, 'meal_rule' => FixedMeals::lastRule($pid, $ym), 'can_edit' => Auth::can('fixed.edit'), 'centers' => ProfitController::centers(), 'items' => $used('item'),
             'categories' => array_values(array_unique([...self::CATEGORIES, ...$used('category')]))]
             + ($b ? self::head($b) + ['lines' => self::lines((int)$b['id']), 'files' => self::files((int)$b['id'])] : ['id' => null, 'status' => 'none', 'version' => 0, 'vat_manual' => 0, 'vat' => 0, 'memo' => null, 'lines' => $old, 'files' => []]);
     }
@@ -158,7 +158,7 @@ class FixedController
             if ($b && $b['confirmed_at']) {
                 throw new HttpException(409, '확정한 고정비입니다. 확정을 풀고 고쳐 주세요.');
             }
-            $data = ['partner_name' => $p['name'] ?? $b['partner_name'], 'vat_manual' => $manual, 'memo' => Input::str($in, 'memo', 500)] + self::pallet($in['pallet'] ?? null, $ym) + $sum
+            $data = ['partner_name' => $p['name'] ?? $b['partner_name'], 'vat_manual' => $manual, 'memo' => Input::str($in, 'memo', 500)] + self::pallet($in['pallet'] ?? null, $ym) + (array_key_exists('meals', $in) ? ['meals' => FixedMeals::clean($in['meals'], $ym)] : []) + $sum
                 + ($confirm ? ['confirmed_at' => date('Y-m-d H:i:s'), 'confirmed_by' => Auth::id()] : []);
             $before = [];
             if ($b) {
@@ -527,8 +527,9 @@ class FixedController
         if (!Auth::isInternal()) {
             throw new HttpException(403, '권한이 없습니다.');
         }
-        try { // 업로드 뒤 setup.php(174) 전
+        try { // 업로드 뒤 setup.php(174·185) 전
             Db::value('SELECT fee FROM fixed_cost_lines LIMIT 1');
+            Db::value('SELECT meals FROM fixed_cost_bills LIMIT 1');
         } catch (\PDOException $e) {
             throw in_array($e->getCode(), ['42S02', '42S22'], true) ? new HttpException(409, '프로그램 업데이트(setup.php)를 마친 뒤 쓸 수 있습니다.') : $e;
         }

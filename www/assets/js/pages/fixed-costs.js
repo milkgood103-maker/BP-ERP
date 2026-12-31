@@ -4,10 +4,12 @@ import { line, total } from '../fixed-calc.js';
 import { BASE, canSplit, isExtra, layoutOf, nextExtra, splitRows, term, visible, withSpec } from '../fixed-layout.js';
 import { compare, groupQuotes, lineKey, linkKeys, quoteList, scopeQuotes, score } from '../fixed-quotes.js';
 import { FEE_NAME, isPalletLine, palletLines } from '../fixed-pallet.js';
+import { amounts, isMealLine, mealLines } from '../fixed-meals.js';
 import { settleMonth } from '../settle-import.js';
 import { download } from '../xlsx.js';
 import { ymText } from './faults.js';
 import { palletBox } from './fixed-pallet-box.js';
+import { mealsBox } from './fixed-meals-box.js';
 import { openMoves } from './fixed-moves-box.js';
 import { editPartner, newPartner } from './partners.js';
 import { comma, liveComma } from './quotes.js';
@@ -137,7 +139,7 @@ function bill(b, quotes, reload, reopen) {
   const m = modal(`${b.name} · ${ymText(b.ym)} 고정비`, `
     ${fromLast ? `<div class="notice navy"><div>${ymText(b.prev.ym)}의 품목과 단가를 가져왔습니다. 받은 정산서와 수량·단가를 맞춰 본 뒤 저장하세요.</div></div>` : ''}
     <div><div class="card-h" style="padding:0 0 8px;border:0"><h2>정산서</h2><span class="sub">PDF, 엑셀, 워드, 한글, 사진 · 끌어다 놓아도 됩니다</span><div class="spacer"></div>${files0 ? '<label class="btn sm">파일 붙이기<input type="file" multiple data-file hidden accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.xlsx,.xls,.xlsb,.xlsm,.docx,.doc,.hwp,.hwpx"></label>' : ''}</div><div data-files style="display:flex;flex-direction:column;gap:6px"></div></div>
-    ${isPallet ? '<div class="notice navy"><div style="flex:1">일자별 상차지 → 하차지와 유형별 수량을 보고, 고객사에 별도 청구할 출고를 고릅니다.</div><button type="button" class="btn sm" data-moves>출고 내역·고객사 청구</button></div><div data-pallet></div>' : ''}
+    ${isPallet ? '<div class="notice navy"><div style="flex:1">일자별 상차지 → 하차지와 유형별 수량을 보고, 고객사에 별도 청구할 출고를 고릅니다.</div><button type="button" class="btn sm" data-moves>출고 내역·고객사 청구</button></div><div data-pallet></div>' : '<div data-meals></div>'}
     ${quotes ? '<div><div class="card-h" style="padding:0 0 8px;border:0"><h2>견적서 품목</h2><span class="sub" data-qfrom></span><div class="spacer"></div><a class="btn sm" href="#/vendor-quotes/new" target="_blank" rel="noopener" style="text-decoration:none">협력사 견적 등록</a></div><div class="scroll-x" data-qlist style="max-height:34vh;overflow:auto"></div></div>' : ''}
     <div class="card-h" style="padding:0;border:0"><h2>정산서 품목</h2>${b.can_edit ? '<span class="sub">머리글을 이 업체의 정산서 양식에 맞출 수 있습니다</span><div class="spacer"></div>' + (edit ? '<button type="button" class="btn sm" data-pull>지난 정산서 불러오기</button>' : '') + '<button type="button" class="btn sm" data-layout>머리글 맞추기</button>' : ''}</div>
     <div class="scroll-x"><table class="t q-grid"><thead></thead><tbody></tbody></table></div>
@@ -285,6 +287,16 @@ function bill(b, quotes, reload, reopen) {
   }
   if (isPallet) pallet = palletBox($('[data-pallet]'), { ym: b.ym, prev: b.pallet_prev, data: b.pallet, edit, canQuote: !!quotes, groups: quotes ? quoteList(groups, b.name, '파레트').list : [], changed: () => { dirty = true; }, fill: fillPallet, partner: { id: b.partner_id, name: b.name }, moves: async () => b.id ? api(`/fixed-costs/${b.id}/moves`) : null, places: async () => (await api(`/fixed-cost-places/${b.partner_id}`)).places,
     sources: () => [...b.files.map(x => ({ name: x.name, blob: async () => (await api(`/fixed-cost-files/${x.id}`, { raw: true })).blob() })), ...pending.map(x => ({ name: x.name, blob: async () => x }))] });
+  /** 식대 정산서의 식수를 품목에 넣음. 지난달에서 가져온 줄이거나 전에 넣은 줄이면 바로 */
+  function fillMeals(stmt, asked) {
+    const own = rows.filter(l => !isMealLine(l) && (l.item || String(l.price ?? '') !== '')), auto = !own.length || (b.status === 'none' && !typed);
+    if (!edit || (!auto && !asked)) return;
+    if (!auto && !confirm(`직접 적은 품목 ${own.length}행을 지우고 정산서 식수로 바꿀까요?`)) return;
+    rows = mealLines(stmt, rows.find(l => l.center)?.center || b.centers.find(c => c === meals?.data()?.rule.center) || ''); manual = false; dirty = true; fill(); draw();
+    toast('정산서의 식수와 단가를 품목에 넣었습니다. 센터명을 확인하고 저장하세요.');
+  }
+  const meals = isPallet ? null : mealsBox($('[data-meals]'), { ym: b.ym, data: b.meals, rule: b.meal_rule, on: /식대|식당|식사|급식|도시락/.test(b.name) || [...kinds, layout.category].some(c => /식대/.test(c || '')), edit, changed: () => { dirty = true; }, fill: fillMeals,
+    sources: () => [...b.files.map(x => ({ name: x.name, blob: async () => (await api(`/fixed-cost-files/${x.id}`, { raw: true })).blob() })), ...pending.map(x => ({ name: x.name, blob: async () => x }))] });
   draw();
   const onEdit = e => { const k = e.target.dataset.k; if (!k) return; if (['qty', 'price'].includes(k)) liveComma(e.target); const row = rows[e.target.closest('tr').rowIndex - 1]; if (isExtra(k)) row.extra[k] = e.target.value; else row[k] = e.target.value; if (['item', 'category'].includes(k)) row.fee = null; dirty = typed = true; sums(); };
   tbody.oninput = onEdit;
@@ -332,7 +344,7 @@ function bill(b, quotes, reload, reopen) {
     const list = [...e.target.files];
     e.target.value = '';
     if (!list.length) return;
-    const look = () => { if (edit) pallet?.read(list.map(x => ({ name: x.name, blob: async () => x }))); };
+    const look = () => { const now = list.map(x => ({ name: x.name, blob: async () => x })); if (edit) { pallet?.read(now); if (now.some(x => /\.xlsx$/i.test(x.name))) meals?.read(now, true); } };
     if (!b.id) { pending.push(...list); drawFiles(); look(); return; }
     busy = true;
     try { b.files = (await send(list)).files; changed = true; toast('정산서를 붙였습니다.'); drawFiles(); look(); } catch (err) { toast(words(err), true); } finally { busy = false; }
@@ -353,7 +365,7 @@ function bill(b, quotes, reload, reopen) {
 
   const post = (path, body) => api(`/fixed-costs/${b.id}/${path}`, { method: 'POST', body });
   async function save(confirmIt) {
-    const body = { ym: b.ym, partner_id: b.partner_id, version: b.version, lines: rows, vat_manual: manual ? 1 : 0, vat: vat.value, memo: $('[data-memo]').value, pallet: pallet?.data() ?? null };
+    const body = { ym: b.ym, partner_id: b.partner_id, version: b.version, lines: rows, vat_manual: manual ? 1 : 0, vat: vat.value, memo: $('[data-memo]').value, pallet: pallet?.data() ?? null, meals: meals?.data() ?? null };
     // 정산서를 먼저 올린 뒤 확정: 파일이 안 올라갔는데 확정되는 일이 없게
     const now = confirmIt && !pending.length;
     const got = await api('/fixed-costs/bill', { method: 'PUT', body: { ...body, confirm: now ? 1 : 0 } });
@@ -380,6 +392,11 @@ function bill(b, quotes, reload, reopen) {
       if (t.dataset.do === 'confirm' && pallet?.result()) {
         const r = pallet.result(), odd = r.checks.filter(c => ['bad', 'part'].includes(c.state)).map(c => c.name), sum = total(nums()).supply, want = pallet.data().stmt.supply ?? r.days.reduce((a, d) => a + d.total, 0);
         const say = [...(sum !== want ? [`품목 합계 ${won(sum)}원이 정산서 공급가 ${won(want)}원과 다릅니다.`] : []), ...(odd.length ? [`파레트 맞춰 보기에 확인할 것이 있습니다: ${odd.join(', ')}`] : [])];
+        if (say.length && !confirm(`${say.join('\n')}\n그래도 확정할까요?`)) return;
+      }
+      if (t.dataset.do === 'confirm' && meals?.data()?.stmt) {
+        const r = meals.result(), s = meals.data().stmt, a = amounts(s), n = total(nums()), sum = n.supply, want = s.supply ?? (a.tax === 'add' ? a.won : null);
+        const say = [...(want !== null && sum !== want && n.supply + n.vat !== s.total ? [`품목 합계 ${won(sum)}원이 정산서 공급가 ${won(want)}원과 다릅니다.`] : []), ...(r?.sum.bad ? [`식수가 출근 인원과 다른 날이 ${r.sum.bad}일 있습니다.`] : [])];
         if (say.length && !confirm(`${say.join('\n')}\n그래도 확정할까요?`)) return;
       }
       const c = t.dataset.do === 'confirm' && quotes ? checked() : null;

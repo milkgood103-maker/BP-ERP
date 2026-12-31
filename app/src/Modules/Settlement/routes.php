@@ -5,6 +5,7 @@ use App\Modules\Settlement\DocumentController;
 use App\Modules\Settlement\ExtraController;
 use App\Modules\Settlement\FaultController;
 use App\Modules\Settlement\FixedController;
+use App\Modules\Settlement\FixedMeals;
 use App\Modules\Settlement\FixedMoves;
 use App\Modules\Settlement\FixedPlaces;
 use App\Modules\Settlement\FixedQuotes;
@@ -107,6 +108,7 @@ $router->add('POST', "$e/{id}/unapply", [ExtraController::class, 'unapply'], 'se
 // 정산운영: 고정비 관리 (12-31)
 $x = '/fixed-costs';
 $router->add('GET', $x, [FixedController::class, 'index'], 'fixed.view');
+$router->add('GET', '/fixed-cost-meals', [FixedMeals::class, 'people'], 'fixed.view'); // 식대 맞춰 보기
 $router->add('GET', "$x/year", [FixedController::class, 'year'], 'fixed.view');
 $router->add('GET', "$x/bill", [FixedController::class, 'show'], 'fixed.view');
 $router->add('PUT', "$x/bill", [FixedController::class, 'save'], 'fixed.edit');
