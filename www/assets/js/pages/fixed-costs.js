@@ -77,16 +77,17 @@ export async function render(page, actions) {
     /* 세 표의 달 칸을 같은 너비로 맞춤 (12-31) */
     const cols = names => `<colgroup>${names.map(w => `<col style="width:${w}px">`).join('')}${ms.map(() => '<col>').join('')}<col style="width:108px"></colgroup>`;
     const diff = yearDelta({ categories: [...r.prev.categories, ...r.categories], fees: [...r.prev.fees, ...r.fees], qty: [...r.prev.qty, ...r.qty] });
-    /* 전월 대비 (12-31 사용자): 비용이 늘면 빨강 ▲, 줄면 초록 ▼. 견줄 수 없는 달은 비율을 내지 않음 */
-    const rate = d => !d ? '' : d.skip ? `<div class="fy-d" title="${esc(d.why)}">${d.skip}</div>` : `<div class="fy-d ${d.pct >= 0.05 ? 'up' : d.pct <= -0.05 ? 'down' : ''}">${deltaText(d.pct)}</div>`;
+    /* 전월 대비 (12-31 사용자): 비용이 늘면 빨강 ▲, 줄면 초록 ▼. 견줄 수 없는 달은 비워 두고 까닭은 마우스를 올렸을 때만 */
+    const rate = d => !d || d.skip ? '' : `<div class="fy-d ${d.pct >= 0.05 ? 'up' : d.pct <= -0.05 ? 'down' : ''}">${deltaText(d.pct)}</div>`;
+    const money = (x, d) => { const tip = [x.open && '확정 전', d?.skip && `전월과 비교 안 함: ${d.why}`].filter(Boolean).join(' · '); return `<td class="r"><span${x.open ? ' style="color:var(--orange)"' : ''}${tip ? ` title="${esc(tip)}"` : ''}>${won(x.won)}</span>${rate(d)}</td>`; };
     const table = (title, rows, subs = [], d = null) => {
       const by = new Map();
       rows.forEach(x => { if (!by.has(x.k)) by.set(x.k, { k: x.k, name: x.name, m: {} }); by.get(x.k).m[x.ym] = x; });
-      const inner = k => Object.keys(FEE_NAME).map(f => [f, subs.filter(s => s.k === k && s.fee === f)]).filter(x => x[1].length).map(([f, l]) => `<tr style="background:#FAFBFC"><td style="padding-left:28px;white-space:nowrap"><span class="sub">└</span> ${FEE_NAME[f]}</td>${ms.map(m => { const s = l.find(z => z.ym === m); return s ? `<td class="r"><span${s.open ? ' style="color:var(--orange)" title="확정 전"' : ''}>${won(s.won)}</span>${d ? rate(d.fee(k, f, m)) : ''}</td>` : cell(0); }).join('')}<td class="r">${won(add(l.map(s => s.won)))}</td></tr>`).join('');
-      const list = [...by.values()], add = v => v.reduce((a, x) => a + x, 0), cell = (v, more = '') => `<td class="r">${v ? won(v) + more : '<span class="sub">—</span>'}</td>`;
+      const inner = k => Object.keys(FEE_NAME).map(f => [f, subs.filter(s => s.k === k && s.fee === f)]).filter(x => x[1].length).map(([f, l]) => `<tr style="background:#FAFBFC"><td style="padding-left:28px;white-space:nowrap"><span class="sub">└</span> ${FEE_NAME[f]}</td>${ms.map(m => { const s = l.find(z => z.ym === m); return s ? money(s, d?.fee(k, f, m)) : cell(0); }).join('')}<td class="r">${won(add(l.map(s => s.won)))}</td></tr>`).join('');
+      const list = [...by.values()], add = v => v.reduce((a, x) => a + x, 0), cell = (v, dd) => v ? money({ won: v }, dd) : '<td class="r"><span class="sub">—</span></td>';
       return `<div class="scroll-x"><table class="t tight fy">${cols([190])}<thead><tr><th>${title}</th>${ms.map(m => `<th class="r">${Number(m.slice(5))}월</th>`).join('')}<th class="r">합계</th></tr></thead><tbody>
-        ${list.map(x => `<tr><td><b>${esc(x.name)}</b></td>${ms.map(m => x.m[m] ? `<td class="r"><span${x.m[m].open ? ' style="color:var(--orange)" title="확정 전"' : ''}>${won(x.m[m].won)}</span>${d ? rate(d.category(x.k, m)) : ''}</td>` : cell(0)).join('')}<td class="r"><b>${won(add(Object.values(x.m).map(v => v.won)))}</b></td></tr>${inner(x.k)}`).join('')}
-        <tr style="background:#FAFBFC"><td><b>합계</b></td>${ms.map(m => cell(add(list.map(x => x.m[m]?.won || 0)), d ? rate(d.total(m)) : '')).join('')}<td class="r"><b>${won(add(rows.map(x => x.won)))}</b></td></tr></tbody></table></div>`;
+        ${list.map(x => `<tr><td><b>${esc(x.name)}</b></td>${ms.map(m => x.m[m] ? money(x.m[m], d?.category(x.k, m)) : cell(0)).join('')}<td class="r"><b>${won(add(Object.values(x.m).map(v => v.won)))}</b></td></tr>${inner(x.k)}`).join('')}
+        <tr style="background:#FAFBFC"><td><b>합계</b></td>${ms.map(m => cell(add(list.map(x => x.m[m]?.won || 0)), d?.total(m))).join('')}<td class="r"><b>${won(add(rows.map(x => x.won)))}</b></td></tr></tbody></table></div>`;
     };
     /* 운영 수량 (12-31 사용자): 대수는 열두 달을 더하면 뜻이 없어 적은 달의 월평균. 한 구분에 업체가 여럿이면 구분 합계를 먼저 */
     const counts = () => {
