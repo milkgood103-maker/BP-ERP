@@ -18,7 +18,37 @@ const weekOf = s => addDays(s, -new Date(`${s}T00:00`).getDay());
 const loadText = x => [x.unit && `${x.spec || ''} ${x.unit === 'container' ? '컨테이너' : x.spec ? '' : '차량'}`.trim() + (x.unit_qty > 1 ? ` ${x.unit_qty}대` : ''), x.pallets && `${num(x.pallets)}파레트`, x.boxes && `${num(x.boxes)}박스`, x.handling === 'hand' && '수작업'].filter(Boolean).join(' · ');
 const nameOf = x => x.customer_name || x.item || x.g_title || '이름 없음';
 
+const isLate = (x, now = today()) => x.status === 'plan' && x.work_date < now && !x.removed;
+function chip(x, i) {
+  const sub = [x.customer_name && x.item, loadText(x)].filter(Boolean).join(' · ');
+  const tag = i === undefined ? 'span' : 'button';
+  return `<${tag}${i === undefined ? '' : ` type="button" data-i="${i}"`} class="io-chip ${x.kind} ${x.status}${isLate(x) ? ' late' : ''}${x.removed ? ' gone' : ''}" title="${esc([KIND[x.kind], STATUS[x.status], x.g_title || [x.customer_name, x.item].filter(Boolean).join(' / '), loadText(x)].filter(Boolean).join(' · '))}"><span class="k">${x.status === 'done' ? '✓' : KIND[x.kind].slice(0, 1)}</span><span class="tx"><span class="a">${x.status === 'cancel' ? '<span class="io-x">취소</span>' : ''}${x.work_time ? `<b>${esc(x.work_time)}</b> ` : ''}${esc(nameOf(x))}</span>${sub ? `<span class="b">${esc(sub)}</span>` : ''}</span></${tag}>`;
+}
+
+/** 대시보드 맨 위의 그 주(일~토) 입출고 (12-31 사용자). 누르면 입출고 관리의 그 날이 든 주로 감. 금액은 보이지 않음 */
+export async function weekBoard(date) {
+  const from = weekOf(date), to = addDays(from, 6), now = today(), small = isMobile(), SHOW = 4;
+  const r = await api('/inouts', { query: { ym: date.slice(0, 7) } });
+  const items = r.items.filter(x => x.work_date >= from && x.work_date <= to), live = items.filter(x => x.status !== 'cancel' && !x.removed);
+  const go = d => `href="#/inouts/${d}"`, n = (l, k) => l.filter(x => x.kind === k).length;
+  const total = k => { const l = live.filter(x => x.kind === k), done = l.filter(x => x.status === 'done').length; return `<span class="io-n ${k}">${KIND[k]} ${l.length}건</span>${l.length ? `<span class="sub">완료 ${done}</span>` : ''}`; };
+  const late = live.filter(x => isLate(x, now)).length, base = small && date >= from && date <= to ? items.filter(x => x.work_date === date) : [];
+  const cols = [...Array(7).keys()].map(i => {
+    const d = addDays(from, i), l = items.filter(x => x.work_date === d), on = live.filter(x => x.work_date === d), cut = l.length > SHOW + 1 ? SHOW : l.length;
+    const count = ['in', 'out'].filter(k => n(on, k)).map(k => `<span class="io-n ${k}">${small ? '' : KIND[k] + ' '}${n(on, k)}</span>`).join('');
+    return `<a class="io-day${d === now ? ' today' : ''}" ${go(d)} aria-label="${dayText(d)} 입고 ${n(on, 'in')}건 출고 ${n(on, 'out')}건"><span class="io-dh${i === 0 ? ' sun' : i === 6 ? ' sat' : ''}"><b>${small ? '' : `${Number(d.slice(5, 7))}/`}${Number(d.slice(8))}</b><span>${count}</span></span>${small ? '' : l.slice(0, cut).map(x => chip(x)).join('') + (l.length > cut ? `<span class="io-more">${l.length - cut}건 더 보기</span>` : l.length ? '' : '<span class="sub io-none">없음</span>')}</a>`;
+  }).join('');
+  return `<section class="card io-cal io-board${small ? ' small' : ''}" aria-label="주간 입출고 현황"><div class="card-h"><h2>주간 입출고 현황 <span class="sub">${dayText(from)} ~ ${dayText(to)}</span></h2>${total('in')}${total('out')}${late ? `<span class="pill orange">완료 확인 ${late}건</span>` : ''}<a class="btn sm" ${go(date)}>입출고 관리</a></div>
+    <div class="io-week">${[...WEEK].map((w, i) => `<span${i === 0 ? ' class="sun"' : i === 6 ? ' class="sat"' : ''}>${w}</span>`).join('')}</div><div class="io-days">${cols}</div>
+    ${small ? `<div class="card-b"><b>${dayText(date)}</b>${base.length ? `<div class="io-list" style="margin-top:8px">${base.map(x => `<a ${go(date)}>${chip(x)}</a>`).join('')}</div>` : ' <span class="sub">입출고가 없습니다.</span>'}</div>` : ''}</section>`;
+}
+
 export async function render(page, actions, loaded) {
+  // 주소에 날짜가 있으면(#/inouts/2026-12-31, 대시보드에서 옴) 그 날이 든 주로 엶
+  if (Array.isArray(loaded)) {
+    if (/^20\d\d-\d\d-\d\d$/.test(loaded[0] || '')) Object.assign(view, { span: 'week', mode: 'cal', day: loaded[0], kind: '', center: '', customer: '', need: '' });
+    loaded = null;
+  }
   const now = today();
   view.ym ||= now.slice(0, 7);
   view.day ||= now;
@@ -29,7 +59,7 @@ export async function render(page, actions, loaded) {
   const r = loaded && loaded.from <= from && loaded.to >= to ? loaded : await api('/inouts', { query: { ym: view.ym } });
   const inSpan = x => x.work_date >= from && x.work_date <= to, spanName = week ? '이 주' : '이 달';
   const again = msg => render(page, actions).then(() => msg && toast(msg));
-  const late = x => x.status === 'plan' && x.work_date < now && !x.removed;
+  const late = x => isLate(x, now);
   // 청구 방식이나 단가·수량이 비어 금액을 못 내는 것 (금액을 못 보는 직원은 방식만)
   const unbilled = x => x.status !== 'cancel' && !x.removed && (!x.bill_method || (r.can_amount && x.amount === null));
   const match = x => (!view.kind || x.kind === view.kind) && (!view.center || x.center === view.center) && (!view.customer || x.customer_name === view.customer)
@@ -80,11 +110,6 @@ export async function render(page, actions, loaded) {
       ${need('late', '완료 확인 필요', nLate, '날짜가 지났는데 아직 예정')}${need('bill', '청구 방식 미정', nBill, r.can_amount ? '방식이나 단가가 비어 있음' : '방식이 비어 있음')}`;
     page.querySelectorAll('[data-need]').forEach(b => { b.onclick = () => { view.need = view.need === b.dataset.need ? '' : b.dataset.need; draw(); }; });
     if (view.mode === 'list') list(month); else if (week && isMobile()) agenda(month); else calendar(items);
-  }
-
-  function chip(x, i) {
-    const sub = [x.customer_name && x.item, loadText(x)].filter(Boolean).join(' · ');
-    return `<button type="button" class="io-chip ${x.kind} ${x.status}${late(x) ? ' late' : ''}${x.removed ? ' gone' : ''}" data-i="${i}" title="${esc([KIND[x.kind], STATUS[x.status], x.g_title || [x.customer_name, x.item].filter(Boolean).join(' / '), loadText(x)].filter(Boolean).join(' · '))}"><span class="k">${x.status === 'done' ? '✓' : KIND[x.kind].slice(0, 1)}</span><span class="tx"><span class="a">${x.status === 'cancel' ? '<span class="io-x">취소</span>' : ''}${x.work_time ? `<b>${esc(x.work_time)}</b> ` : ''}${esc(nameOf(x))}</span>${sub ? `<span class="b">${esc(sub)}</span>` : ''}</span></button>`;
   }
 
   function calendar(items) {
