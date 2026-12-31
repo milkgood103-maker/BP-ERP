@@ -8,6 +8,10 @@ export const keyOf = r => `${flat(r.to)}|${flat(r.note)}`.slice(0, 191);
 export const noteKey = note => `*|${flat(note)}`.slice(0, 191);
 export const EACH = '?'; // 비고 하나에 여러 고객사: 줄마다 고르거나 나눔
 const same = r => [r.kind, r.day, flat(r.from), flat(r.to), flat(r.note)].join('|');
+/** 저장된 줄과 같은지 볼 때 쓰는 열쇠: 줄·수량·고객사 */
+export const rowKey = r => `${same(r)}|${Object.entries(r.qty).map(x => x.join(':')).sort().join(',')}|${r.customer || ''}`;
+/** 저장해 둔 줄들 → (줄) => 고객사를 골랐지만 아직 저장하지 않았는지 */
+export function drafts(saved) { const keys = new Set(saved.map(rowKey)); return r => !!r.customer && !keys.has(rowKey(r)); }
 export const total = r => Object.values(r.qty).reduce((a, v) => a + (v || 0), 0);
 
 /** parseMoves 결과 → 그 달의 줄. 날짜·상차지·하차지·비고가 같으면 한 줄, 유형은 칸으로 */
@@ -15,7 +19,7 @@ export function groupMoves(moves, ym) {
   const by = new Map();
   for (const r of moves.rows) {
     if (!r.date.startsWith(`${ym}-`)) continue;
-    const row = { kind: moves.type === 'out' ? 'out' : r.kind, day: Number(r.date.slice(8)), from: r.from || '', to: r.to || '', note: r.note || '', qty: {}, customer: '' }, k = same(row);
+    const row = { kind: moves.type === 'out' ? 'out' : r.kind, day: Number(r.date.slice(8)), from: r.from || '', fromCode: r.fromCode || '', to: r.to || '', toCode: r.toCode || '', note: r.note || '', qty: {}, customer: '' }, k = same(row);
     if (!by.has(k)) by.set(k, row);
     const q = by.get(k).qty;
     q[r.type] = r.qty == null ? q[r.type] ?? null : (q[r.type] || 0) + r.qty;
@@ -62,7 +66,7 @@ export function mergeMoves(old, fresh, kinds) {
   old.forEach(r => by.set(same(r), [...(by.get(same(r)) || []), r]));
   return sortRows([...old.filter(r => !kinds.includes(r.kind)), ...fresh.flatMap(r => {
     const was = by.get(same(r)) || [], sum = addUp(was), eq = Object.keys({ ...sum, ...r.qty }).every(t => (sum[t] || 0) === (r.qty[t] || 0));
-    if (was.length && eq) return was;
+    if (was.length && eq) return was.map(x => ({ ...x, fromCode: r.fromCode || x.fromCode || '', toCode: r.toCode || x.toCode || '' }));
     return [{ ...r, customer: was.length && was.every(x => x.customer === was[0].customer) ? was[0].customer : '' }];
   })]);
 }
@@ -89,17 +93,18 @@ export function fillQty(rows, days) {
     return r.kind !== 'out' && ts.length === 1 && r.qty[ts[0]] == null && n && rows.filter(x => x.kind === r.kind && x.day === r.day).length === 1 ? { ...r, qty: { [ts[0]]: n } } : r;
   });
 }
-/** 상차지 → 하차지 짝마다 한 달 합계 (12-31 사용자): {kind, from, to, qty: {유형: 수량}, total, days: [일], notes: [비고], customers: [고른 고객사, 안 고른 것은 ''], fee: 출고비|null(단가 모름)} */
-export function pairs(rows, rates = {}) {
+/** 상차지 → 하차지 짝마다 한 달 합계 (12-31 사용자): {kind, from, to, qty: {유형: 수량}, total, days: [일], notes: [비고], customers: [고른 고객사, 안 고른 것은 ''], fee: 출고비|null(단가 모름), raws: {from, to: [파일에 적힌 이름]}, draft: 저장 전 고객사가 있음}
+ *  find = placeBook 의 결과. 등록 센터로 이어진 곳은 센터가 같으면 파일의 이름이 달라도 한 짝 */
+export function pairs(rows, rates = {}, { find = () => null, isDraft = () => false } = {}) {
   const by = new Map();
   for (const r of rows) {
-    const k = [r.kind, flat(r.from), flat(r.to)].join('|'), x = by.get(k) || by.set(k, { kind: r.kind, from: r.from, to: r.to, list: [] }).get(k);
+    const a = find(r.fromCode, r.from), b = find(r.toCode, r.to), k = [r.kind, a ? `#${a.id}` : flat(r.from), b ? `#${b.id}` : flat(r.to)].join('|'), x = by.get(k) || by.set(k, { kind: r.kind, from: a?.name ?? r.from, to: b?.name ?? r.to, list: [] }).get(k);
     x.list.push(r);
   }
   const uniq = l => [...new Set(l)];
   return [...by.values()].map(({ list, ...x }) => {
     const qty = addUp(list), ts = Object.keys(qty).filter(t => qty[t]);
-    return { ...x, qty, total: total({ qty }), days: uniq(list.map(r => r.day)).sort((a, b) => a - b), notes: uniq(list.map(r => r.note).filter(Boolean)), customers: uniq(list.map(r => r.customer)),
+    return { ...x, qty, total: total({ qty }), days: uniq(list.map(r => r.day)).sort((a, b) => a - b), notes: uniq(list.map(r => r.note).filter(Boolean)), customers: uniq(list.map(r => r.customer)), raws: { from: uniq(list.map(r => r.from)), to: uniq(list.map(r => r.to)) }, draft: list.some(isDraft),
       fee: x.kind !== 'out' || ts.some(t => rates[t] == null) ? null : ts.reduce((a, t) => a + qty[t] * rates[t], 0) };
   }).sort((a, b) => (a.kind !== 'out') - (b.kind !== 'out') || b.total - a.total || a.to.localeCompare(b.to, 'ko'));
 }

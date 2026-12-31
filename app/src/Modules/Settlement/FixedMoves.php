@@ -29,7 +29,7 @@ class FixedMoves
         $b = self::find($req->id());
         $price = Auth::can('contract.view');
         $charge = json_decode((string)$b['charge'], true) ?: [];
-        $moves = array_map(fn($m) => ['kind' => $m['kind'], 'day' => (int)$m['day'], 'from' => (string)$m['from_name'], 'to' => (string)$m['to_name'], 'note' => (string)$m['note'], 'qty' => (object)json_decode($m['qty'], true), 'customer' => (string)$m['customer_name']],
+        $moves = array_map(fn($m) => ['kind' => $m['kind'], 'day' => (int)$m['day'], 'from' => (string)$m['from_name'], 'fromCode' => (string)$m['from_code'], 'to' => (string)$m['to_name'], 'toCode' => (string)$m['to_code'], 'note' => (string)$m['note'], 'qty' => (object)json_decode($m['qty'], true), 'customer' => (string)$m['customer_name']],
             Db::all('SELECT * FROM fixed_cost_moves WHERE bill_id = ? ORDER BY sort, id', [$b['id']]));
         $customers = self::customers();
         $parties = [];
@@ -43,7 +43,7 @@ class FixedMoves
             $parties[$r['customer_name']] = $r['contract_name'];
         }
         $stmt = json_decode((string)$b['pallet'], true)['stmt']['days'] ?? null;
-        return ['id' => (int)$b['id'], 'version' => (int)$b['version'], 'ym' => $b['ym'], 'name' => $b['partner_name'], 'supply' => (int)$b['supply'],
+        return ['id' => (int)$b['id'], 'partner_id' => (int)$b['partner_id'], 'version' => (int)$b['version'], 'ym' => $b['ym'], 'name' => $b['partner_name'], 'supply' => (int)$b['supply'],
             'days' => $stmt ? (object)array_map(fn($d) => array_intersect_key($d, ['in' => 1, 'out' => 1, 'ret' => 1]), $stmt) : null,
             'moves' => $moves, 'customers' => $customers, 'memory' => (object)array_column(Db::all('SELECT match_key, customer_name FROM fixed_cost_move_customers WHERE partner_id = ?', [$b['partner_id']]), 'customer_name', 'match_key'),
             'files' => array_map(fn($f) => ['id' => (int)$f['id'], 'name' => $f['original_name']], Db::all('SELECT id, original_name FROM fixed_cost_files WHERE bill_id = ? ORDER BY id', [$b['id']])),
@@ -84,9 +84,9 @@ class FixedMoves
             foreach (array_chunk($moves, 100, true) as $part) {
                 $args = [];
                 foreach ($part as $i => $m) {
-                    array_push($args, $b['id'], $i, $m['kind'], $m['day'], $m['from_name'], $m['to_name'], $m['note'], $m['qty'], $m['customer_name']);
+                    array_push($args, $b['id'], $i, $m['kind'], $m['day'], $m['from_code'], $m['from_name'], $m['to_code'], $m['to_name'], $m['note'], $m['qty'], $m['customer_name']);
                 }
-                Db::query('INSERT INTO fixed_cost_moves (bill_id, sort, kind, day, from_name, to_name, note, qty, customer_name) VALUES ' . implode(', ', array_fill(0, count($part), '(?, ?, ?, ?, ?, ?, ?, ?, ?)')), $args);
+                Db::query('INSERT INTO fixed_cost_moves (bill_id, sort, kind, day, from_code, from_name, to_code, to_name, note, qty, customer_name) VALUES ' . implode(', ', array_fill(0, count($part), '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')), $args);
             }
             foreach (Db::all('SELECT match_key FROM fixed_cost_move_customers WHERE partner_id = ? AND customer_name = ?', [$b['partner_id'], self::EACH]) as $x) {
                 unset($memory[$x['match_key']]); // 줄마다 고르기로 정한 비고는 이 달에 고른 것으로 바꾸지 않음
@@ -265,7 +265,7 @@ class FixedMoves
                 throw new HttpException(422, '출고 내역을 다시 읽어 주세요.');
             }
             $r = array_filter($r, 'is_scalar');
-            $out[] = ['kind' => $r['kind'], 'day' => $day, 'from_name' => Input::str($r, 'from', 100), 'to_name' => Input::str($r, 'to', 100), 'note' => Input::str($r, 'note', 100), 'qty' => json_encode($qty, JSON_UNESCAPED_UNICODE), 'customer_name' => $r['kind'] === 'out' ? Input::str($r, 'customer', 100) : null];
+            $out[] = ['kind' => $r['kind'], 'day' => $day, 'from_code' => Input::str($r, 'fromCode', 40), 'from_name' => Input::str($r, 'from', 100), 'to_code' => Input::str($r, 'toCode', 40), 'to_name' => Input::str($r, 'to', 100), 'note' => Input::str($r, 'note', 100), 'qty' => json_encode($qty, JSON_UNESCAPED_UNICODE), 'customer_name' => $r['kind'] === 'out' ? Input::str($r, 'customer', 100) : null];
         }
         return $out;
     }
@@ -304,8 +304,9 @@ class FixedMoves
         if (!Auth::isInternal()) {
             throw new HttpException(403, '권한이 없습니다.');
         }
-        try { // 업로드 뒤 setup.php(173) 전
+        try { // 업로드 뒤 setup.php(173·175) 전
             Db::value('SELECT charge FROM fixed_cost_bills LIMIT 1');
+            Db::value('SELECT to_code FROM fixed_cost_moves LIMIT 1');
         } catch (\PDOException $e) {
             throw in_array($e->getCode(), ['42S02', '42S22'], true) ? new HttpException(409, '프로그램 업데이트(setup.php)를 마친 뒤 쓸 수 있습니다.') : $e;
         }

@@ -1,5 +1,6 @@
 // 파레트 업체의 입고 파일·출고 파일·최종 정산서 맞춰 보기 (12-31 사용자). 화면 없이 계산만, tests/fixed-pallet.test.mjs 로 시험
 // 정산서(KPP 거래명세서): 날짜마다 입고·출고·반납·재고·수송용·구내용·운반비·센터이용료·합계
+import { addressOf } from './fixed-places.js';
 const COLS = ['in', 'out', 'ret', 'stock', 'trans', 'yard', 'freight', 'center', 'total'];
 const FEES = ['trans', 'yard', 'freight', 'center'];
 /** 우리가 쓰는 분류명 (12-31 사용자). 계산과 저장은 열쇠(yard…)로 하고 이름은 보여 줄 때만 */
@@ -49,7 +50,7 @@ export function parseMoves(rows) {
     const head = (rows[h] || []).map(flat), at = n => head.indexOf(n), date = c => { const m = String(c ?? '').match(/^(20\d\d)[-./]?(\d\d)[-./]?(\d\d)/); return m ? `${m[1]}-${m[2]}-${m[3]}` : ''; };
     if (at('유형') < 0) continue;
     const status = head.flatMap((n, i) => n === '상태' ? [i] : []), dead = r => status.some(i => /취소|삭제|반려/.test(r[i] ?? '')), type = r => flat(r[at('유형')]).toUpperCase(), cell = (r, n) => at(n) < 0 ? '' : String(r[at(n)] ?? '').trim().slice(0, 100);
-    if (at('출하일자') >= 0 && at('수량') >= 0) return { type: 'out', rows: rows.slice(h + 1).filter(r => date(r[at('출하일자')]) && type(r) && !dead(r)).map(r => ({ date: date(r[at('출하일자')]), type: type(r), qty: num(r[at('수량')]) ?? 0, from: cell(r, '상차지명'), to: cell(r, '하차지명'), note: cell(r, '비고') })) };
+    if (at('출하일자') >= 0 && at('수량') >= 0) return { type: 'out', rows: rows.slice(h + 1).filter(r => date(r[at('출하일자')]) && type(r) && !dead(r)).map(r => ({ date: date(r[at('출하일자')]), type: type(r), qty: num(r[at('수량')]) ?? 0, from: cell(r, '상차지명'), fromCode: cell(r, '상차지').slice(0, 40), to: cell(r, '하차지명'), toCode: cell(r, '하차지').slice(0, 40), toAddr: addressOf(cell(r, '하차지') && r.find(c => String(c ?? '').startsWith(`${cell(r, '하차지')}:`))), note: cell(r, '비고') })) };
     if (at('하차요청일자') >= 0) { // 머리글이 병합돼 뒤쪽 칸은 밀려 있음. 앞의 요청구분·날짜·유형만 믿음
       const q = at('수량');
       return { type: 'in', rows: rows.slice(h + 1).filter(r => date(r[at('하차요청일자')]) && type(r) && !dead(r)).map(r => ({ date: date(r[at('하차요청일자')]), type: type(r), kind: /반납/.test(r[at('요청구분')] ?? '') ? 'ret' : 'in', qty: q >= 0 ? num(r[q]) : null, from: 'KPP', to: at('실도착지') < 0 ? '' : r.slice(at('실도착지')).map(c => String(c ?? '').trim()).find(c => /^[가-힣]+\s/.test(c)) || '', note: '' })) };

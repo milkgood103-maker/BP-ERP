@@ -1,9 +1,11 @@
 // 고정비 관리 > 파레트 출고 내역·고객사 청구 (12-31 사용자): 일자별 상차지 → 하차지, 유형별 수량, 줄마다 청구할 고객사. 계산은 fixed-moves.js
 import { api, can, esc, modal, toast, won } from '../core.js';
-import { addUp, bill, dayTotals, EACH, groupMoves, keyOf, mergeMoves, noteKey, noteList, OWN, prefill, readNote, sortRows, splitRow, total } from '../fixed-moves.js';
+import { addUp, bill, dayTotals, drafts, EACH, groupMoves, keyOf, mergeMoves, noteKey, noteList, OWN, prefill, readNote, sortRows, splitRow, total } from '../fixed-moves.js';
 import { parseMoves } from '../fixed-pallet.js';
+import { placeBook, placeList } from '../fixed-places.js';
 import { readSheet } from '../xlsx.js';
 import { ymText } from './faults.js';
+import { openPlaces, placeHtml } from './fixed-places-box.js';
 import { editPartner, newPartner } from './partners.js';
 import { comma, liveComma } from './quotes.js';
 
@@ -11,11 +13,12 @@ const WEEK = '일월화수목금토', MINE = '당사 부담', LINES = '줄마다
 const words = e => Object.values(e.fields || {}).join(' ') || e.message;
 const digits = s => { const v = String(s).replace(/[,\s원]/g, ''); return /^\d{1,7}$/.test(v) ? Number(v) : null; };
 
-export async function openMoves(id, { saved } = {}) {
+export async function openMoves(id, { saved, placed } = {}) {
   let s = await api(`/fixed-costs/${id}/moves`), rows = s.moves, prices = structuredClone(s.prices), parties = { ...s.parties }, dirty = false, busy = false, only = '', together = true, notes = {}, openNotes = null;
+  let find = placeBook((await api(`/fixed-cost-places/${s.partner_id}`)).places), isDraft = drafts(s.moves);
   let names = s.customers.map(c => c.name);
   const edit = s.can_edit, dis = edit ? '' : 'disabled';
-  const m = modal(`${s.name} · ${ymText(s.ym)} 출고 내역·고객사 청구`, `<div class="card-h" style="padding:0;border:0;flex-wrap:wrap;gap:8px"><div class="seg" role="group" aria-label="보기" data-only></div><label class="ck" ${edit ? '' : 'hidden'}><input type="checkbox" data-together checked> 같은 비고(비고가 없으면 같은 하차지)는 한꺼번에 고르기</label><div class="spacer"></div>${edit ? '<button type="button" class="btn sm" data-a="read">붙인 파일 읽기</button>' : ''}</div>
+  const m = modal(`${s.name} · ${ymText(s.ym)} 출고 내역·고객사 청구`, `<div class="card-h" style="padding:0;border:0;flex-wrap:wrap;gap:8px"><div class="seg" role="group" aria-label="보기" data-only></div><label class="ck" ${edit ? '' : 'hidden'}><input type="checkbox" data-together checked> 같은 비고(비고가 없으면 같은 하차지)는 한꺼번에 고르기</label><div class="spacer"></div><button type="button" class="btn sm" data-places>센터 맞추기</button>${edit ? '<button type="button" class="btn sm" data-a="read">붙인 파일 읽기</button>' : ''}</div>
       <div data-notes></div><div data-list></div><div data-bill></div><datalist id="mv-cust"></datalist><datalist id="mv-note"></datalist>`,
   { footer: `<button type="button" class="btn" data-close>닫기</button>${edit ? '<button type="button" class="btn primary" data-a="save">저장</button>' : ''}`, canClose: () => busy ? false : !dirty || confirm('저장하지 않은 내용이 있습니다. 닫을까요?') });
   m.el.classList.add('xwide');
@@ -43,21 +46,22 @@ export async function openMoves(id, { saved } = {}) {
 
   const typesOf = list => [...new Set(list.flatMap(r => Object.keys(r.qty)))].sort();
   const label = c => c === OWN ? MINE : c;
-  function draw() { drawNotes(); drawList(); drawBill(); }
+  function draw() { drawNotes(); drawList(); drawBill(); const n = placeList(rows).filter(x => !find(x.code, x.name)).length; $('[data-places]').innerHTML = `센터 맞추기${n ? ` <span class="vq-o">${n}곳 남음</span>` : ''}`; }
+  const toName = r => find(r.toCode, r.to)?.name || r.to, DRAFT = '<span class="vq-o" style="font-size:11px" title="미리 채웠거나 방금 고른 것입니다. [저장]을 눌러야 정해집니다">저장 전</span>';
   /* 비고별 고객사 (12-31 사용자): 출고 파일의 비고에 적힌 이름마다 ERP 고객사를 한 번 정하면 같은 비고의 줄에 모두 적용되고 다음 달에도 먼저 쓰임 */
   const setOf = x => notes[x.note] ?? (s.memory[x.key] || '');
   function drawNotes() {
-    const box = $('[data-notes]'), list = noteList(rows);
+    const box = $('[data-notes]'), list = noteList(rows.map(r => ({ ...r, to: toName(r) })));
     if (!list.length) { box.innerHTML = ''; return; }
     const left = list.filter(x => setOf(x) !== EACH && x.customers.includes('')).length;
     openNotes ??= left > 0;
-    box.innerHTML = `<details ${openNotes ? 'open' : ''} style="border:1px solid var(--line);border-radius:10px;padding:10px 14px"><summary style="cursor:pointer"><b>비고별 고객사</b> <span class="sub">비고 이름 ${list.length}개${left ? `, <b class="vq-o">고객사 정할 것 ${left}개</b>` : ', 모두 정함'}. 한 번 정하면 같은 비고의 출고에 모두 적용되고 다음 달에도 기억합니다</span></summary>
+    box.innerHTML = `<details ${openNotes ? 'open' : ''} style="border:1px solid var(--line);border-radius:10px;padding:10px 14px"><summary style="cursor:pointer"><b>비고별 고객사</b> <span class="sub">비고 이름 ${list.length}개${left ? `, <b class="vq-o">고객사 정할 것 ${left}개</b>` : rows.some(r => r.note && isDraft(r)) ? ', <b class="vq-o">미리 채운 것이 있습니다. [저장]을 눌러야 정해집니다</b>' : ', 모두 정함'}. 한 번 정하면 같은 비고의 출고에 모두 적용되고 다음 달에도 기억합니다</span></summary>
       <div class="scroll-x" style="max-height:34vh;overflow:auto;margin-top:8px"><table class="t tight"><thead><tr><th>비고에 적힌 이름</th><th class="r">줄</th><th class="r">수량</th><th>하차지</th><th>ERP 고객사</th></tr></thead><tbody>${list.map((x, n) => {
         const set = setOf(x), mixed = x.customers.filter(Boolean).length > 1, one = x.customers.length === 1 ? x.customers[0] : '', now = set === EACH ? EACH : mixed ? '' : one, hints = readNote(x.note, s.customers).hints.filter(h => h !== now);
         return `<tr data-n="${n}"><td class="wrap"><b>${esc(x.note)}</b></td><td class="r">${x.rows}</td><td class="r">${comma(x.qty)}</td><td class="wrap sub" style="min-width:160px">${esc(x.to.slice(0, 3).join(', '))}${x.to.length > 3 ? ` 외 ${x.to.length - 3}곳` : ''}</td>
           <td style="min-width:220px"><input class="inp sm" data-nc list="mv-note" autocomplete="off" value="${esc(now === EACH ? LINES : label(now))}" placeholder="${mixed ? '줄마다 다르게 고름' : '고객사 정하기'}" aria-label="비고 ${esc(x.note)}의 고객사" ${dis}>
           ${edit && !now ? `<div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;margin-top:4px">${hints.map(h => `<button type="button" class="btn sm" data-nh="${esc(h)}" style="height:24px;padding:0 8px;font-size:12px">${esc(h)}</button>`).join('')}${hints.length > 1 ? `<button type="button" class="btn sm" data-nh="${LINES}" style="height:24px;padding:0 8px;font-size:12px">${LINES}</button>` : ''}${can('master.edit') ? `<button type="button" class="btn sm" data-new style="height:24px;padding:0 8px;font-size:12px">+ 고객사 등록</button>` : hints.length ? '' : '<span class="sub">등록된 고객사에 비슷한 이름이 없습니다. 거래처 관리에서 먼저 등록해야 합니다.</span>'}</div>` : ''}
-          ${now === EACH ? '<div class="sub" style="margin-top:3px">아래 표에서 줄마다 고객사를 고르거나 [나누기]로 수량을 나누세요</div>' : ''}</td></tr>`;
+          ${now && now !== EACH && rows.some(r => r.note && noteKey(r.note) === x.key && isDraft(r)) ? DRAFT : ''}${now === EACH ? '<div class="sub" style="margin-top:3px">아래 표에서 줄마다 고객사를 고르거나 [나누기]로 수량을 나누세요</div>' : ''}</td></tr>`;
       }).join('')}</tbody></table></div></details>`;
     box.querySelector('details').ontoggle = e => { openNotes = e.target.open; };
   }
@@ -96,8 +100,8 @@ export async function openMoves(id, { saved } = {}) {
       const out = r.kind === 'out', known = !out && Object.values(r.qty).some(v => v != null), sq = !out && !known && Object.keys(r.qty).length === 1 && rows.filter(x => x.day === r.day && x.kind === r.kind).length === 1 ? s.days?.[r.day]?.[r.kind] : null;
       const num = t => !(t in r.qty) ? '' : r.qty[t] != null ? comma(r.qty[t]) : sq ? `${comma(sq)}<div class="sub">정산서 수량</div>` : '<span class="sub">수량 없음</span>';
       const hints = out && r.note ? readNote(r.note, s.customers).hints.filter(h => h !== r.customer) : [];
-      return `<tr data-i="${i}"><td class="wrap" style="min-width:200px">${out ? '' : `<span class="pill">${KIND[r.kind]}</span> `}<span class="sub">${esc(r.from || '상차지 없음')} →</span> <b>${esc(r.to || '하차지 없음')}</b></td><td class="wrap" style="min-width:110px">${r.note ? esc(r.note) : ''}</td>${types.map(t => `<td class="r">${num(t)}</td>`).join('')}<td class="r">${out || known ? comma(total(r)) : sq ? comma(sq) : ''}</td>
-        <td style="min-width:160px">${out ? `<input class="inp sm" data-c list="mv-cust" autocomplete="off" value="${esc(label(r.customer))}" placeholder="고객사 고르기" aria-label="${mm}/${r.day} ${esc(r.to)} 고객사" ${dis}>${edit && hints.length ? `<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:3px"><span class="sub">비고 참고</span>${hints.map(h => `<button type="button" class="btn sm" data-h="${esc(h)}" style="height:24px;padding:0 8px;font-size:12px">${esc(h)}</button>`).join('')}</div>` : ''}` : ''}</td>
+      return `<tr data-i="${i}"><td class="wrap" style="min-width:200px">${out ? '' : `<span class="pill">${KIND[r.kind]}</span> `}<span class="sub">${placeHtml(find, r.fromCode, r.from, { strong: false, none: '상차지 없음' })} →</span> ${placeHtml(find, r.toCode, r.to, { none: '하차지 없음' })}</td><td class="wrap" style="min-width:110px">${r.note ? esc(r.note) : ''}</td>${types.map(t => `<td class="r">${num(t)}</td>`).join('')}<td class="r">${out || known ? comma(total(r)) : sq ? comma(sq) : ''}</td>
+        <td style="min-width:160px">${out ? `<input class="inp sm" data-c list="mv-cust" autocomplete="off" value="${esc(label(r.customer))}" placeholder="고객사 고르기" aria-label="${mm}/${r.day} ${esc(r.to)} 고객사" ${dis}>${isDraft(r) ? DRAFT : ''}${edit && hints.length ? `<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:3px"><span class="sub">비고 참고</span>${hints.map(h => `<button type="button" class="btn sm" data-h="${esc(h)}" style="height:24px;padding:0 8px;font-size:12px">${esc(h)}</button>`).join('')}</div>` : ''}` : ''}</td>
         <td class="act">${out && edit && total(r) > 1 ? '<button type="button" class="btn sm" data-split>나누기</button>' : ''}</td></tr>`;
     };
     box.innerHTML = `<div class="scroll-x" style="max-height:52vh;overflow:auto"><table class="t tight"><thead><tr>${['상차지 → 하차지', '비고', ...types.map(t => [t]), ['합계'], '청구할 고객사', ''].map(h => `<th${Array.isArray(h) ? ' class="r"' : ''} style="position:sticky;top:0;z-index:1;background:#FAFBFC">${esc(String(h))}</th>`).join('')}</tr></thead><tbody>${list.map(d => head(d) + show.filter(x => x.r.day === d).map(line).join('')).join('') || `<tr><td colspan="${types.length + 5}"><div class="empty">해당하는 출고가 없습니다.</div></td></tr>`}</tbody></table></div>`;
@@ -123,11 +127,11 @@ export async function openMoves(id, { saved } = {}) {
     if (r.note && all && c) notes[r.note] = c;
     for (const x of rows) if (x === r || (all && x.kind === 'out' && (r.note ? !!x.note && noteKey(x.note) === noteKey(r.note) : keyOf(x) === keyOf(r)) && (!x.customer || x.customer === was))) { x.customer = c; n++; }
     touch(); draw();
-    if (n > 1) toast(c ? `${r.note ? `비고 "${r.note}"` : r.to} ${n}줄에 ${label(c)} 적용` : `${r.note ? `비고 "${r.note}"` : r.to} ${n}줄을 비웠습니다.`);
+    if (n > 1) toast(c ? `${r.note ? `비고 "${r.note}"` : toName(r)} ${n}줄에 ${label(c)} 적용` : `${r.note ? `비고 "${r.note}"` : toName(r)} ${n}줄을 비웠습니다.`);
   }
   function split(i) {
     const r = rows[i], ts = Object.entries(r.qty);
-    const p = modal('한 줄을 고객사별로 나누기', `<div><b>${esc(r.to)}</b> <span class="sub">${Number(s.ym.slice(5))}/${r.day} 출고 ${comma(total(r))}매${r.note ? ` · 비고 ${esc(r.note)}` : ''}</span></div>
+    const p = modal('한 줄을 고객사별로 나누기', `<div><b>${esc(toName(r))}</b> <span class="sub">${Number(s.ym.slice(5))}/${r.day} 출고 ${comma(total(r))}매${r.note ? ` · 비고 ${esc(r.note)}` : ''}</span></div>
       <label class="field">떼어 낼 고객사<input class="inp" data-c2 list="mv-cust" autocomplete="off" placeholder="고객사 고르기"></label>
       <div class="grid g3">${ts.map(([t, n]) => `<label class="field">${esc(t)} (${comma(n)}매 중)<input class="inp num" data-t="${esc(t)}" inputmode="numeric" value="0"></label>`).join('')}</div>`, { footer: '<button type="button" class="btn" data-close>닫기</button><button type="button" class="btn primary" data-ok>나누기</button>' });
     p.el.querySelector('[data-ok]').onclick = () => {
@@ -144,7 +148,7 @@ export async function openMoves(id, { saved } = {}) {
     now().customers.forEach(c => c.lines.forEach(l => { if (l.price != null) (used[c.name] ||= {})[l.type] = l.price; }));
     const got = await api(`/fixed-costs/${id}/moves`, { method: 'PUT', body: { version: s.version, moves: rows, notes, prices: used, parties: Object.fromEntries(now().customers.filter(c => parties[c.name]).map(c => [c.name, parties[c.name]])) } });
     Object.entries(notes).forEach(([n, c]) => { s.memory[noteKey(n)] = c; });
-    notes = {}; s.version = got.version; prices = used; dirty = false; saved?.(got.version);
+    notes = {}; s.version = got.version; prices = used; dirty = false; s.moves = structuredClone(rows); isDraft = drafts(s.moves); draw(); saved?.(got.version);
   }
   async function send() {
     const x = now(), no = x.customers.filter(c => !parties[c.name]).map(c => c.name);
@@ -162,6 +166,7 @@ export async function openMoves(id, { saved } = {}) {
     if (!t) return;
     const i = Number(t.closest('[data-i]')?.dataset.i);
     const note = () => noteList(rows)[t.closest('[data-n]').dataset.n];
+    if (t.matches('[data-places]')) { openPlaces({ partnerId: s.partner_id, name: s.name, rows, files: s.files.map(f => ({ name: f.name, blob: async () => (await api(`/fixed-cost-files/${f.id}`, { raw: true })).blob() })), onSaved: p => { find = placeBook(p); draw(); placed?.(); } }).catch(err => toast(words(err), true)); return; }
     if (t.dataset.nh) setNote(note(), t.dataset.nh); else if (t.matches('[data-new]')) addCustomer(note()); else if (t.dataset.o !== undefined) { only = t.dataset.o; drawList(); } else if (t.dataset.h) choose(i, t.dataset.h); else if (t.matches('[data-split]')) split(i);
     else if (t.dataset.a && !busy) { busy = true; t.disabled = true; try { await acts[t.dataset.a](); } catch (err) { toast(words(err), true); } finally { busy = false; t.disabled = false; drawBill(); } }
   });

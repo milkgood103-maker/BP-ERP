@@ -6,6 +6,7 @@ use App\Modules\Settlement\ExtraController;
 use App\Modules\Settlement\FaultController;
 use App\Modules\Settlement\FixedController;
 use App\Modules\Settlement\FixedMoves;
+use App\Modules\Settlement\FixedPlaces;
 use App\Modules\Settlement\FixedQuotes;
 use App\Modules\Settlement\MapController;
 use App\Modules\Settlement\ProgressController;
@@ -102,6 +103,8 @@ $router->add('DELETE', "$x/{id}", [FixedController::class, 'destroy'], 'fixed.ed
 $router->add('GET', "$x/{id}/moves", [FixedMoves::class, 'show'], 'fixed.view');
 $router->add('PUT', "$x/{id}/moves", [FixedMoves::class, 'save'], 'fixed.edit');
 $router->add('POST', "$x/{id}/moves/send", [FixedMoves::class, 'send'], 'settle.edit');
+$router->add('GET', '/fixed-cost-places/{id}', [FixedPlaces::class, 'show'], 'fixed.view'); // {id} = 거래처
+$router->add('PUT', '/fixed-cost-places/{id}', [FixedPlaces::class, 'save'], 'fixed.edit');
 $router->add('POST', "$x/{id}/confirm", [FixedController::class, 'confirm'], 'fixed.edit');
 $router->add('POST', "$x/{id}/paid", [FixedController::class, 'paid'], 'fixed.edit');
 $router->add('POST', "$x/{id}/files", [FixedController::class, 'addFiles'], 'fixed.edit');
