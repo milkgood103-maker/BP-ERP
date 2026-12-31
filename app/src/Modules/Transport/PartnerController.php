@@ -72,8 +72,10 @@ class PartnerController
         );
         $hints = self::hints();
         $photos = PartnerPhotos::counts();
+        $accounts = PartnerAccount::all();
         foreach ($rows as &$r) {
             $r += $photos[(int)$r['id']] ?? ['photos' => 0, 'files' => 0];
+            $r += $accounts[(int)$r['id']] ?? ['bank' => null, 'account' => null, 'holder' => null];
             $r['roles'] = self::roles($r['carrier_roles']);
             $r['hint'] = $r['is_carrier'] ? array_values(array_diff($hints[$r['id']] ?? [], $r['roles'])) : [];
             unset($r['carrier_roles']);
@@ -162,6 +164,7 @@ class PartnerController
                 $roles = self::rolesIn($it['roles'] ?? []);
                 if ($roles !== $before['carrier_roles']) {
                     Db::update('partners', ['carrier_roles' => $roles, 'updated_at' => date('Y-m-d H:i:s')], $id);
+                    PartnerAccount::settle($id);
                     if (in_array($roles, self::NOT_WORKS, true) || in_array($before['carrier_roles'], self::NOT_WORKS, true)) {
                         self::syncLinks($id);
                     }
@@ -188,6 +191,11 @@ class PartnerController
     public static function load(int $id): array
     {
         $p = Db::one('SELECT * FROM partners WHERE id = ?', [$id]) ?? throw new HttpException(404, '거래처가 없습니다.');
+        $p += PartnerAccount::show($id);
+        // 전에 글자로 적어 둔 계좌(암호화 전)는 계좌를 다룰 수 있고 새 계좌가 없을 때만 참고로
+        if (!$p['can_account'] || $p['account'] !== null) {
+            $p['bank_info'] = null;
+        }
         $p['contacts'] = Db::all('SELECT * FROM partner_contacts WHERE partner_id = ? ORDER BY is_primary DESC, sort, id', [$id]);
         $p['roles'] = self::roles($p['carrier_roles'] ?? null);
         $p['customer'] = $p['customer_id'] ? Db::one('SELECT id, active FROM customers WHERE id = ?', [$p['customer_id']]) : null;
@@ -230,6 +238,12 @@ class PartnerController
         // 나중에 고객사로 바꾼 거래처: 청구처가 하나도 없으면 본인을 기본 청구처로 (화면에서 청구처를 고칠 곳이 없음)
         self::ensureSelfBilling($id);
         return ['ok' => true] + self::links($id);
+    }
+
+    /** 전체 계좌번호. 본 사람은 이력에 남음 */
+    public function account(Request $req): array
+    {
+        return ['account' => PartnerAccount::reveal($req->id())];
     }
 
     /** 거래처 사진·파일 (12-31 사용자) */
@@ -312,10 +326,10 @@ class PartnerController
             'memo' => Input::str($in, 'memo', 1000),
             'status' => isset(self::STATUSES[$in['status'] ?? '']) ? $in['status'] : 'active',
         ] + PlaceController::regionFrom($in, '', 'address', true);
-        // 지급 계좌는 화면에서 뺐음: 보낸 경우에만 고치고, 아니면 적혀 있던 값 그대로
         if (array_key_exists('carrier_roles', $in)) { // 보낸 경우에만 고침 (배차 창 등에서 띄운 예전 화면은 그대로)
             $data['carrier_roles'] = $data['is_carrier'] ? self::rolesIn($in['carrier_roles']) : ($before['carrier_roles'] ?? null);
         }
+        // 암호화 전의 계좌 칸: 지금 계좌는 PartnerAccount 가 저장. 보낸 경우(복사)에만 고침
         if (array_key_exists('bank_info', $in)) {
             $data['bank_info'] = Input::str($in, 'bank_info', 100);
         }
@@ -332,7 +346,7 @@ class PartnerController
         // 협력사 종류(협력 수송사/자사 차량)도 화면에서 뺐음: 보낸 경우에만 고침. 새 협력사는 '협력 수송사'
         $kind = array_key_exists('carrier_kind', $in) ? (($in['carrier_kind'] ?? '') === 'own' ? 'own' : 'partner') : null;
 
-        return Db::transaction(function () use ($data, $id, $before, $contacts, $kind) {
+        return Db::transaction(function () use ($in, $data, $id, $before, $contacts, $kind) {
             if ($id) {
                 $data['updated_at'] = date('Y-m-d H:i:s');
                 Db::update('partners', $data, $id);
@@ -344,6 +358,7 @@ class PartnerController
                 Db::insert('partner_contacts', $c + ['partner_id' => $id, 'sort' => $i]);
             }
             self::syncLinks($id, $kind);
+            PartnerAccount::save($id, $in);
             Audit::log('transport', 'partner', $id, $before ? 'update' : 'create', $before ? Audit::diff($before, $data) + ['contacts' => count($contacts)] : $data + ['contacts' => count($contacts)]);
             return $id;
         });

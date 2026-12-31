@@ -63,6 +63,7 @@ $router->add('POST', "$t/partners", [App\Modules\Transport\PartnerController::cl
 $router->add('GET', "$t/partners/{id}", [App\Modules\Transport\PartnerController::class, 'show'], 'master.view');
 $router->add('PUT', "$t/partners-roles", [App\Modules\Transport\PartnerController::class, 'saveRoles'], 'master.edit');
 $router->add('PUT', "$t/partners/{id}", [App\Modules\Transport\PartnerController::class, 'update'], 'master.edit');
+$router->add('POST', "$t/partners/{id}/account", [App\Modules\Transport\PartnerController::class, 'account'], 'master.view'); // 계좌 권한은 PartnerAccount::reveal
 $router->add('GET', "$t/partners/{id}/photos", [App\Modules\Transport\PartnerController::class, 'photos'], 'master.view');
 $router->add('POST', "$t/partners/{id}/photos", [App\Modules\Transport\PartnerController::class, 'addPhoto'], 'master.view'); // 고치는 권한은 PartnerPhotos::guard
 $router->add('GET', "$t/partners/{id}/photos/zip", [App\Modules\Transport\PartnerController::class, 'photoZip'], 'master.view');

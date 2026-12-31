@@ -1,5 +1,5 @@
 // 거래처 관리: 고객사 · 운영사 · 협력사 · 도급사(labor, 12-31 사용자, 전 이름은 인력업체) 통합 목록 + 등록/수정 팝업 (입력 칸 동일, 담당자 여러 명). 청구처·차량은 배차에서 다룸
-import { api, bindBizNo, bindPhone, bizNo, can, esc, fail, formData, icon, lookups, modal, phoneNo, showErrors, toast } from '../core.js';
+import { api, bindBizNo, bindPhone, bizNo, can, esc, fail, formData, icon, lookups, modal, nameOptions, phoneNo, showErrors, state, toast } from '../core.js';
 import { photoBox, photoCount } from '../photo-box.js';
 import { openOnClick, regionLabel, searchAddress } from '../address.js';
 
@@ -43,7 +43,7 @@ export async function render(page, actions) {
       box.innerHTML = `<div class="empty">${filter.q || filter.type || filter.status ? '조건에 맞는 거래처가 없습니다.' : '등록된 거래처가 없습니다.'}</div>`;
       return;
     }
-    box.innerHTML = `<table class="t"><thead><tr><th class="r">순번</th><th>상태</th><th>약칭</th><th>구분</th><th>상호명</th><th>사업자번호</th><th>대표 담당자</th><th>연락처</th><th>이메일</th><th>주소</th><th>사진 수량</th></tr></thead><tbody>
+    box.innerHTML = `<table class="t"><thead><tr><th class="r">순번</th><th>상태</th><th>약칭</th><th>구분</th><th>상호명</th><th>사업자번호</th><th>대표 담당자</th><th>연락처</th><th>이메일</th><th>주소</th><th>계좌번호</th><th>사진 수량</th></tr></thead><tbody>
       ${items.map((p, i) => `<tr class="click" data-id="${p.id}" tabindex="0">
         <td class="r sub">${i + 1}</td>
         <td>${statusPill(p.status)}</td>
@@ -55,6 +55,7 @@ export async function render(page, actions) {
         <td>${esc(p.contact_phone || '—')}</td>
         <td>${esc(p.contact_email || '—')}</td>
         <td class="wrap" style="min-width:180px">${esc(p.address || '—')}</td>
+        <td style="white-space:nowrap">${p.account ? [p.bank, p.account].filter(Boolean).map(esc).join(' ') : '—'}</td>
         <td style="text-align:center">${photoCount(p)}</td></tr>`).join('')}</tbody></table>`;
     box.querySelectorAll('[data-id]').forEach(tr => {
       tr.onclick = () => open(Number(tr.dataset.id));
@@ -116,8 +117,40 @@ async function pickRoles(onSaved) {
 }
 
 /** 복사 (12-23 사용자): 한 회사를 약칭만 다르게 여러 거래처로 두고 따로 정산. 배차·센터·외부 계정 연결은 가져오지 않음 */
-const copyPartner = p => ({ ...newPartner(), ...Object.fromEntries(['name', 'short_name', 'biz_no', 'ceo_name', 'biz_type', 'biz_item', 'is_customer', 'is_operator', 'is_carrier', 'is_labor', 'roles', 'address', 'sido', 'sigungu', 'dong', 'memo', 'bank_info', 'contacts'].map(k => [k, p[k]])),
+const copyPartner = p => ({ ...newPartner(), ...Object.fromEntries(['name', 'short_name', 'biz_no', 'ceo_name', 'biz_type', 'biz_item', 'is_customer', 'is_operator', 'is_carrier', 'is_labor', 'roles', 'address', 'sido', 'sigungu', 'dong', 'memo', 'bank_info', 'contacts', 'bank', 'account', 'holder', 'can_account'].map(k => [k, p[k]])),
+  ...(p.can_account ? {} : { bank: null, account: null, holder: null }), // 계좌를 다룰 수 없으면 복사되지 않으므로 보이지 않게
   short_name: p.short_name || p.name, carrier_kind: p.carrier?.kind, copy_of: p.id });
+
+/* 지급 계좌 (12-31 사용자). 번호는 뒤 4자리만 오고, 전체는 [전체 보기]를 누를 때만. 직영설치팀은 설치팀 정보의 계좌와 같은 것이라 설치팀 계좌 권한으로 다룸 */
+const plainHttp = () => location.protocol === 'http:' && !['localhost', '127.0.0.1'].includes(location.hostname);
+const accountFields = (p, editable) => `<label class="field">은행<select class="inp" name="bank" disabled>${nameOptions(state.lookups?.banks || [], p.bank, '고르기')}</select></label>
+      <label class="field">계좌번호${p.account && editable ? ' (비우면 그대로)' : ''}<input class="inp" name="account" inputmode="numeric" autocomplete="off" maxlength="24" placeholder="${esc(p.account || '')}" disabled></label>
+      <label class="field">예금주<input class="inp" name="holder" maxlength="50" autocomplete="off" value="${esc(p.holder || '')}" disabled></label>
+      <div class="field"><span>계좌 관리 <span class="sub" data-acc-crew hidden>설치팀 정보와 같음</span></span><div style="display:flex;gap:6px 12px;flex-wrap:wrap;align-items:center;min-height:36px">${p.id && p.account && p.can_account ? '<button type="button" class="btn sm" data-acc-see>전체 보기</button>' : ''}${p.account && p.can_account && editable ? `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" name="account_delete" disabled style="width:16px;height:16px;accent-color:var(--navy)">${p.copy_of ? '계좌는 복사 안 함' : '저장된 계좌 지우기'}</label>` : ''}<span class="sub" data-acc-note></span></div></div>`;
+
+function bindAccount(form, p, editable) {
+  const note = form.querySelector('[data-acc-note]'), see = form.querySelector('[data-acc-see]');
+  const isCrew = () => p.account_crew || (form.is_carrier.checked && form.querySelector('[data-crole=crew]').checked);
+  const draw = () => {
+    const crew = isCrew(), ok = crew ? can('crew.view') && can('crew.account') : can('master.account'), on = editable && ok && !plainHttp();
+    const del = form.account_delete;
+    if (del) del.disabled = !on;
+    for (const k of ['bank', 'account', 'holder']) form[k].disabled = !on || !!del?.checked;
+    form.querySelector('[data-acc-crew]').hidden = !crew || !ok;
+    note.textContent = crew && !can('crew.view') ? '설치팀 계좌는 권한이 있어야 보입니다' : editable && !ok ? (crew ? '설치팀 계좌는 권한이 있어야 다룹니다' : '계좌는 권한이 있어야 넣고 고칩니다')
+      : editable && plainHttp() ? 'https 주소로 접속해야 넣을 수 있습니다'
+      : p.bank_info && !p.account ? `전에 적어 둔 계좌: ${p.bank_info}` : '';
+  };
+  form.querySelectorAll('[name=is_carrier], [data-crole=crew], [name=account_delete]').forEach(x => x.addEventListener('change', draw));
+  form.account.oninput = () => { const x = form.account.value.replace(/[^\d-]/g, ''); if (x !== form.account.value) form.account.value = x; };
+  if (see) see.onclick = async () => {
+    if (see.textContent === '가리기') { form.account.placeholder = p.account; see.textContent = '전체 보기'; return; }
+    try { form.account.placeholder = (await api(`/transport/partners/${p.id}/account`, { method: 'POST' })).account; see.textContent = '가리기'; } catch (e) { fail(e); }
+  };
+  // 은행 목록이 아직 없으면(기준정보를 부르지 않은 메뉴) 받아서 채움
+  if (!state.lookups?.banks) lookups().then(L => { const v = form.bank.value; form.bank.innerHTML = nameOptions(L.banks || [], v, '고르기'); }).catch(fail);
+  draw();
+}
 
 /** 거래처 등록·수정 팝업. 배차 등록 팝업에서도 바로 띄움 (onSaved: 저장 뒤 할 일, onPhotos: 있으면 새 거래처에 [등록하고 사진 넣기]가 나오고 저장한 뒤 그 번호로 부름) */
 export function editPartner(p = newPartner(), { editable = can('master.edit'), onSaved, onPhotos } = {}) {
@@ -141,6 +174,7 @@ export function editPartner(p = newPartner(), { editable = can('master.edit'), o
       <div class="field s2"><span>주소</span><div style="display:flex;gap:6px"><input class="inp" name="address" value="${esc(p.address || '')}" ${dis} style="flex:1">${editable ? '<button type="button" class="btn" data-search>주소 검색</button>' : ''}</div>
         <input type="hidden" name="sido" value="${esc(p.sido || '')}"><input type="hidden" name="sigungu" value="${esc(p.sigungu || '')}"><input type="hidden" name="dong" value="${esc(p.dong || '')}">
         <span class="sub" data-region>${p.sido ? esc(regionLabel(p.sido, p.sigungu, p.dong)) : ''}</span></div>
+      ${accountFields(p, editable)}
       <label class="field s4">메모<textarea class="inp" name="memo" rows="1" ${dis}>${esc(p.memo)}</textarea></label>
       </div>
       <div class="box"><div class="bh"><span style="flex:1">담당자 <span class="sub">연락처·이메일은 이후 이메일·카톡 발송 대상이 됩니다</span></span>${editable ? '<button type="button" class="btn sm" data-add-ct>+ 담당자 추가</button>' : ''}</div>
@@ -181,6 +215,7 @@ export function editPartner(p = newPartner(), { editable = can('master.edit'), o
     tbody.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { readRows(); contacts.splice(Number(b.dataset.del), 1); if (!contacts.length) contacts.push({ is_primary: 1 }); drawRows(); });
   };
   drawRows();
+  bindAccount(form, p, editable);
   if (!editable) return;
 
   form.is_carrier.addEventListener('change', () => { form.querySelector('[data-roles-box]').hidden = !form.is_carrier.checked; });
@@ -216,7 +251,8 @@ export function editPartner(p = newPartner(), { editable = can('master.edit'), o
     body.contacts = contacts;
     body.carrier_roles = body.is_carrier ? [...form.querySelectorAll('[data-crole]:checked')].map(x => x.dataset.crole) : (p.roles || []);
     if (!p.id && body.is_customer) body.create_default_billing = 1;
-    if (p.copy_of) { // 화면에 없는 지급 계좌·협력사 종류도 원래 거래처와 같게
+    if (p.copy_of) { // 화면에 없는 협력사 종류와 암호화 전 계좌도 원래 거래처와 같게. 계좌번호 칸을 비우면 원래 거래처의 번호를 서버가 옮겨 적음
+      if ('bank' in body) body.account_from = p.copy_of;
       if (p.bank_info) body.bank_info = p.bank_info;
       if (p.carrier_kind) body.carrier_kind = p.carrier_kind;
     }

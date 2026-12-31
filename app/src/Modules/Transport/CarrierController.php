@@ -14,16 +14,18 @@ class CarrierController
 {
     public function index(Request $req): array
     {
-        return ['items' => Db::all(
+        // bank_info(암호화 전의 계좌)는 화면에서 쓰지 않으므로 내보내지 않음
+        return ['items' => array_map(fn($c) => array_diff_key($c, ['bank_info' => 1]), Db::all(
             "SELECT c.*, (SELECT COUNT(*) FROM vehicles v WHERE v.carrier_id = c.id AND v.active = 1) AS vehicle_count,
                     (SELECT COUNT(*) FROM users u WHERE u.role = 'carrier' AND u.partner_id = c.id AND u.active = 1) AS portal_users
              FROM carriers c ORDER BY c.active DESC, c.kind = 'own' DESC, c.name"
-        )];
+        ))];
     }
 
     public function show(Request $req): array
     {
         $c = Db::one('SELECT * FROM carriers WHERE id = ?', [$req->id()]) ?? throw new HttpException(404, '수송사가 없습니다.');
+        unset($c['bank_info']);
         $c['vehicles'] = Db::all('SELECT * FROM vehicles WHERE carrier_id = ? ORDER BY active DESC, plate_no', [$c['id']]);
         return $c;
     }

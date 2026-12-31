@@ -25,6 +25,7 @@
  *  expense.view / edit  지출 관리    profit.view / edit  손익 관리 보기 / 나누는 비율 정하기 (급여가 센터별로 보이므로 기본은 대표만)
  *  inout.view / edit  입출고 관리 보기 / 등록·수정    inout.amount  입출고 단가·금액 보기와 입력. 구글 캘린더 연결은 대표·수석만
  *  master.view / master.edit  (고객사·청구처·수송사·차량·센터)
+ *  master.account  거래처 지급 계좌 전체 번호 보기·넣기·고치기 (12-31, 기본은 대표·수석). 직영설치팀 계좌는 crew.account
  *  users.manage
  *
  * 외부 사용자(carrier, customer)는 자기 회사 배차만 조회됩니다 (scope 는 Auth 에서 강제).

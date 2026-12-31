@@ -32,7 +32,7 @@ const PERM_MENUS = [
   [['my-payslips'], [['payslip.view', '급여명세서 전 직원 보기 (공개한 명세서만, 본인 것은 누구나 봄)']]],
   [['supplies', 'supply-stock'], [['supply.request', '비품 요청·도착 확인 (금액은 안 보임)'], ['supply.login', '비품 쇼핑몰 아이디·패스워드 보기']]],
   [['supply-stats'], [['supply.manage', '비품 구매 입력·비용 보기·품목 관리']]],
-  [['partners', 'places', 'options'], [['master.view', '기준정보 조회'], ['master.edit', '기준정보 등록·수정']]],
+  [['partners', 'places', 'options'], [['master.view', '기준정보 조회'], ['master.edit', '기준정보 등록·수정'], ['master.account', '거래처 계좌 전체 번호 보기·넣기·고치기 (직영설치팀 계좌는 설치팀 지급 계좌로)']]],
   [['profit'], [['profit.view', '손익 관리 보기 (센터별 급여 합계 포함)'], ['profit.edit', '손익 나누는 기준 정하기']]],
   [['expenses'], [['expense.view', '지출 관리 보기'], ['expense.edit', '지출 등록·수정·삭제']]],
   [['users'], [['users.manage', '사용자 계정 관리']]],

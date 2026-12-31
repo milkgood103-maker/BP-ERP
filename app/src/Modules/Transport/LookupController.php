@@ -24,6 +24,7 @@ class LookupController
             'pallet_types' => OptionController::names('pallet'),
         ];
         if ($scope === null) {
+            $out['banks'] = \App\Modules\Payroll\StaffPrivate::BANKS; // 거래처 계좌의 은행 고르기
             $out['load_guide'] = OptionController::guide();
             $out['purposes'] = OptionController::names('purpose');
             $out['extra_kinds'] = OptionController::names('extra'); // 추가비 항목 (경유비·회차비·대기비 등)

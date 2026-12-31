@@ -40,7 +40,7 @@ class PartnerPhotos extends Photos
     }
 
     /** 지금 직영설치팀이거나, 설치팀 정보·정산이 남아 있는 곳 */
-    private static function isCrew(int $id): bool
+    public static function isCrew(int $id): bool
     {
         return (bool)Db::value("SELECT p.id FROM partners p WHERE p.id = ? AND ((p.is_carrier = 1 AND COALESCE(FIND_IN_SET('crew', p.carrier_roles), 0) > 0)
             OR p.id IN (SELECT partner_id FROM crew_teams) OR p.id IN (SELECT partner_id FROM crew_settlements))", [$id]);
