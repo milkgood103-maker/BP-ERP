@@ -47,7 +47,7 @@ export async function openMoves(id, { saved, placed } = {}) {
   const typesOf = list => [...new Set(list.flatMap(r => Object.keys(r.qty)))].sort();
   const label = c => c === OWN ? MINE : c;
   function draw() { drawNotes(); drawList(); drawBill(); const n = placeList(rows).filter(x => !find(x.code, x.name)).length; $('[data-places]').innerHTML = `센터 맞추기${n ? ` <span class="vq-o">${n}곳 남음</span>` : ''}`; }
-  const toName = r => find(r.toCode, r.to)?.name || r.to, DRAFT = '<span class="vq-o" style="font-size:11px" title="미리 채웠거나 방금 고른 것입니다. [저장]을 눌러야 정해집니다">저장 전</span>';
+  const toName = r => find(r.toCode, r.to)?.name || r.to, DRAFT = '<div class="vq-o" style="font-size:11px;margin-top:2px" title="미리 채웠거나 방금 고른 것입니다. [저장]을 눌러야 정해집니다">저장 전</div>';
   /* 비고별 고객사 (12-31 사용자): 출고 파일의 비고에 적힌 이름마다 ERP 고객사를 한 번 정하면 같은 비고의 줄에 모두 적용되고 다음 달에도 먼저 쓰임 */
   const setOf = x => notes[x.note] ?? (s.memory[x.key] || '');
   function drawNotes() {
