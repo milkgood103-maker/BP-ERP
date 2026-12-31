@@ -283,7 +283,7 @@ function bill(b, quotes, reload, reopen) {
     rows = palletLines(stmt, center); manual = false; dirty = true; fill(); draw();
     toast('정산서의 보관료·출고비·입고/반품비를 품목에 넣었습니다. 센터명을 확인하고 저장하세요.');
   }
-  if (isPallet) pallet = palletBox($('[data-pallet]'), { ym: b.ym, prev: b.pallet_prev, data: b.pallet, edit, canQuote: !!quotes, groups: quotes ? quoteList(groups, b.name, '파레트').list : [], changed: () => { dirty = true; }, fill: fillPallet,
+  if (isPallet) pallet = palletBox($('[data-pallet]'), { ym: b.ym, prev: b.pallet_prev, data: b.pallet, edit, canQuote: !!quotes, groups: quotes ? quoteList(groups, b.name, '파레트').list : [], changed: () => { dirty = true; }, fill: fillPallet, moves: async () => b.id ? (await api(`/fixed-costs/${b.id}/moves`)).moves : [],
     sources: () => [...b.files.map(x => ({ name: x.name, blob: async () => (await api(`/fixed-cost-files/${x.id}`, { raw: true })).blob() })), ...pending.map(x => ({ name: x.name, blob: async () => x }))] });
   draw();
   const onEdit = e => { const k = e.target.dataset.k; if (!k) return; if (['qty', 'price'].includes(k)) liveComma(e.target); const row = rows[e.target.closest('tr').rowIndex - 1]; if (isExtra(k)) row.extra[k] = e.target.value; else row[k] = e.target.value; if (['item', 'category'].includes(k)) row.fee = null; dirty = typed = true; sums(); };
@@ -313,7 +313,7 @@ function bill(b, quotes, reload, reopen) {
   });
   $('[data-moves]')?.addEventListener('click', () => {
     if (!b.id || dirty || pending.length) { toast('고정비를 먼저 저장해 주세요. 저장한 뒤 다시 열어 누르면 됩니다.', true); return; }
-    openMoves(b.id, { saved: v => { b.version = v; changed = true; } }).catch(fail);
+    openMoves(b.id, { saved: v => { b.version = v; changed = true; pallet?.reload(); } }).catch(fail);
   });
   $('[data-layout]')?.addEventListener('click', () => editLayout(b, layout, kind, got => { layout = got; rows.forEach(l => { l.category ||= layout.category; }); draw(); }));
   $('[data-memo]').oninput = () => { dirty = true; };

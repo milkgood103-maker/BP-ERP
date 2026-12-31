@@ -1,5 +1,5 @@
 // node tests/fixed-moves.test.mjs  (이름·수량·단가는 지어낸 값)
-import { bill, dayTotals, EACH, groupMoves, keyOf, mergeMoves, noteKey, noteList, OWN, prefill, readNote, splitRow } from '../www/assets/js/fixed-moves.js';
+import { bill, dayTotals, EACH, groupMoves, keyOf, mergeMoves, noteKey, fillQty, noteList, OWN, pairs, prefill, readNote, splitRow } from '../www/assets/js/fixed-moves.js';
 import { parseMoves } from '../www/assets/js/fixed-pallet.js';
 let bad = 0;
 const check = (name, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) bad++; console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : ' → ' + JSON.stringify(got)}`); };
@@ -27,6 +27,11 @@ const cut = [rows[0], ...two, rows[2]];
 check('다시 읽어도 나눈 줄과 고객사 유지', mergeMoves(cut, out(), ['out']).map(x => [x.customer, x.qty]), [['', { B: 5 }], [OWN, { A: 5, B: 2 }], ['바다', { A: 2 }], ['하늘상사', { A: 1 }]]);
 const more = out(); more[1].qty.A = 9;
 check('수량이 바뀌면 파일대로', mergeMoves(cut, more, ['out'])[1], { ...more[1], customer: '' });
+const pr = pairs([...cut, { ...rows[1], day: 5, customer: '' }, ...ins], { A: 100 });
+check('상차지 → 하차지 짝: 합계·날짜·비고·고객사·출고비', pr.map(x => [x.kind, x.to, x.qty, x.total, x.days, x.notes, x.customers, x.fee]), [
+  ['out', '가 센터', { A: 15, B: 4 }, 19, [2, 5], ['하늘상사'], [OWN, '바다', '하늘상사', ''], null], ['out', '나 센터', { B: 5 }, 5, [1], ['하늘(바다)'], [''], null], ['in', '경기 어딘가시 1', { A: 0 }, 0, [2], [], [''], null]]);
+check('짝마다 출고비', pairs(rows, { A: 100, B: 10 }).map(x => x.fee), [820, 50]);
+check('입고 수량은 정산서에서', [fillQty(ins, { 2: { in: 4 } })[0].qty, fillQty([...ins, ...ins], { 2: { in: 4 } })[0].qty], [{ A: 4 }, { A: null }]);
 const d = dayTotals([...cut, ...ins], { 1: { out: 5, in: 0, ret: 0 }, 2: { out: 9, in: 4, ret: 0 }, 9: { out: 0, in: 3, ret: 0 } });
 check('날짜별 정산서와 비교', [d[1].ok, d[2].out, d[2].ok, d[9].stmt.in], [true, 10, false, 3]);
 const q = [{ customer: '하늘상사', types: ['A'], price: 100, from: 'x' }, { customer: '바다', types: [], price: 50, from: 'y' }];

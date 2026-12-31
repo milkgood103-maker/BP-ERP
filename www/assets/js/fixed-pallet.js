@@ -86,11 +86,13 @@ export const typesOf = p => [...new Set([...Object.values(p.out || {}).flatMap(O
 
 /**
  * 맞춰 보기. p = {stmt, out, ins, prev}, prev = {stock, yard}|null (지난달 정산서의 월말 재고·마지막 날 보관료(구내용))
- * @returns {{checks: {name, state: 'ok'|'bad'|'skip', text, won?}[], notes: string[], days: {d, ..., state, issues: {text, won}[]}[], bad: number}}
+ * @returns {{checks: {name, state: 'ok'|'bad'|'skip', text, won?}[], notes: string[], days: {d, ..., issues: {text, won}[], norate: {k, types, billed}[], byStmt: {k, types}[], unread: [k]}[], bad: number, used: {k: {유형: 단가}}}}
+ *   norate = 견적에 단가가 없어 비교하지 못한 금액, byStmt = 견적에는 없고 정산서에서 구한 단가로만 맞춰 본 것, unread = 파일이나 지난달 자료가 없어 비교하지 못한 것
  */
 export function checkPallet(p, rates, prev) {
   const { stmt, out, ins } = p, nums = Object.keys(stmt.days).map(Number).sort((a, b) => a - b), checks = [], notes = [];
   const issues = Object.fromEntries(nums.map(d => [d, []])), add = (d, k, text, diff = 0) => issues[d].push({ k, text, won: diff });
+  const norate = Object.fromEntries(nums.map(d => [d, []])), byStmt = structuredClone(norate), unread = structuredClone(norate), used = {};
   const check = (name, state, text, diff) => checks.push({ name, state, text, ...(diff ? { won: diff } : {}) });
   const sum = k => nums.reduce((a, d) => a + stmt.days[d][k], 0), end = stmt.days[nums.at(-1)].stock;
 
@@ -157,10 +159,18 @@ export function checkPallet(p, rates, prev) {
       else notes.push(`${t} ${FEE_NAME[k]} 단가가 견적에 없어 ${t}가 있는 날은 금액을 비교하지 못했습니다.`);
     }
     let done = 0, off = 0, diff = 0;
+    used[k] = { ...guess, ...Object.fromEntries(Object.keys(rates).filter(t => rate(t) != null).map(t => [t, rate(t)])) };
     for (const x of list) {
       const ts = x.q && Object.keys(x.q).filter(t => x.q[t]);
-      if (!ts || ts.some(t => rate(t) == null && guess[t] == null)) { if (x.billed !== null && (x.q || x.billed)) off++; continue; }
+      if (!ts || ts.some(t => rate(t) == null && guess[t] == null)) {
+        if (x.billed !== null && (x.q || x.billed)) off++;
+        if (ts) norate[x.d].push({ k, types: ts.filter(t => rate(t) == null && guess[t] == null), billed: x.billed });
+        else if (x.billed !== 0) unread[x.d].push(k);
+        continue;
+      }
       done++;
+      const by = ts.filter(t => rate(t) == null);
+      if (by.length) byStmt[x.d].push({ k, types: by });
       const want = ts.reduce((a, t) => a + x.q[t] * (rate(t) ?? guess[t]), 0);
       if (want === x.billed) continue;
       diff += x.billed - want;
@@ -170,8 +180,8 @@ export function checkPallet(p, rates, prev) {
     const no = nums.filter(d => issues[d].some(i => i.k === k)).length, any = Object.values(rates).some(r => r[k] != null);
     check(`${FEE_NAME[k]} 금액`, no ? 'bad' : done && any ? off ? 'part' : 'ok' : 'skip', !(k === 'freight' ? ins : k === 'trans' ? out : out && ins) ? `${k === 'freight' ? '입고' : k === 'trans' ? '출고' : '입고·출고'} 파일이 없어 비교하지 못했습니다.` : !any ? `견적에 ${FEE_NAME[k]} 단가가 없어 비교하지 못했습니다.` : !done ? '비교할 수 있는 날이 없습니다.' : `${k === 'yard' ? '재고가 늘고 준 만큼의 증감을 비교. ' : ''}정산서 ${won(sum(k))}원${no ? `, ${no}일이 견적과 다름` : ', 비교한 날은 모두 견적과 같음'}${off ? `, ${off}일은 비교 못 함` : ''}`, no ? diff : 0);
   }
-  const days = nums.map(d => ({ d, ...stmt.days[d], issues: issues[d] }));
-  return { checks, notes, days, bad: checks.filter(c => c.state === 'bad').length };
+  const days = nums.map(d => ({ d, ...stmt.days[d], issues: issues[d], norate: norate[d], byStmt: byStmt[d], unread: unread[d] }));
+  return { checks, notes, days, used, bad: checks.filter(c => c.state === 'bad').length };
 }
 const neg = o => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [k, -v]));
 const merge = (...list) => list.reduce((a, o) => { for (const [k, v] of Object.entries(o || {})) a[k] = (a[k] || 0) + v; return a; }, {});

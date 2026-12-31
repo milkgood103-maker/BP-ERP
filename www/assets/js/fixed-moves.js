@@ -82,6 +82,27 @@ export function dayTotals(rows, days) {
   for (const [d, x] of Object.entries(out)) { x.stmt = days ? days[d] || { out: 0, in: 0, ret: 0 } : null; x.ok = !x.stmt || x.out === x.stmt.out; }
   return out;
 }
+/** 입고 파일에 수량이 없을 때: 그날 그 종류가 한 줄·한 유형이면 정산서 수량으로 (보기용 사본) */
+export function fillQty(rows, days) {
+  return rows.map(r => {
+    const ts = Object.keys(r.qty), n = days?.[r.day]?.[r.kind];
+    return r.kind !== 'out' && ts.length === 1 && r.qty[ts[0]] == null && n && rows.filter(x => x.kind === r.kind && x.day === r.day).length === 1 ? { ...r, qty: { [ts[0]]: n } } : r;
+  });
+}
+/** 상차지 → 하차지 짝마다 한 달 합계 (12-31 사용자): {kind, from, to, qty: {유형: 수량}, total, days: [일], notes: [비고], customers: [고른 고객사, 안 고른 것은 ''], fee: 출고비|null(단가 모름)} */
+export function pairs(rows, rates = {}) {
+  const by = new Map();
+  for (const r of rows) {
+    const k = [r.kind, flat(r.from), flat(r.to)].join('|'), x = by.get(k) || by.set(k, { kind: r.kind, from: r.from, to: r.to, list: [] }).get(k);
+    x.list.push(r);
+  }
+  const uniq = l => [...new Set(l)];
+  return [...by.values()].map(({ list, ...x }) => {
+    const qty = addUp(list), ts = Object.keys(qty).filter(t => qty[t]);
+    return { ...x, qty, total: total({ qty }), days: uniq(list.map(r => r.day)).sort((a, b) => a - b), notes: uniq(list.map(r => r.note).filter(Boolean)), customers: uniq(list.map(r => r.customer)),
+      fee: x.kind !== 'out' || ts.some(t => rates[t] == null) ? null : ts.reduce((a, t) => a + qty[t] * rates[t], 0) };
+  }).sort((a, b) => (a.kind !== 'out') - (b.kind !== 'out') || b.total - a.total || a.to.localeCompare(b.to, 'ko'));
+}
 /** 견적에서 찾은 전표비 [{customer, types: [유형]|[], price, from}] 가운데 이 고객사·유형의 것 */
 export const quoted = (list, customer, type) => { const mine = list.filter(x => plain(x.customer) === plain(customer)); return mine.find(x => x.types.includes(type)) || mine.find(x => !x.types.length) || null; };
 /**

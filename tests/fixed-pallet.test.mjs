@@ -44,6 +44,9 @@ const s2 = structuredClone(s); s2.days[5].freight = 0; s2.days[5].total -= 20000
 const r2 = checkPallet({ stmt: s2, out: { ...out, 1: { A: 9 } }, ins: { 2: ins[2] } }, rates, null);
 check('틀린 곳: 출고·재고·입고 누락·출고 없는 수송용', r2.days.map(d => d.issues.map(i => i.k).join('+')), ['out', '', 'stock', 'stock', 'in', 'odd']);
 check('파일이 없으면 비교 못 함', st(checkPallet({ stmt: s, out: null, ins: null }, rates, null)), { '전월 재고': 'skip', '월말 재고': 'ok', '정산서 합계': 'ok', '출고 수량': 'skip', '입고 내역': 'skip', '출고비 금액': 'skip', '입고/반품비 금액': 'skip', '보관료 금액': 'skip' });
+const only = checkPallet(p, { ...rates, B: { yard: 20, trans: 2000 } }, { stock: 1000, yard: 10000 });
+check('견적에 단가 없는 날은 따로', [only.days.map(d => d.norate.length), only.days[1].norate, only.days[2].byStmt, only.days.some(d => d.unread.length)], [[0, 1, 0, 0, 0, 0], [{ k: 'freight', types: ['B'], billed: 70000 }], [{ k: 'trans', types: ['Z'] }, { k: 'yard', types: ['Z'] }], false]);
+check('쓴 단가', only.used.trans, { Z: 0, A: 1000, B: 2000 });
 const lines = palletLines(s, '센터');
 check('품목으로', lines.map(l => [l.item, l.price, l.unit]), [['보관료', 69215, '하루 평균 재고 1,073매 × 6일'], ['출고비', 12000, '출고 22매'], ['입고/반품비', 90000, '입고 120매']]);
 check('옛 이름으로 저장된 줄도 알아봄', [isPalletLine({ category: '파레트', item: '구내용' }), isPalletLine({ category: '파레트', item: '1100 각재' }), isPalletLine({ category: '지게차', item: '운반비' })], [true, false, false]);
