@@ -113,6 +113,37 @@ class QuoteController
         ] + array_intersect_key($q, array_flip(['quote_no', 'quote_date', 'revision', 'customer_name', 'contract_name', 'title'])), $rows)];
     }
 
+    /** 고객사 하나의 견적 가운데 운송비가 있는 것 (12-31 사용자: 수송 단가에서 견적의 계약단가 가져오기). 미채택은 뺌, 운송사 견적단가(원가)는 내려주지 않음 */
+    public function transport(Request $req): array
+    {
+        self::internal();
+        $partner = Db::one("SELECT id, name, COALESCE(NULLIF(short_name, ''), name) AS alias FROM partners WHERE customer_id = ?", [(int)$req->query('customer_id', 0)]);
+        if (!$partner) {
+            return ['items' => []];
+        }
+        $rows = Db::all("SELECT q.id, q.quote_no, q.quote_date, q.revision, q.title, q.status, q.remarks, q.contract_partner_id, q.contract_name,
+                EXISTS (SELECT 1 FROM quotes n WHERE n.customer_name = q.customer_name AND n.contract_name = q.contract_name AND n.title = q.title AND n.revision > q.revision AND n.status <> 'lost') AS old
+            FROM quotes q WHERE q.status <> 'lost' AND (q.customer_partner_id = ? OR (q.customer_partner_id IS NULL AND q.customer_name IN (?, ?)))
+                AND EXISTS (SELECT 1 FROM quote_items i WHERE i.quote_id = q.id AND i.section = 'transport')
+            ORDER BY old, FIELD(q.status, 'won', 'sent', 'draft'), q.quote_date DESC, q.id DESC LIMIT 100", [$partner['id'], $partner['alias'], $partner['name']]);
+        $items = [];
+        if ($rows) {
+            foreach (Db::all("SELECT quote_id, data FROM quote_items WHERE section = 'transport' AND quote_id IN (" . implode(',', array_map(fn($r) => (int)$r['id'], $rows)) . ') ORDER BY sort, id') as $r) {
+                $d = json_decode((string)$r['data'], true) ?: [];
+                $items[(int)$r['quote_id']][] = array_map(fn($v) => is_scalar($v) ? (string)$v : '', array_intersect_key($d, array_flip(['dest', 'address', 'ton', 'trip', 'price', 'note'])));
+            }
+        }
+        return ['items' => array_map(function ($q) use ($items) {
+            // 견적에는 상차지 칸이 없고 비고에 "- 출발지 : 센터명 / 지역" 으로 적힘
+            preg_match_all('/출발지\s*[:：]\s*(.+)/u', implode("\n", array_filter((array)((json_decode((string)$q['remarks'], true) ?: [])['transport'] ?? []), 'is_string')), $m);
+            return [
+                'id' => (int)$q['id'], 'revision' => (int)$q['revision'], 'old' => (bool)$q['old'], 'status_label' => self::STATUSES[$q['status']] ?? '',
+                'contract_partner_id' => $q['contract_partner_id'] !== null ? (int)$q['contract_partner_id'] : null,
+                'origins' => array_values(array_unique(array_map('trim', $m[1]))), 'rows' => $items[(int)$q['id']] ?? [],
+            ] + array_intersect_key($q, array_flip(['quote_no', 'quote_date', 'title', 'status', 'contract_name']));
+        }, $rows)];
+    }
+
     public function show(Request $req): array
     {
         self::internal();

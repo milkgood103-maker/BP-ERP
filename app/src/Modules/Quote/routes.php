@@ -20,6 +20,7 @@ $router->add('POST', "$q/import", [PresetController::class, 'import'], 'quote.ed
 $router->add('GET', $q, [QuoteController::class, 'index'], 'quote.view');
 $router->add('POST', $q, [QuoteController::class, 'store'], 'quote.edit');
 $router->add('GET', "$q/won", [QuoteController::class, 'won'], 'quote.view');
+$router->add('GET', "$q/transport", [QuoteController::class, 'transport'], 'quote.view');
 $router->add('GET', "$q/{id}", [QuoteController::class, 'show'], 'quote.view');
 $router->add('PUT', "$q/{id}", [QuoteController::class, 'update'], 'quote.edit');
 $router->add('POST', "$q/{id}/status", [QuoteController::class, 'status'], 'quote.edit');

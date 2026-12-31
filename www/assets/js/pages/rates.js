@@ -3,7 +3,7 @@
 import { api, can, state, esc, fail, formData, icon, lookups, modal, nameOptions, options, showErrors, toast, today, won } from '../core.js';
 import { combo } from '../combo.js';
 import { arrange, DEFAULTS, firstOf, saleOf, targetOf } from '../rate-rules.js';
-import { addrField, addressRow, bindAddr, bindPlace, placeList, regionLabel, searchAddress } from '../address.js';
+import { addrField, addressRow, bindAddr, bindPlace, findPlace, placeList, regionLabel, searchAddress } from '../address.js';
 
 let f = { rate_type: '', customer_id: '', dest_sido: '', q: '' };
 let sf = { customer_id: '', from: '', to: '', both: '', q: '' }; // 수송 단가 묶음 조회 (구간: 상차지·하차지 주소구분)
@@ -13,6 +13,7 @@ let rules = { ...DEFAULTS }; // 단가 규칙 ([단가 규칙]에서 바꿈)
 export async function render(page, actions) {
   const L = await lookups(true); // 기준정보(톤수 등)를 방금 고쳤어도 바로 반영
   const editable = can('transport.rate.edit');
+  const canQuote = can('quote.view') && can('transport.amount.sale') && state.user.internal; // 견적의 계약단가 가져오기
   const canRule = can('transport.amount.purchase') && can('transport.amount.sale') && state.user.internal;
   if (canRule) try { rules = (await api('/transport/rate-rules')).rules; } catch (e) { fail(e); }
   actions.innerHTML = `${canRule ? '<button type="button" class="btn" data-rules>단가 규칙</button>' : ''}${can('transport.amount.purchase') && state.user.internal ? '<button type="button" class="btn" data-check>협력사 운임 점검</button>' : ''}
@@ -292,14 +293,14 @@ export async function render(page, actions) {
 
   /** 노선 창. r = 노선(없으면 새로), open = { line: 처음 볼 줄 번호 } 또는 { add: 새 줄에 넣을 값 } */
   function editSet(r, open = {}) {
-    const newLine = (x = {}) => ({ id: 0, customer_id: '', contract_partner_id: '', first_carrier_id: '', valid_from: today().slice(0, 8) + '01', valid_to: '', memo: '', ...x, tons: new Map() });
+    const newLine = (x = {}) => ({ id: 0, customer_id: '', contract_partner_id: '', first_carrier_id: '', valid_from: today().slice(0, 8) + '01', valid_to: '', memo: '', ...x, tons: x.tons || new Map() });
     r = r || { waypoints: [], haul_carriers: [], prices: [], lines: [], clashes: [] };
     const lines = r.lines.map(l => ({ ...l, tons: new Map(l.tons.map(t => [t.vehicle_type, { sale: t.sale, first: t.first }])) }));
     // 새 고객사 줄의 1차 협력사는 이 노선에서 쓰던 곳을 기본으로
     const freshLine = x => newLine({ first_carrier_id: lines.find(l => l.first_carrier_id)?.first_carrier_id || '', ...x });
     if (!lines.length || open.add) lines.push(freshLine({ customer_id: sf.customer_id || '', ...open.add }));
     let cur = open.add || !open.line ? (open.add ? lines.length - 1 : 0) : Math.max(0, lines.findIndex(l => String(l.id) === String(open.line)));
-    const removed = [];
+    const removed = [], quotesOf = new Map(); // 고객사마다 운송비 견적
     let hauls = (r.haul_carriers || []).map(c => String(c.id));
     let vias = (r.waypoints || []).map(name => ({ name }));
     const tonMap = new Map(r.prices.map(t => [t.vehicle_type, { vehicle_type: t.vehicle_type, target: t.target, subs: { ...t.subs } }])); // 노선 공통: 목표단가·수송협력사
@@ -331,7 +332,7 @@ export async function render(page, actions) {
           <label class="field">적용 시작 <span class="sub">&nbsp;</span><input class="inp" type="date" name="valid_from"></label>
           <label class="field">적용 종료 <span class="sub">비우면 계속</span><input class="inp" type="date" name="valid_to"></label>
           <label class="field">메모 <span class="sub">&nbsp;</span><input class="inp" name="memo"></label>
-        </div><p class="sub" data-line-note style="margin:6px 0 0"></p></div>
+        </div>${canQuote ? '<div data-quotes style="display:flex;gap:8px;align-items:center;margin-top:8px;min-height:32px"></div>' : ''}<p class="sub" data-line-note style="margin:6px 0 0"></p></div>
       <div data-ton-chips style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:12px"></div>
       <div class="scroll-x" style="margin-top:8px" data-ton-table></div>
       <p class="sub" data-known-note style="margin:4px 0 0"></p>
@@ -354,7 +355,7 @@ export async function render(page, actions) {
     }
     function showLine() {
       FIELDS.forEach(k => { if (form[k]) form[k].value = line()[k] ?? ''; });
-      autoContract = null; drawTabs(); drawTable();
+      autoContract = null; drawTabs(); drawTable(); loadQuotes();
     }
     form.querySelector('[data-tabs]').addEventListener('click', e => {
       const t = e.target.closest('[data-tab]');
@@ -504,9 +505,9 @@ export async function render(page, actions) {
     form.querySelector('[data-found]').addEventListener('click', async e => {
       const b = e.target.closest('[data-goto]'); if (!b) return;
       try {
-        const x = await api(`/transport/rate-routes/${b.dataset.goto}`); readLine();
+        const x = await api(`/transport/rate-routes/${b.dataset.goto}`); readTable(); readLine(); // 적어 둔 계약단가·1차 단가도 가지고 감
         const l = line(), has = x.lines.find(y => !y.past && String(y.customer_id || '') === String(l.customer_id || ''));
-        m.close(); editSet(x, has ? { line: has.id } : { add: { customer_id: l.customer_id, contract_partner_id: l.contract_partner_id, ...(l.first_carrier_id ? { first_carrier_id: l.first_carrier_id } : {}) } });
+        m.close(); editSet(x, has ? { line: has.id } : { add: { customer_id: l.customer_id, contract_partner_id: l.contract_partner_id, tons: l.tons, ...(l.first_carrier_id ? { first_carrier_id: l.first_carrier_id } : {}) } });
       } catch (er) { fail(er); }
     });
     const knownSoon = () => { clearTimeout(knownTimer); knownTimer = setTimeout(loadKnown, 300); };
@@ -567,7 +568,7 @@ export async function render(page, actions) {
     // 고객사를 고르면 그 고객사의 다른 단가에 적힌 계약사를 기본으로 (직접 고른 계약사는 그대로, 자동으로 넣은 것만 바꾸거나 비움)
     form.contract_partner_id?.addEventListener('change', () => { autoContract = null; });
     form.customer_id.addEventListener('change', async () => {
-      readTable(); readLine(); drawTabs(); drawTable();
+      readTable(); readLine(); drawTabs(); drawTable(); loadQuotes();
       const sel = form.contract_partner_id;
       if (!sel || (sel.value && sel.value !== autoContract)) return;
       let next = '';
@@ -577,6 +578,92 @@ export async function render(page, actions) {
       if (sel.value && sel.value !== autoContract) return; // 기다리는 사이 직접 고름
       sel.value = next; autoContract = next || null; readTable(); drawTable();
     });
+    // 견적에서 가져오기 (12-31 사용자): 고객사를 고르면 그 고객사 견적의 운송비를 보여 주고, 고른 줄만 계약단가 칸에 넣음. 저장해야 남음
+    async function loadQuotes() {
+      const box = form.querySelector('[data-quotes]'), cid = form.customer_id.value; if (!box) return;
+      box.innerHTML = ''; if (!cid) return;
+      try {
+        if (!quotesOf.has(cid)) quotesOf.set(cid, (await api('/quotes/transport', { query: { customer_id: cid } })).items);
+      } catch { return; } // 견적을 못 불러와도 단가는 그대로 입력
+      if (form.customer_id.value !== cid) return;
+      const n = quotesOf.get(cid).length;
+      box.innerHTML = n ? `<button type="button" class="btn sm" data-from-quote>견적에서 가져오기</button><span class="sub">이 고객사의 운송비 견적 ${n}건</span>` : '<span class="sub">이 고객사는 운송비가 들어간 견적이 없습니다. 계약단가를 직접 입력하세요.</span>';
+    }
+    form.querySelector('[data-quotes]')?.addEventListener('click', e => { if (e.target.closest('[data-from-quote]')) pickQuote(quotesOf.get(form.customer_id.value) || []); });
+    function pickQuote(list) {
+      readTable(); readLine(); readOrigins();
+      const flat = v => String(v || '').replace(/\s+/g, '').toLowerCase();
+      // 견적의 하차지가 지금 창의 하차지와 같은 곳인지: 같은 센터, 같은 이름, 같은 주소구분 이름
+      const now = form.destination.value.trim(), nowRegion = [form.dest_sido.value, form.dest_sigungu.value, form.dest_dong.value].filter(Boolean).join(' ');
+      const isNow = g => { const a = findPlace(places, now), b = findPlace(places, g.dest); return a || b ? a === b : [flat(now), flat(nowRegion)].some(x => x && (x === flat(g.dest) || x === flat(g.address))); };
+      const w = modal(`견적에서 가져오기 · ${custName(line())}`, `<form data-qf style="display:flex;flex-direction:column;gap:12px">
+        <label class="field">견적<select class="inp" name="quote">${list.map((q, i) => `<option value="${i}">${esc(`[${q.status_label}] ${q.title} · ${q.quote_date} · ${q.revision}차${q.old ? ' (이전 차수)' : ''} · ${q.quote_no}`)}</option>`).join('')}</select></label>
+        <div class="sub" data-qinfo></div>
+        <label class="field">하차지<select class="inp" name="dest"></select></label>
+        <div class="scroll-x" data-qrows></div>
+        <p class="sub" style="margin:0">고른 단가만 계약단가 칸에 들어가고, 저장을 눌러야 남습니다.</p></form>`,
+        { wide: true, footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>가져오기</button>' });
+      const qf = w.el.querySelector('[data-qf]'); qf.addEventListener('submit', e => e.preventDefault());
+      let q, groups = [];
+      const tonOf = t => tons.find(vt => flat(vt) === flat(t));
+      const curSale = vt => numOf(line().tons.get(vt)?.sale);
+      const isAuto = vt => { const a = autoVals.get(`${cur}|${vt}`); return !!a?.sale && numOf(a.sale) === curSale(vt); };
+      const drawRows = () => {
+        const g = groups[qf.dest.value], box = w.el.querySelector('[data-qrows]');
+        if (!g) { box.innerHTML = `<div class="empty">${r.id && !groups.length ? '이 견적에는 이 노선의 하차지가 없습니다.' : '하차지를 고르세요.'}</div>`; return; }
+        box.innerHTML = `<table class="t"><thead><tr><th></th><th>톤수</th><th>회전단위</th><th class="r">견적 단가</th><th class="r">지금 계약단가</th><th>비고</th></tr></thead><tbody>${g.rows.map((x, i) => {
+          const vt = tonOf(x.ton), price = numOf(x.price), had = vt ? curSale(vt) : 0, once = !x.trip || flat(x.trip) === '1회전';
+          const many = new Set(g.rows.filter(y => flat(y.ton) === flat(x.ton) && numOf(y.price)).map(y => numOf(y.price))).size > 1; // 같은 톤수에 금액이 여럿이면 직접 고르게
+          const first = g.rows.findIndex(y => flat(y.ton) === flat(x.ton) && numOf(y.price)) === i;
+          const why = !vt ? '기준정보에 없는 톤수' : !price ? '견적 단가 없음' : many ? '같은 톤수에 금액이 여럿, 직접 고르세요' : !once ? '1회전 단가가 아님' : had && had !== price && !isAuto(vt) ? '이미 적힌 금액과 다름' : '';
+          return `<tr><td><input type="checkbox" data-q="${i}" aria-label="${esc(x.ton)} 가져오기"${!vt || !price ? ' disabled' : why || !first ? '' : ' checked'}></td><td><b>${esc(x.ton || '')}</b></td><td>${esc(x.trip || '')}</td><td class="r">${price ? won(price) : ''}</td><td class="r">${had ? won(had) : ''}</td><td class="wrap">${esc(x.note || '')}${why ? ` <span class="sub o">${why}</span>` : ''}</td></tr>`;
+        }).join('')}</tbody></table>`;
+      };
+      const drawQuote = () => {
+        q = list[qf.quote.value]; const by = new Map();
+        for (const x of q.rows) { if (!x.dest) continue; const k = flat(x.dest) + '|' + flat(x.address); if (!by.has(k)) by.set(k, { dest: x.dest.trim(), address: (x.address || '').trim(), rows: [] }); by.get(k).rows.push(x); }
+        groups = [...by.values()].filter(g => !r.id || isNow(g));
+        w.el.querySelector('[data-qinfo]').textContent = `계약사: ${q.contract_name || '없음'} · 견적의 출발지: ${q.origins.join(', ') || '적혀 있지 않음'}`;
+        const at = groups.findIndex(isNow), pick = at >= 0 ? at : groups.length === 1 ? 0 : '';
+        qf.dest.innerHTML = '<option value="">선택</option>' + groups.map((g, i) => `<option value="${i}"${i === pick ? ' selected' : ''}>${esc(g.dest + (g.address && flat(g.address) !== flat(g.dest) ? ` (${g.address})` : ''))}</option>`).join('');
+        drawRows();
+      };
+      drawQuote();
+      combo(qf.quote); combo(qf.dest, { placeholder: '하차지를 적어 찾기' });
+      qf.quote.addEventListener('change', drawQuote); qf.dest.addEventListener('change', drawRows);
+      // 같은 톤수는 하나만
+      w.el.querySelector('[data-qrows]').addEventListener('change', e => { if (e.target.checked) { const rows = groups[qf.dest.value].rows, me = rows[e.target.dataset.q]; w.el.querySelectorAll('[data-q]').forEach(c => { if (c !== e.target && flat(rows[c.dataset.q].ton) === flat(me.ton)) c.checked = false; }); } });
+      w.el.querySelector('[data-ok]').onclick = () => {
+        const g = groups[qf.dest.value], picked = g ? [...w.el.querySelectorAll('[data-q]:checked')].map(c => g.rows[c.dataset.q]) : [];
+        if (!picked.length) { toast(g ? '가져올 단가를 고르세요.' : '하차지를 고르세요.', true); return; }
+        w.close();
+        for (const x of picked) {
+          const vt = tonOf(x.ton), lt = line().tons.get(vt) || {}, a = autoVals.get(`${cur}|${vt}`);
+          lt.sale = won(numOf(x.price)); line().tons.set(vt, lt); shown.add(vt);
+          if (a) { delete a.sale; a.m_sale = true; } // 규칙으로 다시 바뀌지 않게
+        }
+        const notes = [], sel = form.contract_partner_id, cp = String(q.contract_partner_id || '');
+        if (cp && sel && sel.value !== cp) {
+          if (sel.value && sel.value !== autoContract) notes.push(`계약사는 이미 고른 ${contractName()} 그대로 두었습니다.`);
+          else if ([...sel.options].some(o => o.value === cp)) { sel.value = cp; autoContract = null; line().contract_partner_id = cp; }
+        }
+        if (!r.id) {
+          if (!isNow(g)) setPlace('dest', g.dest, g.address);
+          if (!form.origin.value.trim() && q.origins.length === 1) { const [name, ...rest] = q.origins[0].split(' / '); setPlace('origin', name.trim(), rest.join(' / ').trim()); }
+          else if (!form.origin.value.trim()) notes.push('상차지는 견적에 하나로 적혀 있지 않아 직접 넣어 주세요.');
+        }
+        drawTable();
+        toast(`${picked.length}개 톤수의 계약단가를 가져왔습니다. ${notes.join(' ')} 저장을 눌러야 남습니다.`.replace(/\s+/g, ' '));
+      };
+    }
+    /** 견적의 이름·주소를 상차지·하차지 칸에 넣음. 등록 센터면 센터로, 아니면 주소에서 주소구분을 잡음 */
+    function setPlace(side, name, address) {
+      const box = form.querySelector(`[data-addr="${side}"]`), text = box.querySelector('[data-pl-name]'), ad = box.querySelector('[data-pl-ad] input:not([data-pl-detail])');
+      const known = findPlace(places, name); ad.value = known ? '' : address;
+      text.value = known ? known.name : address.endsWith(' ' + name) ? address : name; // "강남구" 는 "서울 강남구" 로
+      text.dispatchEvent(new Event('input', { bubbles: true }));
+      if (!known && address) ad.dispatchEvent(new Event('change', { bubbles: true }));
+    }
     form.first_carrier_id?.addEventListener('change', () => { readTable(); readLine(); drawTabs(); drawTable(); });
     form.addEventListener('input', e => { if (e.target.matches('.num')) { const n = e.target.value.replace(/[^\d]/g, ''); e.target.value = n ? Number(n).toLocaleString('ko-KR') : ''; } });
     // 수송협력사 단가 → 자동 계산 (그 줄에서 가장 큰 수송협력사 단가 기준)

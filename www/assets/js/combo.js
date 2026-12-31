@@ -115,6 +115,8 @@ export function combo(sel, { extra = () => '', placeholder = '이름을 적어 �
   };
   text.addEventListener('input', () => { clean(); open(); });
   text.addEventListener('focus', () => { text.select(); open(); });
+  // 고른 뒤 같은 칸을 다시 눌러 적으면 뒤에 붙지 않고 새 이름으로 바뀌게 (골라 둔 글자가 풀리지 않게)
+  text.addEventListener('mousedown', e => { if (document.activeElement === text && list.hidden && !text.dataset.miss) { e.preventDefault(); text.select(); } });
   text.addEventListener('click', () => { if (list.hidden) open(); });
   text.addEventListener('blur', () => { if (!list.hidden || text.value !== (current()?.value ? current().textContent.trim() : '')) settle(); close(); });
   text.addEventListener('keydown', e => {
