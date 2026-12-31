@@ -137,6 +137,7 @@ textarea.inp { height: auto; min-height: 70px; padding: 10px 12px; resize: verti
 .pill.navy { background: var(--navy-l); color: var(--navy); }
 .pill.orange { background: var(--orange-l); color: var(--orange); }
 .pill.green { background: var(--green-l); color: var(--green); }
+.pill.yellow { background: #FEF0B3; color: #854D0E; }
 .pill.teal { background: #E6F4F2; color: #0F766E; }
 .pill.violet { background: #F1ECFB; color: #6D28D9; }
 .tag { display: inline-flex; padding: 2px 7px; border-radius: 6px; font-size: 11px; font-weight: 700; background: var(--navy-l); color: var(--navy); }
@@ -357,7 +358,7 @@ body.m .dmap { flex: none; height: 200px; min-height: 0; }
   body.print-quote .quote-doc { width: auto; min-height: 0; padding: 0; border: 0; }
 }
 /* 견적 목록 상태 고르기: 상태 색 글자 */
-select.q-st { font-weight: 600; } select.q-st.orange { color: #C2410C; } select.q-st.navy { color: var(--navy); } select.q-st.green { color: #15803D; }
+select.q-st { font-weight: 600; } select.q-st.orange { color: #C2410C; } select.q-st.green { color: #15803D; } select.q-st.yellow { color: #854D0E; }
 
 /* 계약관리 */
 .ct-v { font-size: 14px; font-weight: 400; color: var(--text); padding: 4px 0; }

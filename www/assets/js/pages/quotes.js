@@ -7,7 +7,8 @@ import { bindSignature, signatureField } from '../signature.js';
 import { vendorRef } from '../vendor-compare.js';
 import { download, makeStyledXlsx } from '../xlsx.js';
 
-export const STATUS_PILL = { draft: 'orange', sent: 'navy', won: 'green', lost: '' };
+export const STATUS_PILL = { draft: 'orange', sent: 'green', won: 'yellow', lost: '' };
+const ROW_TINT = { draft: 'st-late', sent: 'st-done', won: 'st-wait', lost: 'st-cancel' }; // 줄 바탕 (12-31 사용자): 작성중 주황, 발송 녹색, 확정 노랑, 미채택 회색
 let filter = { q: '', status: '', section: '', latest: '1' };
 
 /** 확정 견적의 계약: 있으면 보기, 없으면 등록 */
@@ -32,9 +33,11 @@ export async function render(page, actions, rest) {
     const my = ++seq, { items } = await api('/quotes', { query: filter });
     const box = page.querySelector('[data-list]');
     if (my !== seq || !box) return;
+    const order = Object.keys(meta.statuses); // 작성중 → 발송 → 확정 → 미채택 (12-31 사용자). 같은 상태끼리는 최근 견적부터
+    items.sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status));
     page.querySelector('[data-count]').textContent = `${items.length}건`;
     box.innerHTML = items.length ? `<table class="t"><thead><tr><th>견적일</th><th>견적번호</th><th>차수</th><th>고객사</th><th>계약사</th><th>제목</th><th>견적 항목</th><th>상태</th><th>작성자</th><th>계약</th></tr></thead><tbody>
-      ${items.map(x => `<tr class="click" data-id="${x.id}" tabindex="0"><td>${esc(x.quote_date)}</td><td>${esc(x.quote_no)}</td><td>${x.revision}차</td><td><b>${esc(x.customer_name)}</b></td><td>${esc(x.contract_name)}</td>
+      ${items.map(x => `<tr class="click ${ROW_TINT[x.status] || ''}" data-id="${x.id}" tabindex="0"><td>${esc(x.quote_date)}</td><td>${esc(x.quote_no)}</td><td>${x.revision}차</td><td><b>${esc(x.customer_name)}</b></td><td>${esc(x.contract_name)}</td>
         <td class="wrap" style="min-width:200px">${esc(x.title)}</td><td class="wrap" style="min-width:220px">${x.sections.map(s => `<span class="tag" style="margin:1px 0">${esc(label[s])}</span>`).join(' ')}</td>
         <td>${can('quote.edit') && (x.status !== 'won' || can('quote.unconfirm')) ? `<select class="inp sm q-st ${STATUS_PILL[x.status]}" data-st="${x.id}" aria-label="${esc(x.quote_no)} 상태" style="width:auto">${Object.entries(meta.statuses).map(([k, l]) => `<option value="${k}"${x.status === k ? ' selected' : ''}>${l}</option>`).join('')}</select>` : `<span class="pill ${STATUS_PILL[x.status]}">${esc(meta.statuses[x.status])}</span>`}</td><td>${esc(x.created_name || '—')}</td><td>${contractLink(x)}</td></tr>`).join('')}</tbody></table>`
       : `<div class="empty">${filter.q || filter.status || filter.section ? '조건에 맞는 견적이 없습니다.' : '등록된 견적이 없습니다. [견적 등록]을 눌러 시작하세요.'}</div>`;
