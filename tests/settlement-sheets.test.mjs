@@ -94,6 +94,28 @@ check('입출고비: 수식, 0원 줄은 값 그대로', [m1[7][10].fx, m1[7][14
 check('입출고비: 합계와 항목별 합계', [m1[2][14].v, m1[2][18].v, m1[2][19].v, m1.slice(6, 11).map(r => [r[21].v, r[22].v])], [1870, 300, 2170, [['입출고비', 1800], ['컨테이너', 70], ['수작업비', 0], ['작업비', 300], ['청구합계', 2170]]]);
 const mw = detailSheets('handling', '입출고비', [{ ...mo, way: '입고', fee: '입고비' }, { ...mo, way: '출고', fee: '출고비', kind: '기타' }, { ...mo, way: '출고', fee: '출고비' }])[0].cells;
 check('입고비·출고비: 고른 구분대로 이름과 항목 합계', [mw.slice(6, 8).map(r => [r[6].v, r[11].v]), mw.slice(6, 8).map(r => [r[21].v, r[22].v])], [[['입고', '입고비'], ['출고', '출고비']], [['입고비', 900], ['출고비', 1800]]]);
+// 영수증 시트 (2027-01-02 사용자): 앞 영수증이 끝난 행 + 3 에서 다음 것이 시작, 쪽 경계에 걸리면 다음 쪽으로
+{
+  globalThis.matchMedia ||= () => ({ matches: false, addEventListener() {} });
+  const { receiptSheet } = await import('../www/assets/js/receipts.js');
+  const pic = (w, h) => ({ url: 'blob:x', item: '지어낸 건', date: '', n: 1, w, h, blob: new Blob([new Uint8Array(3)], { type: 'image/png' }) });
+  const sh = await receiptSheet([pic(600, 290), pic(400, 100), pic(1200, 1560), pic(50, 20)]);
+  check('영수증 시작 행', sh.images.map(g => g.row - 1), [1, 15, 22, 55]);
+  check('영수증 쪽 나눔', sh.rowBreaks, [21]);
+  const many = await receiptSheet(Array.from({ length: 30 }, (_, i) => pic(300 + i * 37 % 500, 60 + i * 211 % 900)));
+  const ends = many.images.map(g => g.row - 1 + Math.ceil(g.h / 26.8)), cuts = [0, ...many.rowBreaks, 1e9];
+  check('늘 3행 뒤', many.images.slice(1).every((g, i) => g.row - 1 === ends[i] + 3), true);
+  check('쪽에서 잘리지 않음', many.images.every((g, i) => { const p = cuts.findIndex(c => c >= g.row - 1); return ends[i] <= cuts[p] && ends[i] - cuts[p - 1] <= 41; }), true);
+}
+// 도장 (204): 등록한 업체만, 첫 쪽에만
+{
+  const a = { from: { name: '가상물류(주)', ceo_name: '이가상' }, ym: '2026-12', items: Array.from({ length: 80 }, (_, i) => ({ code: `${i}`, name: '가상 품목', qty: i })) };
+  const { pages } = await import('../www/assets/js/settlement-sheets.js');
+  const count = s => pages(stockSheet({ ...a, stamp: s })).map(p => p.html.split('sf-st').length - 1);
+  check('도장 없으면 그림 없음', count(null).every(n => n === 0), true);
+  const got = count({ url: 'data:image/png;base64,AAAA', w: 200, h: 180 });
+  check('도장은 첫 쪽에만', [got[0], got.slice(1).every(n => n === 0), got.length > 1], [1, true, true]);
+}
 console.log(bad ? `실패 ${bad}` : '모두 통과');
 { // 2027-01-02 사용자: 비고 칸 중간 줄 없음, 재고확인증 머리글 바탕색과 파란 선
   const { sh } = make({});

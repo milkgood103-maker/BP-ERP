@@ -444,6 +444,8 @@ label.ck { display: inline-flex; align-items: center; gap: 6px; }
 .sf-page > div { display: flex; justify-content: center; } .sf-more { text-align: center; }
 .sf-t { table-layout: fixed; border-collapse: collapse; background: #fff; color: #000; font-family: "Malgun Gothic", "맑은 고딕", sans-serif; font-variant-numeric: tabular-nums; }
 .sf-t td { box-sizing: border-box; padding: 0 3px; overflow: visible; white-space: nowrap; vertical-align: middle; line-height: 1.15; } .sf-t tr { break-inside: avoid; }
+.sf-in { position: relative; } .sf-st { position: absolute; opacity: .7; mix-blend-mode: multiply; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.st-side { display: grid; gap: 14px; align-content: start; min-width: 0; } .st-box { padding: 12px 0 0 22px; border-top: 1px solid var(--line); } @media (max-width: 1000px) { .st-box { padding-left: 0; } } body.m .st-box { padding-left: 0; } .st-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; } .st-pic { width: 84px; height: 84px; display: flex; align-items: center; justify-content: center; border: 1px dashed #CBD5E1; border-radius: 8px; background: #fff; } .st-pic img { max-width: 72px; max-height: 72px; }
 .sf-d { display: flex; justify-content: space-between; } .sf-d.r { justify-content: flex-end; }
 @media print {
   body.print-quote .no-print { display: none !important; }

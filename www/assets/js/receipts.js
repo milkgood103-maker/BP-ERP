@@ -95,16 +95,20 @@ export async function loadReceipts(list) {
 export const receiptTitle = f => `영수증 · ${f.item}${f.date ? ` (${f.date})` : ''}${f.n > 1 ? ` ${f.n}` : ''}`;
 /** 정산서 뒤에 붙는 쪽: 사진 한 장에 한 쪽 */
 export const receiptPages = files => files.filter(f => f.url).map(f => `<div class="sf-page sf-rc"><h3>${esc(receiptTitle(f))}</h3><img src="${f.url}" alt="${esc(receiptTitle(f))}"></div>`).join('');
-/** 엑셀의 "영수증" 시트: 사진마다 인쇄 한 쪽. 그림은 칸 위에 얹음 */
+/** 엑셀의 "영수증" 시트: 앞 영수증이 끝난 행 + 3 에서 다음 것이 시작 (2027-01-02 사용자 "12행에 마감하면 15행부터"). 쪽에 다 안 들어가는 영수증은 다음 쪽으로 넘겨 인쇄할 때 잘리지 않게 함 */
 export async function receiptSheet(files) {
-  const pics = files.filter(f => f.url), COLS = 9, ROWS = 33, W = 600, H = 780;
+  const pics = files.filter(f => f.url), COLS = 9, PAGE = 41, W = 600, H = 780, ROW = 20.1 * 4 / 3; // PAGE = 90%로 A4 한 쪽에 드는 행 수
   if (!pics.length) return null;
-  const cells = [], merges = [], images = [];
-  for (const [i, f] of pics.entries()) {
-    const r = i * ROWS + 1, by = Math.min(1, W / f.w, H / f.h);
+  const cells = [], merges = [], images = [], rowBreaks = [];
+  let r = 1, top = 1, end = 1;
+  for (const f of pics) {
+    const by = Math.min(1, W / f.w, H / f.h), w = Math.round(f.w * by), h = Math.round(f.h * by);
+    if (images.length) r = end + 3;
+    end = r + Math.ceil(h / ROW);
+    if (end >= top + PAGE) { const cut = Math.min(r - 1, top + PAGE - 1); rowBreaks.push(cut); top = cut + 1; }
     cells[r] = [null, { v: receiptTitle(f), s: { b: 1, sz: 12 } }]; merges.push(`A${r}:${colName(COLS - 1)}${r}`);
-    images.push({ row: r + 1, w: Math.round(f.w * by), h: Math.round(f.h * by), data: new Uint8Array(await f.blob.arrayBuffer()), ext: f.blob.type === 'image/png' ? 'png' : 'jpeg', name: receiptTitle(f) });
+    images.push({ row: r + 1, w, h, data: new Uint8Array(await f.blob.arrayBuffer()), ext: f.blob.type === 'image/png' ? 'png' : 'jpeg', name: receiptTitle(f) });
   }
-  cells.length = pics.length * ROWS + 1;
-  return { name: '영수증', widths: Array(COLS).fill(9), heights: {}, merges, cells, scale: 90, images, rowBreaks: pics.slice(1).map((_, i) => (i + 1) * ROWS) };
+  cells.length = end + 1;
+  return { name: '영수증', widths: Array(COLS).fill(9), heights: {}, merges, cells, scale: 90, images, rowBreaks };
 }

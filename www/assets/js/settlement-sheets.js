@@ -364,7 +364,7 @@ function slices(sh) {
 }
 
 /** 재고확인증 (12-22 사용자). 확인일자는 정산월 말일, 확인자는 공급자. 양식처럼 표는 적어도 15줄 */
-export function stockSheet({ from, ym, items }) {
+export function stockSheet({ from, ym, items, stamp }) {
   const sh = start('재고확인증'), base = sh.cells[14], n = Math.max(items.length, 15), [y, m] = ym.split('-').map(Number);
   put(sh, 'E4', `${ym}-${new Date(y, m, 0).getDate()}`, { date: 1 });
   put(sh, 'E8', [from.name, '대표이사', from.ceo_name].filter(Boolean).join(' '));
@@ -376,6 +376,10 @@ export function stockSheet({ from, ym, items }) {
   }
   calc(sh, 'F11', `SUM($F$14:$F$${13 + n})`, items.reduce((a, x) => a + x.qty, 0));
   if (n > 30) sh.head = 13;
+  if (stamp) { // (인) 자리에 겹침. 자리·크기·투명도는 사용자 양식과 같음 (F6 에서 25·20px, 95×89px, 70%)
+    const by = Math.min(95 / stamp.w, 89 / stamp.h), w = Math.round(stamp.w * by), h = Math.round(stamp.h * by);
+    sh.stamp = { url: stamp.url, row: 6, col: 6, x: 25 + Math.round((95 - w) / 2), y: 20 + Math.round((89 - h) / 2), w, h };
+  }
   return sh;
 }
 
@@ -425,7 +429,9 @@ function table(sh, rows) {
     const inner = s.h === 'distributed' ? `<div class="sf-d">${[...text].map(ch => `<span>${esc(ch)}</span>`).join('')}</div>` : s.h === 'right' && !s.bd && text ? `<div class="sf-d r"><span>${esc(text)}</span></div>` : esc(text);
     return `<td${r2 > r ? ` rowspan="${r2 - r + 1}"` : ''}${c2 > c ? ` colspan="${c2 - c + 1}"` : ''}${css.length ? ` style="${css.join(';')}"` : ''}>${inner}</td>`;
   }).join('')}</tr>`).join('');
-  return `<table class="sf-t" style="width:${sheetWidth(sh)}px"><colgroup>${sh.widths.map(w => `<col style="width:${px(w)}px">`).join('')}</colgroup><tbody>${body}</tbody></table>`;
+  const st = (!rows || rows[0] === sh.head + 1) && sh.stamp; // 도장은 첫 쪽에만 (엑셀과 같음)
+  const pic = st ? `<img class="sf-st" alt="도장" src="${esc(st.url)}" style="left:${sh.widths.slice(0, st.col - 1).reduce((a, w) => a + px(w), 0) + st.x}px;top:${sh.heights.slice(1, st.row).reduce((a, x) => a + Math.round(x * 4 / 3), 0) + st.y}px;width:${st.w}px;height:${st.h}px">` : '';
+  return `${pic && '<div class="sf-in">'}<table class="sf-t" style="width:${sheetWidth(sh)}px"><colgroup>${sh.widths.map(w => `<col style="width:${px(w)}px">`).join('')}</colgroup><tbody>${body}</tbody></table>${pic && `${pic}</div>`}`;
 }
 
 /** A4 안쪽 크기(px, 여백 10mm) */
@@ -445,5 +451,6 @@ export function pages(sh, limit = Infinity) {
 /** 엑셀 파일용: 날짜는 엑셀 날짜 번호로 */
 export function forExcel(sh) {
   const day = v => Math.round((Date.parse(`${v}T00:00:00Z`) - Date.UTC(1899, 11, 30)) / 864e5);
-  return { ...sh, ...(sh.lead ? { scale: 70, breaks: slices(sh).slice(1).map((_, i) => sh.lead + (i + 1) * sh.perPage * sh.block) } : {}), cells: sh.cells.map(r => r && r.map(c => c && (c.s.date && c.v ? { ...c, v: day(c.v) } : c))), titles: sh.head, name: sh.sheet, last: colName(sh.widths.length - 1) };
+  const t = sh.stamp, images = t && { images: [{ ...t, data: Uint8Array.from(atob(t.url.split(',')[1]), c => c.charCodeAt(0)), ext: 'png', name: '도장', alpha: 70 }] };
+  return { ...sh, ...images, ...(sh.lead ? { scale: 70, breaks: slices(sh).slice(1).map((_, i) => sh.lead + (i + 1) * sh.perPage * sh.block) } : {}), cells: sh.cells.map(r => r && r.map(c => c && (c.s.date && c.v ? { ...c, v: day(c.v) } : c))), titles: sh.head, name: sh.sheet, last: colName(sh.widths.length - 1) };
 }

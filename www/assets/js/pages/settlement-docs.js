@@ -198,7 +198,7 @@ async function detail(page, actions, key) {
     ...(show.bill ? [billSheet({ from: d.from, to: toName(), ym: d.ym, date, supply: d.supply, vat: d.vat, total: d.total, rows: billRows(), linked: show.sheet })] : []),
     ...(show.sheet ? [settleSheet({ customer: d.customer_info.name, from: d.from.name, ym: d.ym, groups: d.groups.map(g => ({ ...g, items: splitColumns(g.key, g.items, detailList(g.key)).items })), cod: splitColumns('install', [], detailList('install'), d.cod).cod, supply: d.supply, vat: d.vat, total: d.total, notes: notes() })] : []),
     ...(show.detail ? details() : []),
-    ...(show.stock && d.stock.items.length ? [stockSheet({ from: d.from, ym: d.ym, items: d.stock.items })] : []),
+    ...(show.stock && d.stock.items.length ? [stockSheet({ from: d.from, ym: d.ym, items: d.stock.items, stamp: d.stamp })] : []),
   ];
   const detailList = k => [...(d.details[k] || []), ...d.lines.filter(l => l.section === k).map(l => ({ manual: 1, form: l.item, item: l.item, note: l.note, qty: l.qty, date: l.date, recipient: l.recipient, goods: l.goods, remark: l.remark, amount: l.amount, items: { [l.item]: l.amount } }))];
   /** 카테고리별 세부 정산서. 직접 추가한 항목도 넣어 정산서의 소계와 맞음 */

@@ -1,6 +1,7 @@
 // 거래처 관리: 고객사 · 운영사 · 협력사 · 도급사(labor, 12-31 사용자, 전 이름은 인력업체) 통합 목록 + 등록/수정 팝업 (입력 칸 동일, 담당자 여러 명). 청구처·차량은 배차에서 다룸
 import { api, bindBizNo, bindPhone, bizNo, can, esc, fail, formData, icon, lookups, modal, nameOptions, phoneNo, showErrors, state, toast } from '../core.js';
 import { photoBox, photoCount } from '../photo-box.js';
+import { stampBox } from '../stamp-box.js';
 import { openOnClick, regionLabel, searchAddress } from '../address.js';
 
 const TYPES = [['customer', '고객사'], ['operator', '운영사'], ['carrier', '협력사'], ['labor', '도급사']];
@@ -213,7 +214,7 @@ export function editPartner(p = newPartner(), { editable = can('master.edit'), o
       p.billed_for?.length ? `청구처로 쓰는 고객사: <b>${p.billed_for.map(x => esc(x.customer_name)).join(', ')}</b>` : '',
       p.centers?.length ? `운영 센터: <b>${p.centers.map(x => esc(x.name)).join(', ')}</b>` : '',
       p.portal_users ? `외부 계정 ${p.portal_users}명 (권한 관리에서 발급)` : '',
-    ].filter(Boolean).join(' · ')}</span></div>` : ''}</div><aside class="crew-photos" data-photos aria-label="사진·파일"></aside></div>`, {
+    ].filter(Boolean).join(' · ')}</span></div>` : ''}</div><div class="st-side"><aside class="crew-photos" data-photos aria-label="사진·파일"></aside>${p.id && editable ? '<aside class="st-box" data-stamp aria-label="도장"></aside>' : ''}</div></div>`, {
     footer: `<button type="button" class="btn" data-close>${editable ? '취소' : '닫기'}</button>${editable ? `<button class="btn primary" form="partner-form" data-ok>${p.id ? '저장' : '등록'}</button>` : ''}`,
     canClose: () => shots?.busy ? confirm('사진이나 파일을 올리는 중입니다. 그만두고 닫을까요?') : !editable || (snapshot() === saved && !shots?.waiting()) || confirm('저장하지 않은 내용이 있습니다. 닫을까요?'),
     onClose: () => { shots?.stop(); if (shots?.changed && !done) Promise.resolve(onSaved?.()).catch(fail); },
@@ -222,6 +223,7 @@ export function editPartner(p = newPartner(), { editable = can('master.edit'), o
 
   const form = m.el.querySelector('[data-form]'), oks = [...m.el.querySelectorAll('[data-ok]')], hold = on => oks.forEach(b => { b.disabled = on; });
   shots = photoBox(m.el.querySelector('[data-photos]'), { name: p.short_name || p.name, at: p.id ? `/transport/partners/${p.id}/photos` : null, one: '/transport/partner-photos' }, hold);
+  if (p.id && editable) stampBox(m.el.querySelector('[data-stamp]'), p.id);
   const snapshot = () => JSON.stringify(formData(form)) + [...form.querySelectorAll('[data-crole]')].map(x => x.checked) + [...form.querySelectorAll('[data-k][type=checkbox]')].map(x => x.checked) + [...form.querySelectorAll('[data-k=primary]')].findIndex(x => x.checked);
   // 담당자 행
   const tbody = form.querySelector('[data-cts]');
