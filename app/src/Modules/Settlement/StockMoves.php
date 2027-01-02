@@ -35,7 +35,7 @@ final class StockMoves
     /**
      * 품목마다 날마다의 입고·출고. 출고 자료에는 품목코드가 없기도 해서, 그 품목명의 코드가 하나뿐이면 같은 품목으로 봄. 둘 이상이면 짐작하지 않고 따로 둠
      * @param array $stocks 재고를 아는 품목 [{item_code, item, …}] @param array $moves 입출고비 줄의 data @param array $names 코드와 이름만 참고할 품목
-     * @return array{items:array<string,array>,bad:array<string,int>,left:array} left = 일자가 이 달이 아니거나 수량·품목이 없어 빠진 줄. 품목 => {item_code, item, by: {일자: [입고, 출고]}, from: $stocks 의 순번들}
+     * @return array{items:array<string,array>,bad:array<string,int>,left:array} left = 일자가 없거나 이 달이 아니거나 수량·품목이 없어 빠진 줄. 품목 => {item_code, item, by: {일자: [입고, 출고]}, from: $stocks 의 순번들}
      */
     public static function items(array $stocks, array $moves, array $names, string $ym, int $days): array
     {
@@ -47,7 +47,7 @@ final class StockMoves
         }
         $items = [];
         $left = [];
-        $bad = ['way' => 0, 'date' => 0, 'qty' => 0, 'item' => 0];
+        $bad = ['way' => 0, 'blank' => 0, 'date' => 0, 'qty' => 0, 'item' => 0];
         $put = function (array $d) use (&$items, $codes): ?string {
             $n = Calc::squash($d['item'] ?? '');
             $code = Calc::squash($d['item_code'] ?? '') !== '' ? (string)$d['item_code'] : (count($codes[$n] ?? []) === 1 ? reset($codes[$n]) : '');
@@ -67,7 +67,7 @@ final class StockMoves
         foreach ($moves as $d) {
             $way = self::way($d);
             $day = (string)($d['date'] ?? '');
-            $why = $way === null ? 'way' : (!is_numeric($d['qty'] ?? null) ? 'qty' : (substr($day, 0, 7) !== $ym || (int)substr($day, 8) > $days ? 'date' : null));
+            $why = $way === null ? 'way' : (!is_numeric($d['qty'] ?? null) ? 'qty' : ($day === '' ? 'blank' : (substr($day, 0, 7) !== $ym || (int)substr($day, 8) > $days ? 'date' : null)));
             $key = $why ? null : $put($d);
             if ($key === null) {
                 $bad[$why ?? 'item']++;
@@ -163,9 +163,10 @@ final class StockMoves
             $d = json_decode($r['data'], true) ?: [];
             $own = self::way(array_diff_key($d, ['stock_way' => 1]));
             $way = self::way($d, (string)$r['file_name']);
-            $from[$r['id']] ??= ['id' => (int)$r['id'], 'file' => $r['file_name'], 'in' => 0, 'out' => 0, 'none' => 0, 'by_file' => 0, 'by_hand' => 0, 'vague' => 0];
+            $from[$r['id']] ??= ['id' => (int)$r['id'], 'file' => $r['file_name'], 'in' => 0, 'out' => 0, 'none' => 0, 'blank' => 0, 'by_file' => 0, 'by_hand' => 0, 'vague' => 0];
             $s = &$from[$r['id']];
             $s[['입고' => 'in', '출고' => 'out'][$way ?? ''] ?? 'none']++;
+            $s['blank'] += ($d['date'] ?? '') === '' && is_numeric($d['qty'] ?? null) ? 1 : 0;
             $s['by_hand'] += isset($d['stock_way']) ? 1 : 0;
             $s['by_file'] += $own === null && $way !== null && !isset($d['stock_way']) ? 1 : 0; // 파일 이름으로 정한 줄
             $s['vague'] += $own === null ? 1 : 0; // 자료에 입고·출고가 적혀 있지 않은 줄
@@ -300,6 +301,9 @@ final class StockMoves
         $calc = self::items($given, $moves, self::names($customer), $ym, $days);
         if (!empty($calc['bad']['way'])) { // 빼고 계산하면 재고와 보관료가 틀림
             throw HttpException::validation(['items' => "입고인지 출고인지 모르는 줄이 {$calc['bad']['way']}건 있습니다. 입고·출고를 정한 뒤 계산해 주세요."]);
+        }
+        if (!empty($calc['bad']['blank'])) {
+            throw HttpException::validation(['items' => "일자가 빈 줄이 {$calc['bad']['blank']}건 있습니다. 일자를 채운 뒤 계산해 주세요."]);
         }
         foreach ($calc['items'] as $key => $x) {
             $name = $x['item'] ?: $x['item_code'];

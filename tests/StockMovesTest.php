@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require dirname(__DIR__) . '/app/bootstrap.php';
 
+use App\Modules\Settlement\BlankFill;
 use App\Modules\Settlement\Calc;
 use App\Modules\Settlement\StockMoves;
 
@@ -25,12 +26,16 @@ $moves = [
     ['date' => '2026-11-05', 'item' => '봉투', 'qty' => 7, 'kind' => '회송'],
     ['date' => '2026-12-01', 'item' => '봉투', 'qty' => 7, 'inout' => '입고'],
     ['date' => '2026-11-06', 'item' => '봉투', 'inout' => '입고'],
+    ['item' => '봉투', 'qty' => 3, 'inout' => '입고'],
 ];
 $r = StockMoves::items($stock, $moves, [], '2026-11', 30);
 check('품목은 코드로, 코드가 없으면 이름으로', array_keys($r['items']), ['c:a1', 'c:a3', 'n:봉투']);
-check('넣지 못한 줄은 까닭마다', $r['bad'], ['way' => 1, 'date' => 1, 'qty' => 1]);
-check('빠진 줄은 까닭과 일자를 보여 줌', array_column($r['left'], 'date', 'why'), ['date' => '2026-12-01', 'qty' => '2026-11-06']);
+check('넣지 못한 줄은 까닭마다', $r['bad'], ['way' => 1, 'blank' => 1, 'date' => 1, 'qty' => 1]);
+check('빠진 줄은 까닭과 일자를 보여 줌', array_column($r['left'], 'date', 'why'), ['date' => '2026-12-01', 'qty' => '2026-11-06', 'blank' => '']);
 check('단서가 없으면 파일 이름, 정한 값이 가장 먼저', [StockMoves::way(['item' => '봉투'], '12월 출고 내역.xlsx'), StockMoves::way(['kind' => '입고'], '12월 출고 내역.xlsx'), StockMoves::way([], '12월 입출고 내역.xlsx'), StockMoves::way([], '입고 및 출고.xlsx'), StockMoves::way(['stock_way' => '출고', 'kind' => '입고'])], ['출고', '입고', null, null, '출고']);
+$blank = fn($id, $d) => ['id' => $id, 'sort' => $id - 1, 'data' => $d + ['sheet' => '출고', 'item' => '상자', 'qty' => 1]];
+$f = BlankFill::find([$blank(1, []), $blank(2, ['date' => '2026-11-02', 'type' => '밀크런', 'kind' => '기타']), $blank(3, ['kind' => '직접']), $blank(4, ['date' => '2026-11-02', 'date_from' => 2]), $blank(5, ['date' => '2026-11-03']), $blank(6, ['sheet' => '입고'])]);
+check('빈칸: 같은 시트의 위 줄 값, 적힌 칸은 그대로, 위 줄이 없으면 비워 둠', array_map(fn($x) => [$x['no'], $x['from'], (array)$x['fill']], $f), [[1, null, []], [3, 2, ['date' => '2026-11-02', 'type' => '밀크런']], [4, 2, ['type' => '밀크런', 'kind' => '기타']], [6, null, []]]);
 $d = StockMoves::daily(10, $r['items']['c:a1']['by'], '2026-11', 30);
 check('전일재고 + 입고 − 출고', [$d[0], $d[1], $d[2], $d[29]], [['2026-11-01', 10, 0, 0, 10], ['2026-11-02', 10, 20, 5, 25], ['2026-11-03', 25, 0, 0, 25], ['2026-11-30', 25, 0, 30, -5]]);
 check('파레트는 날마다 올림, 음수인 날은 0', Calc::dailyPlt($d, 10), 1 + 28 * 3);

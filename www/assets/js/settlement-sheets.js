@@ -261,7 +261,8 @@ function etcSheet(sheet, list) {
 const MOVE = ['입출고비', '컨테이너', '수작업비', '작업비'];
 function moveSheet(sheet, list) {
   const sh = { sheet, widths: [6.5, 10.63, 14, 30, 13, 7, 14, 7, 9, 9, 10.63, 10.63, 10.63, 12, 10.63, 13, 10.63, 12, 13, 1.62, 10.63, 13], heights: [0, 5.1, 20.1, 5.1, 20.1, 20.1], merges: ['A4:J4', 'K4:N4', 'O4:R4', 'S4:S5', 'U4:U5', 'V4:V5'], cells: [], landscape: true, head: 5 };
-  const names = [...new Set([...MOVE, ...list.map(x => x.form || '입출고비')])], last = 5 + Math.max(list.length, names.length + 1, 22), sum = f => list.reduce((n, x) => n + (Number(f(x)) || 0), 0);
+  const fee = x => (x.form || '입출고비') === '입출고비' ? x.fee || '입출고비' : x.form, fees = [...new Set(list.map(fee))].filter(n => /^(입고|출고|입출고)비$/.test(n)).sort((a, b) => '입출'.indexOf(a[0]) - '입출'.indexOf(b[0]) || b.length - a.length);
+  const names = [...new Set([...(fees.length ? fees : ['입출고비']), ...MOVE.slice(1), ...list.map(fee)])], last = 5 + Math.max(list.length, names.length + 1, 22), sum = f => list.reduce((n, x) => n + (Number(f(x)) || 0), 0);
   const name = t => String(t || '').split(' · ').at(-1), work = x => x.works?.length ? PLUS(x, '작업비') : 0, main = x => Number(x.amount) - work(x);
   sh.cells[1] = []; sh.cells[3] = [];
   sh.cells[2] = Object.assign([], Object.fromEntries([1, 9, 10, 14, 18, 19].map(c => [c, box(c === 1 ? '합계' : '', 'yellow')])));
@@ -279,9 +280,9 @@ function moveSheet(sheet, list) {
       const w = x.works || [], unit2 = w.length && w.every(y => y.qty === w[0].qty && y.unit != null) ? w.reduce((a, y) => a + y.unit, 0) : null;
       const plt = x.handling_plt ? x.charge_qty : x.plt, n = x.qty ?? (x.manual ? 1 : plt);
       const money = (to, at, unit, from, v) => { if (unit != null && unit !== '' && Math.abs(Number(line[from === 'J' ? 10 : 9].v) * unit - v) < .01) calc(sh, `${to}${r}`, `${from}${r}*${at}${r}`, v); else put(sh, `${to}${r}`, v); };
-      [r - 5, x.manual ? x.date : REG(x), x.center, x.item, x.type, x.kind, x.note, x.ea, n].forEach((v, i) => set(i + 1, v));
+      [r - 5, x.manual ? x.date : REG(x), x.center, x.item, x.type, x.way || x.kind, x.note, x.ea, n].forEach((v, i) => set(i + 1, v));
       if (plt != null && Number(x.per_plt) > 0 && Math.ceil(Math.round(n / x.per_plt * 1e6) / 1e6) === plt) calc(sh, `J${r}`, `ROUNDUP(I${r}/${Number(x.per_plt)},0)`, plt); else set(10, plt);
-      set(11, x.form || '입출고비'); set(12, x.manual ? '' : name(x.grade)); set(13, x.unit);
+      set(11, fee(x)); set(12, x.manual ? '' : name(x.grade)); set(13, x.unit);
       money('N', 'M', x.unit, x.handling_plt ? 'J' : 'I', main(x));
       if (w.length) {
         set(15, '작업비'); set(16, w.map(y => name(y.label)).join(', ')); set(17, unit2);
@@ -292,7 +293,7 @@ function moveSheet(sheet, list) {
     const k = names[r - 6];
     if (k || r === 6 + names.length) {
       line[21] = box(k || '청구합계', k ? '' : 'yellow', ''); line[22] = box('', k ? '' : 'yellow');
-      if (k) calc(sh, `V${r}`, `SUMIF($K$6:$K$${last},$U${r},$N$6:$N$${last})${k === '작업비' ? `+SUM($R$6:$R$${last})` : ''}`, sum(x => ((x.form || '입출고비') === k ? main(x) : 0) + (k === '작업비' ? work(x) : 0)));
+      if (k) calc(sh, `V${r}`, `SUMIF($K$6:$K$${last},$U${r},$N$6:$N$${last})${k === '작업비' ? `+SUM($R$6:$R$${last})` : ''}`, sum(x => (fee(x) === k ? main(x) : 0) + (k === '작업비' ? work(x) : 0)));
       else calc(sh, `V${r}`, `SUM(V6:V${r - 1})`, sum(x => x.amount));
     }
   }

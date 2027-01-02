@@ -134,6 +134,9 @@ class OriginalController
             Photos::zip($files);
         }
         // 끝까지 보낸 뒤에만 "내려받음"으로 표시 (중간에 끊기면 여기까지 오지 않음)
+        if ($req->get('look')) { // 화면이 합친 칸을 보려고 읽은 것 (백업으로 받은 것이 아님)
+            return;
+        }
         Db::query('UPDATE settlement_originals SET downloaded_at = NOW() WHERE id IN (' . implode(',', array_fill(0, count($list), '?')) . ')', array_column($list, 'id'));
     }
 

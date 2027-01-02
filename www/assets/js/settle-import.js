@@ -225,13 +225,28 @@ function extractDaily(sheet, customer) {
   return { rows, bad, info };
 }
 
+/** 입출고비 시트에서 아래로 합친 칸을 첫 줄의 값으로 채운 줄들 (2027-01-02: 일자·내역을 합쳐 둔 파일). 글자 칸만 채우고 수량·금액은 그대로 둠. 합치지 않은 빈칸은 짐작하지 않음 */
+export function fillMerged(s) {
+  if (s.section !== 'handling' || !s.merges?.length) return s.rows;
+  const text = new Set([...Object.entries(s.cols).filter(([k]) => !NUM.has(k)).map(x => x[1]), s.move_col]), rows = [...s.rows];
+  for (const { top, end, col } of s.merges) {
+    if (top <= s.header || !text.has(col) || !cellText(s.rows[top]?.[col])) continue;
+    for (let i = top + 1; i <= end && i < rows.length; i++) {
+      if (!rows[i].some(c => cellText(c)) || cellText(rows[i][col])) continue; // 빈 줄
+      if (rows[i] === s.rows[i]) rows[i] = [...rows[i]];
+      rows[i][col] = s.rows[top][col];
+    }
+  }
+  return rows;
+}
+
 /* ---------- 입출고비 시트의 입고·출고 (2027-01-02 사용자): 시트마다 입고·출고를 고르고, 섞인 시트는 가르는 열과 값을 고름 ---------- */
-export const MOVES = { in: '입고', out: '출고', both: '입고·출고 함께', none: '입고·출고 아님' };
+export const MOVES = { in: '입고', out: '출고', both: '혼용 (입고·출고 함께)', none: '입고·출고 아님' };
 const wayOf = t => { const s = squash(t).replace(/입[·./,]?출고/g, ''), i = s.includes('입고'), o = s.includes('출고'); return i === o ? '' : i ? '입고' : '출고'; };
 /** 가르는 열에 적힌 값마다 줄 수 [[값, 줄 수], …] */
 export function moveValues(s) {
   const n = {};
-  if (s.move_col != null) for (const r of s.rows.slice(s.header + 1)) { if (s.cols.qty != null && !cellText(r[s.cols.qty]) || r.some(c => TOTAL.test(squash(c)))) continue; const v = cellText(r[s.move_col]); n[v] = (n[v] || 0) + 1; }
+  if (s.move_col != null) for (const r of fillMerged(s).slice(s.header + 1)) { if (s.cols.qty != null && !cellText(r[s.cols.qty]) || r.some(c => TOTAL.test(squash(c)))) continue; const v = cellText(r[s.move_col]); n[v] = (n[v] || 0) + 1; }
   return Object.entries(n).sort((a, b) => b[1] - a[1]);
 }
 /** 값 하나를 입고·출고 가운데 무엇으로 볼지: 고른 것이 먼저, 없으면 값에 적힌 말. 모르면 '' */
@@ -369,7 +384,9 @@ export function extract(sheet, customer = '') {
   if (!sheet.section || sheet.section === 'statement') return { rows, bad };
   if (sheet.daily) return extractDaily(sheet, customer);
   const fields = FIELDS[sheet.section], none = noAmount(sheet);
-  sheet.rows.slice(sheet.header + 1).forEach((cells, i) => {
+  const filled = fillMerged(sheet), lack = [];
+  let merged = 0;
+  filled.slice(sheet.header + 1).forEach((cells, i) => {
     const line = sheet.header + 2 + i, r = { section: sheet.section === 'parcel' && (sheet.returns || isReturnRow(cells)) ? 'return' : sheet.section };
     if (cells.some(c => TOTAL.test(squash(c)))) return;
     const wrong = [];
@@ -402,16 +419,19 @@ export function extract(sheet, customer = '') {
     }
     if (sheet.section === 'handling') {
       const way = { in: '입고', out: '출고', both: sheet.move_col == null ? '' : moveWay(sheet, cellText(cells[sheet.move_col])) }[sheet.move];
+      if (sheet.move === 'both') r.mix = '1'; // 혼용으로 고른 시트는 정산 시트에 입고비·출고비로 나누지 않고 "입출고비"
       if (way) { r.inout = way; if (none && !r.kind) r.kind = way; }
     }
     if (none) r.no_amount = 1;
     for (const [label, raw] of wrong) bad.push(`${sheet.name} ${line}행 ${label}: ${raw}`);
     if (r.amount == null && r.unit != null) r.amount = Math.round(r.unit * (r.qty ?? 1) * (r.rate ?? 1) * 100) / 100;
     r.customer = r.customer || customer;
+    if (sheet.section === 'handling') { if (cells !== sheet.rows[line - 1]) merged++; if (sheet.cols.date != null && !r.date) lack.push(line); }
+    Object.defineProperty(r, 'line', { value: line }); // 엑셀 줄 번호. 서버로는 보내지 않음
     r.sheet = sheet.name; // 세부 정산서를 원래 시트별로 나눔 (12-24 사용자)
     rows.push(r);
   });
-  return { rows, bad };
+  return { rows, bad, merged, lack }; // merged = 합친 칸을 채운 줄 수, lack = 일자가 빈 줄 번호
 }
 
 /** 거래명세표 시트의 공급가 합계: 마지막 "합계" 줄에서 이름표 오른쪽 첫 숫자. 없으면 null */

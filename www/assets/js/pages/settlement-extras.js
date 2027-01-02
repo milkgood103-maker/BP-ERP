@@ -36,7 +36,7 @@ export function chainBox({ host, S, get, chain = [], touched = false, onChange =
     }).join('')}</tbody></table>${chain.length <= MAX ? `<button type="button" class="btn sm" data-tier style="margin-top:8px">${icon.plus}${chain.length}차 협력사 추가</button>` : ''}`;
     host.querySelectorAll('[data-party]').forEach(s => { s.value = chain[s.dataset.party].name; combo(s, { placeholder: '이름을 적어 찾기' }); s.addEventListener('change', () => { chain[s.dataset.party].name = s.value; edited(); }); });
     host.querySelectorAll('[data-price]').forEach(i => commas(i, () => { chain[i.dataset.price].price = digits(i); edited(); }));
-    host.querySelector('[data-tier]')?.addEventListener('click', () => { chain.push(blank()); onChange(); draw(); });
+    host.querySelector('[data-tier]')?.addEventListener('click', () => { const n = usual()[chain.length]?.name; chain.push({ name: n && !chain.some(l => l.name === n) ? n : '', price: 0 }); onChange(); draw(); });
     sum();
   }
   /** 고객사를 바꾸면 그 계약의 구조로. 단가까지 적었으면 업체를 바꾸지 않음 */

@@ -13,6 +13,7 @@ import { bindSuggest, onePlace } from '../address.js';
 import { SHEET, settleSheetScript } from '../settle-sheet-script.js';
 import { stockCard } from './storage-moves.js';
 import { etcCard } from './etc-entry.js';
+import { fillBlanks } from './blank-fill.js';
 
 /** 처리해야 확정할 수 있는 것 */
 const ISSUES = {
@@ -396,8 +397,10 @@ async function upload(page, actions, [customer0, section0]) {
         <td>${p.s.daily ? '<span class="sub">일자별 재고</span>' : I.FIELDS[p.s.section] ? `<button type="button" class="btn sm" data-toggle="${i}">열 지정</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
       ${st.sheets.map((s, i) => I.FIELDS[s.section] && !s.daily ? mapping(s, i, openSheets.has(String(i)) || missing.some(m => m.startsWith(s.name + ':'))) : '').join('')}</section>
       <section class="card"><div class="card-h"><h2>4. 확인하고 정산 만들기</h2></div><div class="card-b">
-        ${unset.length ? `<div class="notice">${esc(unset.join(', '))} 시트가 입고인지 출고인지 위 표에서 골라 주세요. 한 시트에 섞여 있으면 [입고·출고 함께]를 고릅니다.</div>` : ''}
+        ${unset.length ? `<div class="notice">${esc(unset.join(', '))} 시트가 입고인지 출고인지 위 표에서 골라 주세요. 한 시트에 섞여 있으면 [혼용]을 고릅니다. 정산 시트에는 입고는 입고비, 출고는 출고비, 혼용은 입출고비로 나갑니다.</div>` : ''}
         ${vague.map(([n, c]) => `<div class="notice">${esc(n)} 시트에서 입고인지 출고인지 정해지지 않은 줄이 ${won(c)}건 있습니다. 위 표에서 가르는 열과 값을 골라 주세요. 그대로 올리면 입출고비는 계산하지만 보관료의 재고 계산에서는 빠집니다.</div>`).join('')}
+        ${parts.filter(p => p.merged).map(p => `<div class="notice navy">${esc(p.s.name)} 시트에서 엑셀에 합쳐진 칸을 줄마다 채워 읽었습니다(${won(p.merged)}건). 수량과 금액 칸은 채우지 않습니다.</div>`).join('')}
+        ${parts.filter(p => p.lack?.length).map(p => `<div class="notice">${esc(p.s.name)} 시트에 일자가 빈 줄이 ${won(p.lack.length)}건 있습니다(${p.lack.slice(0, 8).join(', ')}${p.lack.length > 8 ? ' …' : ''}행). 합쳐진 칸이 아니라 짐작해 채우지 않았습니다. 파일에 일자와 내역을 적어 다시 고르거나, 정산을 만든 뒤 [빈칸 채우기]에서 위 줄의 값으로 채워 주세요.</div>`).join('')}
         ${same.map(([a, b, n]) => `<div class="notice">${esc(a)} 시트와 ${esc(b)} 시트에 같은 입출고가 ${won(n)}건 있습니다. 둘 다 올리면 두 번 청구되니 한 시트는 [읽지 않음]으로 바꿔 주세요.</div>`).join('')}
         ${lack.length ? `<div class="notice">${esc(lack.map(k => S.sections[k]).join(', '))} 시트를 찾지 못했습니다. 위 표에서 시트의 정산 카테고리를 골라 주세요.</div>` : ''}
         ${stated != null && rows.some(r => !r.no_amount) ? (Math.abs(stated - supply) <= 1 ? `<div class="notice navy">거래명세표 공급가 ${won(stated)}원과 읽은 주문의 합계가 같습니다.</div>` : `<div class="notice">거래명세표 공급가는 ${won(stated)}원, 읽은 주문의 합계는 ${won(supply)}원으로 ${won(stated - supply)}원 다릅니다. 다른 카테고리의 금액이 명세표에 들어 있으면 괜찮습니다. 아니면 빠진 시트나 열이 없는지 확인해 주세요.</div>`) : ''}
@@ -550,17 +553,24 @@ async function detail(page, actions, id, from) {
     </section>
     ${stageCard()}
     ${['srcgone', 'srcchanged', 'tripchanged'].filter(withIssue).map(k => `<div class="notice">${NOTES[k][0]} ${won(withIssue(k))}건: ${NOTES[k][1]}. <button type="button" class="ct-link" data-src="${k}">주문 보기</button></div>`).join('')}
-    ${edit ? sheetBar() : ''}${stockBar(edit)}${edit && s.rows.some(r => r.data.chain) ? `<div class="notice navy">직접 적어 만든 기타 정산입니다. 금액은 건마다 적은 하불 구조와 단가 그대로입니다. <a class="btn sm" href="#/partner-settlements/new/${encodeURIComponent(s.customer_list)}/etc" style="text-decoration:none">항목 추가·고치기</a></div>` : ''}
+    ${edit ? sheetBar() : ''}${stockBar(edit)}${blankBar()}${s.rows.some(r => r.data.chain) ? `<div class="notice navy">직접 적어 만든 기타 정산입니다. 금액은 건마다 적은 계약구조와 단가 그대로입니다. ${edit ? `<a class="btn sm primary" href="#/partner-settlements/new/${encodeURIComponent(s.customer_list)}/etc" style="text-decoration:none;color:#fff">계약구조·금액 고치기</a>` : done ? '계약구조나 금액을 고치려면 먼저 확정을 해제해 주세요.' : ''}</div>` : ''}
     ${done ? '' : guide(edit)}
     ${tabs()}
     ${tab === 'rows' ? rowsCard(edit) : tab === 'pallet' ? (palletRows().length || !moveRows().length ? palletCard(edit) : '') + moveCard(edit) : tab === 'extra' ? extraCard(edit) : matchCard(tab, edit)}`;
     bind(); putSlot();
+    page.querySelector('[data-blanks]')?.addEventListener('click', () => fillBlanks(id, async () => { await load(); draw(); }));
   }
 
   /** 정산을 만든 뒤 구글 시트나 택배사 청구데이터가 달라졌을 때 */
   const fromSheet = () => s.rows.some(r => r.data.shop);
   const sheetGap = () => Object.entries({ new: '새 주문', changed: '바뀐 주문', gone: '시트에서 없어진 주문', bills: '택배사 청구데이터가 올라온 주문' }).filter(([k]) => s.sheet?.[k]).map(([k, l]) => `${l} ${won(s.sheet[k])}건`).join(', ');
   /** 입출고 자료로 만든 보관료: 다시 계산하는 곳과, 만든 뒤 입출고비가 달라졌다는 알림 */
+  const blankRows = () => s.rows.filter(r => r.section === 'handling' && !r.data.date);
+  const halfRows = () => s.rows.filter(r => r.section === 'handling' && r.data.date && r.data.date_from && !r.data.type);
+  const blankBar = () => {
+    const n = blankRows().length, half = n ? 0 : halfRows().length;
+    return !can('settle.edit') || !(n || half) || !s.rows.some(r => r.data.date) ? '' : `<div class="notice">${n ? `일자가 빈 줄이 ${won(n)}건 있습니다. 엑셀에서 여러 줄에 걸쳐 합친 칸이면 내역도 비어 있어 밀크런 작업비가 빠졌을 수 있습니다.` : `일자만 채운 줄이 ${won(half)}건 있습니다. 내역까지 채우면 작업비가 붙을 수 있습니다.`} <button type="button" class="btn sm" data-blanks>빈칸 채우기</button></div>`;
+  };
   const stockBar = edit => {
     if (!s.rows.some(r => r.data.moves)) return '';
     const gaps = s.stock_gaps || [], link = edit ? ` <a class="btn sm" href="#/partner-settlements/new/${encodeURIComponent(s.customer_list)}/storage" data-restock style="text-decoration:none">전월재고·입출고 다시 계산</a>` : '';

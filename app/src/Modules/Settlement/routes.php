@@ -1,5 +1,6 @@
 <?php
 use App\Modules\Settlement\BillSource;
+use App\Modules\Settlement\BlankFill;
 use App\Modules\Settlement\CarrierBillController;
 use App\Modules\Settlement\DocumentController;
 use App\Modules\Settlement\EtcEntry;
@@ -37,6 +38,8 @@ $router->add('POST', "$s/etc", [EtcEntry::class, 'store'], 'settle.edit');
 $router->add('GET', "$s/stock-moves", [StockMoves::class, 'preview'], 'settle.edit');
 $router->add('POST', "$s/stock-moves", [StockMoves::class, 'store'], 'settle.edit');
 $router->add('POST', "$s/{id}/stock-way", [StockMoves::class, 'setWay'], 'settle.edit');
+$router->add('GET', "$s/{id}/blanks", [BlankFill::class, 'show'], 'settle.edit'); // 일자·내역이 빈 줄 채우기
+$router->add('POST', "$s/{id}/blanks", [BlankFill::class, 'save'], 'settle.edit');
 $router->add('GET', "$s/sheet", [SheetSource::class, 'preview'], 'settle.edit');
 $router->add('POST', "$s/sheet", [SheetSource::class, 'make'], 'settle.edit');
 $router->add('POST', "$s/sheet/key", [SheetSource::class, 'newKey'], 'settle.edit'); // 연결은 대표·수석 (컨트롤러에서 확인)

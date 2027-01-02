@@ -59,11 +59,14 @@ export async function readBook(file, limit = Infinity) {
   const out = [];
   for (const s of list.slice(0, limit)) {
     const sx = await get(s.path);
-    if (sx) out.push({ name: s.name, hidden: s.hidden, rows: sheetRows(sx, shared) });
+    if (sx) out.push({ name: s.name, hidden: s.hidden, rows: sheetRows(sx, shared), merges: downMerges(sx) });
   }
   if (!out.length) throw new Error('엑셀 시트를 찾지 못했습니다.');
   return out;
 }
+
+/** 아래로 합친 칸 [{ top, end, col }] (줄·열은 0부터). 첫 줄에만 값이 있으므로 읽는 쪽이 필요하면 채움. 금액·수량은 여러 번 세지 않게 채우지 않음 */
+const downMerges = sx => [...sx.matchAll(/<(?:\w+:)?mergeCell\s[^>]*ref="([A-Z]+)(\d+):[A-Z]+(\d+)"/g)].filter(m => m[2] !== m[3]).map(m => ({ top: m[2] - 1, end: m[3] - 1, col: colIndex(m[1]) }));
 
 function sheetRows(sx, shared) {
   const rows = [];

@@ -24,7 +24,7 @@ use App\Modules\Quote\QuoteController;
 class SettlementController
 {
     public const SECTIONS = ['install' => '설치비', 'parcel' => '택배비', 'return' => '반품비', 'transport' => '운송비', 'storage' => '보관비', 'handling' => '입출고비', 'etc' => '기타 정산', 'labor' => '도급비'];
-    private const TEXT = ['date', 'reg_date', 'order_no', 'order_no2', 'recipient', 'address', 'addr', 'item_code', 'item', 'type', 'order_type', 'status', 'center', 'team', 'from', 'via', 'to', 'ton', 'kind', 'load', 'size', 'note', 'msg', 'memo', 'cod_text', 'set', 'ship', 'grade', 'sheet', 'pay', 'ea', 'inout'];
+    private const TEXT = ['date', 'reg_date', 'order_no', 'order_no2', 'recipient', 'address', 'addr', 'item_code', 'item', 'type', 'order_type', 'status', 'center', 'team', 'from', 'via', 'to', 'ton', 'kind', 'load', 'size', 'note', 'msg', 'memo', 'cod_text', 'set', 'ship', 'grade', 'sheet', 'pay', 'ea', 'inout', 'mix'];
     private const NUM = ['qty', 'rate', 'unit', 'amount', 'cod', 'days', 'ladder', 'lift', 'lower', 'toll', 'region_fee', 'bs', 'other', 'stock', 'per_plt', 'plt', 'no_amount'];
     private const RESOLVE = ['contract', 'real', 'manual', 'exclude'];
     private const MAX_ROWS = 5000;
@@ -1089,6 +1089,27 @@ class SettlementController
         return ['ok' => true];
     }
 
+    /** 확정한 정산의 줄 (확정한 때의 금액 그대로) */
+    public static function frozen(array $s): array
+    {
+        return self::fixed($s, true)[0];
+    }
+
+    /** 확정한 정산에서 고친 줄만 다시 계산해 굳힘. 다른 줄의 금액은 그대로. 트랜잭션 안에서 부름 (BlankFill) @param int[] $ids @return array 고친 뒤의 모든 줄 */
+    public static function refreeze(array $s, array $ids): array
+    {
+        $new = array_intersect_key(array_column(self::evaluate($s)['rows'], null, 'id'), array_flip($ids));
+        if (array_filter($new, fn($r) => $r['calc']['settled'] === null)) {
+            throw HttpException::validation(['rows' => '채운 뒤 금액을 정할 수 없는 줄이 있습니다. 확정을 해제하고 채운 다음, 확인할 주문을 처리해 다시 확정해 주세요.']);
+        }
+        $rows = array_map(fn($r) => $new[$r['id']] ?? $r, self::frozen($s));
+        foreach ($new as $r) {
+            Db::query('UPDATE partner_settlement_rows SET calc = ? WHERE id = ?', [json_encode($r['calc'], JSON_UNESCAPED_UNICODE), $r['id']]);
+        }
+        Db::update('partner_settlements', ['summary' => json_encode(self::summary($rows), JSON_UNESCAPED_UNICODE), 'version' => (int)$s['version'] + 1], (int)$s['id']);
+        return $rows;
+    }
+
     private static function fixed(array $s, bool $withRows = false): array
     {
         $sum = self::json($s['summary']);
@@ -1536,7 +1557,7 @@ class SettlementController
         return $s;
     }
 
-    private static function find(int $id, bool $lock = false): array
+    public static function find(int $id, bool $lock = false): array
     {
         $s = Db::one('SELECT * FROM partner_settlements WHERE id = ?' . ($lock ? ' FOR UPDATE' : ''), [$id]);
         if (!$s) {

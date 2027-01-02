@@ -128,6 +128,10 @@ check('입출고비: 고객명은 납품받는 곳, 고객사는 화주', I.gues
   b.move_map = { 회송: '입고' };
   const again = I.applyConfig([{ name: '입출고', rows: [h, ...mixed] }], I.toConfig([b])).sheets[0];
   check('고른 구분은 양식에 저장', I.extract(again).rows.map(r => r.inout), ['입고', '출고', '입고']);
+  const g = { ...one('출고', [['2026-11-02', '상자', 10, '밀크런'], ['', '봉투', 4, ''], ['', '', '', ''], ['', '끈', 2, '']]), merges: [{ top: 1, end: 3, col: 0 }, { top: 1, end: 3, col: 3 }, { top: 1, end: 2, col: 2 }] };
+  g.cols.type = 3;
+  const x = I.extract(g);
+  check('합쳐진 칸만 채우고 수량은 그대로, 그냥 빈칸은 알림', [x.rows.map(r => [r.date, r.type, r.qty]), x.merged, x.lack], [[['2026-11-02', '밀크런', 10], ['2026-11-02', '밀크런', 4], [undefined, undefined, 2]], 1, [5]]);
   const c = one('입출고', mixed.map(r => r.slice(0, 3)));
   check('모르면 고르게', c.move, undefined);
   const parts = [one('입출고', mixed), one('출고정리', mixed.slice(1, 2))].map(s => ({ s, ...I.extract(s) }));

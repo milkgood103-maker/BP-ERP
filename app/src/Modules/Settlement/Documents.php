@@ -85,6 +85,13 @@ class Documents
         return ['docs' => $docs, 'missing' => $missing];
     }
 
+    /** 입출고비 시트의 구분(입고·출고)과 단가1 이름 (2027-01-02 사용자): 입고로 올리면 입고비, 출고로 올리면 출고비, 혼용이나 모르면 입출고비. 금액은 그대로 */
+    private static function move(array $data, string $file): array
+    {
+        $way = StockMoves::way($data, $file);
+        return ['way' => $way, 'fee' => $way === null || (!empty($data['mix']) && !isset($data['stock_way'])) ? '입출고비' : $way . '비'];
+    }
+
     /**
      * 누가 누구에게 정산하는지의 짝마다 매출·매입 (2027-01-02 사용자). 단계 번호가 아니라 주문마다 실제로 이어진 업체를 따름:
      * 같은 업체 아래에 한진은 3차, 롯데는 4차로 적혀 있어도 둘 다 그 업체가 준 것.
@@ -434,7 +441,7 @@ class Documents
             'settlement_id' => $r['settlement_id'], 'own' => $last, 'claimed' => $claimed, 'group' => $group, 'amount' => $amount, 'items' => $items,
             'cod' => $group === 'install' ? (float)($data['cod'] ?? 0) : 0.0,
             'dup' => !$old || ($r['order_no'] ?? null) === null ? null : implode('|', [$section, Calc::waybill($section, $r['order_no']), Calc::squash(Calc::source($section, $data, true)), Calc::squash(($data['order_type'] ?? '') . '|' . ($data['status'] ?? ''))]),
-            'detail' => (empty($data['chain']) ? [] : ['entry' => 1, 'form' => $data['item']] + array_intersect_key($data, array_flip(['goods', 'remark', 'note']))) + ($section !== 'handling' ? [] : ['handling_plt' => ($calc['qty_unit'] ?? null) === Calc::PER_PLT, 'grade' => $calc['grade'] ?? null, 'note' => $data['note'] ?? (empty($data['free']) ? null : '오출고 회송건'), 'type' => $data['type'] ?? null, 'ea' => $data['ea'] ?? null, 'works' => $parts ? array_map(fn($w, $u) => ['label' => $w['label'], 'qty' => $w['qty'], 'unit' => $u], $calc['works'] ?? [], $level['parts']['work_units'] ?? []) : []])
+            'detail' => (empty($data['chain']) ? [] : ['entry' => 1, 'form' => $data['item']] + array_intersect_key($data, array_flip(['goods', 'remark', 'note']))) + ($section !== 'handling' ? [] : self::move($data, (string)($r['file_name'] ?? '')) + ['handling_plt' => ($calc['qty_unit'] ?? null) === Calc::PER_PLT, 'grade' => $calc['grade'] ?? null, 'note' => $data['note'] ?? (empty($data['free']) ? null : '오출고 회송건'), 'type' => $data['type'] ?? null, 'ea' => $data['ea'] ?? null, 'works' => $parts ? array_map(fn($w, $u) => ['label' => $w['label'], 'qty' => $w['qty'], 'unit' => $u], $calc['works'] ?? [], $level['parts']['work_units'] ?? []) : []])
                 + ($type ? ['size' => $type['type']] : []) + (empty($calc['pallet']['daily']) || !isset($data['daily']) ? [] : ['daily' => $data['daily'], 'factor' => $calc['pallet']['times'] ?? $calc['pallet']['factor'] ?? 1]) + array_intersect_key($data, array_flip(self::DETAIL)) + ['settlement' => $r['settlement_id'], 'form' => $items ? array_key_last($items) : null, 'items' => $items, 'carrier' => $courier,
                 'extra_names' => implode(', ', array_intersect_key(Calc::EXTRAS, $extras)), 'plt' => $calc['pallet']['plt'] ?? null, 'per_plt' => $calc['pallet']['per_plt'] ?? null, 'qty_unit' => $calc['qty_unit'] ?? null] + [
                 'region' => $region ? Calc::REGIONS[$region] : null, 'cod' => $group === 'install' ? ($data['cod'] ?? null) : null, 'extra' => array_sum($extras) ?: null,
