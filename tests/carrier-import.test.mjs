@@ -161,6 +161,8 @@ check('입출고비: 고객명은 납품받는 곳, 고객사는 화주', I.gues
   check('일자를 비운 양식이 맞아도 일자를 읽음', I.extract(I.applyConfig(db2, offd).sheets[0]).rows.map(r => r.date), ['2026-12-02', '2026-12-03']);
   const full = I.setSection({ name: 'S', rows: [dh, ['2026-12-01', '2026-12-02', '2026-12-05', 'O-1', '상자', 40000]] }, 'handling');
   check('배송일이 있으면 그대로, 수량 같은 숫자 열은 날짜로 보지 않음', [full.cols.date, full.day ?? null, I.dayCols(full)], [2, null, [2, 1, 0]]);
+  const both = I.toConfig([{ ...ds, cols: { ...ds.cols, date: 0, reg_date: 0 } }]), kept = I.applyConfig(db2, both).sheets[0];
+  check('양식에 일자 = 주문수집일이면 확정일이 있어도 그대로', [kept.cols.date, kept.cols.reg_date, kept.day ?? null, I.extract(kept).rows.map(r => r.date)], [0, 0, null, ['2026-12-01', '2026-12-01']]);
   check('입고만·출고만 읽는 양식 가르기', [[{ section: 'handling', move: 'in' }], [{ section: 'handling', move: 'in' }, { section: 'handling', move: 'out' }], [{ section: 'parcel' }]].map(sheets => I.formatWay({ sheets })), ['in', '', '']);
   check('채운 줄과 못 채운 줄을 행 번호로', [bx.follow, bx.lack, bx.merged], [[3, 5], [7], 0]);
   const inn = I.setSection({ name: '입고', rows: [['입고예정일', '지점', '품목코드', '품목명', '수량'], ['2026-12-01', '가상지점', 'A', '상자', 1], ['', '', 'B', '봉투', 2], ['2026-12-01', '', 'C', '끈', 3]] }, 'handling');

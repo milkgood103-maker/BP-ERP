@@ -94,7 +94,7 @@ export function etcCard({ box, st, finish }) {
     const m = modal(at != null ? '기타 정산 항목 고치기' : step?.all > 1 ? `기타 정산 항목 확인 (${step.no}/${step.all})` : seed ? '기타 정산 항목 확인' : '기타 정산 항목 추가', `<div class="etc-two"><form class="etc-form">${choose.length ? `<label class="field">직원이 적은 내용에서 고르기<select class="inp" data-choose><option value=""></option>${choose.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select></label>` : ''}${from ? `<div class="etc-from">${from.html}</div>` : ''}<div class="grid g3">${f('item', '내역', 'maxlength="50" list="etc-items" placeholder="고르거나 직접 적기 (예: 패널티, 비품구매)"')}<datalist id="etc-items">${(S.sections.etc?.items || []).map(n => `<option value="${esc(n)}">`).join('')}</datalist>
         ${f('date', '등록일', 'type="date"')}${f('recipient', '고객명', 'maxlength="100"')}${f('goods', '품목명', 'maxlength="200"', ' style="grid-column:span 2"')}${f('qty', '수량', 'inputmode="decimal"')}</div>
       <div class="field">더하기 · 빼기<div class="choice" role="group" aria-label="더하기 빼기"><button type="button" data-sign="plus">더하는 금액</button><button type="button" class="o" data-sign="minus">빼는 금액 (공제)</button></div></div>
-      <div class="field"><b>하불 구조</b><span class="sub">${S.contracts[st.customer]?.etc ? '계약에 정한 기타 정산 기본 구조로' : '계약의 구조로'} 처음 채웁니다. 이 건에 맞게 업체와 단가를 바꾸면 이 건에만 적용되고 계약은 그대로입니다. 없는 단계는 업체와 단가를 모두 비우세요. 고객사에 청구하지 않는 건은 계약사 단가만 비웁니다.</span><div data-chain></div></div>
+      <div class="field"><b>하불 구조</b><span class="sub">${S.contracts[st.customer]?.etc ? '계약에 정한 기타 정산 기본 구조로' : '계약의 구조로'} 처음 채웁니다. 이 건에 맞게 업체와 단가를 바꾸면 이 건에만 적용되고 계약은 그대로입니다. 없는 단계는 업체와 단가를 모두 비우세요. 고객사에 청구하지 않는 건은 계약사 단가만 비웁니다.</span>${noDeal()}<div data-chain></div></div>
       <div class="grid g2">${f('remark', '특이사항 (정산서에 나감)', 'maxlength="200"')}${f('note', '비고 (정산서에 나감)', 'maxlength="200"')}</div></form><div class="etc-rc"><b>영수증 확인</b><div data-rc></div></div></div>`, { wide: true, canClose: () => !busy || confirm('영수증을 올리는 중입니다. 그만두고 닫을까요?'), onClose: shut,
       footer: `<button type="button" class="btn" data-close>닫기</button>${step && step.no < step.all ? '<button type="button" class="btn" data-skip>이 건은 건너뛰기</button>' : ''}<button type="button" class="btn primary" data-ok>${step && step.no < step.all ? '확인하고 다음 건' : '확인'}</button>` });
     m.el.classList.add('etc-pop');
@@ -143,6 +143,8 @@ export function etcCard({ box, st, finish }) {
       dirty = true; ended = true; m.close(); draw(); step?.next();
     };
   }
+  /** 계약이 없으면 계약사를 채울 수 없음. 까닭을 알림 (2027-01-02) */
+  const noDeal = () => S.contracts[st.customer]?.contractor ? '' : `<div class="notice"><div>${esc(st.customer)}은(는) 등록된 계약이 없어 계약사와 하불 구조를 채우지 못했습니다. 아래에서 직접 골라 주세요. <a href="#/contract-new">계약 등록</a>을 하면 다음부터 채워집니다.</div></div>`;
   /** 가져온 건의 원래 내용: 직원이 적은 금액이나 비품의 실제 구매 금액. 견주어 보기만 함 */
   function source(x) {
     const s = x.supply && (r.supplies || []).find(y => y.id === x.supply), e = x.from_extras && r.extras.find(y => y.ids.some(n => x.from_extras.includes(n)));

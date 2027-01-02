@@ -307,6 +307,9 @@ class SettlementController
             'data' => (array)$x['data'], 'calc' => $x['calc'] + ['v' => 1], 'resolve_as' => $x['resolve']], $r['rows']), CarrierBillController::sides())['list'] as $c) {
             $compare[] = array_intersect_key($c, array_flip(['customer', 'party', 'kind', 'against', 'guess', 'no_claim', 'claim', 'amount', 'diff'])) + ['cnt' => count($c['rows'])] + Documents::causes($c['rows'], $c['diff']);
         }
+        // 입출고비는 줄마다 청구하므로 주문건수가 줄 수와 다름. 주문번호·오더번호로 센 주문 수를 따로 보임 (2027-01-02)
+        $orders = self::moveOrders(array_map(fn($x) => ['id' => $x['id'], 'section' => $x['section'], 'customer_name' => $x['customer'], 'data' => (array)$x['data']], $r['rows']));
+        $r['move_orders'] = $orders && !in_array(false, array_column($orders, 1), true) ? count(array_unique(array_column($orders, 0))) : null;
         $r += ['compare' => $compare, 'price_reasons' => Documents::PRICE, 'stock_gaps' => StockMoves::gaps($s['ym'], array_map(fn($x) => ['customer' => $x['customer'], 'data' => (array)$x['data']], $r['rows']))];
         $bills = array_filter(array_column($r['rows'], 'bill_row', 'id'));
         $changes = $bills ? BillSource::changes(array_map(fn($x) => [$x['bill_row'], $x['customer'], $x['section']], array_intersect_key(array_column($r['rows'], null, 'id'), $bills))) : [];

@@ -362,6 +362,16 @@ class ExtraController
             }
             unset($o);
         }
+        // 거래처에 적은 이름이 계약의 이름과 띄어쓰기나 (주)만 다르면 같은 고객사로 봄 (2027-01-02: 기타 정산 창의 계약사가 비어 나옴)
+        $plain = [];
+        foreach ($out as $n => $c) {
+            $plain[Calc::plain((string)$n)] ??= $c;
+        }
+        foreach (SettlementController::customers() as $n) {
+            if (!isset($out[$n]) && isset($plain[Calc::plain($n)])) {
+                $out[$n] = $plain[Calc::plain($n)];
+            }
+        }
         return $out;
     }
 
