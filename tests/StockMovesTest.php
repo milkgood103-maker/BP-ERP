@@ -36,6 +36,14 @@ check('단서가 없으면 파일 이름, 정한 값이 가장 먼저', [StockMo
 $blank = fn($id, $d) => ['id' => $id, 'sort' => $id - 1, 'data' => $d + ['sheet' => '출고', 'item' => '상자', 'qty' => 1]];
 $f = BlankFill::find([$blank(1, []), $blank(2, ['date' => '2026-11-02', 'type' => '밀크런', 'kind' => '기타']), $blank(3, ['kind' => '직접']), $blank(4, ['date' => '2026-11-02', 'date_from' => 2]), $blank(5, ['date' => '2026-11-03']), $blank(6, ['sheet' => '입고'])]);
 check('빈칸: 같은 시트의 위 줄 값, 적힌 칸은 그대로, 위 줄이 없으면 비워 둠', array_map(fn($x) => [$x['no'], $x['from'], (array)$x['fill']], $f), [[1, null, []], [3, 2, ['date' => '2026-11-02', 'type' => '밀크런']], [4, 2, ['type' => '밀크런', 'kind' => '기타']], [6, null, []]]);
+$o = ['date' => '2026-12-01', 'order_no' => 'T1', 'recipient' => '가상매장', 'memo' => '앞문', 'priv' => 'v1:x'];
+$f = BlankFill::find([$blank(1, $o), $blank(2, ['date' => '2026-12-01']), $blank(3, ['date' => '2026-12-01', 'recipient' => '다른매장']), $blank(4, ['recipient' => '셋째매장']), $blank(5, ['date' => '2026-12-02'])]);
+check('빈칸: 이어진 줄만 주문 정보를 모두, 고객명이 적힌 다른 주문은 일자만', array_map(fn($x) => [$x['no'], (array)$x['fill']], $f), [[2, array_diff_key($o, ['date' => 1])], [4, ['date' => '2026-12-01']]]);
+$clean = new ReflectionMethod(App\Modules\Settlement\SettlementController::class, 'clean');
+if (is_file(APP_ROOT . '/config/private_key.php')) {
+    $v = $clean->invoke(null, ['section' => 'handling', 'item' => '상자', 'phone' => '010-0000-1234', 'full' => '가상시 가상구 가상로 1 101동 202호', 'address' => '가상시 가상구 가상로', 'mall' => '가상몰'], 1);
+    check('연락처·전체 주소는 암호문으로, 화면에는 뒤 네 자리', [$v['phone'], str_starts_with($v['priv'], 'v1:'), str_contains(json_encode($v, JSON_UNESCAPED_UNICODE), '202호'), App\Modules\Settlement\SettlementController::openOrder($v)], ['****1234', true, false, ['phone' => '010-0000-1234', 'address' => '가상시 가상구 가상로 1 101동 202호']]);
+}
 $d = StockMoves::daily(10, $r['items']['c:a1']['by'], '2026-11', 30);
 check('전일재고 + 입고 − 출고', [$d[0], $d[1], $d[2], $d[29]], [['2026-11-01', 10, 0, 0, 10], ['2026-11-02', 10, 20, 5, 25], ['2026-11-03', 25, 0, 0, 25], ['2026-11-30', 25, 0, 30, -5]]);
 check('파레트는 날마다 올림, 음수인 날은 0', Calc::dailyPlt($d, 10), 1 + 28 * 3);

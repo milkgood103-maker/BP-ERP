@@ -14,6 +14,11 @@ const MSG = ['msg', '배송메세지', ['배송메세지', '배송메시지', '�
 const REST = ['note', '비고', ['비고', '메모', '특이사항']];
 /** 원자료에 구분 칸이 따로 있을 때. "배송구분" 머리글은 주문상태로 쓰는 업체가 많아 직접 고르게 함 */
 const SPLIT = [['set', '세트구분', ['세트구분', '세트여부']], ['ship', '배송구분(단순배송 등)', ['단순배송여부', '배송방법', '배송유형']], ['grade', '등급구분', ['등급구분']]];
+/** 주문 단위 출고 파일의 칸 (2027-01-02 사용자 "개인정보도 넣어야 해"). 연락처와 상세 주소는 서버에서 암호화해 저장 */
+const ORDER = [['mall', '쇼핑몰', ['쇼핑몰', '쇼핑몰명', '판매처', '구매처']], ['status', '주문상태', ['상태', '주문상태', '배송상태', '출고상태']], ['phone', '연락처', ['연락처', '수취인연락처', '휴대폰번호', '전화번호', '연락처1']], ['address', '주소', ['주소', '수취인주소', '배송지']],
+  ['ship_by', '배송사', ['배송사', '배송업체', '택배사', '운송사']], ['driver', '배송기사', ['배송기사', '배송기사명', '기사명']]];
+/** 받는 분의 것이 아닌 열 */
+const NOT_HIS = { phone: /기사|주문자|구매자|담당|보내는|발송|배송사/, address: /기사|주문자|구매자|담당|보내는|발송|출고지|이메일/, driver: /연락처|전화|휴대폰|메모|번호/ };
 /** 항목별 칸: [열쇠, 이름, 머리글 후보(앞이 먼저), 꼭 필요한지] */
 export const FIELDS = {
   install: [
@@ -27,9 +32,11 @@ export const FIELDS = {
   ],
   transport: [['date', '일자', ['상차일', ...DATE]], ['customer', '고객사명', CUSTOMER], ['ton', '톤수', ['톤급', '톤수', '차량톤수', '차종', '차량']], ['from', '상차지', ['상차지', '출발지']], ['via', '경유지', ['경유지', '경유', '경유1', '경유지1']], ['to', '하차지', ['하차지', '도착지']], ['qty', '대수', ['대수', '회전수']], ['unit', '단가', ['단가']],
     ['amount', '금액', ['운송임', '운송비', '운임', '합계금액', '금액', '합계']], ['other', '추가비', ['추가비', '경유비', '기타비용']], ['note', '비고', NOTE]],
-  handling: [['date', '일자', ['입고일자', '입고일', '출고일', ...DATE]], REG, ['recipient', '고객명', ['고객명', '수화주명', '수하인명', '수취인', '받는분']], ['item_code', '품목코드', ['품목코드', '상품코드']], ['item', '품목명', ['품목명', '품목', '상품명', '제품명', '품명', '자재명']], ['kind', '구분', ['구분']], ['size', '기타', ['CONT/용차크기', '용차크기', '크기', '규격', '사용기준']], ['load', '수작업여부', ['벌크/팔레트', '수작업여부', '벌크', '적재기준']],
-    ['center', '센터·납품처', ['센터명', '센터', '납품처']], ['type', '내역 (쿠팡-밀크런 등)', ['내역', '출고내역', '출고처구분']], ['qty', '수량', ['수량', '주문수량']], ['plt', 'PLT 수량', ['PLT수량', '파렛트수량', '파레트수량', '팔레트수량']], ['per_plt', '1파렛트 적재량', ['적재량']], ['ea', '단위', ['단위']],
-    ['unit', '단가', ['상하차비단가', '단가']], ['amount', '금액', ['합계금액', '금액', '상하차비합계', '합계', '상하차비']], MSG, MEMO, REST,
+  handling: [['date', '일자', ['입고일자', '입고일', '출고일', ...DATE, '입고예정일', '입고예정일자']], ['reg_date', '등록일·주문수집일', ['주문수집일', '주문수집일자', ...REG[2]]], ['fix_date', '확정일', ['확정일', '확정일자', '출고확정일']], ['order_no', '주문번호·오더번호', ['오더번호', '주문번호', '고객사주문번호', '출고번호']],
+    ['recipient', '고객명', ['고객명', '수화주명', '수하인명', '수취인', '받는분']], ['item_code', '품목코드', ['품목코드', '상품코드']], ['item', '품목명', ['품목명', '품목', '상품명', '제품명', '품명', '자재명']], ['kind', '구분', ['구분']], ['size', '기타', ['CONT/용차크기', '용차크기', '크기', '규격', '사용기준']], ['load', '수작업여부', ['벌크/팔레트', '수작업여부', '벌크', '적재기준']],
+    ['center', '센터·납품처', ['센터명', '센터', '납품처', '물류센터', '지점', '지점명', '입고점']], ['type', '내역 (쿠팡-밀크런 등)', ['내역', '출고내역', '출고처구분']], ['qty', '수량', ['수량', '주문수량']], ['plt', 'PLT 수량', ['PLT수량', '파렛트수량', '파레트수량', '팔레트수량']], ['per_plt', '1파렛트 적재량', ['적재량']], ['ea', '단위', ['단위']],
+    ['unit', '단가', ['상하차비단가', '단가']], ['amount', '금액', ['합계금액', '금액', '상하차비합계', '합계', '상하차비']], ['msg', '배송메세지·요구사항', ['요구사항', '고객요구사항', ...MSG[2]]], MEMO, REST,
+    ...ORDER,
     ['customer', '고객사명', CUSTOMER]], // 2027-01-02 사용자: 입출고비의 고객사 칸을 고객명(납품받는 곳)으로. 고객사를 가르는 칸은 맨 뒤에 두고 이름은 모든 자료에서 "고객사명"
   storage: [['center', '센터', ['센터', '센터명', '보관센터', '창고명', '물류센터']], ['date', '입고일', ['입고일', '시작일', ...DATE]], ['customer', '고객사명', CUSTOMER], ['days', '추가 사용일', ['추가사용일', '사용일수', '일수']], ['qty', '평수·파렛트 수', ['사용평수', '평수', 'PLT수량', 'PLT']], ['stock', '재고 수량', ['실사수량', '재고수량', '당월재고', '양품', '수량']], ['per_plt', '1파렛트 적재량', ['적재량']], ['unit', '단가', ['창고비단가', '보관비단가', '보관단가', '단가', '임대료']], ['amount', '금액', ['창고비합계', '보관비합계', '합계금액', '금액', '합계', '창고비', '보관비']], ['item_code', '품목코드', ['품목코드', '상품코드', '코드']], ['item', '구분·품목명', ['구분', '품목명', '품목', '센터', '코드명']], ['note', '비고', NOTE]],
   parcel: [['date', '일자', ['집하일', '발송일', ...DATE]], REG, ['customer', '고객사명', CUSTOMER], ['order_no', '운송장번호', ['운송장번호', '송장번호', '주문번호']], ['recipient', '받는 분', ['수하인명', '고객명', '수취인', '받는분']], ['address', '주소', ['주소', '수하인주소']], ['item_code', '품목코드', ['품목코드', '상품코드']], ['item', '품목명', ['품목명', '상품명', '품목']], ['size', '세변합·운임타입', ['세변합', 'BCR합계', '운임타입']],
@@ -114,13 +121,13 @@ export function guessCols(section, header) {
   for (const test of tests) for (const [key, , words] of FIELDS[section]) {
     if (key in cols) continue;
     for (const w of words.map(squash)) {
-      const i = heads.findIndex((h, j) => h && !used.has(j) && test(h, w));
+      const i = heads.findIndex((h, j) => h && !used.has(j) && test(h, w) && !NOT_HIS[key]?.test(h));
       if (i >= 0) { cols[key] = i; used.add(i); break; }
     }
   }
   if (section === 'handling' && cols.qty == null && cols.plt != null) { cols.qty = cols.plt; delete cols.plt; } // 수량 열이 파레트 수뿐인 파일은 전처럼 그 수량으로
   // 날짜 열이 등록일 하나뿐이면 일자와 등록일에 함께 씀
-  if (FIELDS[section].includes(REG) && cols.date != null && cols.reg_date == null && REG[2].some(w => heads[cols.date].includes(w))) cols.reg_date = cols.date;
+  if (FIELDS[section].some(f => f[0] === 'reg_date') && cols.date != null && cols.reg_date == null && REG[2].some(w => heads[cols.date].includes(w))) cols.reg_date = cols.date;
   return cols;
 }
 
@@ -265,13 +272,37 @@ export function fillMerged(s) {
   return rows;
 }
 
+/** 주문을 가르는 칸과, 이어진 줄에 위 줄 값을 채울 칸. 수량·금액·품목·비고는 채우지 않음 */
+const WHO = ['date', 'reg_date', 'fix_date', 'order_no', 'recipient', 'phone', 'address', 'center'], FILL = [...WHO, 'kind', 'type', 'mall', 'status', 'ship_by', 'driver', 'msg', 'memo'];
+/**
+ * 한 주문에 품목이 여러 줄이면 둘째 줄부터 주문 칸이 비어 있음 (2027-01-02 사용자). 일자·주문번호·수취인·연락처·주소·센터처럼 주문을 가르는 칸이 모두 비고
+ * 품목과 수량만 있으면 바로 위 주문에 이어진 줄로 보고 빈칸을 채움. 그중 하나라도 적혀 있으면 새 주문이라 요구사항 등이 비어 있어도 그대로 둠.
+ * 가르는 칸이 하나뿐이면 짐작하지 않음. → { rows, cont: 이어진 줄, filled: 합친 칸이 아닌데 채운 줄 } (rows 의 순번)
+ */
+export function fillOrders(s) {
+  const rows = [...fillMerged(s)], cont = new Set(), filled = new Set(), has = (r, k) => s.cols[k] != null && cellText(r[s.cols[k]]) !== '';
+  const who = s.section === 'handling' ? [...new Set(WHO.filter(k => s.cols[k] != null).map(k => s.cols[k]))] : [];
+  if (who.length < 2) return { rows, cont, filled };
+  const cols = [...new Set([...FILL.map(k => s.cols[k]), s.move_col])].filter(c => c != null), count = r => who.filter(c => cellText(r[c])).length;
+  let top = null;
+  for (let i = s.header + 1; i < rows.length; i++) {
+    const raw = s.rows[i];
+    if (!raw.some(c => cellText(c)) || raw.some(c => TOTAL.test(squash(c)))) { top = null; continue; }
+    if (count(raw)) { top = count(rows[i]) > 1 ? i : null; continue; }
+    if (top == null || !(has(raw, 'item') || has(raw, 'item_code')) || !(has(raw, 'qty') || has(raw, 'plt'))) continue;
+    cont.add(i);
+    for (const c of cols) if (!cellText(rows[i][c]) && cellText(rows[top][c])) { if (!filled.has(i)) rows[i] = [...rows[i]]; rows[i][c] = rows[top][c]; filled.add(i); }
+  }
+  return { rows, cont, filled };
+}
+
 /* ---------- 입출고비 시트의 입고·출고 (2027-01-02 사용자): 시트마다 입고·출고를 고르고, 섞인 시트는 가르는 열과 값을 고름 ---------- */
 export const MOVES = { in: '입고', out: '출고', both: '혼용 (입고·출고 함께)', none: '입고·출고 아님' };
 export const wayOf = t => { const s = squash(t).replace(/입[·./,]?출고/g, ''), i = s.includes('입고'), o = s.includes('출고'); return i === o ? '' : i ? '입고' : '출고'; };
 /** 가르는 열에 적힌 값마다 줄 수 [[값, 줄 수], …] */
 export function moveValues(s) {
   const n = {};
-  if (s.move_col != null) for (const r of fillMerged(s).slice(s.header + 1)) { if (s.cols.qty != null && !cellText(r[s.cols.qty]) || r.some(c => TOTAL.test(squash(c)))) continue; const v = cellText(r[s.move_col]); n[v] = (n[v] || 0) + 1; }
+  if (s.move_col != null) for (const r of fillOrders(s).rows.slice(s.header + 1)) { if (s.cols.qty != null && !cellText(r[s.cols.qty]) || r.some(c => TOTAL.test(squash(c)))) continue; const v = cellText(r[s.move_col]); n[v] = (n[v] || 0) + 1; }
   return Object.entries(n).sort((a, b) => b[1] - a[1]);
 }
 /** 값 하나를 입고·출고 가운데 무엇으로 볼지: 고른 것이 먼저, 없으면 값에 적힌 말. 모르면 '' */
@@ -394,7 +425,7 @@ export function applyConfig(book, config) {
     }
     if (s.cols.team == null && guess.team != null && !Object.values(s.cols).includes(guess.team)) s.cols.team = guess.team; // 설치팀 칸이 생기기 전 양식 (12-31)
     // 양식에 없던 글자 칸은 머리글로 채움 (2027-01-02: 품목명 열이 없는 입고 파일의 양식이 출고 파일에 맞아 품목명이 빠졌음). 직원이 [없음]으로 둔 칸은 그대로
-    for (const k of c.section === 'handling' ? ['date', 'item', 'item_code', 'size', 'kind', 'note', 'order_no', 'center', 'type', 'qty', 'plt', 'per_plt', 'ea', 'recipient'] : ['item', 'item_code', 'order_no']) if (s.cols[k] == null && guess[k] != null && !(c.off || []).includes(k) && !Object.values(s.cols).includes(guess[k])) s.cols[k] = guess[k];
+    for (const k of c.section === 'handling' ? ['date', 'item', 'item_code', 'size', 'kind', 'note', 'order_no', 'center', 'type', 'qty', 'plt', 'per_plt', 'ea', 'recipient', 'fix_date', ...ORDER.map(f => f[0])] : ['item', 'item_code', 'order_no']) if (s.cols[k] == null && guess[k] != null && !(c.off || []).includes(k) && !Object.values(s.cols).includes(guess[k])) s.cols[k] = guess[k];
     findItem(s);
     if (s.cols.pay == null) setPay(s);
     guessMove(s);
@@ -438,7 +469,7 @@ export function extract(sheet, customer = '') {
   if (!sheet.section || sheet.section === 'statement') return { rows, bad };
   if (sheet.daily) return extractDaily(sheet, customer);
   const fields = FIELDS[sheet.section], none = noAmount(sheet);
-  const filled = fillMerged(sheet), lack = [], skipped = []; // skipped = 읽지 않은 줄 { line, why }. 말없이 빠지지 않게 모두 알림 (2027-01-02)
+  const { rows: filled, cont, filled: auto } = fillOrders(sheet), lack = [], skipped = [], follow = []; // skipped = 읽지 않은 줄 { line, why }. 말없이 빠지지 않게 모두 알림 (2027-01-02)
   let merged = 0;
   filled.slice(sheet.header + 1).forEach((cells, i) => {
     const line = sheet.header + 2 + i, r = { section: sheet.section === 'parcel' && (sheet.returns || isReturnRow(cells)) ? 'return' : sheet.section };
@@ -450,13 +481,14 @@ export function extract(sheet, customer = '') {
       if (col == null) continue;
       const raw = cellText(cells[col]);
       if (raw === '') continue;
-      if (key === 'date' || key === 'reg_date') { const d = cellDate(raw); if (d) r[key] = d; else wrong.push([label, raw]); }
+      if (key === 'date' || key === 'reg_date' || key === 'fix_date') { const d = cellDate(raw); if (d) r[key] = d; else wrong.push([label, raw]); }
       else if (key === 'cod' && cellNum(raw) == null && !/\d/.test(raw)) r.cod_text = mask(raw).slice(0, 50); // 금액 없이 "착불"이라고만 적는 업체
       else if (NUM.has(key)) { const n = cellNum(raw); if (n == null) wrong.push([label, raw]); else r[key] = n; }
       else r[key] = ['msg', 'memo', 'note'].includes(key) ? mask(raw.replace(/\s+/g, ' ')) : key === 'address' ? raw.split(/\s+/).slice(0, 3).join(' ') : raw; // 상세 주소는 서버로 보내지 않음
       if (key === 'address') r.addr = street(raw);
+      if (key === 'address' && sheet.section === 'handling') r.full = raw.replace(/\s+/g, ' ');
     }
-    if (r.order_no && sheet.section === 'install') r.order_no = orderNo(r);
+    if (r.order_no && ['install', 'handling'].includes(sheet.section)) r.order_no = orderNo(r);
     if (r.order_no && FIELDS[sheet.section] === FIELDS.parcel && /^(?!050)\d{4}([- ])\d{4}\1\d{4}$/.test(r.order_no)) r.order_no = r.order_no.replace(/\D/g, ''); // 롯데택배 운송장번호 (Calc::waybill 과 같음)
     if (r.rate > 10) r.rate /= 100; // 100 = 100%
     if (FIELDS[sheet.section] === FIELDS.parcel && r.other != null) { // 금액에는 추가 운임이 들어 있으므로 나눔. 롯데의 사회적합의금은 모든 줄에 있어 정산단가에 둠
@@ -481,12 +513,12 @@ export function extract(sheet, customer = '') {
     for (const [label, raw] of wrong) bad.push(`${sheet.name} ${line}행 ${label}: ${raw}`);
     if (r.amount == null && r.unit != null) r.amount = Math.round(r.unit * (r.qty ?? 1) * (r.rate ?? 1) * 100) / 100;
     r.customer = r.customer || customer;
-    if (sheet.section === 'handling') { if (cells !== sheet.rows[line - 1]) merged++; if (sheet.cols.date != null && !r.date) lack.push(line); }
+    if (sheet.section === 'handling') { if (cont.has(line - 1)) r.cont = '1'; if (auto.has(line - 1)) follow.push(line); else if (cells !== sheet.rows[line - 1]) merged++; if (sheet.cols.date != null && !r.date) lack.push(line); }
     Object.defineProperty(r, 'line', { value: line }); // 엑셀 줄 번호. 서버로는 보내지 않음
     r.sheet = sheet.name; // 세부 정산서를 원래 시트별로 나눔 (12-24 사용자)
     rows.push(r);
   });
-  return { rows, bad, merged, lack, skipped }; // merged = 합친 칸을 채운 줄 수, lack = 일자가 빈 줄 번호
+  return { rows, bad, merged, follow, lack, skipped }; // merged = 합친 칸을 채운 줄 수, follow = 위 주문에 이어져 채운 줄 번호, lack = 일자가 빈 줄 번호
 }
 
 /** 거래명세표 시트의 공급가 합계: 마지막 "합계" 줄에서 이름표 오른쪽 첫 숫자. 없으면 null */

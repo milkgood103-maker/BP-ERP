@@ -10,7 +10,7 @@ use App\Core\HttpException;
 use App\Core\Request;
 
 /**
- * 이미 올린 입출고비 정산에서 일자·내역이 빈 줄을 위 줄의 값으로 채우기 (2027-01-02). 엑셀에서 일자 칸을 여러 줄에 걸쳐 합치면 첫 줄에만 값이 있음.
+ * 이미 올린 입출고비 정산에서 일자·내역·주문 정보가 빈 줄을 위 줄의 값으로 채우기 (2027-01-02). 엑셀에서 일자 칸을 여러 줄에 걸쳐 합치면 첫 줄에만 값이 있음.
  * 어느 줄을 채울지는 직원이 보고 고름. 값은 화면이 보낸 것이 아니라 저장된 위 줄에서 다시 읽음(일자만 직접 고칠 수 있음).
  *  - 일자만: 재고 계산에만 쓰여 금액이 그대로이므로 확정한 정산도 됨
  *  - 내역까지: 밀크런처럼 작업비가 붙어 금액이 달라질 수 있음. 확정한 정산은 확정·확정 해제 권한이 모두 있어야 하고, 채운 줄의 금액만 다시 굳힘
@@ -18,7 +18,10 @@ use App\Core\Request;
 final class BlankFill
 {
     private const DATES = ['date', 'reg_date'];
-    private const KEYS = ['date' => '일자', 'reg_date' => '등록일', 'type' => '내역', 'kind' => '구분', 'center' => '센터·납품처', 'size' => '기타', 'load' => '수작업여부', 'msg' => '배송메세지'];
+    private const KEYS = ['date' => '일자', 'reg_date' => '등록일', 'type' => '내역', 'kind' => '구분', 'center' => '센터·납품처', 'size' => '기타', 'load' => '수작업여부', 'msg' => '배송메세지·요구사항',
+        'fix_date' => '확정일', 'order_no' => '주문번호', 'recipient' => '고객명', 'phone' => '연락처', 'address' => '주소', 'addr' => '주소', 'priv' => '연락처·주소', 'mall' => '쇼핑몰', 'status' => '주문상태', 'ship_by' => '배송사', 'driver' => '배송기사', 'memo' => '기사메모'];
+    /** 주문을 가르는 칸. 일자가 위 줄과 같고 이 칸이 모두 비었는데 위 줄에는 있으면 위 주문에 이어진 줄 (2027-01-02 사용자). 하나라도 적혀 있으면 다른 주문 */
+    private const WHO = ['order_no', 'recipient', 'phone', 'address'];
 
     /** 비어 있는 줄과 채울 값. 위 줄 = 같은 시트에서 바로 위의 일자가 적힌 줄 @param array $rows [{id, sort, data(배열)}] 순서대로 */
     public static function find(array $rows): array
@@ -27,11 +30,16 @@ final class BlankFill
         foreach ($rows as $r) {
             $d = $r['data'];
             $at = ($d['sheet'] ?? '') . '|' . ($d['inout'] ?? '');
-            if (($d['date'] ?? '') !== '' && empty($d['date_from'])) {
+            $from = $top[$at] ?? null;
+            $who = fn(array $x) => array_filter(array_intersect_key($x, array_flip(self::WHO)), fn($v) => $v !== '');
+            $next = $from && ($d['date'] ?? '') === $from['data']['date'] && !$who($d) && $who($from['data']);
+            if (($d['date'] ?? '') !== '' && empty($d['date_from']) && !$next) {
                 $top[$at] = $r;
                 continue;
             }
-            $from = $top[$at] ?? null;
+            if ($from && ($d['date'] ?? '') === '' && $who($d)) { // 일자만 빈 다른 주문: 위 주문의 요구사항 등을 가져오지 않고 일자만
+                $from = ['data' => array_intersect_key($from['data'], array_flip(self::DATES))] + $from;
+            }
             $fill = $from ? array_filter(array_intersect_key($from['data'], self::KEYS), fn($v, $k) => ($d[$k] ?? '') === '' && $v !== '', ARRAY_FILTER_USE_BOTH) : [];
             if (($d['date'] ?? '') !== '' && !$fill) {
                 continue;
@@ -52,7 +60,8 @@ final class BlankFill
         SettlementController::guard();
         $s = Db::one('SELECT id, status, version, original_id, file_name FROM partner_settlements WHERE id = ?', [$req->id()]) ?? throw new HttpException(404, '정산본을 찾을 수 없습니다.');
         $rows = self::rows((int)$s['id']);
-        return ['rows' => self::find(array_map(fn($r) => ['data' => StockMoves::named('handling', (string)$r['customer_name'], $r['data'])] + $r, $rows)), 'status' => $s['status'], 'version' => (int)$s['version'], 'original' => (int)$s['original_id'], 'file' => $s['file_name'],
+        $blank = array_map(fn($b) => ['fill' => (object)array_diff_key((array)$b['fill'], ['priv' => 1, 'addr' => 1])] + $b, self::find(array_map(fn($r) => ['data' => StockMoves::named('handling', (string)$r['customer_name'], $r['data'])] + $r, $rows)));
+        return ['rows' => $blank, 'status' => $s['status'], 'version' => (int)$s['version'], 'original' => (int)$s['original_id'], 'file' => $s['file_name'],
             'order' => array_map(fn($r) => [$r['data']['sheet'] ?? '', $r['data']['item_code'] ?? '', $r['data']['item'] ?? '', $r['data']['qty'] ?? null, (int)$r['id']], $rows), 'keys' => self::KEYS];
     }
 

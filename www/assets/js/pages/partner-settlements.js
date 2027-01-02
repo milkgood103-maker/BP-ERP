@@ -405,6 +405,7 @@ async function upload(page, actions, [customer0, section0]) {
         ${unset.length ? `<div class="notice">${esc(unset.join(', '))} 시트가 입고인지 출고인지 위 표에서 골라 주세요. 한 시트에 섞여 있으면 [혼용]을 고릅니다. 정산 시트에는 입고는 입고비, 출고는 출고비, 혼용은 입출고비로 나갑니다.</div>` : ''}
         ${vague.map(([n, c]) => `<div class="notice">${esc(n)} 시트에서 입고인지 출고인지 정해지지 않은 줄이 ${won(c)}건 있습니다. 위 표에서 가르는 열과 값을 골라 주세요. 그대로 올리면 입출고비는 계산하지만 보관료의 재고 계산에서는 빠집니다.</div>`).join('')}
         ${parts.filter(p => p.merged).map(p => `<div class="notice navy">${esc(p.s.name)} 시트에서 엑셀에 합쳐진 칸을 줄마다 채워 읽었습니다(${won(p.merged)}건). 수량과 금액 칸은 채우지 않습니다.</div>`).join('')}
+        ${parts.filter(p => p.follow?.length).map(p => `<div class="notice navy">${esc(p.s.name)} 시트에서 위 주문에 이어진 줄 ${won(p.follow.length)}건은 일자·고객명·주문번호 같은 주문 정보를 위 줄 값으로 채웠습니다(${p.follow.slice(0, 8).join(', ')}${p.follow.length > 8 ? ' …' : ''}행). 품목·수량·금액·비고는 채우지 않습니다.</div>`).join('')}
         ${parts.filter(p => p.lack?.length).map(p => `<div class="notice">${esc(p.s.name)} 시트에 일자가 빈 줄이 ${won(p.lack.length)}건 있습니다(${p.lack.slice(0, 8).join(', ')}${p.lack.length > 8 ? ' …' : ''}행). 합쳐진 칸이 아니라 짐작해 채우지 않았습니다. 파일에 일자와 내역을 적어 다시 고르거나, 정산을 만든 뒤 [빈칸 채우기]에서 위 줄의 값으로 채워 주세요.</div>`).join('')}
         ${noItem.map(x => `<div class="notice">${esc(x.name)} 시트에 ${x.what} 열이 지정되지 않았거나 비어 있습니다. 파일에 있으면 위의 [열 지정]에서 골라 주세요.${x.both ? ' 품목을 모르면 파레트 수와 재고를 계산할 수 없습니다.' : ''}</div>`).join('')}
         ${skips.map(x => `<div class="notice${x.why === 'total' ? ' navy' : ''}">${esc(x.name)} 시트에서 읽지 않은 줄: ${I.SKIPS[x.why]} ${won(x.list.length)}건 (${lines(x.list)})${x.why === 'total' ? '' : '. 청구할 주문이면 파일이나 열 지정을 고쳐 주세요'}</div>`).join('')}
@@ -573,7 +574,7 @@ async function detail(page, actions, id, from) {
   let jump = null;
   const jumpTo = (k, text) => `<button type="button" class="ct-link" data-jump="${esc(k)}" title="누르면 그 주문으로 이동합니다" style="text-align:left">${text}</button>`;
   /** 안내 이름 → 그 줄들 */
-  const jumpRows = k => k === '일자가 빈 줄' ? blankRows() : k === '일자만 채운 줄' ? halfRows() : k === '지불조건이 없는 주문' ? s.rows.filter(noPay) : s.rows.filter(r => r.section === 'storage' && (r.data.item || r.data.item_code) === k);
+  const jumpRows = k => k === '일자가 빈 줄' ? blankRows() : k === '일자만 채운 줄' ? halfRows() : k === '주문 정보가 빈 줄' ? nextRows() : k === '지불조건이 없는 주문' ? s.rows.filter(noPay) : s.rows.filter(r => r.section === 'storage' && (r.data.item || r.data.item_code) === k);
   function goJump(k, at) {
     const ids = jump?.k === k ? jump.ids : jumpRows(k).map(r => r.id);
     if (!ids.length) return;
@@ -596,9 +597,13 @@ async function detail(page, actions, id, from) {
   const sheetGap = () => Object.entries({ new: '새 주문', changed: '바뀐 주문', gone: '시트에서 없어진 주문', bills: '택배사 청구데이터가 올라온 주문' }).filter(([k]) => s.sheet?.[k]).map(([k, l]) => `${l} ${won(s.sheet[k])}건`).join(', ');
   /** 입출고 자료로 만든 보관료: 다시 계산하는 곳과, 만든 뒤 입출고비가 달라졌다는 알림 */
   const blankRows = () => s.rows.filter(r => r.section === 'handling' && !r.data.date);
+  /** 일자는 있는데 주문번호·고객명이 위 줄에만 있는 줄 (BlankFill::find 와 같은 기준) */
+  const nextRows = () => { const top = {}, who = d => ['order_no', 'recipient', 'phone', 'address'].some(k => d[k]); return s.rows.filter(r => { if (r.section !== 'handling' || !r.data.date) return false; const k = `${r.data.sheet || ''}|${r.data.inout || ''}`, t = top[k]; if (t && !r.data.date_from && t.data.date === r.data.date && !who(r.data) && who(t.data)) return true; if (!r.data.date_from) top[k] = r; return false; }); };
   const halfRows = () => s.rows.filter(r => r.section === 'handling' && r.data.date && r.data.date_from && !r.data.type);
   const blankBar = () => {
     const n = blankRows().length, half = n ? 0 : halfRows().length;
+    const next = n || half ? [] : nextRows();
+    if (can('settle.edit') && next.length) return `<div class="notice">${jumpTo('주문 정보가 빈 줄', `고객명·주문번호가 비어 있어 위 주문에 이어진 것으로 보이는 줄이 ${won(next.length)}건 있습니다.`)} <button type="button" class="btn sm" data-blanks>빈칸 채우기</button></div>`;
     return !can('settle.edit') || !(n || half) || !s.rows.some(r => r.data.date) ? '' : `<div class="notice">${n ? jumpTo('일자가 빈 줄', `일자가 빈 줄이 ${won(n)}건 있습니다. 엑셀에서 여러 줄에 걸쳐 합친 칸이면 내역도 비어 있어 밀크런 작업비가 빠졌을 수 있습니다.`) : jumpTo('일자만 채운 줄', `일자만 채운 줄이 ${won(half)}건 있습니다. 내역까지 채우면 작업비가 붙을 수 있습니다.`)} <button type="button" class="btn sm" data-blanks>빈칸 채우기</button></div>`;
   };
   const stockBar = edit => {
@@ -1172,9 +1177,10 @@ async function detail(page, actions, id, from) {
     const d = r.data, c = r.calc, off = r.resolve === 'exclude';
     const addr = d.addr || d.address ? `<b>${esc(d.addr || d.address)}</b>${d.addr || r.bill_row ? '' : '<div class="sub">번지까지 보려면 파일을 다시 올려 주세요</div>'}` : '<span class="sub">원자료에 주소가 없습니다</span>';
     const memo = MEMO_SECTIONS.includes(r.section) ? [['배송메세지', esc(d.msg || '') || '—'], ['기사메모', esc(d.memo || '') || '—']] : [];
+    const order = r.section !== 'handling' ? [] : [['연락처', esc(d.phone || '')], ...(d.sealed ? [['', '<button type="button" class="btn sm" data-private>연락처·전체 주소 보기</button>']] : []), ['쇼핑몰', esc(d.mall || '')], ['확정일', esc(d.fix_date || '')], ['배송사 · 배송기사', esc([d.ship_by, d.driver].filter(Boolean).join(' · '))], ['센터·납품처', esc(d.center || '')], ['구분 · 내역', esc([d.kind, d.type].filter(Boolean).join(' · '))], ['배송메세지·요구사항', esc(d.msg || '')], ['기사메모', esc(d.memo || '')]];
     const list = [
       ...(r.section === 'transport' || r.section === 'storage' ? [] : [['주소', addr]]), ...(r.section === 'install' ? [['권역', esc(REGIONS[c.region] || '모름')]] : []), ...memo,
-      ...(r.section === 'install' ? [['착불', codText(d)]] : []), ['비고', esc(d.note || '')],
+      ...(r.section === 'install' ? [['착불', codText(d)]] : []), ['비고', esc(d.note || '')], ...order,
       ['주문번호', esc([...new Set([d.order_no, d.order_no2].filter(Boolean))].join(' / '))], ['일자', esc([d.date, d.reg_date && d.reg_date !== d.date && `등록 ${d.reg_date}`].filter(Boolean).join(' · '))],
       ['품목코드', esc(d.item_code || '')], ['품목명', esc([d.item, d.type].filter(Boolean).join(' · '))], ...(isParcel(r) ? [['세변합', r.ptype?.cm != null ? `${r.ptype.cm}cm` : ''], ['운임타입', r.ptype?.type || r.ptype?.need ? typeText(r.ptype) : ''], ['청구율', `${payText(r)}${c.pay?.rate === 0 && c.pay.file ? ` 파일 금액 ${won(Math.round(c.pay.file))}원` : ''}`]] : []), ['수량', d.qty == null ? '' : won(d.qty)], ['주문유형 · 상태', esc(typeOf(r))],
       // 정산등급은 품목마다 고정, 세 구분은 이 주문의 내용으로 정함 (12-24 사용자)
@@ -1183,7 +1189,9 @@ async function detail(page, actions, id, from) {
       ...(c.extras || []).map(e => [`${extraWord()} · ${extraName(e)}`, `${e.claim == null ? '' : isParcel(r) ? `부가합계 ${withVat(e.claim)}원, 공급가액 ${won(Math.round(e.claim))}원 · ` : `원자료 ${won(Math.round(e.claim))}원 · `}${extraRule(r, e)} ${who(e)}<div class="sub">${c.levels.map(l => `${STAGES[l.level].replace(' 협력사', '')} ${extraOf(r, e, l.level) == null ? '모름' : won(extraOf(r, e, l.level))}`).join(' / ')}</div>`]),
       ...c.levels.map(l => [`${STAGES[l.level]} ${esc(l.name)}`, off ? '제외' : l.amount == null ? '모름' : `${won(Math.round(l.amount))}원${isParcel(r) && feeAt(l) && r.resolve !== 'manual' ? ` <span class="sub">단가 ${won(Math.round(l.amount - feeAt(l)))}원 + 기타비용 ${won(Math.round(feeAt(l)))}원</span>` : ''}${l.fee ? ` <span class="sub">설치금액 ${won(Math.round(l.base))}원 − 수수료 ${l.fee_rate}% ${won(Math.round(l.fee))}원</span>` : ''}`]), [isParcel(r) ? '원자료 청구단가' : '원자료 금액', c.claim == null ? '' : `${won(Math.round(c.claim - feeOf(r)))}원${feeOf(r) ? ` · 기타비용 ${won(Math.round(feeOf(r)))}원` : ''}`],
     ].filter(x => x[1]);
-    modal(`순번 ${r.no}${d.recipient ? ` · ${d.recipient}` : ''}`, `<table class="t ps-order"><tbody>${list.map(([k, v]) => `<tr><th style="width:150px;text-align:left">${k}</th><td class="wrap">${v}</td></tr>`).join('')}</tbody></table>`, { footer: '<button type="button" class="btn" data-close>닫기</button>' });
+    const m = modal(`순번 ${r.no}${d.recipient ? ` · ${d.recipient}` : ''}`, `<table class="t ps-order"><tbody>${list.map(([k, v]) => `<tr><th style="width:150px;text-align:left">${k}</th><td class="wrap">${v}</td></tr>`).join('')}</tbody></table>`, { footer: '<button type="button" class="btn" data-close>닫기</button>' });
+    const see = m.el.querySelector('[data-private]');
+    if (see) see.onclick = async () => { see.disabled = true; try { const x = await api(`/partner-settlements/${id}/private`, { method: 'POST', body: { row: r.id } }); see.parentElement.innerHTML = [x.phone, x.address].filter(Boolean).map(v => `<div><b>${esc(v)}</b></div>`).join(''); } catch (err) { see.disabled = false; fail(err); } };
   }
 
   /** 품목 단가 매칭 창에서 배송구분을 판단할 근거: 메모와 청구율 (12-29 사용자). 본체·하체처럼 한 주문의 다른 순번에만 적힌 메모도 보여 줌 */

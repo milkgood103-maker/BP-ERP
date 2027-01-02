@@ -9,6 +9,7 @@ use App\Core\Db;
 use App\Core\HttpException;
 use App\Core\Input;
 use App\Core\Request;
+use App\Modules\Payroll\StaffPrivate;
 use App\Modules\Crew\Fees;
 use App\Modules\Core\CenterController;
 use App\Modules\Quote\QuoteController;
@@ -24,7 +25,9 @@ use App\Modules\Quote\QuoteController;
 class SettlementController
 {
     public const SECTIONS = ['install' => '설치비', 'parcel' => '택배비', 'return' => '반품비', 'transport' => '운송비', 'storage' => '보관비', 'handling' => '입출고비', 'etc' => '기타 정산', 'labor' => '도급비'];
-    private const TEXT = ['date', 'reg_date', 'order_no', 'order_no2', 'recipient', 'address', 'addr', 'item_code', 'item', 'type', 'order_type', 'status', 'center', 'team', 'from', 'via', 'to', 'ton', 'kind', 'load', 'size', 'note', 'msg', 'memo', 'cod_text', 'set', 'ship', 'grade', 'sheet', 'pay', 'ea', 'inout', 'mix'];
+    private const TEXT = ['date', 'reg_date', 'order_no', 'order_no2', 'recipient', 'address', 'addr', 'item_code', 'item', 'type', 'order_type', 'status', 'center', 'team', 'from', 'via', 'to', 'ton', 'kind', 'load', 'size', 'note', 'msg', 'memo', 'cod_text', 'set', 'ship', 'grade', 'sheet', 'pay', 'ea', 'inout', 'mix', 'fix_date', 'mall', 'ship_by', 'driver', 'cont'];
+    /** 입출고비 주문의 연락처·전체 주소를 묶은 암호문의 열쇠 말 (2027-01-02) */
+    private const SEAL = 'settlement_order';
     private const NUM = ['qty', 'rate', 'unit', 'amount', 'cod', 'days', 'ladder', 'lift', 'lower', 'toll', 'region_fee', 'bs', 'other', 'stock', 'per_plt', 'plt', 'no_amount'];
     private const RESOLVE = ['contract', 'real', 'manual', 'exclude'];
     private const MAX_ROWS = 5000;
@@ -276,7 +279,8 @@ class SettlementController
             $p = [];
             foreach ($part as $r) {
                 [$sort, $section, $customer, $data, $billRow] = $r;
-                array_push($p, $id, $sort, $section, $customer, $data['order_no'] ?? null, $billRow, $r[5] ?? null, json_encode((object)$data, JSON_UNESCAPED_UNICODE), ...($sheet ? [$r[6] ?? null] : []));
+                array_push($p, $id, $sort, $section, $customer, $section === 'handling' ? null : $data['order_no'] ?? null, // 입출고비는 한 주문의 품목이 여러 줄이라 주문번호로 중복을 보지 않음
+                     $billRow, $r[5] ?? null, json_encode((object)$data, JSON_UNESCAPED_UNICODE), ...($sheet ? [$r[6] ?? null] : []));
             }
             Db::query('INSERT INTO partner_settlement_rows (settlement_id, sort, section, customer_name, order_no, bill_row_id, dispatch_id, data' . ($sheet ? ', sheet_key' : '') . ') VALUES ' . implode(',', array_fill(0, count($part), $sheet ? '(?,?,?,?,?,?,?,?,?)' : '(?,?,?,?,?,?,?,?)')), $p);
         }
@@ -1317,6 +1321,39 @@ class SettlementController
         return $out;
     }
 
+    /** 받는 분의 연락처와 상세 주소 (2027-01-02 사용자 "개인정보도 넣어야 해"): 화면에는 뒤 네 자리만, 전체는 암호문으로 @return array{phone?:string,priv?:string} */
+    private static function sealOrder(array $r): array
+    {
+        $v = [];
+        foreach (['phone' => [$r['phone'] ?? null, 50], 'address' => [$r['full'] ?? null, 300]] as $k => [$x, $max]) {
+            $v[$k] = is_scalar($x) ? mb_substr(trim(preg_replace('/\s+/u', ' ', (string)$x)), 0, $max) : '';
+        }
+        if (!$v = array_filter($v, 'strlen')) {
+            return [];
+        }
+        $tail = substr(preg_replace('/\D/', '', $v['phone'] ?? ''), -4);
+        return (isset($v['phone']) ? ['phone' => strlen($tail) === 4 ? '****' . $tail : '****'] : []) + ['priv' => StaffPrivate::seal(json_encode($v, JSON_UNESCAPED_UNICODE), self::SEAL)];
+    }
+
+    /** 저장한 연락처와 전체 주소 @return array{phone?:string,address?:string} */
+    public static function openOrder(array $data): array
+    {
+        return isset($data['priv']) ? json_decode((string)StaffPrivate::open($data['priv'], self::SEAL), true) ?: [] : [];
+    }
+
+    /** 주문 한 건의 연락처와 전체 주소. 누가 언제 봤는지 먼저 이력에 남김 (값은 남기지 않음) */
+    public function reveal(Request $req): array
+    {
+        self::guard();
+        $row = (int)($req->input()['row'] ?? 0);
+        $d = self::json(Db::value('SELECT data FROM partner_settlement_rows WHERE id = ? AND settlement_id = ?', [$row, $req->id()]) ?: null);
+        if (!isset($d['priv'])) {
+            throw new HttpException(404, '저장한 연락처나 주소가 없습니다.');
+        }
+        Audit::log('settlement', 'partner_settlement', $req->id(), 'view_private', ['row' => $row]);
+        return self::openOrder($d);
+    }
+
     /** 정산본 한 줄 정리: 아는 칸만. 주소는 권역 확인에 필요한 앞부분만 남김 */
     private static function clean(array $r, int $no): array
     {
@@ -1334,12 +1371,15 @@ class SettlementController
                 $out[$k] = mb_substr($v, 0, $k === 'order_no' ? 100 : ($k === 'msg' || $k === 'memo' ? 500 : 200));
             }
         }
-        if (isset($out['order_no']) && ($r['section'] ?? '') === 'install') {
+        if (($r['section'] ?? '') === 'handling') {
+            $out += self::sealOrder($r);
+        }
+        if (isset($out['order_no']) && in_array($r['section'] ?? '', ['install', 'handling'], true)) {
             $out['order_no'] = self::orderNo($out);
         } elseif (isset($out['order_no'])) {
             $out['order_no'] = Calc::waybill((string)($r['section'] ?? ''), $out['order_no']);
         }
-        foreach (['date', 'reg_date'] as $k) {
+        foreach (['date', 'reg_date', 'fix_date'] as $k) {
             if (isset($out[$k]) && !(preg_match('/^(\d{4})-(\d\d)-(\d\d)$/', $out[$k], $m) && checkdate((int)$m[2], (int)$m[3], (int)$m[1]))) {
                 throw HttpException::validation(['rows' => "{$no}번째 줄의 날짜를 읽지 못했습니다. ({$out[$k]})"]);
             }
@@ -1414,6 +1454,9 @@ class SettlementController
     /** 한 주문을 묶는 열쇠. 주문번호가 없거나 전화번호면 고객명·주소·배송일로. [중복 아님]으로 정한 것은 다른 주문. null = 알 수 없음 */
     public static function orderKey(array $r, array $d): ?string
     {
+        if ($r['section'] === 'handling') { // 입출고비의 건수는 전처럼 줄마다. 주문번호는 보여 주고 찾는 데 씀
+            return null;
+        }
         $dup = isset($d['dup_ok']) ? '|중복 아님' : '';
         if (self::realNo($d)) {
             return "{$r['customer_name']}|" . Calc::waybill($r['section'], (string)$d['order_no']) . $dup;
@@ -1502,6 +1545,9 @@ class SettlementController
         $data = self::json($r['data']);
         if (isset($data['order_no'])) {
             $data['order_no'] = Calc::waybill($r['section'], (string)$data['order_no']);
+        }
+        if (isset($data['priv'])) { // 암호문은 화면으로 보내지 않음
+            $data = ['sealed' => 1] + array_diff_key($data, ['priv' => 1]);
         }
         // 세변합과 운임타입 (12-24 사용자). 롯데는 크기로 타입을 정하고, 다른 택배사는 파일에 적힌 그대로. need = 타입이 있어야 단가를 찾는데 없음
         $type = null;

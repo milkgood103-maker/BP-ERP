@@ -40,6 +40,7 @@ $router->add('POST', "$s/etc", [EtcEntry::class, 'store'], 'settle.edit');
 $router->add('GET', "$s/stock-moves", [StockMoves::class, 'preview'], 'settle.edit');
 $router->add('POST', "$s/stock-moves", [StockMoves::class, 'store'], 'settle.edit');
 $router->add('POST', "$s/{id}/stock-way", [StockMoves::class, 'setWay'], 'settle.edit');
+$router->add('POST', "$s/{id}/private", [SettlementController::class, 'reveal'], 'settle.edit'); // 주문의 연락처·전체 주소. 본 기록이 남음
 $router->add('GET', "$s/{id}/blanks", [BlankFill::class, 'show'], 'settle.edit'); // 일자·내역이 빈 줄 채우기
 $router->add('POST', "$s/{id}/blanks", [BlankFill::class, 'save'], 'settle.edit');
 $router->add('GET', "$s/sheet", [SheetSource::class, 'preview'], 'settle.edit');
