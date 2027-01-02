@@ -707,3 +707,5 @@ body.m [data-contract] .bh { flex-wrap: wrap; } body.m [data-contract] .bh > spa
 /* 고정비 연도별 현황: 달 칸 너비를 같게, 금액 아래 전월 대비 (12-31) */
 .t.fy { table-layout: fixed; min-width: 1402px; } .t.fy td { vertical-align: top; line-height: 20px; } .t.fy td:not(.r) { white-space: normal; overflow-wrap: anywhere; }
 .fy-d { font-size: 12px; line-height: 16px; color: var(--muted); } .fy-d.up { color: #B42318; } .fy-d.down { color: var(--green); }
+/* 추가 정산: 하불 구조의 단계마다 한 줄 (2027-01-02) */
+.ex-lv { height: 32px; line-height: 32px; white-space: nowrap; } .ex-lv .pill { line-height: 1.5; } .t.ex-chain td { padding: 6px 8px; } .t.ex-chain [data-won] { white-space: nowrap; }

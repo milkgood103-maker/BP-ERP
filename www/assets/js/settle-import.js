@@ -1,5 +1,6 @@
 // 협력사 정산본 읽기: 시트마다 무슨 항목인지, 어느 열이 무엇인지 짐작하고 줄로 바꿈 (화면 요소를 쓰지 않는 계산만)
 // 양식이 협력사마다 달라 짐작한 값은 사람이 고칠 수 있고, 고친 지정은 양식으로 저장해 다시 씀 (12-22 사용자)
+import { colName } from './xlsx.js';
 
 export const SECTIONS = { install: '설치비·배송비', transport: '운송비(용차)', handling: '입출고비(상하차)', storage: '보관비(창고)', parcel: '택배비', return: '반품비', etc: '기타 정산', labor: '도급비', statement: '거래명세표(합계 확인용)' };
 
@@ -166,8 +167,64 @@ export function settleMonth(now = Date.now()) {
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - (d.getUTCDate() <= 10 ? 1 : 0), 1)).toISOString().slice(0, 7);
 }
 
+/* ---------- 일별 파레트 보관비 시트 (2027-01-02 사용자): 품목마다 전일재고·입고·출고·당일재고 칸이 옆으로 이어지고 줄은 일자 ---------- */
+/** 이 모양의 시트면 { header, blocks: [{ at, open, in, out, close, won, name, per }], fee }, 아니면 null */
+export function dailySheet(rows) {
+  const header = rows.slice(0, 30).findIndex(r => { const h = r.map(squash); return h.slice(0, 3).some(x => ['일자', '날짜'].includes(x)) && ['전일재고', '입고', '출고', '당일재고'].every(w => h.includes(w)); });
+  if (header < 0) return null;
+  const h = rows[header].map(squash), starts = h.flatMap((x, i) => x === '전일재고' ? [i] : []), date = h.findIndex(x => ['일자', '날짜'].includes(x));
+  /** 머리글 위쪽에서 이름표 바로 아래 칸의 값 */
+  const under = (a, b, test) => { for (let r = 0; r < header - 1; r++) for (let c = a; c < b; c++) if (test(squash(rows[r][c]))) return cellText(rows[r + 1]?.[c]); return ''; };
+  const beside = test => { for (let r = 0; r < header; r++) for (let c = 0; c < starts[0]; c++) if (test(squash(rows[r][c]))) return cellNum(rows[r][c + 1]) || 0; return 0; };
+  const blocks = starts.map((a, i) => {
+    const b = starts[i + 1] ?? Math.max(h.length, a + 7), find = w => { const n = h.slice(a, b).indexOf(w); return n < 0 ? null : a + n; };
+    return { open: a, in: find('입고'), out: find('출고'), close: find('당일재고'), won: find('청구합계'), name: under(a, b, x => x === '품목명'), code: under(a, b, x => x === '품목코드'), per: cellNum(under(a, b, x => x.startsWith('적재량'))) || 0 };
+  }).filter(x => x.in != null && x.out != null && x.close != null);
+  return { header, date, blocks, fee: beside(x => x === '보관료') + beside(x => x === 'plt임대료') };
+}
+/** 같은 파일의 다른 시트에서 품목명 → 품목코드. 이름이 같고 코드가 다르면 넣지 않음 */
+function itemCodes(book) {
+  const out = {};
+  for (const s of book) {
+    const at = s.rows.slice(0, 30).findIndex(r => { const h = r.map(squash); return h.includes('품목코드') && h.includes('품목명'); });
+    if (at < 0) continue;
+    const h = s.rows[at].map(squash), c = h.indexOf('품목코드'), n = h.indexOf('품목명');
+    for (const r of s.rows.slice(at + 1)) { const code = cellText(r[c]), name = squash(r[n]); if (code && code !== '0' && name) out[name] = name in out && out[name] !== code ? '' : code; }
+  }
+  return out;
+}
+/** 일별 시트 → { rows, bad, info: { billed 파일의 청구합계, first, last, breaks 재고가 안 맞는 곳 } } */
+function extractDaily(sheet, customer) {
+  const { header, date, blocks, fee } = sheet.daily, rows = [], bad = [], info = { billed: 0, fee, first: '', last: '', breaks: [] };
+  const body = sheet.rows.slice(header + 1).map(r => ({ r, day: cellDate(r[date]) })).filter(x => x.day).sort((a, b) => a.day < b.day ? -1 : 1);
+  for (const b of blocks) {
+    const name = b.name === '0' ? '' : b.name, daily = [];
+    let billed = 0, plt = 0, was = null;
+    for (const { r, day } of body) {
+      const raw = [b.open, b.in, b.out, b.close].map(c => cellText(r[c])), v = raw.map(x => x === '' ? 0 : cellNum(x));
+      if (raw.every(x => x === '')) continue;
+      if (v.includes(null)) { bad.push(`${sheet.name} ${name} ${day}: ${raw.join(' / ')}`); continue; }
+      if (Math.abs(v[0] + v[1] - v[2] - v[3]) > .005) info.breaks.push(`${name} ${day.slice(5)} 전일 ${v[0]} + 입고 ${v[1]} − 출고 ${v[2]} ≠ 당일 ${v[3]}`);
+      else if (was != null && Math.abs(was - v[0]) > .005) info.breaks.push(`${name} ${day.slice(5)} 전일재고 ${v[0]}, 그 앞날 재고 ${was}`);
+      was = v[3];
+      if (v[3] < 0) info.breaks.push(`${name} ${day.slice(5)} 재고가 ${v[3]}`);
+      daily.push([day, ...v]);
+      if (v[3] > 0 && b.per) plt += Math.ceil(Math.round(v[3] / b.per * 1e6) / 1e6);
+      if (b.won != null) billed += cellNum(r[b.won]) || 0;
+    }
+    if (!daily.some(d => d.slice(1).some(Boolean))) continue; // 안 쓰는 칸, 이 달에 재고가 없던 품목
+    if (!name && !b.code) { bad.push(`${sheet.name} ${colName(b.open)}열 품목명 없음`); continue; }
+    const ratio = fee && plt ? Math.round(billed / (plt * fee) * 1000) / 1000 : 1;
+    rows.push({ section: 'storage', item: name, ...(b.code || sheet.codes?.[squash(name)] ? { item_code: b.code || sheet.codes[squash(name)] } : {}), ...(b.per ? { per_plt: b.per } : {}), stock: daily.at(-1)[4], daily, ...(ratio > 0 && Math.abs(ratio - 1) > .005 ? { factor: ratio } : {}), no_amount: 1, customer, sheet: sheet.name });
+    info.billed += billed;
+    for (const [d] of daily) { if (!info.first || d < info.first) info.first = d; if (d > info.last) info.last = d; }
+  }
+  return { rows, bad, info };
+}
+
 export function setSection(sheet, section) {
-  sheet.section = section; delete sheet.returns;
+  sheet.section = section; delete sheet.returns; delete sheet.daily;
+  if (section === 'storage' && (sheet.daily = dailySheet(sheet.rows) || undefined)) { sheet.header = sheet.daily.header; sheet.cols = {}; return sheet; }
   if (section && section !== 'statement') {
     sheet.header = guessHeader(section, sheet.rows);
     sheet.cols = guessCols(section, sheet.rows[sheet.header]);
@@ -177,23 +234,29 @@ export function setSection(sheet, section) {
 }
 
 /** 파일을 처음 열었을 때 */
-export const guessBook = book => book.map(s => setSection({ ...s }, s.hidden ? '' : guessSection(s.name)));
+export const guessBook = book => {
+  const codes = itemCodes(book), out = book.map(s => setSection({ ...s, codes }, s.hidden ? '' : dailySheet(s.rows) ? 'storage' : guessSection(s.name)));
+  if (out.some(s => s.daily)) out.forEach(s => { if (s.section === 'storage' && !s.daily) setSection(s, ''); }); // 같은 재고를 정리한 다른 시트(재고확인증 등)를 또 읽지 않게
+  return out;
+};
 
 /* ---------- 양식 저장·적용: 열 번호가 아니라 머리글 글자로 기억 (열이 하나 늘어도 찾게). 같은 머리글이 여럿이면 #순서 ---------- */
 const headKeys = row => { const n = {}; return (row || []).map(h => { const s = squash(h); if (!s) return ''; n[s] = (n[s] || 0) + 1; return n[s] > 1 ? `${s}#${n[s]}` : s; }); };
 export function toConfig(sheets) {
   return { sheets: sheets.filter(s => s.section).map(s => {
+    if (s.daily) return { name: s.name, section: s.section, cols: {}, daily: 1 };
     const heads = headKeys(s.rows[s.header]);
     return { name: s.name, section: s.section, cols: Object.fromEntries(Object.entries(s.cols).filter(([, i]) => heads[i]).map(([k, i]) => [k, heads[i]])) };
   }) };
 }
 /** 저장한 양식이 이 파일에 맞으면 지정을 입힌 시트 목록, 아니면 null. 줄이 있는 시트가 하나라도 안 맞으면 맞지 않는 것으로 봄 */
 export function applyConfig(book, config) {
-  const out = book.map(s => ({ ...s, section: '', header: 0, cols: {} }));
+  const codes = itemCodes(book), out = book.map(s => ({ ...s, codes, section: '', header: 0, cols: {} }));
   let hits = 0;
   for (const c of config.sheets || []) {
     const s = out.find(x => squash(x.name) === squash(c.name));
     if (!s || (c.section !== 'statement' && !FIELDS[c.section])) return null;
+    if (c.daily) { setSection(s, c.section); if (!s.daily) return null; hits += 5; continue; }
     s.section = c.section;
     const want = Object.entries(c.cols || {});
     if (c.section === 'statement') continue;
@@ -221,7 +284,7 @@ export function findFormat(book, formats, partner) {
 
 const TOTAL = /^(총|누)?(합계|소계|총계|계)(금액)?$/;
 /** 금액 열도 단가 열도 없는 시트(재고 파일 등): 청구 금액 없이 올리고 계약 단가로 계산 (12-22 사용자) */
-export const noAmount = s => !!FIELDS[s.section] && FIELDS[s.section] !== FIELDS.etc && s.cols.amount == null && s.cols.unit == null;
+export const noAmount = s => !s.daily && !!FIELDS[s.section] && FIELDS[s.section] !== FIELDS.etc && s.cols.amount == null && s.cols.unit == null;
 /** 주문번호로 지정한 열에 전화 번호가 들어 있는지: 적힌 칸의 절반 이상 */
 export function phoneOrders(s) {
   if (s.section !== 'install' || s.cols.order_no == null) return false;
@@ -241,6 +304,7 @@ export const filled = (s, k) => s.cols[k] != null && s.rows.slice(s.header + 1).
 export function extract(sheet, customer = '') {
   const rows = [], bad = [];
   if (!sheet.section || sheet.section === 'statement') return { rows, bad };
+  if (sheet.daily) return extractDaily(sheet, customer);
   const fields = FIELDS[sheet.section], none = noAmount(sheet);
   sheet.rows.slice(sheet.header + 1).forEach((cells, i) => {
     const line = sheet.header + 2 + i, r = { section: sheet.section === 'parcel' && (sheet.returns || isReturnRow(cells)) ? 'return' : sheet.section };

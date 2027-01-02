@@ -347,7 +347,7 @@ class Documents
             'settlement_id' => $r['settlement_id'], 'own' => $last, 'claimed' => $claimed, 'group' => $group, 'amount' => $amount, 'items' => $items,
             'cod' => $group === 'install' ? (float)($data['cod'] ?? 0) : 0.0,
             'dup' => !$old || ($r['order_no'] ?? null) === null ? null : implode('|', [$section, Calc::waybill($section, $r['order_no']), Calc::squash(Calc::source($section, $data, true)), Calc::squash(($data['order_type'] ?? '') . '|' . ($data['status'] ?? ''))]),
-            'detail' => ($type ? ['size' => $type['type']] : []) + array_intersect_key($data, array_flip(self::DETAIL)) + ['settlement' => $r['settlement_id'], 'form' => $items ? array_key_last($items) : null, 'items' => $items, 'carrier' => $courier,
+            'detail' => ($type ? ['size' => $type['type']] : []) + (empty($calc['pallet']['daily']) || !isset($data['daily']) ? [] : ['daily' => $data['daily'], 'factor' => $calc['pallet']['factor'] ?? 1]) + array_intersect_key($data, array_flip(self::DETAIL)) + ['settlement' => $r['settlement_id'], 'form' => $items ? array_key_last($items) : null, 'items' => $items, 'carrier' => $courier,
                 'extra_names' => implode(', ', array_intersect_key(Calc::EXTRAS, $extras)), 'plt' => $calc['pallet']['plt'] ?? null, 'per_plt' => $calc['pallet']['per_plt'] ?? null, 'qty_unit' => $calc['qty_unit'] ?? null] + [
                 'region' => $region ? Calc::REGIONS[$region] : null, 'cod' => $group === 'install' ? ($data['cod'] ?? null) : null, 'extra' => array_sum($extras) ?: null,
                 'unit' => $claimed ? ($data['unit'] ?? null) : (isset($level['unit'], $level['fee_rate']) ? round($level['unit'] * (1 - $level['fee_rate'] / 100), 2) : ($level['unit'] ?? null)), 'rate' => $claimed && !isset($calc['pay']['rate']) ? ($data['rate'] ?? $level['rate'] ?? null) : ($level['rate'] ?? null), 'pay' => $calc['pay']['label'] ?? null,
@@ -377,6 +377,9 @@ class Documents
             }
             if ($r['resolve_as'] === 'exclude') {
                 $excluded++;
+                continue;
+            }
+            if (!empty($r['calc']['pallet']['daily']) && (float)$r['data']['stock'] == 0.0) { // 일별 파레트는 한 달 사이 다 나간 품목도 있음. 재고확인증에는 남은 것만 (사용자 엑셀과 같음)
                 continue;
             }
             $code = trim((string)($r['data']['item_code'] ?? ''));

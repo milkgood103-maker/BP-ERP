@@ -66,5 +66,15 @@ check('정산비고: 적은 줄 그대로, 긴 줄은 여섯 줄 안에서 나�
 const heads = Object.entries({ ...all, install: [s('가', '설치수수료', 1)], parcel: [p('한진택배', 1)], return: [p('한진택배', 1)] }).flatMap(([k, l]) => detailSheets(k, k, l));
 check('세부 시트의 4행 머리글은 모두 위쪽 테두리가 있음', heads.filter(h => h.cells[4].some(c => c && c.s.bd?.[2] !== 't')).map(h => h.sheet), []);
 check('택배비 시트의 칸 이름은 운임타입', at(heads.find(h => h.sheet.startsWith('parcel')), 'J4').v, '운임타입');
+// 일별 파레트 보관비와 기타정산 (2027-01-02 사용자 양식)
+const daily = [['2026-11-01', 0, 100, 0, 100], ['2026-11-02', 100, 0, 1, 99], ['2026-11-04', 90, 0, 90, 0]], dd = (item, more) => ({ item, daily, per_plt: 50, unit: 140, amount: 560, factor: 1, items: { 보관료: 560 }, ...more });
+const ds = detailSheets('storage', '보관비', [dd('가'), dd('나', { factor: 2, amount: 1120 }), dd('다', { amount: 500 }), { item: '직접', manual: 1, amount: 10, items: {} }]), d1 = ds[0], v = (r, c) => d1.cells[r][c];
+check('일별 보관비는 양식이 다른 시트, 나머지는 전과 같은 시트', ds.map(x => [x.sheet, Boolean(x.lead)]), [['보관비1', true], ['보관비2', false]]);
+check('일별: 파레트 수·청구합계·배수·직접 정한 금액', [v(7, 8).v, v(7, 9).v, v(7, 16).v, v(4, 8).v, v(4, 15).v, v(4, 22).v, v(4, 2).v], [2, 280, 560, 560, 1120, 500, 2180]);
+check('일별: 수식. 이어지지 않는 날의 전일재고는 값 그대로', [v(7, 7).fx, v(7, 8).fx, v(7, 9).fx, v(7, 16).fx, v(8, 4).fx, v(10, 4).fx, v(4, 2).fx], ['D7+E7-F7', 'IF(G7>0,ROUNDUP(G7/$I$2,0),0)', 'H7*($B$1+$B$2)', 'O7*($B$1+$B$2)*2', 'G7', null, 'H4+O4+V4']);
+check('단가가 다르면 시트를 나눔', detailSheets('storage', '보관비', [dd('가'), dd('나', { unit: 150 })]).map(x => x.cells[2][2].v), [140, 150]);
+const et = detailSheets('etc', '기타정산', [{ manual: 1, form: '패널티', date: '2026-11-03', recipient: '홍가상', goods: '상자', qty: 2, remark: '파손', note: '비고', amount: 100, items: {} }, { manual: 1, form: '야간비', amount: -30, items: {} }, { form: '기타', item: '검수', date: '2026-11-04', qty: 1, amount: 5, items: {} }])[0];
+check('기타정산: 칸 순서', et.cells[6].slice(1, 10).map(x => x.v), [2, '2026-11-03', '패널티', '홍가상', '상자', 2, '파손', '비고', 100]);
+check('기타정산: 왼쪽 합계 = 항목별 합계, 양식에 없는 항목은 줄을 더함', [et.cells[2][9].v, et.cells[2][12].v, et.cells[14][11].v, et.cells[14][12].v, et.cells[12][12].v, et.cells[5][5].v], [75, 75, '야간비', -30, 5, '검수']);
 console.log(bad ? `실패 ${bad}` : '모두 통과');
 process.exit(bad ? 1 : 0);

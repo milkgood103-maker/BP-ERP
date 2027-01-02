@@ -186,12 +186,12 @@ async function detail(page, actions, key) {
     ...(show.detail ? details() : []),
     ...(show.stock && d.stock.items.length ? [stockSheet({ from: d.from, ym: d.ym, items: d.stock.items })] : []),
   ];
-  const detailList = k => [...(d.details[k] || []), ...d.lines.filter(l => l.section === k).map(l => ({ manual: 1, form: l.item, item: l.item, note: l.note, amount: l.amount, items: { [l.item]: l.amount } }))];
+  const detailList = k => [...(d.details[k] || []), ...d.lines.filter(l => l.section === k).map(l => ({ manual: 1, form: l.item, item: l.item, note: l.note, qty: l.qty, date: l.date, recipient: l.recipient, goods: l.goods, remark: l.remark, amount: l.amount, items: { [l.item]: l.amount } }))];
   /** 카테고리별 세부 정산서. 직접 추가한 항목도 넣어 정산서의 소계와 맞음 */
   function details() {
     return Object.keys(d.form).flatMap(k => {
       const list = detailList(k);
-      return list.length ? detailSheets(k, k === 'etc' ? '기타청구' : d.form[k].label, list) : [];
+      return list.length ? detailSheets(k, k === 'etc' ? '기타정산' : d.form[k].label, list) : [];
     });
   }
   /** limit = 시트마다 보일 쪽 수 */
@@ -210,7 +210,7 @@ async function detail(page, actions, key) {
   function linesCard() {
     const edit = can('settle.edit') && !d.closed;
     if (!edit && !d.lines.length) return '';
-    return `<section class="card no-print"><div class="card-h"><h2>직접 추가한 항목</h2><span class="sub">정산에 없는 관리비, 패널티, 도급비 등을 넣습니다. 이 문서에만 들어갑니다</span></div>
+    return `<section class="card no-print"><div class="card-h"><h2>직접 추가한 항목</h2><span class="sub">정산에 없는 관리비, 패널티, 도급비 등을 넣습니다. 이 문서에만 들어갑니다. 계약사와 협력사에 함께 넣으려면 <a href="#/settlement-extras">추가 정산 관리</a>에서 하불 구조를 정해 등록하세요</span></div>
       ${d.lines.length ? `<div class="scroll-x"><table class="t"><thead><tr><th>구분</th><th>내역</th><th class="r">공급가액</th><th>비고</th>${edit ? '<th></th>' : ''}</tr></thead><tbody>${d.lines.map(l => `<tr><td>${esc(d.form[l.section]?.label || l.section)}</td><td>${esc(l.item)}</td><td class="r">${won(l.amount)}</td><td class="wrap">${esc(l.note || '')}</td>${edit ? `<td><button type="button" class="btn sm warn" data-del="${l.id}" aria-label="${esc(l.item)} 삭제">삭제</button></td>` : ''}</tr>`).join('')}</tbody></table></div>` : ''}
       ${edit ? `<form data-add class="card-b" style="display:flex;flex-flow:row wrap;gap:10px;align-items:flex-end"><label class="field">구분<select class="inp sm" name="section">${Object.entries(d.form).map(([k, f]) => `<option value="${k}"${k === 'etc' ? ' selected' : ''}>${f.label}</option>`).join('')}</select></label>
         <label class="field">내역<input class="inp sm" name="item" list="sd-items" maxlength="50" required><datalist id="sd-items"></datalist></label><label class="field">공급가액 (빼는 금액은 -)<input class="inp sm" name="amount" inputmode="text" required style="text-align:right"></label>

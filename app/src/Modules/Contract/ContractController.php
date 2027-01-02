@@ -42,7 +42,8 @@ class ContractController
         'transport' => [['from', '상차지명', 'text', 'print'], ['via', '경유지명', 'text', 'print']],
         // 센터마다 보관 단가가 다르면 줄을 나눠 적음. 비우면 모든 센터 (12-22 사용자)
         // 반영평수 = 파렛트 1개를 몇 평으로 청구할지 (12-24 사용자, 엑셀 계약단가 "반영평수"). 보관비 정산이 씀
-        'storage' => [['center', '센터', 'text', 'print'], ['area', '반영평수', 'num', 'print']],
+        // 정산방식 = 월말재고(비워 두면) / 일별 파레트: 날마다의 파레트 수 × 하루 단가 (2027-01-02 사용자)
+        'storage' => [['center', '센터', 'text', 'print'], ['method', '정산방식', 'text', 'print'], ['area', '반영평수', 'num', 'print']],
     ];
     /** 하불 단가를 적는 칸 (견적 항목별). 택배비 청구합계는 화면에서 더해서 보여 줌 */
     public const PRICE_KEYS = [
@@ -296,7 +297,7 @@ class ContractController
             $n = 0;
             foreach (Db::all('SELECT section, data, subs FROM contract_items WHERE contract_id = ? ORDER BY section, sort, id', [$same['id']]) as $r) {
                 $data = self::json($r['data']);
-                if (isset($data[self::ADDED]) && in_array($r['section'], $sections, true) && (implode('', array_intersect_key($data, ['center' => 1, 'set' => 1, 'ship' => 1, 'grade' => 1, 'from' => 1, 'via' => 1])) !== '' || !isset($quoted[$r['section']][self::rowKey($r['section'], $data)]))) {
+                if (isset($data[self::ADDED]) && in_array($r['section'], $sections, true) && (implode('', array_intersect_key($data, ['center' => 1, 'method' => 1, 'set' => 1, 'ship' => 1, 'grade' => 1, 'from' => 1, 'via' => 1])) !== '' || !isset($quoted[$r['section']][self::rowKey($r['section'], $data)]))) {
                     unset($data[self::ADDED]);
                     $items[$r['section']][] = ['id' => --$n, 'data' => (object)$data, 'subs' => (object)self::json($r['subs']), 'added' => true];
                 }
@@ -893,7 +894,7 @@ class ContractController
             $defs[$s]['cols'] = array_merge($cols, $defs[$s]['cols']);
         }
         // 반영평수는 단가 바로 앞에 나란히
-        $order = array_flip(['center', 'basis', 'apply', 'area', 'price', 'note']);
+        $order = array_flip(['center', 'method', 'basis', 'apply', 'area', 'price', 'note']);
         usort($defs['storage']['cols'], fn($a, $b) => $order[$a[0]] <=> $order[$b[0]]);
         usort($defs['extra']['cols'], fn($a, $b) => ($b[0] === 'kind') <=> ($a[0] === 'kind')); // 구분 다음에 정산등급
         return $defs;
@@ -913,6 +914,15 @@ class ContractController
     private static function center(string $section, array $data): array
     {
         $key = fn($v) => preg_replace('/\s+/u', '', mb_strtolower((string)$v));
+        if ($section === 'storage' && isset($data['method'])) { // 월말재고는 비워 둔 것과 같으므로 저장하지 않음
+            if (Calc::isDaily($data)) {
+                $data['method'] = Calc::DAILY;
+            } elseif (in_array($key($data['method']), ['', Calc::MONTHLY], true)) {
+                unset($data['method']);
+            } else {
+                throw HttpException::validation(['items' => '보관비의 정산방식은 ' . Calc::MONTHLY . '와 ' . Calc::DAILY . ' 가운데 골라 주세요.']);
+            }
+        }
         if ($section === 'storage' && isset($data['area']) && ($data['area'] <= 0 || $data['area'] > 1000)) {
             throw HttpException::validation(['items' => '보관비의 반영평수는 0보다 크고 1,000 이하인 숫자로 적어 주세요.']);
         }

@@ -121,9 +121,8 @@ const DETAIL = {
   transport: ['운송비', 5, { C: 'date', D: 'from', E: 'via', F: 'to', G: x => x.ton || x.item, H: x => x.amount - (x.extra || 0), I: 'extra_names', J: 'extra', K: 'amount' }, 'HJK'],
   storage: ['보관비', 5, { C: 'item_code', D: 'item', E: 'stock', G: 'per_plt', H: x => x.plt ?? (x.qty_unit === 'PLT' ? x.charge_qty : ''), I: x => !x.qty_unit || x.qty_unit === '평' ? x.charge_qty ?? x.qty : '', J: 'unit', K: 'amount' }, 'EFHIK'],
   handling: ['입출고비', 6, { C: REG, D: 'center', E: 'item', G: one, H: 'load', I: load, J: 'unit', K: x => x.amount - (x.extra || 0), M: 'extra_names', O: 'extra', P: 'extra', Q: 'amount' }, 'KLPQ'],
-  etc: ['기타청구', 5, { C: REG, D: x => x.form || x.item, F: x => x.manual ? x.note : x.item, I: 'amount' }, 'I'],
+  labor: ['기타청구', 5, { C: REG, D: x => x.form || x.item, F: x => x.manual ? x.note : x.item, I: 'amount' }, 'I'],
 };
-DETAIL.labor = DETAIL.etc;
 /** 줄마다 합계금액 = 다른 칸으로 계산되는 식. 값이 식과 다르면(직접 적은 금액 등) 값 그대로 둠 */
 const ROW_SUM = { install: ['W', 'T*U*V+R'], parcel: ['Q', 'K+N+O+P'], return: ['R', 'K+O+P+Q'], transport: ['K', 'H+J'], storage: ['K', 'I*J'], handling: ['Q', 'K+P'] };
 
@@ -152,12 +151,14 @@ export function splitParts(key, list) {
 function sheetsOf(key, label, list) {
   const parts = splitParts(key, list);
   const centers = key === 'storage' && new Set(list.map(x => x.center || '')).size > 1;
-  const sheets = parts.flatMap(({ rows, carrier, source }) => (centers ? groupBy(rows, x => x.center || '') : [['', rows]])
+  // 일별 파레트로 정산한 보관비는 양식이 다르고, 단가 칸이 시트에 하나라 단가마다 따로 (2027-01-02 사용자)
+  const daily = key === 'storage' && list.some(x => x.daily), kind = x => x.daily ? `d${x.unit}` : '';
+  const sheets = (daily ? parts.flatMap(p => groupBy(p.rows, kind).map(([, rows]) => ({ ...p, rows }))) : parts).flatMap(({ rows, carrier, source }) => (centers ? groupBy(rows, x => x.center || '') : [['', rows]])
     .map(([c, some]) => ({ rows: some, source: [parts.length > 1 && !(carrier && !source) ? source || '시트 이름 없음' : '', centers ? c || '센터 없음' : ''].filter(Boolean).join(' · ') })));
   return sheets.map((x, i) => ({ name: sheets.length > 1 ? `${label}${i + 1}` : label, ...x }));
 }
 /** 카테고리 세부 정산서 */
-export const detailSheets = (key, label, list) => sheetsOf(key, label, list).map(p => Object.assign(detail(key, p.name, p.rows), { source: p.source }));
+export const detailSheets = (key, label, list) => sheetsOf(key, label, list).map(p => Object.assign(key === 'etc' ? etcSheet(p.name, p.rows) : p.rows[0]?.daily ? dailySheet(p.name, p.rows) : detail(key, p.name, p.rows), { source: p.source }));
 
 /** 정산서의 청구금액은 세 칸 */
 const COLS = 3;
@@ -193,7 +194,7 @@ function detail(key, sheet, list) {
       if (sums.includes(k)) v = Number(v); // 글자로 두면 엑셀 SUM 이 빼놓음
       row[c].v = v;
       if (['date', 'reg_date', REG].includes(f)) row[c].s.date = 1;
-      if (typeof v === 'number' && !row[c].s.f) row[c].s.f = '#,##0'; // 기타청구의 금액은 양식에 형식이 없음
+      if (typeof v === 'number' && !row[c].s.f) row[c].s.f = '#,##0'; // 기타청구(도급비)의 금액은 양식에 형식이 없음
       if (sums.includes(k)) total[k] = (total[k] || 0) + v;
     }
     if (to) {
@@ -205,6 +206,88 @@ function detail(key, sheet, list) {
   });
   for (const k of sums) calc(sh, `${k}2`, `SUM(${k}${first}:${k}${first + Math.max(list.length, 1) - 1})`, total[k] || 0, { fit: 1 });
   return Object.assign(sh, { landscape: true, head: first - 1 });
+}
+
+const NUM = '_-* #,##0_-;\\-* #,##0_-;_-* \\-_-;_-@_-', FILL = { gray: 'D0CECE', yellow: 'FFF2CC', green: 'E2EFDA', light: 'F2F2F2' };
+/** 글꼴 9, 가운데 맞춤, 얇은 테두리인 칸 (아래 두 양식이 같음) */
+const box = (v, bg, f = NUM, more) => ({ v: v ?? '', s: { sz: 9, bd: 'tttt', h: 'center', f, fit: 1, ...(bg ? { bg: FILL[bg] } : {}), ...more } });
+
+/** 기타정산 (2027-01-02 사용자가 준 양식의 "기타정산" 시트). 오른쪽은 항목별 합계. 양식에 없는 내역은 그 아래에 줄을 더해 왼쪽 합계와 늘 같게 함 */
+const ETC = ['패널티', '관리비', '사고처리', '비품구매', '제품변제', '장비임대료', '인력지원비', '기타', '이월금액'];
+function etcSheet(sheet, list) {
+  const sh = { sheet, widths: [9, 10.63, 10.63, 12.25, 15, 10.63, 20.63, 20.63, 10.63, 1.62, 10.63, 10.63], heights: [0, 5.1, 20.1, 5.1, 20.1], merges: [], cells: [], landscape: true, head: 4 };
+  const names = [...new Set([...ETC, ...list.map(x => x.form || x.item || '기타')])], last = 4 + Math.max(list.length, names.length, 22), end = 4 + names.length;
+  sh.cells[1] = []; sh.cells[3] = [];
+  sh.cells[2] = Object.assign([], { 8: box('합계', 'yellow'), 9: box('', 'yellow'), 11: box('합계', 'yellow'), 12: box('', 'yellow') });
+  sh.cells[4] = [, ...['순번', '등록일', '항목', '고객명', '품목명', '수량', '특이사항', '비고', '청구금액'].map(t => box(t, 'green', '')), , box('항목', 'gray', ''), box('청구금액', 'gray', '')];
+  for (let r = 5; r <= last; r++) {
+    const x = list[r - 5], k = names[r - 5], form = x && (x.form || x.item || '기타');
+    // 파일로 올린 줄은 내용이 항목 이름과 다르면 품목명에 적음
+    sh.cells[r] = [, ...(x ? [r - 4, x.manual ? x.date : REG(x), form, x.recipient, x.manual ? x.goods : x.item !== form ? x.item : '', x.qty, x.remark, x.manual ? x.note : '', Number(x.amount)] : Array(9).fill('')).map((v, i) => box(v, '', [5, 8].includes(i) ? i === 8 ? NUM : '#,##0' : '', i === 1 ? { f: 'yyyy/mm/dd;@', date: 1 } : {}))];
+    if (k) {
+      sh.cells[r][11] = box(k, '', ''); sh.cells[r][12] = box('', '');
+      calc(sh, `L${r}`, `SUMIF($C$5:$C$${last},$K${r},$I$5:$I$${last})`, list.reduce((n, y) => n + ((y.form || y.item || '기타') === k ? Number(y.amount) : 0), 0));
+    }
+    sh.heights[r] = 20.1;
+  }
+  const total = list.reduce((n, x) => n + Number(x.amount), 0);
+  calc(sh, 'I2', `SUM($I$5:$I$${last})`, total); calc(sh, 'L2', `SUM($L$5:$L$${end})`, total);
+  return sh;
+}
+
+/**
+ * 일별 파레트 보관비 (2027-01-02 사용자가 준 양식의 "보관비" 시트): 품목마다 전일재고·입고·출고·당일재고·PLT수량·청구합계 여섯 칸이 옆으로 이어짐.
+ * PLT수량 = 당일재고 ÷ 적재량(올림), 청구합계 = PLT수량 × (PLT임대료 + 보관료). 배수가 있는 품목은 엑셀처럼 식 뒤에 곱함
+ */
+const LEAD = 3, BLOCK = 7, PER_PAGE = 3;
+function dailySheet(sheet, list) {
+  const sh = { sheet, widths: [9.75, 9.63, .87], heights: [0, 20.1, 20.1, 5.1, 20.1, 5.1, 20.1, ...Array(31).fill(20.1)], merges: [], cells: Array.from({ length: 38 }, () => []), landscape: true, lead: LEAD, block: BLOCK, perPage: PER_PAGE };
+  const unit = Number(list[0].unit) || 0, ym = list[0].daily[0][0].slice(0, 7), days = new Date(Number(ym.slice(0, 4)), Number(ym.slice(5)), 0).getDate(), at = (r, c, x) => { sh.cells[r][c] = x; }, D = { f: 'm/d/yyyy', date: 1 };
+  at(1, 1, box('PLT임대료', 'gray')); at(1, 2, box('')); at(2, 1, box('보관료', 'gray')); at(2, 2, box(unit)); at(4, 1, box('청구합계', 'gray')); at(4, 2, box('')); at(6, 1, box('일자', 'light')); at(6, 2, box('청구합계', 'light'));
+  const sum = Array(32).fill(0), heads = [], fixed = [];
+  list.forEach((x, i) => {
+    const c = LEAD + 1 + i * BLOCK, L = k => colName(c + k - 1), per = Number(x.per_plt) || 0, factor = Number(x.factor) || 1, tail = factor === 1 ? '' : `*${factor}`, by = new Map(x.daily.map(d => [d[0], d]));
+    sh.widths.push(8.63, 8.63, 8.63, 8.63, 8.63, 9.25, .87);
+    [['순번', i + 1], ['품목명', x.item || x.item_code || ''], , , , ['적재량/1P당', per || '']].forEach((t, k) => { at(1, c + k, box(t[0], 'yellow')); at(2, c + k, box(t[1])); });
+    for (const k of [2, 3, 4]) { at(1, c + k, box('', 'yellow')); at(2, c + k, box('')); }
+    sh.merges.push(`${L(1)}1:${L(4)}1`, `${L(1)}2:${L(4)}2`, `${L(4)}4:${L(5)}4`);
+    ['합계', '', '', '청구합계', '', ''].forEach((t, k) => at(4, c + k, box(t, 'gray')));
+    ['전일재고', '입고', '출고', '당일재고', 'PLT수량', '청구합계'].forEach((t, k) => at(6, c + k, box(t, 'light')));
+    let total = 0, was = null;
+    for (let d = 1; d <= 31; d++) {
+      const r = 6 + d, v = by.get(`${ym}-${String(d).padStart(2, '0')}`);
+      for (let k = 0; k < 6; k++) at(r, c + k, box(''));
+      if (!v) { was = null; continue; }
+      const [, open, inn, out, close] = v, plt = close > 0 && per ? Math.ceil(Math.round(close / per * 1e6) / 1e6) : 0, won = plt * unit * factor;
+      const set = (k, n, fx) => fx ? calc(sh, `${L(k)}${r}`, fx, n) : put(sh, `${L(k)}${r}`, n);
+      set(0, open, was === open ? `${L(3)}${r - 1}` : ''); // 파일의 재고가 이어지지 않는 날은 적힌 값 그대로
+      set(1, inn); set(2, out);
+      set(3, close, Math.abs(open + inn - out - close) < 1e-6 ? `${L(0)}${r}+${L(1)}${r}-${L(2)}${r}` : '');
+      set(4, plt, per ? `IF(${L(3)}${r}>0,ROUNDUP(${L(3)}${r}/$${L(5)}$2,0),0)` : '');
+      set(5, won, `${L(4)}${r}*($B$1+$B$2)${tail}`);
+      total += won; sum[d] += won; was = close;
+    }
+    calc(sh, `${L(1)}4`, `SUM(${L(1)}7:${L(1)}37)`, x.daily.reduce((n, d) => n + d[2], 0)); calc(sh, `${L(2)}4`, `SUM(${L(2)}7:${L(2)}37)`, x.daily.reduce((n, d) => n + d[3], 0));
+    heads.push(`${L(4)}4`); fixed.push(Math.abs(total - x.amount) >= 1);
+    if (fixed.at(-1)) put(sh, `${L(4)}4`, Number(x.amount)); else calc(sh, `${L(4)}4`, `SUM(${L(5)}7:${L(5)}37)`, total); // 금액을 직접 정한 품목은 그 금액
+  });
+  sh.widths.pop();
+  for (let d = 1; d <= 31; d++) {
+    at(6 + d, 1, box(d <= days ? `${ym}-${String(d).padStart(2, '0')}` : '', '', '', D)); at(6 + d, 2, box(''));
+    if (d <= days) calc(sh, `B${6 + d}`, list.map((_, i) => `${colName(LEAD + i * BLOCK + 5)}${6 + d}`).join('+'), sum[d]);
+  }
+  calc(sh, 'B4', fixed.some(Boolean) ? heads.join('+') : 'SUM($B$7:$B$37)', list.reduce((n, x) => n + Number(x.amount), 0));
+  return sh;
+}
+/** 옆으로 긴 시트를 쪽마다 앞의 세 칸(일자·청구합계)과 품목 몇 개로 나눔 */
+function slices(sh) {
+  const n = Math.ceil((sh.widths.length + 1 - sh.lead) / sh.block), out = [];
+  for (let i = 0; i < n; i += sh.perPage) {
+    const from = sh.lead + i * sh.block, to = Math.min(sh.widths.length, from + sh.perPage * sh.block - 1);
+    const shift = m => { const [r1, c1, r2, c2] = range(m); return c1 > from && c2 <= to ? [`${colName(c1 - from + sh.lead - 1)}${r1}:${colName(c2 - from + sh.lead - 1)}${r2}`] : []; };
+    out.push({ ...sh, widths: [...sh.widths.slice(0, sh.lead), ...sh.widths.slice(from, to)], merges: sh.merges.flatMap(shift), cells: sh.cells.map(r => r && [, ...Array.from({ length: sh.lead }, (_, k) => r[k + 1]), ...Array.from({ length: to - from }, (_, k) => r[from + k + 1])]) });
+  }
+  return out;
 }
 
 /** 재고확인증 (12-22 사용자). 확인일자는 정산월 말일, 확인자는 공급자. 양식처럼 표는 적어도 15줄 */
@@ -278,6 +361,7 @@ const paper = sh => sh.landscape ? [1047, 718] : [718, 1047];
 export function pages(sh, limit = Infinity) {
   const [w, h] = paper(sh), high = (a, b) => { let n = 0; for (let r = a; r <= b; r++) n += Math.round((sh.heights[r] || 20.1) * 4 / 3); return n; }, last = sh.cells.length - 1;
   const fit = Math.min(1, w / sheetWidth(sh));
+  if (sh.lead) { const all = slices(sh); return Object.assign(all.slice(0, limit).map(x => ({ html: table(x), scale: Math.min(w / sheetWidth(all[0]), h / high(1, last), 1), landscape: true })), { total: all.length }); }
   if (!sh.head) return [{ html: table(sh), scale: Math.min(fit, h / high(1, last)), landscape: sh.landscape }];
   const per = Math.max(5, Math.floor((h / fit - high(1, sh.head)) / 27)), out = [];
   for (let r = sh.head + 1; r <= last && out.length < limit; r += per) out.push({ html: table(sh, [r, Math.min(last, r + per - 1)]), scale: fit, landscape: sh.landscape });
@@ -288,5 +372,5 @@ export function pages(sh, limit = Infinity) {
 /** 엑셀 파일용: 날짜는 엑셀 날짜 번호로 */
 export function forExcel(sh) {
   const day = v => Math.round((Date.parse(`${v}T00:00:00Z`) - Date.UTC(1899, 11, 30)) / 864e5);
-  return { ...sh, cells: sh.cells.map(r => r && r.map(c => c && (c.s.date && c.v ? { ...c, v: day(c.v) } : c))), titles: sh.head, name: sh.sheet, last: colName(sh.widths.length - 1) };
+  return { ...sh, ...(sh.lead ? { scale: 70, breaks: slices(sh).slice(1).map((_, i) => sh.lead + (i + 1) * sh.perPage * sh.block) } : {}), cells: sh.cells.map(r => r && r.map(c => c && (c.s.date && c.v ? { ...c, v: day(c.v) } : c))), titles: sh.head, name: sh.sheet, last: colName(sh.widths.length - 1) };
 }

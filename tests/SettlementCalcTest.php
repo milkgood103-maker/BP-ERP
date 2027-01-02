@@ -358,5 +358,19 @@ $r = $fr(['metro' => 13], 'manual', ['manual' => [1, 2, 3]]);
 check('직접 적은 금액에서는 다시 빼지 않음', array_column($r['levels'], 'amount') === [1.0, 2.0, 3.0] && !isset($r['levels'][2]['fee']) && !isset($r['levels'][2]['base']));
 check('설치팀 단계가 없으면 전과 같음', $fr(null, null, [], [])['levels'][2]['amount'] === 160000.0);
 
+// 일별 파레트 보관료 (2027-01-02 사용자): 날마다 재고 ÷ 적재량(올림)을 더함
+$days = [['2026-11-01', 0, 100, 0, 100], ['2026-11-02', 100, 0, 1, 99], ['2026-11-03', 99, 0, 99, 0]];
+$st = fn(array $item, array $row) => Calc::row('storage', $row + ['center' => '가상센터'], null, ['id' => 1, 'contract_name' => '계약물류', 'chains' => ['storage' => ['structure' => 'seq', 'tiers' => ['일차물류']]], 'items' => ['storage' => [['data' => ['basis' => 'PLT', 'price' => 140] + $item, 'subs' => ['price' => [130]]]]]], $none);
+$day = ['method' => '일별 파레트', 'area' => 0.5];
+$r = $st($day, ['item' => '가', 'stock' => 0.0, 'per_plt' => 50, 'daily' => $days, 'no_amount' => 1.0]);
+check('일별 파레트: 2 + 2 + 0 = 4파레트 × 하루 단가, 반영평수는 쓰지 않음', $r['pallet']['plt'] === 4.0 && array_column($r['levels'], 'amount') == [560, 520] && !$r['issues']);
+check('일별 파레트: 청구 배수', array_column($st($day, ['item' => '가', 'stock' => 0.0, 'per_plt' => 50, 'daily' => $days, 'factor' => 2.0, 'no_amount' => 1.0])['levels'], 'amount') == [1120, 1040]);
+check('일별 파레트: 일자별 재고가 없으면 월말 재고로 대신하지 않고 확인', $st($day, ['item' => '가', 'stock' => 100.0, 'per_plt' => 50, 'no_amount' => 1.0])['issues'] === ['daily']);
+check('일별 파레트: 적재량이 없으면 확인', $st($day, ['item' => '가', 'stock' => 100.0, 'daily' => $days, 'no_amount' => 1.0])['issues'] === ['qty']);
+check('월말재고 계약은 일자별 파일이어도 월말 재고로', array_column($st([], ['item' => '가', 'stock' => 99.0, 'per_plt' => 50, 'daily' => $days, 'no_amount' => 1.0])['levels'], 'amount') == [280, 260]);
+// 하불 구조를 정한 추가 정산의 손익: 우리 회사 단계가 매출, 그 아래 첫 다른 업체가 매입
+$sides = fn(array $n, array $o) => array_values(\App\Modules\Profit\ProfitController::sides($n, array_flip($o)));
+check('하불 구조의 매출·매입 단계', [$sides(['가', '나', '다'], []), $sides(['가', '나', '다'], ['나']), $sides(['나', '라', '다'], ['나', '라']), $sides(['가', '나'], ['나'])] === [[0, 1], [1, 2], [0, 2], [1, null]]);
+
 echo $fail ? "실패 $fail\n" : "모두 통과\n";
 exit($fail ? 1 : 0);

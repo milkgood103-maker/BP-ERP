@@ -359,7 +359,7 @@ class Calc
     /** 계약 단가 줄의 이름표. 계약이 새로 바뀌어도 같은 줄을 찾게 번호 대신 내용으로 기억 */
     public static function label(string $section, array $data): string
     {
-        $keys = ['install' => ['settle', 'item', 'spec', 'set', 'ship', 'grade'], 'transport' => ['dest', 'address', 'ton', 'trip'], 'handling' => ['load', 'basis'], 'storage' => ['center', 'basis', 'apply'], 'parcel' => ['settle', 'item', 'size', 'set', 'ship', 'grade'], 'delivery' => ['kind', 'apply'], 'extra' => ['kind', 'settle', 'item', 'floor']][$section] ?? [];
+        $keys = ['install' => ['settle', 'item', 'spec', 'set', 'ship', 'grade'], 'transport' => ['dest', 'address', 'ton', 'trip'], 'handling' => ['load', 'basis'], 'storage' => ['center', 'method', 'basis', 'apply'], 'parcel' => ['settle', 'item', 'size', 'set', 'ship', 'grade'], 'delivery' => ['kind', 'apply'], 'extra' => ['kind', 'settle', 'item', 'floor']][$section] ?? [];
         $out = [];
         foreach ($section === 'transport' ? ['from' => '상차', 'via' => '경유'] : [] as $k => $word) { // 상차지를 적은 줄만 이름표에 붙음 (12-27)
             if (($v = trim((string)($data[$k] ?? ''))) !== '') {
@@ -780,16 +780,43 @@ class Calc
         return !empty($row['no_amount']) && !isset($row['amount']) && !isset($row['unit']);
     }
 
+    /** 계약 보관비의 정산방식 (2027-01-02 사용자). 비워 두면 월말재고로, 예전 계약은 모두 비어 있음 */
+    public const MONTHLY = '월말재고';
+    public const DAILY = '일별 파레트';
+
+    public static function isDaily(array $item): bool
+    {
+        return self::squash($item['method'] ?? '') === self::squash(self::DAILY);
+    }
+
+    /** 재고를 파레트 수로(올림). 적재량을 모르면 null */
+    public static function plt($stock, $per): ?float
+    {
+        return (float)$stock <= 0 ? 0.0 : ((float)$per > 0 ? ceil(round($stock / $per, 6)) : null);
+    }
+
+    /** 일자별 재고 [[일자, 전일재고, 입고, 출고, 당일재고], …] → 날마다의 파레트 수를 더한 값. 자료나 적재량이 없으면 null */
+    public static function dailyPlt(array $daily, $per): ?float
+    {
+        $list = array_map(fn($d) => self::plt($d[4], $per), $daily);
+        return !$list || in_array(null, $list, true) ? null : (float)array_sum($list);
+    }
+
     /**
      * 재고 수량만 있는 보관비 줄의 청구 수량 (12-22 사용자, 엑셀 "보관비(월말)"과 같음):
      *   파렛트 수 = 재고 ÷ 품목의 1파렛트 적재량(올림), 청구 평수 = 파렛트 수 × 파렛트당 평수
      * 파렛트당 평수는 품목에 따로 적은 값이 먼저, 없으면 계약 단가 줄의 반영평수 (12-24 사용자)
      * 계약 사용기준이 PLT 면 파렛트 수, 개·박스면 재고 그대로, 그 밖은 평수로 봄.
      * 재고와 적재 기준으로 계산한 값이 먼저이고(12-22 사용자), 계산할 수 없을 때만 적혀 있는 qty 를 씀
+     * 정산방식이 일별 파레트면(2027-01-02 사용자): 날마다 재고 ÷ 적재량(올림)을 더한 파레트 수 × 품목의 청구 배수. 단가는 1파레트 하루. 평수와 월말 재고는 쓰지 않음
      * @return array{qty:?float,unit:string,plt:?float,auto:bool}
      */
     public static function storageQty(array $row, array $item): array
     {
+        if (self::isDaily($item)) {
+            $plt = self::dailyPlt($row['daily'] ?? [], $row['per_plt'] ?? 0);
+            return ['qty' => $plt === null ? null : round($plt * ((float)($row['factor'] ?? 0) ?: 1), 3), 'unit' => '파레트', 'plt' => $plt, 'auto' => $plt !== null];
+        }
         $text = self::squash(($item['basis'] ?? '') . ($item['apply'] ?? ''));
         $area = str_contains($text, '평');
         $unit = !$area && preg_match('/plt|파렛|파레|팔레/u', $text) ? 'PLT' : (!$area && preg_match('/개(?!월)|ea|박스|box/u', $text) ? '개' : '평');
@@ -939,8 +966,11 @@ class Calc
                 $q = self::storageQty($row, $it['data']);
                 $out['qty'] = $row['qty'] = $q['qty'];
                 $out['qty_unit'] = $q['unit'];
-                $out['pallet'] = ['plt' => $q['plt'], 'per_plt' => $row['per_plt'] ?? null, 'area' => $row['area'] ?? null, 'contract_area' => $it['data']['area'] ?? null, 'auto' => $q['auto']];
-                if ($row['qty'] === null || (isset($row['stock']) && !$q['auto'])) { // 재고가 있는데 적재 기준이 없으면 적힌 수량이 있어도 확인
+                $out['pallet'] = ['plt' => $q['plt'], 'per_plt' => $row['per_plt'] ?? null, 'area' => $row['area'] ?? null, 'contract_area' => $it['data']['area'] ?? null, 'auto' => $q['auto']]
+                    + (self::isDaily($it['data']) ? ['daily' => true, 'factor' => $row['factor'] ?? null] : []);
+                if (self::isDaily($it['data']) && empty($row['daily'])) { // 월말 재고만 있는 파일로는 일별로 계산할 수 없음
+                    $out['issues'][] = 'daily';
+                } elseif ($row['qty'] === null || (isset($row['stock']) && !$q['auto'])) { // 재고가 있는데 적재 기준이 없으면 적힌 수량이 있어도 확인
                     $out['issues'][] = 'qty';
                 }
             }

@@ -103,4 +103,14 @@ check('화면에는 신용으로', [['발지신용'], ['발지 신용'], ['CD', 
 check('신용·착불이 없는 파일은 비워 둠', settled(hanjin).pay ?? null, null);
 check('머리글로 아는 택배사', [['사합비', '배송집배점'], ['집하점소', '배달점소'], ['ISD번호'], ['운송장번호']].map(I.courierByHeads), ['한진택배', '롯데택배', '한진택배', '']);
 check('정산월: 10일까지 전월, 11일부터 당월 (한국 시간)', ['2026-12-10T14:59Z', '2026-12-10T15:00Z', '2027-01-10T03:00Z', '2026-12-31T15:00Z', '2027-01-11T03:00Z'].map(x => I.settleMonth(Date.parse(x))), ['2026-11', '2026-12', '2026-12', '2026-12', '2027-01']);
+// 일별 파레트 보관비 시트 (2027-01-02)
+const block = (n, per, rows) => [['순번', '품목명', '', '', '', '적재량/1P당', ''], [n, n === 3 ? '' : `품목${n}`, '', '', '', per, ''], [], [], [], ['전일재고', '입고', '출고', '당일재고', 'PLT수량', '청구합계', ''], ...rows.map(r => [...r, ''])];
+const side = [['PLT임대료', ''], ['보관료', 100], [], [], [], ['일자', '청구합계'], ['2026-11-01', ''], ['2026-11-02', '']].map(r => [...r, ...Array(3 - r.length).fill('')]);
+const blocks = [block(1, 10, [[0, 15, 0, 15, 2, 200], [15, 0, 5, 10, 1, 100]]), block(2, 10, [[5, 0, 0, 5, 1, 200], [4, 0, 4, 0, 0, 0]]), block(3, '', [[0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0]])];
+const db = [{ name: '보관비', rows: side.map((r, i) => [...r, ...blocks.flatMap(b => b[i].length ? b[i] : Array(7).fill(''))]) }, { name: '재고확인증', rows: [['품목코드', '품목명'], ['A-1', '품목1']] }];
+const dg = I.guessBook(db), de = I.extract(dg[0], '가상');
+check('일별 시트를 알아보고 다른 재고 시트는 읽지 않음', dg.map(s => [s.section, Boolean(s.daily)]), [['storage', true], ['', false]]);
+check('일별 재고 읽기: 코드, 월말 재고, 배수', de.rows.map(r => [r.item, r.item_code, r.per_plt, r.stock, r.daily.length, r.factor]), [['품목1', 'A-1', 10, 10, 2, undefined], ['품목2', undefined, 10, 0, 2, 2]]);
+check('일별 재고가 이어지지 않는 곳', [de.info.billed, de.info.breaks.length, de.bad.length], [500, 1, 0]);
+check('일별 양식을 저장했다 다시 씀', I.applyConfig(db, I.toConfig(dg))?.sheets.map(s => Boolean(s.daily)), [true, false]);
 process.exit(bad ? 1 : 0);

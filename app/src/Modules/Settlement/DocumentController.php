@@ -132,7 +132,9 @@ class DocumentController
         $d = $docs[Documents::key($customer, $party, $role)] ?? self::blank($customer, $party, $role);
         $args = [$ym, $customer, $party, $role];
         $where = 'ym = ? AND customer_name = ? AND party_name = ? AND party_role = ?';
-        $lines = array_map(fn($l) => ['id' => (int)$l['id'], 'section' => $l['section'], 'item' => $l['item'], 'amount' => (float)$l['amount'], 'note' => $l['note']], Db::all("SELECT * FROM settlement_doc_lines WHERE $where ORDER BY id", $args));
+        $lines = array_map(fn($l) => ['id' => (int)$l['id'], 'section' => $l['section'], 'item' => $l['item'], 'amount' => (float)$l['amount'], 'note' => $l['note'],
+            'qty' => $l['qty'] === null ? null : (float)$l['qty'], 'date' => $l['item_date'], 'recipient' => $l['recipient'], 'goods' => $l['goods'], 'remark' => $l['remark']], // 추가 정산에서 넣은 줄이면 기타정산 시트에 나가는 칸 (198)
+            Db::all("SELECT l.*, e.qty, e.item_date, e.recipient, e.goods, e.remark FROM settlement_doc_lines l LEFT JOIN settlement_extras e ON e.line_id = l.id WHERE l." . str_replace(' AND ', ' AND l.', $where) . ' ORDER BY l.id', $args));
         $from = self::company($party);
         $to = $role === 'customer' ? [self::company($customer)] : array_map([self::class, 'company'], $d['payers']);
         $mail = $role === 'customer' ? $to[0] : $from; // 고객사 문서는 고객사에게, 협력사 정산서는 그 협력사에게
@@ -365,6 +367,7 @@ class DocumentController
             Db::value('SELECT category FROM partner_settlements LIMIT 1'); // 054
             Db::value('SELECT vat_in FROM partner_settlements LIMIT 1'); // 119
             Db::value('SELECT 1 FROM settlement_doc_memos LIMIT 1'); // 126
+            Db::value('SELECT chain_id FROM settlement_extras LIMIT 1'); // 198
         } catch (\PDOException $e) {
             if (in_array($e->getCode(), ['42S02', '42S22'], true)) {
                 throw new HttpException(409, '프로그램 업데이트(setup.php)를 마친 뒤 쓸 수 있습니다.');

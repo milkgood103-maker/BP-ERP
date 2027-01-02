@@ -240,17 +240,7 @@ class ProfitController
                 $buys[] = $r;
                 continue;
             }
-            $i = 0;
-            foreach ($levels as $n => $l) {
-                if (isset($ours[Settle::plain($l['name'])])) {
-                    $i = $n;
-                    break;
-                }
-            }
-            $j = $i + 1;
-            while (isset($levels[$j]) && (isset($ours[Settle::plain($levels[$j]['name'])]) || Settle::plain($levels[$j]['name']) === Settle::plain($levels[$i]['name']))) {
-                $j++;
-            }
+            ['sale' => $i, 'buy' => $j] = self::sides(array_column($levels, 'name'), $ours);
             $one = function (int $n) use ($r, $levels): array {
                 $l = $levels[$n];
                 if (!isset($r['calc']['v']) && $n < count($levels) - 1) { // 예전 줄은 마지막 단계만 settled 로 읽으므로
@@ -261,7 +251,7 @@ class ProfitController
                 return $r;
             };
             $sales[] = $one($i);
-            if (isset($levels[$j])) {
+            if ($j !== null) {
                 $buys[] = $one($j);
                 $paid[$key][Settle::plain($levels[$j]['name'])] = true;
             }
@@ -278,7 +268,20 @@ class ProfitController
         }
         // 정산서에 직접 더한 항목 (추가 정산·귀책 공제 포함)
         $below = 0;
-        foreach (Db::all('SELECT customer_name, party_name, party_role, section, SUM(amount) AS won FROM settlement_doc_lines WHERE ym = ? GROUP BY customer_name, party_name, party_role, section', [$ym]) as $l) {
+        $chains = [];
+        foreach (Db::all('SELECT e.chain_id, e.customer_name, e.party_name, e.section, l.amount AS won FROM settlement_extras e LEFT JOIN settlement_doc_lines l ON l.id = e.line_id WHERE e.ym = ? AND e.chain_id IS NOT NULL ORDER BY e.chain_id, e.tier', [$ym]) as $e) {
+            $chains[$e['chain_id']][] = $e;
+        }
+        foreach ($chains as $list) { // 하불 구조를 정한 건: 우리 회사가 받는 단계가 매출, 그 바로 아래 단계가 매입 (위의 정산 줄과 같음)
+            ['sale' => $i, 'buy' => $j] = self::sides(array_column($list, 'party_name'), $ours);
+            foreach ([[$i, true], [$j, false]] as [$n, $isSale]) {
+                if ($n !== null && $list[$n]['won'] !== null) {
+                    $add($list[$n]['section'], $list[$n]['customer_name'], null, $isSale ? $list[$n]['won'] : 0, $isSale ? 0 : $list[$n]['won']);
+                    $labor += $isSale && $list[$n]['section'] === 'labor' ? [Settle::plain($list[$n]['customer_name']) => true] : [];
+                }
+            }
+        }
+        foreach (Db::all('SELECT customer_name, party_name, party_role, section, SUM(amount) AS won FROM settlement_doc_lines l WHERE ym = ? AND NOT EXISTS (SELECT 1 FROM settlement_extras e WHERE e.line_id = l.id AND e.chain_id IS NOT NULL) GROUP BY customer_name, party_name, party_role, section', [$ym]) as $l) {
             $key = Settle::plain($l['customer_name']);
             $party = Settle::plain($l['party_name']);
             if (isset($ours[$party]) || ($l['party_role'] === 'customer' && !$ours)) {
@@ -300,6 +303,24 @@ class ProfitController
             $gaps[] = ['to' => 'settlement-extras', 'text' => "우리와 직접 주고받지 않는 업체의 추가 항목 {$below}건은 뺐습니다"];
         }
         return [$trips, $all, $labor];
+    }
+
+    /** 계약 단계의 이름들에서 매출이 되는 단계(우리 회사, 없으면 맨 위)와 매입이 되는 단계(그 아래 첫 다른 업체) @return array{sale:int,buy:?int} */
+    public static function sides(array $names, array $ours): array
+    {
+        $plain = array_map([Settle::class, 'plain'], array_values($names));
+        $i = 0;
+        foreach ($plain as $n => $p) {
+            if (isset($ours[$p])) {
+                $i = $n;
+                break;
+            }
+        }
+        $j = $i + 1;
+        while (isset($plain[$j]) && (isset($ours[$plain[$j]]) || $plain[$j] === $plain[$i])) {
+            $j++;
+        }
+        return ['sale' => $i, 'buy' => isset($plain[$j]) ? $j : null];
     }
 
     /** 배차: 확정한 정산에 이미 들어간 운행은 뺌. 당사 귀책 운송비는 늘 여기서 */

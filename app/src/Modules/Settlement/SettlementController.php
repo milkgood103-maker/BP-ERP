@@ -212,6 +212,7 @@ class SettlementController
             }
             $data = self::clean($r, $i + 1);
             if ($section === 'storage') {
+                $data = self::daily($r, $ym, $i + 1) + $data;
                 $data = self::center($data, $centers, $lastCenter[$name] ??= self::lastCenter($name));
             }
             $groups[$name][$section][] = [count($groups[$name][$section] ?? []), $section, $name, $data, null];
@@ -663,12 +664,15 @@ class SettlementController
             if (($hash = self::storageHash($row['item_code'], $row['item_name'], $row['center'])) === null) {
                 throw HttpException::validation(['item' => '품목코드나 품목명이 없는 품목입니다.']);
             }
-            foreach (['per_plt' => ['1파렛트 적재량', 1e7], 'area' => ['파렛트당 평수', 1000]] as $k => [$label, $max]) {
+            foreach (['per_plt' => ['1파렛트 적재량', 1e7], 'area' => ['파렛트당 평수', 1000], 'factor' => ['청구 배수', 1000]] as $k => [$label, $max]) {
+                if ($k === 'factor' && !array_key_exists($k, $it)) { // 일별 파레트의 청구 배수. 보내지 않은 화면에서는 저장해 둔 값을 그대로 둠
+                    continue;
+                }
                 $v = is_scalar($it[$k] ?? null) ? str_replace([',', ' '], '', (string)$it[$k]) : '';
                 if ($v !== '' && (!is_numeric($v) || (float)$v <= 0 || (float)$v > $max)) {
                     throw HttpException::validation([$k => "{$label}: 0보다 큰 숫자로 적어 주세요."]);
                 }
-                $row[$k] = $v === '' ? null : round((float)$v, $k === 'area' ? 3 : 2);
+                $row[$k] = $v === '' ? null : round((float)$v, $k === 'per_plt' ? 2 : 3);
             }
             $save[$hash] = $row;
         }
@@ -682,9 +686,9 @@ class SettlementController
     public static function savePallets(string $customer, array $save): void
     {
         foreach ($save as $hash => $r) {
-            Db::query('INSERT INTO settlement_storage_items (customer_name, center_name, item_hash, item_code, item_name, per_plt, area, updated_by, updated_at) VALUES (?,?,?,?,?,?,?,?,NOW())
-                ON DUPLICATE KEY UPDATE item_code = VALUES(item_code), item_name = VALUES(item_name), per_plt = VALUES(per_plt), area = VALUES(area), updated_by = VALUES(updated_by), updated_at = NOW()',
-                [$customer, $r['center'], $hash, $r['item_code'], $r['item_name'], $r['per_plt'], $r['area'], Auth::id()]);
+            Db::query('INSERT INTO settlement_storage_items (customer_name, center_name, item_hash, item_code, item_name, per_plt, area, factor, updated_by, updated_at) VALUES (?,?,?,?,?,?,?,?,?,NOW())
+                ON DUPLICATE KEY UPDATE item_code = VALUES(item_code), item_name = VALUES(item_name), per_plt = VALUES(per_plt), area = VALUES(area), factor = ' . (array_key_exists('factor', $r) ? 'VALUES(factor)' : 'factor') . ', updated_by = VALUES(updated_by), updated_at = NOW()',
+                [$customer, $r['center'], $hash, $r['item_code'], $r['item_name'], $r['per_plt'], $r['area'], $r['factor'] ?? null, Auth::id()]);
         }
     }
 
@@ -692,8 +696,8 @@ class SettlementController
     public static function pallets(): array
     {
         $out = [];
-        foreach (Db::all('SELECT customer_name, item_hash, per_plt, area FROM settlement_storage_items') as $p) {
-            $out[$p['customer_name']][$p['item_hash']] = array_map('floatval', array_filter(['per_plt' => $p['per_plt'], 'area' => $p['area']], fn($x) => $x !== null));
+        foreach (Db::all('SELECT customer_name, item_hash, per_plt, area, factor FROM settlement_storage_items') as $p) {
+            $out[$p['customer_name']][$p['item_hash']] = array_map('floatval', array_filter(['per_plt' => $p['per_plt'], 'area' => $p['area'], 'factor' => $p['factor']], fn($x) => $x !== null));
         }
         return $out;
     }
@@ -703,6 +707,20 @@ class SettlementController
     {
         $find = fn(?string $center) => $saved[self::storageHash($data['item_code'] ?? null, $data['item'] ?? null, $center) ?? ''] ?? [];
         return $find($data['center'] ?? null) + $find(null) + $data;
+    }
+
+    /** 지난달 보관비 정산의 품목별 월말 재고 [고객사|품목 열쇠] => 수량. 제외한 줄은 뺌 */
+    private static function lastStock(string $ym): array
+    {
+        $out = [];
+        foreach (Db::all("SELECT r.customer_name, r.data FROM partner_settlement_rows r JOIN partner_settlements s ON s.id = r.settlement_id WHERE s.ym = ? AND r.section = 'storage' AND COALESCE(r.resolve_as, '') <> 'exclude'", [date('Y-m', strtotime("$ym-01 -1 month"))]) as $r) {
+            $d = self::json($r['data']);
+            if (isset($d['stock'])) {
+                $k = $r['customer_name'] . '|' . self::storageHash($d['item_code'] ?? null, $d['item'] ?? null, $d['center'] ?? null);
+                $out[$k] = ($out[$k] ?? 0) + $d['stock'];
+            }
+        }
+        return $out;
     }
 
     public static function storageHash(?string $code, ?string $name, ?string $center = null): ?string
@@ -827,6 +845,14 @@ class SettlementController
                 $calc['dup'] = $dup;
             }
             $calc['contract_id'] = $contract['id'] ?? null;
+            if (isset($data['daily'])) { // 재고 오차: 이 달 첫 전일재고가 지난달 정산의 월말 재고와 다르면 알림 (2027-01-02, Claude)
+                $lastStock ??= self::lastStock($s['ym']);
+                $was = $lastStock[$customer . '|' . self::storageHash($data['item_code'] ?? null, $data['item'] ?? null, $data['center'] ?? null)] ?? null;
+                if ($was !== null && abs($was - $data['daily'][0][1]) >= 0.01) {
+                    $calc['notes'][] = 'opening';
+                    $calc['last_stock'] = $was;
+                }
+            }
             if ($section === 'parcel') {
                 SheetSource::check($data, $raw, $calc, $contract['items']['parcel'] ?? []);
                 if (isset($data['shop']) && $contract && in_array('item', $calc['issues'], true)) {
@@ -1261,6 +1287,44 @@ class SettlementController
         return $out;
     }
 
+    /**
+     * 일별 파레트로 정산하는 보관비의 일자별 재고 (2027-01-02 사용자). daily = [[일자, 전일재고, 입고, 출고, 당일재고], …] 일자순.
+     * 월말 재고(stock)는 마지막 날의 당일재고. factor = 파일의 청구합계가 파레트 수 × 단가의 몇 배인지 (1이면 없음)
+     * @return array{daily?:array,stock?:float,factor?:float}
+     */
+    private static function daily(array $r, string $ym, int $no): array
+    {
+        if (!isset($r['daily'])) {
+            return [];
+        }
+        $bad = fn(string $say) => HttpException::validation(['rows' => "{$no}번째 품목의 일자별 재고: $say"]);
+        $out = [];
+        foreach (is_array($r['daily']) ? $r['daily'] : [] as $d) {
+            $day = is_array($d) && is_string($d[0] ?? null) ? $d[0] : '';
+            if (!preg_match('/^\d{4}-\d\d-(\d\d)$/', $day, $m) || substr($day, 0, 7) !== $ym || (int)$m[1] < 1 || (int)$m[1] > (int)date('t', strtotime("$ym-01"))) {
+                throw $bad("정산월({$ym})의 일자가 아닙니다. ({$day})");
+            }
+            $nums = [];
+            foreach ([1, 2, 3, 4] as $k) {
+                if (!is_numeric($d[$k] ?? null) || abs((float)$d[$k]) > 1e9) {
+                    throw $bad("{$day}의 재고 수량을 읽지 못했습니다.");
+                }
+                $nums[] = round((float)$d[$k], 2) + 0;
+            }
+            if (isset($out[$day])) {
+                throw $bad("{$day}이(가) 두 번 있습니다.");
+            }
+            $out[$day] = [$day, ...$nums];
+        }
+        if (!$out) {
+            throw $bad('읽은 일자가 없습니다.');
+        }
+        ksort($out);
+        $out = array_values($out);
+        $factor = is_numeric($r['factor'] ?? null) ? round((float)$r['factor'], 3) : 1.0;
+        return ['daily' => $out, 'stock' => end($out)[4], 'no_amount' => 1.0] + ($factor > 0 && $factor <= 1000 && $factor != 1.0 ? ['factor' => $factor] : []);
+    }
+
     private static function isPhone(string $v): bool
     {
         return (preg_match('/^(\+?82[-. ]?)?0?1[016789][-. ]?\d{3,4}[-. ]?\d{4}$/', $v) && preg_match('/^(\+|0|82)|[-. ]/', $v))
@@ -1453,6 +1517,7 @@ class SettlementController
             Db::value('SELECT bill_row_id FROM partner_settlement_rows LIMIT 1'); // 055
             Db::value('SELECT dispatch_id FROM partner_settlement_rows LIMIT 1'); // 116
             Db::value('SELECT vat_in FROM partner_settlements LIMIT 1'); // 119
+            Db::value('SELECT factor FROM settlement_storage_items LIMIT 1'); // 197
         } catch (\PDOException $e) {
             if (in_array($e->getCode(), ['42S02', '42S22'], true)) {
                 throw new HttpException(409, '프로그램 업데이트(setup.php)를 마친 뒤 쓸 수 있습니다.');

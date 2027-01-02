@@ -260,7 +260,7 @@ class MapController
         $pallet = null;
         if ($section === 'storage' && $data !== null && Calc::noClaim($data)) { // 재고 수량으로 계산하는 보관비
             $p = SettlementController::withPallet($data, $pallets);
-            $unit = Calc::storageQty([], $hit['data'] ?? [])['unit'];
+            $unit = Calc::isDaily($hit['data'] ?? []) ? 'PLT' : Calc::storageQty([], $hit['data'] ?? [])['unit']; // 일별 파레트도 적재량만 있으면 됨
             $area = $hit['data']['area'] ?? null; // 계약의 반영평수. 품목에 따로 적은 평수가 없을 때 씀
             $pallet = ['per_plt' => $p['per_plt'] ?? null, 'area' => $p['area'] ?? null, 'contract_area' => $area, 'unit' => $unit, 'missing' => $unit !== '개' && (empty($p['per_plt']) || ($unit === '평' && empty($p['area']) && empty($area)))];
         }

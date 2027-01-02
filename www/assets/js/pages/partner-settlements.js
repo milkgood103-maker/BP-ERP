@@ -25,6 +25,7 @@ const ISSUES = {
   extra: ['추가비 확인', '계약의 추가비 항목에 같은 금액이 없습니다. 추가비의 [매칭]에서 계약 항목을 고르거나, 금액을 적거나, 추가비 없음으로 정하세요'],
   dup: ['중복 주문', '같은 주문번호·품목이 이미 정산에 있습니다. 다른 주문이면 [중복 아님], 같은 주문이면 [중복이라 제외]를 누르세요'],
   qty: ['적재 기준 필요', '품목의 1파렛트 적재량과 파렛트당 평수를 적으면 재고로 청구 평수를 계산합니다'],
+  daily: ['일자별 재고 없음', '계약의 보관비 정산방식이 일별 파레트인데 이 품목에는 일자별 재고가 없습니다. 일자마다 전일재고·입고·출고·당일재고가 있는 파일을 올리거나, 월말재고로 정산하는 고객사면 계약의 정산방식을 바꿔 주세요'],
   center: ['센터 선택 필요', '어느 센터의 재고인지 선택하면 그 센터의 적재 기준과 계약 단가로 계산합니다'],
   ctcenter: ['계약 센터 확인', '계약 보관비에 적힌 센터가 센터 등록에 없어 그 센터의 단가인지 알 수 없습니다'],
   tripblank: ['배차 운임 없음', '수송 정산에 운임이 0원인 단계가 있습니다. 배차에 운임을 적으면 바로 반영됩니다. 계약 단가로 정산하려면 [계약대로]를 누르세요'],
@@ -44,6 +45,7 @@ const NOTES = {
   srcgone: ['원자료 삭제됨', '가져온 뒤 청구데이터가 삭제됐습니다. 정산 금액은 그대로입니다'],
   srcchanged: ['원자료 바뀜', '가져온 뒤 청구데이터에서 고객사, 반품 여부, 제외 여부가 바뀌었습니다. 정산에 넣을 주문인지 확인해 주세요'],
   tripchanged: ['수송 정산 바뀜', '확정한 뒤 배차의 금액이나 협력사, 고객사가 바뀌었습니다. 확정한 금액은 그대로입니다. 고치려면 확정을 해제하세요'],
+  opening: ['전월 재고와 다름', '이 달 첫날의 전일재고가 지난달 정산의 월말 재고와 다릅니다. 재고 오차인지 확인해 주세요. 정산 금액은 이 파일의 재고로 계산합니다'],
   payterm: ['지불조건 확인', '신용인지 착불인지 정하지 않은 지불조건이라 청구율 100%로 계산했습니다'],
   ask: ['시트 단가 다름', '구글 시트에 적힌 청구단가가 계약의 고객사 단가와 다릅니다. 정산은 계약 단가로 합니다'],
   noask: ['시트 단가 미정', '구글 시트의 청구단가가 비어 있거나 "비용 확인필요"처럼 글자로 적혀 있습니다. 정산은 계약 단가로 합니다'],
@@ -288,7 +290,7 @@ async function upload(page, actions, [customer0, section0]) {
         box.value = st.partner = partner; partnerNote();
       }
       if (customer && !st.customer) $('[data-customer]').value = st.customer = customer;
-      const m = /(?:20)?(\d\d)\s*년\s*(\d{1,2})\s*월/.exec(f.name), only = m ? null : /(?<!\d)(1[0-2]|0?[1-9])\s*월/.exec(f.name);
+      const m = /(?:20)?(\d\d)\s*년\s*(\d{1,2})\s*월/.exec(f.name) || /(?<!\d)20(\d\d)[-._ ]?(0[1-9]|1[0-2])\s*월?(?!\d)/.exec(f.name), only = m ? null : /(?<!\d)(1[0-2]|0?[1-9])\s*월/.exec(f.name);
       if (m && m[2] >= 1 && m[2] <= 12) $('[data-ym]').value = st.ym = `20${m[1]}-${pad(m[2])}`;
       else if (only) { // 연도 없이 "10월"만 있으면 가장 가까운 지난 10월
         const [y, now] = thisMonth().split('-').map(Number);
@@ -330,7 +332,7 @@ async function upload(page, actions, [customer0, section0]) {
     if (!st.book) return;
     if (!st.cats.size) { body.innerHTML = '<section class="card"><div class="empty">위에서 정산 카테고리를 먼저 선택하세요.</div></section>'; return; }
     const { parts, rows, bad } = read(), free = st.sheets.filter(I.noAmount).map(s => s.name), supply = I.supplyOf(rows), stated = I.statementSupply(st.sheets), lack = [...st.cats].filter(k => !st.sheets.some(s => s.section === k));
-    const split = CATS.map(([k]) => [k, parts.filter(p => p.rows.some(r => r.section === k))]).filter(x => x[1].length > 1), docName = k => k === 'etc' ? '기타청구' : S.sections[k];
+    const split = CATS.map(([k]) => [k, parts.filter(p => p.rows.some(r => r.section === k))]).filter(x => x[1].length > 1), docName = k => k === 'etc' ? '기타정산' : S.sections[k];
     const raws = [...new Set(rows.map(r => r.customer))], lost = raws.filter(c => !erpName(c));
     const need = [st.customer ? '' : '고객사명', st.partner ? '' : '청구 협력사명'].filter(Boolean), parcels = rows.filter(r => I.FIELDS[r.section] === I.FIELDS.parcel), pays = {};
     for (const r of parcels) if (r.pay) { const k = I.payName(r.pay, st.partner); pays[k] = (pays[k] || 0) + 1; }
@@ -351,30 +353,37 @@ async function upload(page, actions, [customer0, section0]) {
     const unread = st.sheets.filter(s => MEMO_SECTIONS.includes(s.section) && !blank.includes(s) && noCols(s).length).map(s => `${s.name}: ${noCols(s).join(', ')}`), phones = st.sheets.filter(I.phoneOrders).map(s => s.name);
     // 저장한 양식을 만들 때는 없던 열(사다리차, 통행료, 착불비 …). 금액이 달라지므로 저절로 넣지 않고 물어봄
     const fresh = st.format ? st.sheets.filter(s => I.FIELDS[s.section]).flatMap(s => Object.entries(I.guessCols(s.section, s.rows[s.header])).filter(([k, i]) => ['cod', ...I.EXTRA_KEYS].includes(k) && s.cols[k] == null && !Object.values(s.cols).includes(i)).map(([k, i]) => ({ s, k, i }))) : [];
+    // 일별 파레트 보관비 (2027-01-02 사용자)
+    const dailies = parts.filter(p => p.info), offDay = dailies.flatMap(p => p.rows.flatMap(r => r.daily.map(d => d[0]))).find(d => !d.startsWith(st.ym)), lastDay = new Date(Number(st.ym.slice(0, 4)), Number(st.ym.slice(5)), 0).getDate();
+    const dailyNote = dailies.map(({ s, rows: list, info }) => { const n = new Set(list.flatMap(r => r.daily.map(d => d[0]))).size, twice = list.filter(r => r.factor);
+      return `<div class="notice navy"><b>${esc(s.name)}</b> 시트를 일자별 재고로 읽었습니다: 품목 ${list.length}개, ${n}일. 파일의 청구합계는 ${won(Math.round(info.billed))}원${info.fee ? ` (1파렛트 하루 ${won(info.fee)}원)` : ''}입니다. 정산 금액은 계약 단가로 다시 계산합니다.${twice.length ? ` 파일에서 배수로 청구한 품목: ${esc(twice.map(r => `${r.item} ${r.factor}배`).join(', '))}` : ''}</div>`
+        + (!offDay && n < lastDay ? `<div class="notice">일자별 재고가 ${n}일뿐입니다. ${Number(st.ym.slice(5))}월은 ${lastDay}일까지 있습니다. 빠진 날은 보관료에 들어가지 않습니다.</div>` : '')
+        + (info.breaks.length ? `<div class="notice">재고가 이어지지 않는 곳이 ${info.breaks.length}곳 있습니다: ${esc(info.breaks.slice(0, 5).join(' / '))}${info.breaks.length > 5 ? ' …' : ''}</div>` : ''); }).join('')
+      + (offDay ? `<div class="notice">일자별 재고에 ${esc(offDay)}이 있어 정산월 ${esc(st.ym)}과 맞지 않습니다. 위의 정산월을 확인해 주세요. 정산월이 맞다면 엑셀이 파일을 열 때 달을 오늘 날짜로 다시 계산한 것일 수 있습니다. 엑셀의 정산월 칸(정산서 시트)에 그 달의 날짜를 직접 적고 저장한 뒤 다시 올려 주세요.</div>` : '');
     const openSheets = new Set([...body.querySelectorAll('details[open]')].map(d => d.dataset.sheet));
     body.innerHTML = `<section class="card"><div class="card-h"><h2>3. 시트와 열 확인</h2><span class="sub">${st.format ? `저장한 양식 "${esc(st.format.name)}"을 적용했습니다` : '머리글을 보고 짐작한 지정입니다. 다르면 고쳐 주세요'}</span>${st.format ? '<button type="button" class="btn sm" data-guess>양식 없이 다시 읽기</button>' : ''}</div>
       <div class="scroll-x"><table class="t"><thead><tr><th>시트</th><th>정산 카테고리</th><th class="r">주문건수</th><th class="r">금액 합계</th><th></th></tr></thead><tbody>
       ${parts.map((p, i) => `<tr><td><b>${esc(p.s.name)}</b>${p.s.hidden ? ' <span class="tag">숨긴 시트</span>' : ''}</td><td><select class="inp sm" data-sec="${i}" aria-label="${esc(p.s.name)} 정산 카테고리" style="width:auto"><option value="">읽지 않음</option>${[...CATS.filter(([k]) => st.cats.has(k)), ['statement', I.SECTIONS.statement]].map(([k, l]) => `<option value="${k}"${p.s.section === k ? ' selected' : ''}>${l}</option>`).join('')}</select></td>
         <td class="r">${I.FIELDS[p.s.section] ? `${won(countOrders(p.rows))}건` : '—'}</td><td class="r">${p.s.section === 'statement' ? (stated == null ? '<span class="sub">합계 줄 없음</span>' : won(stated)) : I.FIELDS[p.s.section] ? won(I.supplyOf(p.rows)) : '—'}</td>
-        <td>${I.FIELDS[p.s.section] ? `<button type="button" class="btn sm" data-toggle="${i}">열 지정</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
-      ${st.sheets.map((s, i) => I.FIELDS[s.section] ? mapping(s, i, openSheets.has(String(i)) || missing.some(m => m.startsWith(s.name + ':'))) : '').join('')}</section>
+        <td>${p.s.daily ? '<span class="sub">일자별 재고</span>' : I.FIELDS[p.s.section] ? `<button type="button" class="btn sm" data-toggle="${i}">열 지정</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
+      ${st.sheets.map((s, i) => I.FIELDS[s.section] && !s.daily ? mapping(s, i, openSheets.has(String(i)) || missing.some(m => m.startsWith(s.name + ':'))) : '').join('')}</section>
       <section class="card"><div class="card-h"><h2>4. 확인하고 정산 만들기</h2></div><div class="card-b">
         ${lack.length ? `<div class="notice">${esc(lack.map(k => S.sections[k]).join(', '))} 시트를 찾지 못했습니다. 위 표에서 시트의 정산 카테고리를 골라 주세요.</div>` : ''}
-        ${stated != null && rows.length ? (Math.abs(stated - supply) <= 1 ? `<div class="notice navy">거래명세표 공급가 ${won(stated)}원과 읽은 주문의 합계가 같습니다.</div>` : `<div class="notice">거래명세표 공급가는 ${won(stated)}원, 읽은 주문의 합계는 ${won(supply)}원으로 ${won(stated - supply)}원 다릅니다. 다른 카테고리의 금액이 명세표에 들어 있으면 괜찮습니다. 아니면 빠진 시트나 열이 없는지 확인해 주세요.</div>`) : ''}
+        ${stated != null && rows.some(r => !r.no_amount) ? (Math.abs(stated - supply) <= 1 ? `<div class="notice navy">거래명세표 공급가 ${won(stated)}원과 읽은 주문의 합계가 같습니다.</div>` : `<div class="notice">거래명세표 공급가는 ${won(stated)}원, 읽은 주문의 합계는 ${won(supply)}원으로 ${won(stated - supply)}원 다릅니다. 다른 카테고리의 금액이 명세표에 들어 있으면 괜찮습니다. 아니면 빠진 시트나 열이 없는지 확인해 주세요.</div>`) : ''}
         ${missing.length ? `<div class="notice">열을 지정해 주세요: ${esc(missing.join(', '))}</div>` : ''}
         ${!st.cats.has('return') && rows.some(r => r.section === 'return') ? `<div class="notice navy">반품으로 적힌 주문 ${won(countOrders(rows.filter(r => r.section === 'return')))}건은 택배비가 아니라 반품비 정산으로 따로 만듭니다.</div>` : ''}
         ${raws.length === 1 ? split.map(([k, list]) => `<div class="notice navy">${esc(S.sections[k])} 시트가 ${list.length}장입니다. 정산은 한 건으로 만들고, 정산서 출력의 세부 정산서는 시트별로 나눕니다: ${list.map((p, i) => `${esc(docName(k))}${i + 1} = ${esc(p.s.name)}`).join(', ')}</div>`).join('') : ''}
         ${free.length ? `<div class="notice navy">${esc(free.join(', '))} 시트에는 금액 열이 없습니다. 정산 금액은 계약 단가로 계산하므로 그대로 진행해도 됩니다.</div>` : ''}
         ${blank.map(memoCard).join('')}
         ${fresh.length ? `<div class="notice">저장한 양식에 없는 추가비·착불 열이 파일에 있어 아직 읽지 않았습니다: ${esc(fresh.map(x => `${x.s.name} ${colName(x.i)}열 ${String(x.s.rows[x.s.header][x.i]).trim()}`).join(', '))} <button type="button" class="btn sm" data-fresh>이 열도 읽기</button></div>` : ''}
-        ${payNote}
+        ${payNote}${dailyNote}
         ${unread.length ? `<div class="notice">찾지 못한 열이 있습니다. 파일에 있으면 위의 열 지정에서 골라 주세요: ${esc(unread.join(' / '))}</div>` : ''}
         ${phones.length ? `<div class="notice">${esc(phones.join(', '))} 시트의 주문번호 열에 전화번호가 들어 있습니다. 주문번호가 있는 다른 열이 있으면 골라 주세요. 그대로 두면 전화번호는 저장하지 않고 고객명과 번호 뒤 네 자리로 바꿉니다.</div>` : ''}
         ${bad.length ? `<div class="notice">읽지 못한 칸 ${bad.length}개는 비워 둡니다. ${esc(bad.slice(0, 5).join(' / '))}${bad.length > 5 ? ' …' : ''}</div>` : ''}
         ${lost.length ? `<div><b>파일의 고객사 이름을 ERP 고객사와 이어 주세요</b><div class="grid" style="margin-top:8px">${lost.map(c => `<label class="field">${esc(c || '(고객사 이름 없음)')}<select class="inp" data-map="${esc(c)}">${nameOptions(S.customers, '', '선택')}</select></label>`).join('')}</div></div>` : ''}
         ${need.length ? `<div class="notice">위에서 ${need.join('과 ')}을 적어야 정산을 만들 수 있습니다.</div>` : ''}
         <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap"><label class="field" style="flex:0 1 320px">양식 이름 (다음 달에 그대로 다시 씁니다)<input class="inp" data-name maxlength="100" value="${esc(st.name)}"></label>
-          <button type="button" class="btn primary" data-send${!rows.length || missing.length || lost.length || need.length ? ' disabled' : ''}>주문 ${won(countOrders(rows))}건으로 정산 만들기</button><span class="sub">${rows.length && rows.every(r => r.no_amount) ? '' : `원자료 금액 ${won(supply)}원`}</span></div>
+          <button type="button" class="btn primary" data-send${!rows.length || missing.length || lost.length || need.length || offDay ? ' disabled' : ''}>주문 ${won(countOrders(rows))}건으로 정산 만들기</button><span class="sub">${rows.length && rows.every(r => r.no_amount) ? '' : `원자료 금액 ${won(supply)}원`}</span></div>
       </div></section>`;
     body.querySelector('[data-fresh]')?.addEventListener('click', () => { fresh.forEach(x => { x.s.cols[x.k] = x.i; }); draw(); });
     body.querySelectorAll('[data-memo-col]').forEach(el => { el.onchange = () => { const [i, k] = el.dataset.memoCol.split(':'), s = st.sheets[i]; if (el.value === '') delete s.cols[k]; else s.cols[k] = Number(el.value); st.touched = true; draw(); }; });
@@ -400,7 +409,7 @@ async function upload(page, actions, [customer0, section0]) {
     btn.onclick = async () => {
       if (!st.name.trim()) { toast('양식 이름을 적어 주세요.', true); return; }
       if (blank.length && !confirm(`${blank.map(s => s.name).join(', ')} 시트의 배송메세지와 기사메모 열을 고르지 않았습니다.\n이대로 올리면 단순배송 같은 구분을 정할 수 없어 확인할 주문이 많이 나옵니다.\n\n메모 없이 올릴까요? 열을 고르려면 [취소]를 누르세요.`)) { body.querySelector('[data-memo-card]')?.scrollIntoView({ block: 'center' }); return; }
-      const send = { ym: st.ym, partner_name: st.partner, file_name: st.file, sheet_supply: I.statementSupply(st.sheets), rows, customer_map: Object.fromEntries([...new Set(rows.map(r => r.customer))].map(c => [c, erpName(c)])), format: { name: st.name.trim(), config: I.toConfig(st.sheets) } };
+      const send = { ym: st.ym, partner_name: st.partner, file_name: st.file, sheet_supply: rows.some(r => !r.no_amount) ? I.statementSupply(st.sheets) : null, rows, customer_map: Object.fromEntries([...new Set(rows.map(r => r.customer))].map(c => [c, erpName(c)])), format: { name: st.name.trim(), config: I.toConfig(st.sheets) } };
       btn.disabled = true;
       try {
         let r;
@@ -661,20 +670,25 @@ async function detail(page, actions, id, from) {
     // 평수를 비워 두면 계약의 반영평수를 씀 (12-24 사용자). 흐린 숫자로 보여 주고, 품목에 다르게 적었으면 계약 값을 아래에 알림
     const areaCell = (r, p) => { const own = p.area, ct = p.contract_area; return (edit ? inp(r, 'area', own, '파렛트당 평수', ct) : dec(own ?? ct)) + (ct == null ? '' : own == null ? '<div class="sub">계약 반영평수</div>' : Number(own) !== Number(ct) ? `<div class="sub o">계약은 ${dec(ct)}평</div>` : ''); };
     const inp = (r, k, v, label, hint) => edit ? `<input class="inp sm" data-pallet="${r.id}" data-k="${k}" inputmode="decimal" value="${v ?? ''}" placeholder="${hint ?? ''}" aria-label="${esc(r.data.item || r.data.item_code || '')} ${label}" style="width:86px;text-align:right">` : dec(v);
-    return `<section class="card"><div class="card-h"><h2>보관 적재 기준</h2><span class="sub">재고 ÷ 1파렛트 적재량(올림) × 파렛트당 평수 × 계약 평당 단가. 평수를 비워 두면 계약의 반영평수로 계산하고, 센터마다 따로 정할 수 있습니다${edit ? '. 한 번 적으면 다음 달 정산에도 그대로 적용됩니다' : ''}</span></div>
-      ${edit && rows.length > 1 ? `<div style="padding:12px 20px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--line)"><label class="sub">센터 일괄 선택 <input class="inp sm" data-center-all placeholder="센터명 입력" autocomplete="off" maxlength="200" style="display:inline-block;width:190px"></label><button type="button" class="btn sm" data-center-go data-apply style="margin-right:14px"></button><label class="sub">1파렛트의 평수 일괄 입력 <input class="inp sm" data-area-all inputmode="decimal" style="display:inline-block;width:86px"></label><button type="button" class="btn sm" data-area-go data-apply></button></div>` : ''}
-      <div class="scroll-x"><table class="t ps ps-rows"><thead><tr>${edit ? '<th><input type="checkbox" data-pal-all aria-label="모든 품목 선택"></th>' : ''}${many ? '<th>고객사</th>' : ''}<th>센터</th><th>품목</th><th class="r">재고</th><th class="r">1파렛트 적재량</th><th class="r">파렛트 수</th><th class="r">1파렛트의 평수</th><th class="r">청구 수량</th><th class="r">고객사 단가</th><th class="r">보관료</th></tr></thead><tbody>
+    return `<section class="card"><div class="card-h"><h2>보관 적재 기준</h2><span class="sub">재고 ÷ 1파렛트 적재량(올림) × 파렛트당 평수 × 계약 평당 단가. 평수를 비워 두면 계약의 반영평수로 계산하고, 센터마다 따로 정할 수 있습니다${rows.some(r => r.calc.pallet?.daily) ? '. 계약의 정산방식이 일별 파레트면 날마다 재고 ÷ 적재량(올림)을 더한 파렛트 수 × 하루 단가로 계산하고, 1파렛트를 두 배로 청구하는 품목은 배수에 2를 적습니다' : ''}${edit ? '. 한 번 적으면 다음 달 정산에도 그대로 적용됩니다' : ''}</span></div>
+      ${edit && rows.length > 1 ? `<div style="padding:12px 20px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--line)"><label class="sub">센터 일괄 선택 <input class="inp sm" data-center-all placeholder="센터명 입력" autocomplete="off" maxlength="200" style="display:inline-block;width:190px"></label><button type="button" class="btn sm" data-center-go data-apply style="margin-right:14px"></button>${rows.every(r => r.calc.pallet?.daily) ? '' : '<label class="sub">1파렛트의 평수 일괄 입력 <input class="inp sm" data-area-all inputmode="decimal" style="display:inline-block;width:86px"></label><button type="button" class="btn sm" data-area-go data-apply></button>'}</div>` : ''}
+      <div class="scroll-x"><table class="t ps ps-rows"><thead><tr>${edit ? '<th><input type="checkbox" data-pal-all aria-label="모든 품목 선택"></th>' : ''}${many ? '<th>고객사</th>' : ''}<th>센터</th><th>품목</th><th class="r">재고</th><th class="r">1파렛트 적재량</th><th class="r">파렛트 수</th><th class="r">${rows.every(r => r.calc.pallet?.daily) ? '청구 배수' : '1파렛트의 평수'}</th><th class="r">청구 수량</th><th class="r">고객사 단가</th><th class="r">보관료</th></tr></thead><tbody>
       ${rows.map(r => { const c = r.calc, p = c.pallet || {}, d = r.data; return `<tr${palPicked.has(r.id) ? ' class="sel"' : ''}>${edit ? `<td><input type="checkbox" data-pal="${r.id}" aria-label="${esc(d.item || d.item_code || '')} 선택"${palPicked.has(r.id) ? ' checked' : ''}></td>` : ''}${many ? `<td>${esc(r.customer)}</td>` : ''}<td>${centerPick(r, edit)}</td><td class="wrap" style="min-width:180px"><span class="stack"><span>${esc(d.item || d.item_code || '—')}</span>${d.item && d.item_code ? `<span class="sub">${esc(d.item_code)}</span>` : ''}</span></td><td class="r">${d.stock == null ? '—' : `${dec(d.stock)}개`}</td>
-        <td class="r">${inp(r, 'per_plt', p.per_plt, '1파렛트 적재량')}</td><td class="r">${p.plt == null ? '—' : dec(p.plt)}</td><td class="r">${areaCell(r, p)}</td>
+        <td class="r">${inp(r, 'per_plt', p.per_plt, '1파렛트 적재량')}</td><td class="r">${p.plt == null ? '—' : dec(p.plt)}${d.daily ? `<div><button type="button" class="ct-link" data-daily="${r.id}">일자별 보기</button></div>` : ''}</td><td class="r">${p.daily ? `${inp(r, 'factor', p.factor, '청구 배수', 1)}<div class="sub">청구 배수</div>` : areaCell(r, p)}</td>
         <td class="r">${c.qty == null ? '<span class="tag o">미입력</span>' : `${dec(c.qty)}${esc(c.qty_unit)}${typedQty(r) ? `<div class="sub o">적재 기준으로 계산한 값이 아님${edit ? ` <button type="button" class="ct-link" data-qty-clear="${r.id}">지우기</button>` : ''}</div>` : `<div class="sub">${palletText(r)}</div>`}`}</td><td class="r wrap">${c.unit == null ? whyText(c) || '—' : won(c.unit) + whyText(c)}</td><td class="r">${c.expected == null ? '—' : `<b>${won(Math.round(c.expected))}</b>`}</td></tr>`; }).join('')}
       <tr><td colspan="${2 + (many ? 1 : 0) + (edit ? 1 : 0)}"><b>합계</b></td><td class="r">${dec(sum(r => r.data.stock))}개</td><td></td><td class="r">${dec(sum(r => r.calc.pallet?.plt))}</td><td></td><td></td><td></td><td class="r"><b>${won(Math.round(sum(r => r.calc.expected)))}</b></td></tr></tbody></table></div></section>`;
   }
   /** 청구 수량이 나온 식: 재고 16개 ÷ 4개 = 4파렛트 × 0.5평 */
-  const palletText = r => { const p = r.calc.pallet, d = r.data; return !p?.auto || !d.stock || p.plt == null || r.calc.qty_unit === '개' ? '' : `재고 ${dec(d.stock)}개 ÷ ${dec(p.per_plt)}개 = ${dec(p.plt)}파렛트${r.calc.qty_unit === '평' ? ` × ${dec(p.area ?? p.contract_area)}평` : ''}`; };
+  const palletText = r => { const p = r.calc.pallet, d = r.data; if (p?.daily) return p.plt == null ? '' : `${d.daily.length}일 합계 ${dec(p.plt)}파렛트${p.factor ? ` × ${dec(p.factor)}배` : ''}`; return !p?.auto || !d.stock || p.plt == null || r.calc.qty_unit === '개' ? '' : `재고 ${dec(d.stock)}개 ÷ ${dec(p.per_plt)}개 = ${dec(p.plt)}파렛트${r.calc.qty_unit === '평' ? ` × ${dec(p.area ?? p.contract_area)}평` : ''}`; };
   /** 계약 단가가 안 나오는 까닭과 고칠 계약 */
   const whyText = c => c.why ? `<div class="sub o">${esc(c.why)}${c.contract_id && can('contract.view') ? ` <a href="#/contracts/${c.contract_id}">계약 열기</a>` : ''}</div>` : '';
   const typedQty = r => r.data.qty != null && !r.calc.pallet?.auto;
-  const palletItem = (r, change) => ({ center: r.data.center, item_code: r.data.item_code, item: r.data.item, per_plt: r.calc.pallet?.per_plt, area: r.calc.pallet?.area, ...change });
+  const palletItem = (r, change) => ({ center: r.data.center, item_code: r.data.item_code, item: r.data.item, per_plt: r.calc.pallet?.per_plt, area: r.calc.pallet?.area, ...(r.calc.pallet?.daily ? { factor: r.calc.pallet.factor } : {}), ...change });
+  /** 일자별 재고와 파렛트 수 */
+  const showDaily = r => {
+    const d = r.data, p = r.calc.pallet || {}, per = Number(p.per_plt ?? d.per_plt) || 0, n = v => v > 0 && per ? Math.ceil(Math.round(v / per * 1e6) / 1e6) : 0;
+    modal(`${d.item || d.item_code} 일자별 재고`, `<div class="sub">1파렛트 적재량 ${dec(per)}개${p.factor ? ` · 청구 배수 ${dec(p.factor)}` : ''}. 파렛트 수 = 당일재고 ÷ 적재량(올림)</div><div class="scroll-x"><table class="t"><thead><tr><th>일자</th><th class="r">전일재고</th><th class="r">입고</th><th class="r">출고</th><th class="r">당일재고</th><th class="r">파렛트 수</th></tr></thead><tbody>${d.daily.map(x => `<tr><td>${esc(x[0])}</td>${x.slice(1).map(v => `<td class="r">${dec(v)}</td>`).join('')}<td class="r">${dec(n(x[4]))}</td></tr>`).join('')}</tbody><tfoot><tr><td>합계</td><td></td><td class="r">${dec(d.daily.reduce((a, x) => a + x[2], 0))}</td><td class="r">${dec(d.daily.reduce((a, x) => a + x[3], 0))}</td><td></td><td class="r"><b>${dec(d.daily.reduce((a, x) => a + n(x[4]), 0))}</b></td></tr></tfoot></table></div>`, { wide: true });
+  };
   /** 고객사마다 나눠 저장 */
   const savePallet = (rows, change) => act(async () => { for (const customer of new Set(rows.map(r => r.customer))) await api(`/partner-settlements/${id}/storage-items`, { method: 'POST', body: { customer, items: rows.filter(r => r.customer === customer).map(r => palletItem(r, change)) } }); });
   /** 표준 이름. 모르는 이름은 미등록, 사람이 청구율을 이은 뒤에는 원자료 표기 그대로 */
@@ -788,7 +802,7 @@ async function detail(page, actions, id, from) {
     // 품목명 칸: 설치·택배는 품목, 운송은 구간, 나머지는 품목·구분과 규격 (12-22 사용자: 고객명·품목명·수량·주문번호를 나눔)
     const name = trip ? [d.from, d.via, d.to].filter(Boolean).join(' → ') : ['install', 'parcel', 'return'].includes(r.section) ? d.item || d.type : [d.item, d.kind].filter(Boolean).join(' · ') || s.sections[r.section];
     const more = (trip ? [d.ton, d.carrier, d.note] : ['install', 'parcel', 'return'].includes(r.section) ? [d.shop, d.carrier, d.shop && (d.ask != null ? `시트 단가 ${won(d.ask)}` : d.ask_text && `시트 단가 ${d.ask_text}`), d.shop && d.note] : [d.load, d.size, d.note]).filter(Boolean).join(' · ');
-    const qty = d.stock != null ? `<span class="stack"><span>${won(d.stock)}</span><span class="sub">재고${c.pallet?.plt != null && c.qty_unit !== '개' ? ` · ${dec(c.pallet.plt)}파렛트` : ''}</span></span>` : d.qty != null ? won(d.qty) : ['install', 'parcel', 'return', 'handling'].includes(r.section) ? '1' : '—';
+    const qty = d.stock != null ? `<span class="stack"><span>${won(d.stock)}</span><span class="sub">재고${c.pallet?.plt != null && c.qty_unit !== '개' ? ` · ${c.pallet.daily ? `${d.daily.length}일 합계 ` : ''}${dec(c.pallet.plt)}파렛트` : ''}</span></span>` : d.qty != null ? won(d.qty) : ['install', 'parcel', 'return', 'handling'].includes(r.section) ? '1' : '—';
     const linkBtn = (kind, src, sec) => edit && src && (s.choices[`${r.customer}|${sec}`] || []).length ? ` <button type="button" class="ct-link" data-relink="${r.id}" data-kind="${kind}">매칭</button>` : '';
     const amount = l => {
       const x = c.levels.find(y => y.level === l);
@@ -858,10 +872,11 @@ async function detail(page, actions, id, from) {
       el.onkeydown = e => { if (e.key === 'Enter') el.blur(); };
       el.onblur = () => {
         if (drawing || el.value.trim() === el.defaultValue) return;
-        const v = k => page.querySelector(`[data-pallet="${el.dataset.pallet}"][data-k="${k}"]`).value.trim();
-        savePallet([s.rows.find(r => r.id === Number(el.dataset.pallet))], { per_plt: v('per_plt'), area: v('area') });
+        const change = Object.fromEntries([...page.querySelectorAll(`[data-pallet="${el.dataset.pallet}"]`)].map(x => [x.dataset.k, x.value.trim()]));
+        savePallet([s.rows.find(r => r.id === Number(el.dataset.pallet))], change);
       };
     });
+    each('[data-daily]', b => { b.onclick = () => showDaily(s.rows.find(r => r.id === Number(b.dataset.daily))); });
     page.querySelector('[data-area-go]')?.addEventListener('click', () => { const v = page.querySelector('[data-area-all]').value.trim(); if (!v) { toast('파렛트당 평수를 적어 주세요.', true); return; } savePallet(target(), { area: v }); });
     /** 적은 글자를 등록된 센터 이름으로. 하나로 정할 수 없으면 알려 주고 null */
     const centerOf = text => {
