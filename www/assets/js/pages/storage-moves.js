@@ -37,6 +37,7 @@ export function stockCard({ box, st, finish, note }) {
     note('입출고 자료로 계산하지 않고 재고 파일을 올릴 때');
     draw();
   }
+  const keyOf = x => squash(x.item_code) || `n:${squash(x.item)}`;
   const multi = () => r.lines.length > 1, ymNo = ym => `${Number(ym.slice(5))}월`;
   const prevNo = () => `${Number(st.ym.slice(5)) - 1 || 12}월`;
   function draw() {
@@ -46,10 +47,14 @@ export function stockCard({ box, st, finish, note }) {
     if (r.made?.status === 'confirmed') return head(`<div class="notice">입출고 자료로 만든 보관비 정산을 이미 확정했습니다. 다시 계산하려면 <a href="#/partner-settlements/${r.made.id}">그 정산</a>의 확정을 해제해 주세요.</div>`);
     if (multi()) for (const x of rows) if (!r.lines.some(l => l.price === Number(x.price))) x.price = null; // 계약에 없는 단가는 다시 고르게
     const into = r.sources.reduce((a, x) => a + x.in, 0), out = r.sources.reduce((a, x) => a + x.out, 0), b = r.bad;
-    head(`<div>입출고비 정산의 입고 <b>${won(into)}건</b>, 출고 <b>${won(out)}건</b>으로 계산합니다. <span class="sub">${r.sources.map(x => `<a href="#/partner-settlements/${x.id}">${esc(x.file || `정산 ${x.id}`)}</a>`).join(', ')}</span></div>
+    head(`<div>입출고비 정산의 입고 <b>${won(into)}건</b>, 출고 <b>${won(out)}건</b>으로 계산합니다.</div>
+      <div class="scroll-x"><table class="t"><thead><tr><th>입출고비 정산</th><th class="r">입고</th><th class="r">출고</th><th class="r">모름</th><th>입고·출고 정하기</th></tr></thead><tbody>${r.sources.map(x => `<tr><td class="wrap"><a href="#/partner-settlements/${x.id}">${esc(x.file || `정산 ${x.id}`)}</a>${x.by_file ? `<div class="sub">${won(x.by_file)}건은 파일 이름을 보고 정했습니다. 다르면 오른쪽에서 바꿔 주세요.</div>` : ''}${x.by_hand ? `<div class="sub">${won(x.by_hand)}건은 직원이 정했습니다.</div>` : ''}</td><td class="r">${won(x.in)}</td><td class="r">${won(x.out)}</td><td class="r">${x.none ? `<span class="tag o">${won(x.none)}</span>` : '0'}</td>
+        <td><select class="inp sm" data-way="${x.id}" aria-label="${esc(x.file || `정산 ${x.id}`)} 입고·출고"><option value="">고르세요</option>${x.vague ? `<option value="입고|1">적혀 있지 않은 ${won(x.vague)}건을 입고로</option><option value="출고|1">적혀 있지 않은 ${won(x.vague)}건을 출고로</option>` : ''}<option value="입고|">모두 입고로</option><option value="출고|">모두 출고로</option>${x.by_hand ? '<option value="|">자료에 적힌 대로</option>' : ''}</select></td></tr>`).join('')}</tbody></table></div>
+      <span class="sub">재고 계산에만 쓰는 구분입니다. 확정한 정산도 바꿀 수 있고 정산 금액은 바뀌지 않습니다.</span>
       ${!into || !out ? `<div class="notice">${!into ? '입고' : '출고'} 자료가 한 건도 없습니다. ${!into ? '입고' : '출고'} 시트를 빼고 올렸으면 그 시트도 입출고비 정산으로 올린 뒤 계산해 주세요.</div>` : ''}
       ${r.sources.length > 1 ? `<div class="notice">이 달 입출고비 정산이 ${r.sources.length}건이라 모두 더했습니다. 같은 파일을 두 번 올렸으면 하나를 지워 주세요.</div>` : ''}
-      ${Object.keys(b).length ? `<div class="notice">재고 계산에 넣지 못한 줄이 있습니다: ${[['way', '입고인지 출고인지 모르는 줄'], ['date', `${r.days < r.month_days ? '오늘 뒤이거나 ' : ''}일자가 이 달이 아닌 줄`], ['qty', '수량이 없는 줄'], ['item', '품목이 없는 줄']].filter(([k]) => b[k]).map(([k, l]) => `${l} ${won(b[k])}건`).join(', ')}.${b.way ? ' 입출고비 파일을 다시 올리면서 시트마다 입고·출고를 고르면 들어갑니다.' : ''}</div>` : ''}
+      ${Object.keys(b).length ? `<div class="notice">재고 계산에 넣지 못한 줄이 있습니다: ${[['way', '<b>입고인지 출고인지 모르는 줄</b>'], ['date', `${r.days < r.month_days ? '오늘 뒤이거나 ' : ''}일자가 이 달이 아닌 줄`], ['qty', '수량이 없는 줄'], ['item', '품목이 없는 줄']].filter(([k]) => b[k]).map(([k, l]) => `${l} ${won(b[k])}건`).join(', ')}.${b.way ? ' 위 표에서 입고·출고를 정해야 보관료를 계산할 수 있습니다.' : ''}</div>` : ''}
+      ${r.left.length ? `<details${b.way ? '' : ' open'}><summary>빠진 줄 보기 (${won(r.left.length)}건)</summary><div class="scroll-x"><table class="t"><thead><tr><th>까닭</th><th>구분</th><th>일자</th><th>품목명</th><th class="r">수량</th></tr></thead><tbody>${r.left.map(x => `<tr><td>${{ date: x.date ? '일자가 이 달이 아님' : '일자가 없음', qty: '수량이 없음', item: '품목이 없음' }[x.why]}</td><td>${esc(x.way || '')}</td><td>${esc(x.date || '—')}</td><td class="wrap">${esc(x.item || '—')}</td><td class="r">${dec(x.qty)}</td></tr>`).join('')}</tbody></table></div><span class="sub">지난달 일자면 전월재고에 이미 들어 있는지, 이 달에 움직인 것인데 일자가 잘못 적혔는지 확인해 주세요. 일자가 틀렸으면 파일을 고쳐 다시 올려야 들어갑니다.</span></details>` : ''}
       ${r.days < r.month_days ? `<div class="notice">이 달이 끝나지 않아 ${r.days}일까지만 계산합니다. 달이 끝난 뒤 [다시 계산]을 누르면 말일까지 들어갑니다.</div>` : ''}
       ${r.method === null ? '<div class="notice">이 달에 쓸 계약의 보관비 단가가 없습니다. 정산을 만들 수는 있지만 금액은 계약을 적은 뒤에 나옵니다.</div>' : r.method === 'month' ? '<div class="notice">계약의 보관비 정산방식이 월말재고라 월말 재고로만 청구합니다. 날마다의 파렛트 수로 청구하려면 계약에서 일별 파레트를 골라 주세요.</div>' : ''}
       ${r.other ? '<div class="notice">파일로 올린 같은 달 보관비 정산이 이미 있습니다. 여기서 하나 더 만들면 보관료가 두 번 청구됩니다.</div>' : ''}
@@ -85,11 +90,21 @@ export function stockCard({ box, st, finish, note }) {
     ].filter(Boolean).map(t => `<div class="notice" style="display:block;margin-bottom:8px">${t}</div>`).join('');
     const need = [st.customer ? '' : '고객사명', st.partner || r.made ? '' : '청구 협력사명', center || !r.centers.length ? '' : '센터'].filter(Boolean), go = box.querySelector('[data-stock-go]');
     go.textContent = r.made ? '다시 계산' : `품목 ${won(rows.length)}개로 보관비 정산 만들기`;
-    go.disabled = !can('settle.edit') || !rows.length || blank.length > 0 || need.length > 0;
-    box.querySelector('[data-stock-need]').textContent = need.length ? `위에서 적어 주세요: ${need.join(', ')}` : blank.length ? `전월재고를 적지 않은 품목이 ${blank.length}개 있습니다. 재고가 없었으면 0을 적습니다` : '정산 금액은 계약 단가로 계산합니다';
+    go.disabled = !can('settle.edit') || !!r.bad.way || !rows.length || blank.length > 0 || need.length > 0;
+    box.querySelector('[data-stock-need]').textContent = r.bad.way ? `입고인지 출고인지 모르는 줄 ${won(r.bad.way)}건을 먼저 정해 주세요` : need.length ? `위에서 적어 주세요: ${need.join(', ')}` : blank.length ? `전월재고를 적지 않은 품목이 ${blank.length}개 있습니다. 재고가 없었으면 0을 적습니다` : '정산 금액은 계약 단가로 계산합니다';
     go.onclick = () => send(minus, lack, noLine);
   }
   function bind() {
+    box.querySelectorAll('[data-way]').forEach(s => { s.onchange = async () => {
+      if (!s.value) return;
+      const [way, only] = s.value.split('|'), typed = new Map(rows.map(x => [keyOf(x), x])), added = rows.filter(x => x.added || !r.items.some(i => keyOf(i) === keyOf(x))), was = { center, from };
+      s.disabled = true;
+      try { const got = await api(`/partner-settlements/${s.dataset.way}/stock-way`, { method: 'POST', body: { way, only } }); toast(`${won(got.count)}건을 바꿨습니다. 정산 금액은 그대로입니다.`); } catch (e) { toast(errText(e), true); s.disabled = false; return; }
+      await load();
+      if (!r || !box.innerHTML) return;
+      rows = rows.map(x => { const o = typed.get(keyOf(x)); return o ? { ...x, ...Object.fromEntries(['open', 'per_plt', 'factor', 'price'].filter(k => num(o[k]) != null).map(k => [k, o[k]])) } : x; }); // 적던 전월재고·적재량은 그대로
+      rows.push(...added.filter(x => !rows.some(y => keyOf(y) === keyOf(x)))); center = was.center; from = was.from; draw();
+    }; });
     const c = box.querySelector('[data-stock-center]');
     combo(c); c.onchange = () => { center = c.value; count(); };
     box.querySelectorAll('[data-row]').forEach(tr => { const x = rows[tr.dataset.row];
@@ -124,6 +139,8 @@ export function stockCard({ box, st, finish, note }) {
     draw();
   }
   async function send(minus, lack, noLine) {
+    const none = ['in', 'out'].filter(k => !r.sources.some(x => x[k])).map(k => `${k === 'in' ? '입고' : '출고'} 자료가 한 건도 없음`);
+    if (none.length && !confirm(`${none.join(', ')}. 빠진 자료가 있으면 재고와 보관료가 틀립니다.\n이대로 계산할까요?`)) return;
     const warn = [minus.length && `재고가 음수가 되는 품목 ${minus.length}개`, lack.length && `적재량이 없는 품목 ${lack.length}개`, noLine.length && `계약 단가를 고르지 않은 품목 ${noLine.length}개`].filter(Boolean);
     if (warn.length && !confirm(`${warn.join(', ')}가 있습니다.\n이대로 ${r.made ? '다시 계산할' : '정산을 만들'}까요? 만든 뒤에도 고칠 수 있습니다.`)) return;
     const body = { ym: st.ym, customer: st.customer, partner_name: st.partner, center, ...(r.made ? { replace: r.made.id } : {}), items: rows.map(x => ({ item_code: x.item_code, item: x.item, open: x.open, per_plt: x.per_plt, ...(multi() ? { price: x.price } : { factor: x.factor }) })) };

@@ -19,11 +19,11 @@ final class StockMoves
 {
     private const FILE = '전월재고 + 입고 − 출고';
 
-    /** 입고인지 출고인지: 올릴 때 고른 것 → 구분·내역에 적힌 말 → 시트 이름. 모르면 null (짐작하지 않고 화면에 보임) */
-    public static function way(array $d): ?string
+    /** 입고인지 출고인지: 보관료 화면에서 정한 것(stock_way) → 올릴 때 고른 것 → 구분·내역에 적힌 말 → 시트 이름 → 파일 이름. 모르면 null (짐작하지 않고 화면에 보임) */
+    public static function way(array $d, string $file = ''): ?string
     {
-        foreach (['inout', 'kind', 'type', 'sheet'] as $k) {
-            $t = preg_replace('#입[·./,]?출고#u', '', Calc::squash($d[$k] ?? '')); // "입출고"는 어느 쪽도 아님
+        foreach ([...array_map(fn($k) => $d[$k] ?? '', ['stock_way', 'inout', 'kind', 'type', 'sheet']), $file] as $v) {
+            $t = preg_replace('#입[·./,]?출고#u', '', Calc::squash($v)); // "입출고"는 어느 쪽도 아님
             $in = str_contains($t, '입고');
             if ($in !== str_contains($t, '출고')) {
                 return $in ? '입고' : '출고';
@@ -35,7 +35,7 @@ final class StockMoves
     /**
      * 품목마다 날마다의 입고·출고. 출고 자료에는 품목코드가 없기도 해서, 그 품목명의 코드가 하나뿐이면 같은 품목으로 봄. 둘 이상이면 짐작하지 않고 따로 둠
      * @param array $stocks 재고를 아는 품목 [{item_code, item, …}] @param array $moves 입출고비 줄의 data @param array $names 코드와 이름만 참고할 품목
-     * @return array{items:array<string,array>,bad:array<string,int>} 품목 => {item_code, item, by: {일자: [입고, 출고]}, from: $stocks 의 순번들}
+     * @return array{items:array<string,array>,bad:array<string,int>,left:array} left = 일자가 이 달이 아니거나 수량·품목이 없어 빠진 줄. 품목 => {item_code, item, by: {일자: [입고, 출고]}, from: $stocks 의 순번들}
      */
     public static function items(array $stocks, array $moves, array $names, string $ym, int $days): array
     {
@@ -46,6 +46,7 @@ final class StockMoves
             }
         }
         $items = [];
+        $left = [];
         $bad = ['way' => 0, 'date' => 0, 'qty' => 0, 'item' => 0];
         $put = function (array $d) use (&$items, $codes): ?string {
             $n = Calc::squash($d['item'] ?? '');
@@ -70,13 +71,16 @@ final class StockMoves
             $key = $why ? null : $put($d);
             if ($key === null) {
                 $bad[$why ?? 'item']++;
+                if ($why !== 'way') {
+                    $left[] = ['why' => $why ?? 'item', 'way' => $way, 'date' => $day, 'item' => (string)($d['item'] ?? $d['item_code'] ?? ''), 'qty' => is_numeric($d['qty'] ?? null) ? (float)$d['qty'] : null];
+                }
                 continue;
             }
             $items[$key]['by'][$day] ??= [0.0, 0.0];
             $items[$key]['by'][$day][$way === '입고' ? 0 : 1] += (float)$d['qty'];
             $items[$key]['per'] ??= ($d['per_plt'] ?? 0) > 0 ? (float)$d['per_plt'] : null; // 입출고비 파일에 적힌 적재량
         }
-        return ['items' => $items, 'bad' => array_filter($bad)];
+        return ['items' => $items, 'bad' => array_filter($bad), 'left' => $left];
     }
 
     /** 전월재고와 날마다의 입고·출고 → [[일자, 전일재고, 입고, 출고, 당일재고], …] 1일부터 $days 일까지 */
@@ -135,7 +139,7 @@ final class StockMoves
                 'price' => isset($d['plt_fee']) ? round($d['plt_fee'] * ($d['file_factor'] ?? 1), 2) : (count($lines) > 1 && !empty($known['factor']) ? self::times($lines, (float)$known['factor']) : null)];
         }
         $s = $made ? $made[0]['settlement'] : null;
-        return ['days' => $days, 'month_days' => (int)date('t', strtotime("$ym-01")), 'sources' => $sources, 'bad' => (object)$r['bad'], 'items' => $items, 'prev' => $prev ? $prevYm : null, 'center' => $center, 'centers' => CenterController::labels(),
+        return ['days' => $days, 'month_days' => (int)date('t', strtotime("$ym-01")), 'sources' => $sources, 'bad' => (object)$r['bad'], 'left' => array_slice($r['left'], 0, 100), 'items' => $items, 'prev' => $prev ? $prevYm : null, 'center' => $center, 'centers' => CenterController::labels(),
             'method' => $method, 'lines' => $lines, 'made' => $s, 'other' => count($now) > count($made)];
     }
 
@@ -156,11 +160,52 @@ final class StockMoves
     {
         $rows = $from = [];
         foreach (Db::all("SELECT r.data, s.id, s.file_name FROM partner_settlement_rows r JOIN partner_settlements s ON s.id = r.settlement_id WHERE s.ym = ? AND r.customer_name = ? AND r.section = 'handling' AND COALESCE(r.resolve_as, '') <> 'exclude' ORDER BY s.id, r.sort", [$ym, $customer]) as $r) {
-            $rows[] = $d = json_decode($r['data'], true) ?: [];
-            $from[$r['id']] ??= ['id' => (int)$r['id'], 'file' => $r['file_name'], 'in' => 0, 'out' => 0, 'none' => 0];
-            $from[$r['id']][['입고' => 'in', '출고' => 'out'][self::way($d) ?? ''] ?? 'none']++;
+            $d = json_decode($r['data'], true) ?: [];
+            $own = self::way(array_diff_key($d, ['stock_way' => 1]));
+            $way = self::way($d, (string)$r['file_name']);
+            $from[$r['id']] ??= ['id' => (int)$r['id'], 'file' => $r['file_name'], 'in' => 0, 'out' => 0, 'none' => 0, 'by_file' => 0, 'by_hand' => 0, 'vague' => 0];
+            $s = &$from[$r['id']];
+            $s[['입고' => 'in', '출고' => 'out'][$way ?? ''] ?? 'none']++;
+            $s['by_hand'] += isset($d['stock_way']) ? 1 : 0;
+            $s['by_file'] += $own === null && $way !== null && !isset($d['stock_way']) ? 1 : 0; // 파일 이름으로 정한 줄
+            $s['vague'] += $own === null ? 1 : 0; // 자료에 입고·출고가 적혀 있지 않은 줄
+            unset($s);
+            $rows[] = ($way === null ? [] : ['stock_way' => $way]) + $d;
         }
         return [$rows, array_values($from)];
+    }
+
+    /**
+     * 이미 올린 입출고비 정산의 줄이 입고인지 출고인지 정하기 {way: 입고|출고|'' 자료에 적힌 대로, only: 1 = 자료에 적혀 있지 않은 줄만}. 재고 계산에만 쓰는 표시라 확정한 정산도 되고 금액은 바뀌지 않음 (2027-01-02)
+     */
+    public function setWay(Request $req): array
+    {
+        SettlementController::guard();
+        $in = $req->input();
+        $way = (string)($in['way'] ?? '');
+        if (!in_array($way, ['', '입고', '출고'], true)) {
+            throw HttpException::validation(['way' => '입고와 출고 중에 골라 주세요.']);
+        }
+        $n = Db::transaction(function () use ($req, $in, $way) {
+            $id = $req->id();
+            Db::one('SELECT id FROM partner_settlements WHERE id = ? FOR UPDATE', [$id]) ?? throw new HttpException(404, '정산본을 찾을 수 없습니다.');
+            $n = 0;
+            foreach (Db::all("SELECT id, data FROM partner_settlement_rows WHERE settlement_id = ? AND section = 'handling' FOR UPDATE", [$id]) as $r) {
+                $d = json_decode($r['data'], true) ?: [];
+                $was = $d['stock_way'] ?? '';
+                unset($d['stock_way']);
+                if ($was === $way || (!empty($in['only']) && self::way($d) !== null)) {
+                    continue;
+                }
+                Db::query('UPDATE partner_settlement_rows SET data = ? WHERE id = ?', [json_encode((object)($d + ($way === '' ? [] : ['stock_way' => $way])), JSON_UNESCAPED_UNICODE), $r['id']]);
+                $n++;
+            }
+            if ($n) {
+                Audit::log('settlement', 'partner_settlement', $id, 'stock_way', ['way' => $way, 'only' => !empty($in['only']), 'rows' => $n]);
+            }
+            return $n;
+        });
+        return ['count' => $n];
     }
 
     /** 그 달 보관비 정산의 재고 줄 */
@@ -252,7 +297,11 @@ final class StockMoves
         }
         $rows = $save = [];
         $pallets = SettlementController::pallets()[$customer] ?? [];
-        foreach (self::items($given, $moves, self::names($customer), $ym, $days)['items'] as $key => $x) {
+        $calc = self::items($given, $moves, self::names($customer), $ym, $days);
+        if (!empty($calc['bad']['way'])) { // 빼고 계산하면 재고와 보관료가 틀림
+            throw HttpException::validation(['items' => "입고인지 출고인지 모르는 줄이 {$calc['bad']['way']}건 있습니다. 입고·출고를 정한 뒤 계산해 주세요."]);
+        }
+        foreach ($calc['items'] as $key => $x) {
             $name = $x['item'] ?: $x['item_code'];
             if (!$x['from']) {
                 throw HttpException::validation(['items' => "$name: 전월재고를 적어 주세요. 입출고비 자료가 바뀌었으면 화면을 새로 고친 뒤 다시 눌러 주세요."]);

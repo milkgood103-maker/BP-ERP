@@ -36,6 +36,7 @@ $router->add('POST', "$s/etc", [EtcEntry::class, 'store'], 'settle.edit');
 // 입출고비 자료로 보관료 계산 (올릴 파일이 없음)
 $router->add('GET', "$s/stock-moves", [StockMoves::class, 'preview'], 'settle.edit');
 $router->add('POST', "$s/stock-moves", [StockMoves::class, 'store'], 'settle.edit');
+$router->add('POST', "$s/{id}/stock-way", [StockMoves::class, 'setWay'], 'settle.edit');
 $router->add('GET', "$s/sheet", [SheetSource::class, 'preview'], 'settle.edit');
 $router->add('POST', "$s/sheet", [SheetSource::class, 'make'], 'settle.edit');
 $router->add('POST', "$s/sheet/key", [SheetSource::class, 'newKey'], 'settle.edit'); // 연결은 대표·수석 (컨트롤러에서 확인)

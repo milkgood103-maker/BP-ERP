@@ -29,6 +29,8 @@ $moves = [
 $r = StockMoves::items($stock, $moves, [], '2026-11', 30);
 check('품목은 코드로, 코드가 없으면 이름으로', array_keys($r['items']), ['c:a1', 'c:a3', 'n:봉투']);
 check('넣지 못한 줄은 까닭마다', $r['bad'], ['way' => 1, 'date' => 1, 'qty' => 1]);
+check('빠진 줄은 까닭과 일자를 보여 줌', array_column($r['left'], 'date', 'why'), ['date' => '2026-12-01', 'qty' => '2026-11-06']);
+check('단서가 없으면 파일 이름, 정한 값이 가장 먼저', [StockMoves::way(['item' => '봉투'], '12월 출고 내역.xlsx'), StockMoves::way(['kind' => '입고'], '12월 출고 내역.xlsx'), StockMoves::way([], '12월 입출고 내역.xlsx'), StockMoves::way([], '입고 및 출고.xlsx'), StockMoves::way(['stock_way' => '출고', 'kind' => '입고'])], ['출고', '입고', null, null, '출고']);
 $d = StockMoves::daily(10, $r['items']['c:a1']['by'], '2026-11', 30);
 check('전일재고 + 입고 − 출고', [$d[0], $d[1], $d[2], $d[29]], [['2026-11-01', 10, 0, 0, 10], ['2026-11-02', 10, 20, 5, 25], ['2026-11-03', 25, 0, 0, 25], ['2026-11-30', 25, 0, 30, -5]]);
 check('파레트는 날마다 올림, 음수인 날은 0', Calc::dailyPlt($d, 10), 1 + 28 * 3);
