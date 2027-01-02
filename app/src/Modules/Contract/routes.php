@@ -18,6 +18,7 @@ $router->add('GET', "$c/{id}", [ContractController::class, 'show'], 'contract.vi
 $router->add('PUT', "$c/{id}", [ContractController::class, 'update'], 'contract.edit');
 $router->add('POST', "$c/{id}/end", [ContractController::class, 'end'], 'contract.edit');
 $router->add('POST', "$c/{id}/renew", [ContractController::class, 'renew'], 'contract.edit');
+$router->add('PUT', "$c/{id}/doc-send", [ContractController::class, 'docSend'], 'contract.edit');
 // 계약서 첨부 (196)
 $router->add('GET', "$c/{id}/files", [ContractController::class, 'files'], 'contract.edit');
 $router->add('POST', "$c/{id}/files", [ContractController::class, 'addFile'], 'contract.edit');

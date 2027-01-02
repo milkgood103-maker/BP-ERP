@@ -15,6 +15,7 @@ const thisMonth = () => today().slice(0, 7);
 const lastMonth = () => { const x = new Date(); x.setDate(0); return `${x.getFullYear()}-${pad(x.getMonth() + 1)}`; };
 const ymText = ym => `${ym.slice(0, 4)}년 ${Number(ym.slice(5))}월`;
 const errText = e => Object.values(e.fields || {}).join(' ') || e.message;
+const NO_SEND = '이 계약은 정산서를 보내지 않는 업체입니다.'; // 계약 조회에서 발송을 끈 업체 (2027-01-02 사용자), DocSend::SAY 와 같음
 const LEVEL = l => l === 0 ? '계약사' : `${l}차 협력사`;
 const sign = v => `${v > 0 ? '+' : ''}${won(v)}`;
 const link = (ym, d) => `#/settlement-docs/${ym}/${d.role}/${encodeURIComponent(d.customer)}/${encodeURIComponent(d.party)}`;
@@ -73,7 +74,7 @@ async function list(page, actions) {
     }
     return `<section class="card"><div class="scroll-x"><table class="t sd-list"><thead><tr><th>순번</th><th>고객사 / 공급자</th>${cats.map(k => `<th class="r">${CATS[k]}</th>`).join('')}<th class="r">공급가액</th><th class="r cmp">협력사 정산</th><th class="r">정산 확정</th><th class="r">오차</th><th>메일 작성</th></tr></thead><tbody>
       ${r.items.map((d, i) => `<tr class="click" data-i="${i}" tabindex="0"><td>${i + 1}</td><td><span class="stack"><b>${esc(d.customer)}</b><span class="sub">${esc(d.party)} · ${esc(d.levels.map(LEVEL).join(', ') || '직접 만듦')}</span>${d.role === 'customer' ? '<span class="pill navy">거래명세서·정산서</span>' : '<span class="pill">협력사 거래명세서·정산서</span>'}</span></td>${cats.map(k => cell(d.groups[k], d.compare?.groups[k])).join('')}
-        <td class="r"><b>${won(d.supply)}</b>${d.unknown ? `<div class="sub o">금액 모르는 ${won(d.unknown)}건 제외</div>` : ''}</td>${compare(d.compare, `d${i}`, d.supply)}<td>${d.mailed_at ? `${esc(d.mailed_at.slice(5, 16))}${d.mail_changed ? '<div class="sub o">그 뒤 금액이 바뀜</div>' : ''}` : '<span class="sub">없음</span>'}</td></tr>`).join('')}
+        <td class="r"><b>${won(d.supply)}</b>${d.unknown ? `<div class="sub o">금액 모르는 ${won(d.unknown)}건 제외</div>` : ''}</td>${compare(d.compare, `d${i}`, d.supply)}<td>${d.no_send && (!d.mailed_at || d.mail_changed) ? '<span class="pill">발송 안 함</span>' : d.mailed_at ? `${esc(d.mailed_at.slice(5, 16))}${d.mail_changed ? '<div class="sub o">그 뒤 금액이 바뀜</div>' : ''}` : '<span class="sub">없음</span>'}</td></tr>`).join('')}
       ${others.map(({ c, i }) => `<tr><td></td><td><span class="stack"><b>${esc(c.customer)}</b><span class="sub">${esc(c.party)}${c.against.length ? ` · ${esc(c.against.map(l => `${LEVEL(l.level)} ${l.name}`).join(', '))} 금액과 비교` : ''}</span><span class="pill">${c.kind === 'carrier' ? '계약에 없는 업체 · 비교만' : '비교만'}</span></span></td>${cats.map(k => c.groups[k] ? `<td class="r">${dash}${off(c.groups[k])}</td>` : cell(0)).join('')}<td class="r">${dash}</td>${compare(c, `o${i}`)}<td></td></tr>`).join('')}</tbody>
       <tfoot>${[...sums].sort((x, y) => x[1].order - y[1].order).map(([name, t]) => `<tr><td></td><td><span class="stack"><b>${esc(name)} 합계</b><span class="sub">문서 ${t.n}건</span></span></td>${cats.map(k => cell(t.groups[k])).join('')}<td class="r"><b>${won(t.supply)}</b></td>${t.c ? `<td class="r cmp">${won(t.c.claim)}</td><td class="r">${won(t.c.amount)}</td><td class="r"><b class="${t.c.diff ? 'o' : ''}">${sign(t.c.diff)}</b></td>` : `<td class="r cmp">${dash}</td><td class="r">${dash}</td><td class="r">${dash}</td>`}<td></td></tr>`).join('')}</tfoot></table></div>
       <div class="sub" style="padding:10px 20px 0">협력사 정산은 협력사 파일이나 청구데이터에 적힌 금액이고, 정산 확정은 같은 주문을 계약 단가로 확정한 금액입니다. 다른 업체가 청구한 주문과 직접 추가한 항목은 비교에서 빠집니다. 둘 다 착불비를 뺀 공급가액이며, 오차가 +이면 협력사가 더 청구한 것입니다. 이 세 칸은 내부 확인용이라 합계와 정산서, 엑셀, 메일에는 들어가지 않습니다.${r.hidden ? ` 보기 권한이 없는 청구데이터 ${won(r.hidden)}건은 비교에서 뺐습니다.` : ''}</div>
@@ -167,6 +168,7 @@ async function detail(page, actions, key) {
     const info = [['사업자번호', 'biz_no'], ['대표자명', 'ceo_name'], ['주소', 'address'], ['업태', 'biz_type'], ['종목', 'biz_item']].filter(([, k]) => !d.from[k]).map(x => x[0]);
     page.innerHTML = `<section class="card no-print"><div class="card-h" style="border-bottom:0"><h2>${esc(d.customer)} · ${ymText(d.ym)}</h2><span class="sub">${d.customer_info.name !== d.customer ? `문서에 적히는 상호명 ${esc(d.customer_info.name)} · ` : ''}공급자 ${esc(d.party)}${d.sources.length ? ` · 정산 ${d.sources.map(s => `<a href="#/partner-settlements/${s.id}">${esc(CATS[s.category] || s.file_name || '열기')}</a>`).join(', ')}` : ''}</span></div>
       <div style="padding:0 20px 16px;display:flex;flex-wrap:wrap;gap:16px;align-items:center"><label class="ck"><input type="checkbox" data-show="bill"${show.bill ? ' checked' : ''}> 거래명세서</label><label class="ck"><input type="checkbox" data-show="sheet"${show.sheet ? ' checked' : ''}> 정산서</label><label class="ck"><input type="checkbox" data-show="detail"${show.detail ? ' checked' : ''}> 세부 정산서${details().length ? ` (${esc(details().map(x => x.sheet).join(', '))})` : ''}</label><label class="ck"><input type="checkbox" data-show="stock"${show.stock && d.stock.items.length ? ' checked' : ''}${d.stock.items.length ? '' : ' disabled'}> 재고확인증${d.stock.items.length ? '' : ' <span class="sub">(재고 수량이 있는 보관비가 없음)</span>'}</label><label class="ck"><input type="checkbox" data-show="receipt"${show.receipt && d.receipts.some(x => x.files.length) ? ' checked' : ''}${d.receipts.some(x => x.files.length) ? '' : ' disabled'}> 영수증${d.receipts.some(x => x.files.length) ? '' : ' <span class="sub">(붙인 영수증이 없음)</span>'}</label><label class="ck">작성일 <input class="inp sm" type="date" data-date value="${date}" style="width:auto"></label><span class="sub">고른 문서가 엑셀·인쇄에 들어갑니다</span></div></section>
+      ${d.no_send ? `<div class="notice no-print">${NO_SEND} 미리 보기와 엑셀은 그대로 쓸 수 있습니다.</div>` : ''}
       ${d.closed ? `<div class="notice navy no-print">마감한 정산입니다. 고치려면 <a href="#/settlement-progress">정산 진행</a>에서 마감을 먼저 해제해 주세요.</div>` : ''}
       ${d.unknown || d.missing ? `<div class="notice no-print">${[d.unknown && `계약에서 이 공급자의 금액을 알 수 없는 주문 ${won(d.unknown)}건이 빠졌습니다.`, d.missing && `계약 단가가 없어 고객사 금액을 알 수 없는 주문 ${won(d.missing)}건이 빠졌습니다.`].filter(Boolean).join(' ')} 아래 [항목 추가]로 넣거나 정산 검증에서 확정을 풀고 계약 단가를 이어 주세요.</div>` : ''}
       ${show.bill && (!d.from.id || info.length) ? `<div class="notice no-print">거래명세서의 공급자 칸이 비어 있습니다. ${d.from.id ? `거래처 관리에서 ${esc(d.party)}의 ${info.join(', ')} 칸을 채워 주세요.` : `거래처 관리에 ${esc(d.party)}이(가) 없습니다. 등록해 주세요.`} <a href="#/partners">거래처 관리</a></div>` : ''}
@@ -257,7 +259,7 @@ async function detail(page, actions, key) {
     const on = (q, f) => { const b = actions.querySelector(q); b.onclick = () => run(b, async () => { if (await gate(d.ym, [d.customer], 'output')) await f(); }); }; // 시작 전 항목이 남으면 막음 (2027-01-02 사용자)
     on('[data-xlsx]', async () => { download(await xlsxBlob(), `${base()}.xlsx`); for (const f of docFiles()) download(f.blob, f.name); });
     on('[data-print]', print);
-    on('[data-mail]', mail);
+    actions.querySelector('[data-mail]').onclick = e => run(e.currentTarget, async () => { if (d.no_send) throw new Error(NO_SEND); if (await gate(d.ym, [d.customer], 'output')) mail(); });
     const note = actions.querySelector('[data-memo]');
     if (note) note.onclick = memo;
     page.querySelectorAll('[data-del]').forEach(b => { b.onclick = async () => {
@@ -344,6 +346,7 @@ async function detail(page, actions, key) {
       if (!to.length && !confirm('받는 사람이 없습니다. 아웃룩에서 직접 적을까요?')) return;
       ok.disabled = true;
       try {
+        if ((await api('/settlement-docs/view', { query: key })).no_send) throw new Error(NO_SEND); // 창을 연 뒤 계약에서 끈 경우
         // 거래명세서·정산서는 엑셀만 첨부, PDF 는 쓰지 않음 (12-22 사용자 "안써", "필요없어")
         const files = [{ name: `${base()}.xlsx`, type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', blob: await xlsxBlob() }, ...docFiles()];
         download(await eml({ to, subject: $('[data-subject]').value.trim() || subject, ...await signed($('[data-text]').value), files }), `${base()}_메일.eml`);

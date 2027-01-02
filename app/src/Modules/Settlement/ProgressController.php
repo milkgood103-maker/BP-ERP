@@ -9,6 +9,7 @@ use App\Core\Db;
 use App\Core\HttpException;
 use App\Core\Input;
 use App\Core\Request;
+use App\Modules\Contract\DocSend;
 use App\Modules\Profit\ProfitController;
 
 /**
@@ -61,7 +62,7 @@ class ProgressController
                     $out[$c]['sections'][$section] = 'done';
                 }
             }
-            $out[$c]['docs'][] = ['name' => $d['customer'], 'party' => $d['party'], 'role' => $d['role'], 'levels' => $d['levels'], 'supply' => $d['supply'], 'total' => $d['total'], 'unknown' => $d['unknown'], 'mailed_at' => $d['mailed_at'], 'mail_changed' => $d['mail_changed']];
+            $out[$c]['docs'][] = ['name' => $d['customer'], 'party' => $d['party'], 'role' => $d['role'], 'levels' => $d['levels'], 'supply' => $d['supply'], 'total' => $d['total'], 'unknown' => $d['unknown'], 'mailed_at' => $d['mailed_at'], 'mail_changed' => $d['mail_changed'], 'no_send' => $d['no_send']];
         }
         foreach (NoneMark::of($ym) as $key => $list) { // 정산없음으로 정한 항목 (2027-01-02 사용자)
             foreach (isset($keys[$key]) ? $list : [] as $section => $_) {
@@ -138,9 +139,12 @@ class ProgressController
         }
         $bills = array_filter($c['docs'], fn($d) => $d['role'] === 'customer');
         foreach ($bills as $d) {
-            if (!$d['mailed_at'] || $d['mail_changed']) {
+            if (self::unsent($d)) {
                 $block[] = ['text' => "{$d['party']} 정산서 " . ($d['mailed_at'] ? '금액이 보낸 뒤 바뀜' : '발송 전'), 'to' => 'send'];
             }
+        }
+        if ($skip = array_column(array_filter($bills, fn($d) => $d['no_send'] && (!$d['mailed_at'] || $d['mail_changed'])), 'party')) { // 안 보내면 마감할 수 없게 되므로 막지 않고 확인만
+            $left[] = ['text' => '계약에서 보내지 않기로 한 고객사 정산서: ' . implode(', ', $skip), 'to' => ''];
         }
         if (!$bills) {
             $left[] = ['text' => '고객사에 보낼 정산서가 없습니다', 'to' => 'settlement-docs'];
@@ -168,13 +172,19 @@ class ProgressController
             [$label, $to] = ['supply' => ['비품 구매', 'partner-settlements'], 'trip' => ['수송 정산', 'settlement'], 'fault' => ['귀책', 'settlement-extras/faults'], 'extra' => ['추가 정산', 'partner-settlements']][$s['x']['src']];
             $left[] = ['text' => "$label {$s['cnt']}건" . ($s['won'] ? ' ' . number_format($s['won']) . '원' : '') . ": {$s['x']['say']}", 'to' => $to];
         }
-        if ($n = count(array_filter($c['docs'], fn($d) => $d['role'] === 'partner' && (!$d['mailed_at'] || $d['mail_changed'])))) {
+        if ($n = count(array_filter($c['docs'], fn($d) => $d['role'] === 'partner' && self::unsent($d)))) {
             $left[] = ['text' => "보내지 않았거나 보낸 뒤 금액이 바뀐 협력사 정산서 {$n}건", 'to' => 'settlement-docs'];
         }
         if ($c['hidden']) {
             $left[] = ['text' => '권한이 없어 확인하지 못한 것: ' . implode(', ', $c['hidden']), 'to' => ''];
         }
         return ['block' => $block, 'left' => $left];
+    }
+
+    /** 보낼 문서인데 아직이거나 보낸 뒤 금액이 바뀜 */
+    private static function unsent(array $d): bool
+    {
+        return !$d['no_send'] && (!$d['mailed_at'] || $d['mail_changed']);
     }
 
     /** 정산서 발송 확정 {ym, customer}: ERP 메일이 아닌 방법으로 보냈을 때. 고객사 문서 가운데 아직이거나 보낸 뒤 바뀐 것만 */
@@ -186,9 +196,13 @@ class ProgressController
             $c = self::one($ym, (string)Input::str($in, 'customer', 100));
             Closing::assertOpen($ym, $c['customer']);
             NoneMark::assertNone($c['customer'], NoneMark::waitingOutput($ym, $c['customer']), '발송 확정');
+            $bills = array_filter($c['docs'], fn($d) => $d['role'] === 'customer');
+            if ($bills && !array_filter($bills, fn($d) => !$d['no_send'])) {
+                throw new HttpException(409, DocSend::SAY);
+            }
             $n = 0;
-            foreach ($c['docs'] as $d) {
-                if ($d['role'] === 'customer' && (!$d['mailed_at'] || $d['mail_changed'])) {
+            foreach ($bills as $d) {
+                if (self::unsent($d)) {
                     $id = Db::insert('settlement_doc_logs', ['ym' => $ym, 'customer_name' => $d['name'], 'party_name' => $d['party'], 'party_role' => 'customer', 'mail_to' => '', 'files' => '발송 확정 (직접 보냄)', 'supply' => $d['supply'], 'created_by' => Auth::id()]);
                     Audit::log('settlement', 'doc_log', $id, 'sent', ['ym' => $ym, 'customer' => $d['name'], 'party' => $d['party'], 'supply' => $d['supply']]);
                     $n++;

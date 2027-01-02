@@ -52,7 +52,7 @@ export async function render(page, actions) {
     const total = l => l.reduce(([s, b], c) => [s + (c.money?.sale || 0), b + (c.money?.cost || 0)], [0, 0]);
     const [sale, cost] = total(list), none = '<span class="sub">—</span>', big = v => (r.can_money ? `${won(v)}<small> 원</small>` : '—');
     const cells = (s, b, bold = '') => (r.can_money && (s || b) ? `<td class="r">${won(s)}</td><td class="r">${won(b)}</td><td class="r"${red(s - b)}>${bold ? `<b>${won(s - b)}</b>` : won(s - b)}</td><td class="r"${red(s - b)}>${pct(s - b, s)}</td>` : `<td class="r">${none}</td>`.repeat(4));
-    const mail = d => (d.mailed_at ? `${md(d.mailed_at)} 보냄${d.mail_changed ? '<div class="sub o">그 뒤 금액 바뀜</div>' : ''}` : '<span class="sub">보내기 전</span>');
+    const mail = d => (d.no_send && (!d.mailed_at || d.mail_changed) ? '<span class="pill">발송 안 함</span>' : d.mailed_at ? `${md(d.mailed_at)} 보냄${d.mail_changed ? '<div class="sub o">그 뒤 금액 바뀜</div>' : ''}` : '<span class="sub">보내기 전</span>');
     /** 누가 누구에게 정산하는지의 한 줄 (1-2 사용자: "신도리코-Tw로지스 정산"). 매출 = 그 업체가 앞 업체에게 받는 공급가, 매입 = 아래 업체에 주는 공급가. 아래가 없는 곳은 매입을 알 수 없어 비움 */
     const pairRow = (c, p) => {
       const d = c.docs.find(x => x.party === p.party && x.role === p.role), lost = [p.unknown && `매출 모르는 ${won(p.unknown)}건 제외`, p.cost_unknown && `매입 모르는 ${won(p.cost_unknown)}건 제외`].filter(Boolean);
@@ -66,7 +66,7 @@ export async function render(page, actions) {
     /** 확정 → 발송 → 마감 가운데 지금 할 것 */
     const finish = c => {
       if (c.closed) return `<span class="pill navy">마감 ${md(c.closed.at)}</span>${c.closed.changed ? '<div class="sub o">마감 뒤 금액 바뀜</div>' : ''}${r.can_reopen ? `<div><button type="button" class="btn sm" data-reopen="${esc(c.customer)}">마감 해제</button></div>` : ''}`;
-      const wait = Object.values(c.sections).includes('draft') ? '확정 전' : c.docs.some(d => d.role === 'customer' && (!d.mailed_at || d.mail_changed)) ? '발송 전' : '';
+      const wait = Object.values(c.sections).includes('draft') ? '확정 전' : c.docs.some(d => d.role === 'customer' && !d.no_send && (!d.mailed_at || d.mail_changed)) ? '발송 전' : '';
       return r.can_close ? `<button type="button" class="btn sm${wait ? '' : ' primary'}" data-close-month="${esc(c.customer)}">정산 마감</button>${wait ? `<div class="sub">${wait}</div>` : ''}` : `<span class="sub">${wait || '마감 전'}</span>`;
     };
     const line = c => {
@@ -112,7 +112,7 @@ export async function render(page, actions) {
     const rows = l => `<ul style="margin:6px 0 0;padding-left:18px;line-height:1.9">${l.map(i => `<li>${esc(i.text)}${links[i.to] ? ` <a href="#/${i.to}" data-leave>${links[i.to]}</a>` : ''}</li>`).join('')}</ul>`;
     const show = () => {
       const unsent = x.block.some(b => b.to === 'send'), mails = x.docs.filter(d => d.role === 'customer');
-      body.innerHTML = `${mails.length ? `<table class="t"><thead><tr><th>고객사 정산서</th><th class="r">공급가액</th><th>발송</th></tr></thead><tbody>${mails.map(d => `<tr><td>${esc(d.party)}</td><td class="r">${won(d.supply)}</td><td>${d.mailed_at ? `${md(d.mailed_at)}${d.mail_changed ? ' <span class="o">그 뒤 금액 바뀜</span>' : ''}` : '보내기 전'}</td></tr>`).join('')}</tbody></table>` : ''}
+      body.innerHTML = `${mails.length ? `<table class="t"><thead><tr><th>고객사 정산서</th><th class="r">공급가액</th><th>발송</th></tr></thead><tbody>${mails.map(d => `<tr><td>${esc(d.party)}</td><td class="r">${won(d.supply)}</td><td>${d.no_send && (!d.mailed_at || d.mail_changed) ? '발송 안 함' : d.mailed_at ? `${md(d.mailed_at)}${d.mail_changed ? ' <span class="o">그 뒤 금액 바뀜</span>' : ''}` : '보내기 전'}</td></tr>`).join('')}</tbody></table>` : ''}
         ${x.block.length ? `<div style="margin-top:14px"><b class="o">먼저 해야 마감할 수 있습니다</b>${rows(x.block)}</div>` : ''}
         ${unsent ? `<div style="margin-top:10px">${r.can_send ? '<button type="button" class="btn" data-sent>정산서 발송 확정</button>' : ''} <span class="sub">정산서 출력에서 메일을 만들면 저절로 발송으로 적힙니다. 카톡 등 다른 방법으로 이미 보냈으면 발송 확정을 누르세요.</span></div>` : ''}
         ${x.left.length ? `<div style="margin-top:14px"><b>아직 남은 것</b>${rows(x.left)}</div>${x.block.length ? '' : '<label class="ck" style="margin-top:10px"><input type="checkbox" data-know> 남은 것을 확인했고 이대로 마감합니다</label>'}` : x.block.length ? '' : '<div style="margin-top:14px">남은 청구 건이 없습니다.</div>'}

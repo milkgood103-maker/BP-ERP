@@ -4,6 +4,7 @@ import { api, can, esc, fail, icon, modal, toast } from '../core.js';
 import { comma, liveComma } from './quotes.js';
 import { bindSuggest, onePlace } from '../address.js';
 import { photoBox } from '../photo-box.js';
+import { sendBox, sendCount } from '../contract-send.js';
 
 // extended = 종료일이 지나 정한 년수만큼 연장된 계약. 그 연장도 끝나면 다시 expired 가 되어 연장할지 물음 (12-24 사용자)
 // expired = 종료일이 지났지만 아직 [계약 종료]를 누르지 않은 계약. 저절로 종료되지 않고 [진행중]에도 함께 보임 (12-22 사용자: 갱신 협의 중인 계약이 있음)
@@ -58,17 +59,23 @@ export async function render(page, actions, rest) {
     due.querySelector('[data-go]')?.addEventListener('click', () => page.querySelector('[data-s="expired"]').click());
     page.querySelector('[data-wait]').innerHTML = r.waiting.length ? `<section class="card"><div class="card-h"><h2>계약 등록을 기다리는 확정 견적 ${r.waiting.length}건</h2></div><div class="scroll-x"><table class="t"><tbody>
       ${r.waiting.map(x => `<tr><td><b>${esc(x.customer_name)}</b></td><td>${esc(x.contract_name)}</td><td class="wrap">${esc(x.title)}</td><td>${esc(x.quote_date)} · ${x.revision}차</td><td class="r"><a class="btn sm primary" href="#/contract-new/${x.id}" style="text-decoration:none;color:#fff">계약 등록</a></td></tr>`).join('')}</tbody></table></div></section>` : '';
-    box.innerHTML = r.items.length ? `<table class="t"><thead><tr><th>고객사</th><th>계약사</th><th>사업 구분</th><th>항목별 협력사</th><th>계약일부터</th><th>적용 기간</th>${canEdit() ? '<th>계약서</th>' : ''}<th>상태</th></tr></thead><tbody>
+    box.innerHTML = r.items.length ? `<table class="t"><thead><tr><th>고객사</th><th>계약사</th><th>사업 구분</th><th>항목별 협력사</th><th>계약일부터</th><th>적용 기간</th>${canEdit() ? '<th>계약서</th><th>정산서 발송</th>' : ''}<th>상태</th></tr></thead><tbody>
       ${r.items.map(c => `<tr class="click" data-id="${c.id}" tabindex="0"><td><b>${esc(c.customer_name)}</b></td><td>${esc(c.contract_name)}</td><td class="wrap" style="min-width:96px">${bizTags(c.biz)}</td>
         <td class="wrap" style="min-width:210px"><div class="stack">${groupChains(c.sections).map(([names, tiers, structure]) => `<span><span class="tag">${names.map(k => esc(r.section_labels[k])).join(' · ')}</span> ${tiers.length ? esc(chainText(structure, tiers)) : '<span class="sub">협력사 없음</span>'}</span>`).join('')}</div></td>
         <td><div class="stack"><b>${since(c, r.today) || '—'}</b><span class="sub">${esc(c.contract_date || '계약일 없음')}</span></div></td>
         <td><div class="stack"><span>${esc(c.start_date)}</span><span>~ ${esc(c.end_date || '계속')}</span></div></td>
-        ${canEdit() ? `<td>${c.files ? `${c.files}개` : '<span class="sub">없음</span>'}</td>` : ''}
+        ${canEdit() ? `<td>${c.files ? `${c.files}개` : '<span class="sub">없음</span>'}</td><td>${sendCount(c)}</td>` : ''}
         <td>${pill(c)}${c.state === 'expired' && can('contract.edit') ? ` <button type="button" class="btn sm" data-renew="${c.id}">연장</button> <button type="button" class="btn sm" data-end="${c.id}">종료</button>` : ''}</td></tr>`).join('')}</tbody></table>`
       : `<div class="empty">${filter.q || filter.state || filter.section || filter.biz ? '조건에 맞는 계약이 없습니다.' : '등록된 계약이 없습니다. 위 [계약 등록]을 눌러 시작하세요.'}</div>`;
     box.querySelectorAll('[data-id]').forEach(tr => {
       tr.onclick = () => { location.hash = `#/contracts/${tr.dataset.id}`; };
       tr.onkeydown = e => { if (e.key === 'Enter' && e.target === tr) tr.onclick(); };
+    });
+    box.querySelectorAll('[data-send-open]').forEach(b => b.onclick = e => {
+      e.stopPropagation();
+      const c = r.items.find(x => x.id === Number(b.dataset.sendOpen));
+      const m = modal(`${c.customer_name} 정산서 발송`, '<div class="ct-send"></div>', { footer: '<button type="button" class="btn" data-close>닫기</button>' });
+      sendBox(m.el.querySelector('.ct-send'), c, () => load().catch(fail));
     });
     box.querySelectorAll('[data-renew]').forEach(b => b.onclick = e => { e.stopPropagation(); renew(r.items.find(c => c.id === Number(b.dataset.renew)), r.today, load); });
     box.querySelectorAll('[data-end]').forEach(b => b.onclick = async e => {
@@ -346,8 +353,9 @@ function detail(page, actions, c, open = '') {
   let shots = null;
   if (filesCard) {
     filesCard.className = 'card';
-    filesCard.innerHTML = '<div class="card-b ct-files"></div>';
-    shots = photoBox(filesCard.firstChild, { name: `${c.customer_name || '새 계약'} 계약서`, at: isNew ? null : `/contracts/${c.id}/files`, one: '/contract-files', title: '계약서', tip: '계약을 등록·수정하는 사람만 볼 수 있습니다.' }, () => {});
+    filesCard.innerHTML = `<div class="ct-side"><div class="card-b ct-files"></div>${isNew ? '' : '<div class="ct-send"></div>'}</div>`;
+    if (!isNew) sendBox(filesCard.querySelector('.ct-send'), c);
+    shots = photoBox(filesCard.querySelector('.ct-files'), { name: `${c.customer_name || '새 계약'} 계약서`, at: isNew ? null : `/contracts/${c.id}/files`, one: '/contract-files', title: '계약서', tip: '계약을 등록·수정하는 사람만 볼 수 있습니다.' }, () => {});
   }
 
   const leaveOk = () => (!dirty && !shots?.waiting()) || confirm('저장하지 않은 내용이 있습니다. 나갈까요?');

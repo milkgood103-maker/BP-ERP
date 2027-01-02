@@ -128,20 +128,8 @@ async function list(page, actions) {
         return `<tr>${i ? '' : `<td rowspan="${l.length}"><b>${esc(c)}</b><div class="sub">${l.length}건</div></td>`}<td>${from[x.src] || '추가 정산'}</td><td>${x.on ? esc(x.on.slice(5).replace('-', '/')) : '—'}</td><td class="wrap" style="min-width:180px"><b>${esc(x.text)}</b>${[x.sub, x.by && `적은 사람 ${x.by}`].filter(Boolean).map(v => `<div class="sub">${esc(v)}</div>`).join('')}</td><td class="r">${x.src === 'supply' && top ? `<span class="sub">구매 금액 ${won(top.amount)}</span>` : top ? `<b>${won(top.amount)}</b>` : x.levels.length ? '—' : '<span class="tag o">금액 없음</span>'}</td><td>${x.levels.filter(v => v.tier).map(v => `<div>${esc(v.name)} ${won(v.amount)}</div>`).join('') || '—'}</td>${can('settle.edit') && !i ? `<td rowspan="${l.length}">${x.ok ? `<a class="btn sm primary" style="color:#fff;text-decoration:none" href="${esc(newHref(c, 'etc'))}">기타 정산으로 처리</a>` : '<span class="sub">등록된 고객사 이름이 아닙니다</span>'}</td>` : ''}</tr>`;
       }).join('')).join('')}</tbody></table></div>` : ''}</section>`;
   }
-  /** 항목마다 [정산없음]·[되돌리기] (2027-01-02 사용자). 남은 것이 없는지는 서버가 확인 */
-  const bindPlan = () => page.querySelectorAll('[data-none]').forEach(b => { b.onclick = async () => {
-    const none = b.dataset.none === '1', body = { ym, customer: b.dataset.cust, section: b.dataset.sec, none };
-    b.disabled = true;
-    try {
-      if (!await saveNone(body)) { b.disabled = false; return; }
-      toast(`${body.customer} ${r.sections[body.section]}${none ? '를 정산없음으로 처리했습니다.' : '의 정산없음을 되돌렸습니다.'}`);
-      const got = await api('/partner-settlements', { query: { ym } });
-      if (!page.isConnected) return;
-      r = got; draw(); page.querySelector('.ps-plans').open = true; loadBoard();
-    } catch (x) { b.disabled = false; fail(x); }
-  }; });
   /** 고객사마다 청구건과 마감 (12-31 사용자). 정산 진행의 것을 읽어 오므로 목록을 먼저 보이고 나중에 붙임 */
-  const loadBoard = async () => { const at = ym; try { const [b, w] = await Promise.all([api('/settlement-progress', { query: { ym: at } }), api('/settlement-docs/pending', { query: { ym: at, done: 1 } })]); for (const x of w.items) b.items.find(c => c.customer === x.customer)?.charges.push(billItem(x)); if (at === ym && page.isConnected && page.querySelector('.ps-plans')) { board = { ym: at, map: new Map(b.items.map(c => [c.customer, c])) }; const el = page.querySelector('.ps-plans'), was = el.open; el.outerHTML = planCard(); page.querySelector('.ps-plans').open = was; bindPlan(); } } catch { /* 목록은 그대로 */ } };
+  const loadBoard = async () => { const at = ym; try { const [b, w] = await Promise.all([api('/settlement-progress', { query: { ym: at } }), api('/settlement-docs/pending', { query: { ym: at, done: 1 } })]); for (const x of w.items) b.items.find(c => c.customer === x.customer)?.charges.push(billItem(x)); if (at === ym && page.isConnected && page.querySelector('.ps-plans')) { board = { ym: at, map: new Map(b.items.map(c => [c.customer, c])) }; const el = page.querySelector('.ps-plans'), was = el.open; el.outerHTML = planCard(); page.querySelector('.ps-plans').open = was; } } catch { /* 목록은 그대로 */ } };
   const search = async () => { found = listFind.q ? await api('/partner-settlements/search', { query: listFind }) : null; };
   const searchCard = () => `<section class="card"><form class="ps-find" data-find role="search"><label class="sub" for="ps-q">모든 정산월에서 주문 찾기</label>
       <select class="inp" name="in" aria-label="찾을 칸">${Object.entries(FIND).map(([k, l]) => `<option value="${k}"${listFind.in === k ? ' selected' : ''}>${l}</option>`).join('')}</select>
@@ -167,18 +155,17 @@ async function list(page, actions) {
     for (const [c, x] of extra) if (!map.has(c) && x.charges.length) map.set(c, new Map());
     if (!map.size) return '';
     // 파일이 여러 개면(택배사마다 하나씩) 정산마다 하나씩 보이고, 뒤에 파일을 더 올리는 [+ 파일] (12-24 사용자)
-    const shut = c => !!extra.get(c)?.closed, none = (c, k) => r.none?.find(x => x.section === k && I.plain(x.customer) === I.plain(c));
+    const none = (c, k) => r.none?.find(x => x.section === k && I.plain(x.customer) === I.plain(c));
     const chip = (c, k, list) => {
-      const off = !list.length && none(c, k), mark = (on, l) => can('settle.edit') && !shut(c) ? `<button type="button" class="ct-link" data-none="${on}" data-cust="${esc(c)}" data-sec="${k}" aria-label="${esc(c)} ${esc(r.sections[k])} ${l}">${l}</button>` : '';
-      // 이 달에 정산할 것이 없는 항목 (2027-01-02 사용자)
-      if (off) return `<span class="ps-plan none" title="${esc([off.by, off.at?.slice(0, 16)].filter(Boolean).join(' · '))}">${esc(r.sections[k])} <b>정산없음</b>${mark(0, '되돌리기')}</span>`;
-      const fresh = can('settle.edit') ? newHref(c, k) : '';
-      if (!list.length) return `<span class="ps-plan"><${fresh ? `a href="${esc(fresh)}"` : 'span'}>${esc(r.sections[k])} <b>시작 전</b></${fresh ? 'a' : 'span'}>${r.plan.some(x => x.customer === c && x.sections.includes(k)) ? mark(1, '정산없음 처리') : ''}</span>`;
+      const off = !list.length && none(c, k), fresh = can('settle.edit') ? newHref(c, k) : '', tag = fresh ? `a href="${esc(fresh)}"` : 'span', end = fresh ? 'a' : 'span';
+      // 정산없음은 상태만 보이고, 누르면 정산 만들기에서 켜고 끔 (2027-01-02 사용자 "되돌리기도 여기서 하지 말고")
+      if (off) return `<${tag} class="ps-plan none" title="${esc([off.by, off.at?.slice(0, 16)].filter(Boolean).join(' · '))}">${esc(r.sections[k])} <b>정산없음</b></${end}>`;
+      if (!list.length) return `<${tag} class="ps-plan">${esc(r.sections[k])} <b>시작 전</b></${end}>`;
       return list.map(s => `<a href="#/partner-settlements/${s.id}" class="ps-plan ${s.status === 'confirmed' ? 'done' : 'now'}" title="${esc(s.file_name || '')}">${esc(r.sections[k])}${list.length > 1 && fromText(s) ? ` · ${esc(fromText(s))}` : ''} <b>${s.status === 'confirmed' ? '확정' : s.summary.pending ? '확인 중' : '확정 대기'}</b></a>`).join('')
         + (fresh ? `<a href="${esc(fresh)}" class="ps-plan" title="${esc(c)} ${esc(r.sections[k])} 파일 더 올리기">+ 파일</a>` : '');
     };
-    const rows = [...map].sort((a, b) => a[0].localeCompare(b[0], 'ko')), skips = rows.reduce((a, [c, m]) => a + [...m].filter(([k, l]) => !l.length && none(c, k)).length, 0), all = rows.flatMap(([c, m]) => [...m].filter(([k, l]) => l.length || !none(c, k)).map(x => x[1])), done = all.filter(l => l.length && l.every(s => s.status === 'confirmed')).length;
-    return `<details class="card ps-plans"${all.length > done ? ' open' : ''}><summary class="card-h"><h2>${ymText(r.ym)} 정산 진행</h2><span class="sub">확정 ${done} / 전체 ${all.length}${skips ? ` · 정산없음 ${skips}` : ''}. 카테고리를 누르면 정산을 시작하거나 이어서 합니다</span></summary><div class="scroll-x"><table class="t">${extra.size ? '<thead><tr><th>고객사</th><th>정산 카테고리</th><th>청구건</th><th><a href="#/settlement-progress">정산 진행 열기</a></th></tr></thead>' : ''}<tbody>${rows.map(([c, m]) => `<tr><td style="width:160px"><b>${esc(c)}</b></td><td class="wrap"><div class="ps-plan-list">${Object.keys(r.sections).filter(k => m.has(k)).map(k => chip(c, k, m.get(k))).join('')}</div></td>${more(c)}</tr>`).join('')}</tbody></table></div></details>`;
+    const rows = [...map].sort((a, b) => a[0].localeCompare(b[0], 'ko')), all = rows.flatMap(([c, m]) => [...m].filter(([k, l]) => l.length || !none(c, k)).map(x => x[1])), done = all.filter(l => l.length && l.every(s => s.status === 'confirmed')).length;
+    return `<details class="card ps-plans"${all.length > done ? ' open' : ''}><summary class="card-h"><h2>${ymText(r.ym)} 정산 진행</h2><span class="sub">확정 ${done} / 전체 ${all.length}. 카테고리를 누르면 정산을 시작하거나 이어서 합니다</span></summary><div class="scroll-x"><table class="t">${extra.size ? '<thead><tr><th>고객사</th><th>정산 카테고리</th><th>청구건</th><th><a href="#/settlement-progress">정산 진행 열기</a></th></tr></thead>' : ''}<tbody>${rows.map(([c, m]) => `<tr><td style="width:160px"><b>${esc(c)}</b></td><td class="wrap"><div class="ps-plan-list">${Object.keys(r.sections).filter(k => m.has(k)).map(k => chip(c, k, m.get(k))).join('')}</div></td>${more(c)}</tr>`).join('')}</tbody></table></div></details>`;
   }
   function draw() {
     const cats = Object.keys(r.sections).filter(k => r.items.some(s => catsOf(s).includes(k)));
@@ -201,7 +188,7 @@ async function list(page, actions) {
         <div class="sub" style="padding:12px 16px;border-top:1px solid var(--line)">단계마다 받는 금액(공급가)과, 다음 단계에 주고 남는 손익입니다. "—"는 계약에 없거나 동급이라 일하지 않은 단계입니다. 확인할 주문과 제외한 주문은 금액에 들어 있지 않습니다.</div></section>`
       : `<section class="card"><div class="empty">${ymText(r.ym)}에 만든 정산이 없습니다.${can('settle.edit') ? ' 위 [정산 만들기]를 눌러 카테고리를 정하고 정산서를 등록하세요.' : ''}</div></section>`);
     page.querySelectorAll('[data-cat]').forEach(b => { b.onclick = () => { cat = b.dataset.cat; draw(); }; });
-    bindSearch(); bindWait(); bindPlan();
+    bindSearch(); bindWait();
     page.querySelectorAll('[data-del]').forEach(b => { b.onclick = async e => {
       e.stopPropagation();
       const s = r.items.find(x => x.id === Number(b.dataset.del));
@@ -228,7 +215,7 @@ async function upload(page, actions, [customer0, section0]) {
   actions.innerHTML = '<a class="btn" href="#/partner-settlements" style="text-decoration:none">목록</a>';
   page.innerHTML = `<section class="card"><div class="card-h"><h2>1. 정산 업무</h2></div><div class="card-b">
       <div class="field" role="group" aria-label="정산 카테고리">정산 카테고리<div class="ps-cats">${CATS.map(([k, l]) => `<button type="button" class="btn" data-pick-cat="${k}" aria-pressed="${st.cats.has(k)}">${esc(l)}</button>`).join('')}</div></div>
-      <div class="grid g3"><label class="field">정산월<input class="inp" type="month" data-ym value="${st.ym}"></label>
+      <div class="grid g3 ps-head"><label class="field">정산월<input class="inp" type="month" data-ym value="${st.ym}"></label>
       <label class="field">고객사명 (필수)<select class="inp" data-customer aria-label="고객사명">${nameOptions(S.customers, st.customer, '고객사명 입력')}</select></label>
       <div class="field"><div class="ps-none"><span>청구 협력사명 (필수)</span><span data-none-box></span></div><select class="inp" data-partner aria-label="청구 협력사명">${nameOptions(S.partners, '', '협력사명 입력')}</select><span class="sub" data-partner-note></span></div></div>
       <span class="sub">고객사와 카테고리마다 정산이 한 건씩 만들어집니다. 택배사가 여럿이면 파일마다 따로 올려 주세요. 먼저 만든 정산은 그대로 남고, 정산서 출력에서 합쳐집니다. 고객사 청구 금액과 1~5차 협력사 지급 금액은 등록한 계약으로 계산합니다.</span></div></section>
@@ -270,7 +257,7 @@ async function upload(page, actions, [customer0, section0]) {
     };
     return true;
   }
-  /** 이 달에 정산할 것이 없는 항목을 파일과 협력사명 없이 처리 (2027-01-02 사용자 "청구협력사명 위에 정산없음 버튼으로") */
+  /** 이 달에 정산할 것이 없는 항목을 파일과 협력사명 없이 처리. 켜고 끄는 단추라 다시 누르면 시작 전 (2027-01-02 사용자) */
   let nones = { ym: '', items: [] }, askedNone = 0;
   async function noneBox(fresh = false) {
     const box = $('[data-none-box]'), turn = ++askedNone;
@@ -280,17 +267,19 @@ async function upload(page, actions, [customer0, section0]) {
       try { const r = await api('/partner-settlements/none', { query: { ym: at } }); if (turn !== askedNone) return; nones = { ym: at, items: r.items }; } catch (e) { if (turn === askedNone) fail(e); return; }
     }
     const cats = CATS.filter(([k]) => st.cats.has(k)), off = cats.filter(([k]) => st.customer && nones.items.some(x => x.section === k && I.plain(x.customer) === I.plain(st.customer))), left = cats.filter(x => !off.includes(x));
-    box.innerHTML = (off.length ? `<span class="pill red">${esc(off.map(x => x[1]).join('·'))} 정산없음</span><button type="button" class="ct-link" data-none-go="0">되돌리기</button>` : '') + (left.length || !cats.length ? '<button type="button" class="btn sm" data-none-go="1">정산없음</button>' : '');
-    box.querySelectorAll('[data-none-go]').forEach(b => { b.onclick = async () => {
-      const none = b.dataset.noneGo === '1', list = none ? left : off, body = { ym: st.ym, customer: st.customer, none };
+    const on = off.length > 0 && !left.length, some = off.length ? `${off.map(x => x[1]).join('·')} 정산없음` : ''; // 여러 카테고리 가운데 일부만 처리했으면 나머지를 처리
+    box.innerHTML = `${some && !on ? `<span class="o-red" title="${esc(some)}">${esc(some)}</span>` : ''}<button type="button" class="btn red" data-none-go aria-pressed="${on}" title="${on ? '다시 누르면 시작 전으로 돌아갑니다' : ''}">정산없음</button>`;
+    const b = box.querySelector('[data-none-go]');
+    b.onclick = async () => {
+      const none = !on, list = none ? left : off, body = { ym: st.ym, customer: st.customer, none };
       if (!list.length || !st.customer) { toast(!list.length ? '정산 카테고리를 먼저 선택해 주세요.' : '고객사명을 먼저 적어 주세요.', true); return; }
       b.disabled = true;
       const done = [];
       let bad = null;
       for (const [k, l] of list) try { if (await saveNone({ ...body, section: k })) done.push(l); } catch (e) { bad = e; break; }
       await noneBox(true);
-      if (bad) fail(bad); else if (done.length) toast(`${body.customer} ${ymText(body.ym)} ${done.join('·')}${none ? ' 정산없음으로 처리했습니다.' : '의 정산없음을 되돌렸습니다.'}`);
-    }; });
+      if (bad) fail(bad); else if (done.length) toast(`${body.customer} ${ymText(body.ym)} ${done.join('·')}${none ? ' 정산없음으로 처리했습니다.' : '을 시작 전으로 되돌렸습니다.'}`);
+    };
   }
   async function bills() {
     noneBox();

@@ -110,15 +110,17 @@ class ContractController
         if (isset(self::BIZ[$biz])) { // 040 전에도 목록이 열리도록 SQL 대신 여기서 고름
             $rows = array_values(array_filter($rows, fn($r) => in_array($biz, self::bizOf($r), true)));
         }
-        $chains = [];
+        $chains = $raw = [];
         if ($rows) {
             $ids = array_map(fn($r) => (int)$r['id'], $rows);
             foreach (Db::all('SELECT * FROM contract_sections WHERE contract_id IN (' . implode(',', $ids) . ')') as $s) {
+                $raw[(int)$s['contract_id']][] = $s;
                 $chains[(int)$s['contract_id']][$s['section']] = array_diff_key(self::chain($s), self::COST_ONLY);
             }
         }
         $items = [];
         $files = self::canEdit() ? ContractFiles::counts() : null; // 계약서는 등록·수정하는 사람에게만
+        $skips = $files === null ? [] : DocSend::skips();
         foreach ($rows as $r) {
             $id = (int)$r['id'];
             $sections = [];
@@ -127,7 +129,7 @@ class ContractController
             }
             $items[] = ['id' => $id, 'state' => self::state($r), 'sections' => $sections, 'biz' => self::bizOf($r)]
                 + array_intersect_key($r, array_flip(['customer_name', 'contract_name', 'title', 'contract_date', 'start_date', 'end_date'])) + self::renewal($r)
-                + ($files === null ? [] : ['files' => array_sum($files[$id] ?? [])]);
+                + ($files === null ? [] : ['files' => array_sum($files[$id] ?? []), 'doc_send' => DocSend::listed($r['contract_name'], $raw[$id] ?? [], $skips[$id] ?? [])]);
         }
         return [
             'today' => $today,
@@ -148,7 +150,8 @@ class ContractController
         $c = self::find($req->id());
         $id = (int)$c['id'];
         $out = array_intersect_key($c, array_flip(['customer_name', 'contract_name', 'title', 'contract_date', 'start_date', 'end_date', 'memo'])) + self::renewal($c);
-        return $out + self::common() + self::content($c, Auth::can('contract.cost')) + [
+        $send = self::canEdit() ? ['doc_send' => DocSend::listed($c['contract_name'], Db::all('SELECT * FROM contract_sections WHERE contract_id = ?', [$id]), DocSend::skips($id)[$id] ?? [])] : [];
+        return $out + $send + self::common() + self::content($c, Auth::can('contract.cost')) + [
             'id' => $id,
             'biz' => self::bizOf($c),
             'version' => (int)$c['version'],
@@ -389,6 +392,7 @@ class ContractController
             }
             self::saveChains($id, $chains);
             self::insertItems($id, $rows, $in, $chains);
+            DocSend::inherit($prev, $id);
             Audit::log('contract', 'contract', $id, 'create', ['quote_id' => $quoteId ?: null, 'customer' => $own['customer_name'], 'title' => $own['title'], 'replaces' => $prev]);
             return $id;
         });
@@ -648,6 +652,7 @@ class ContractController
         $files = Db::transaction(function () use ($id) {
             $c = self::find($id, true);
             $files = ContractFiles::forget($id);
+            DocSend::forget($id);
             // 지운 뒤에도 하불 단가를 확인할 수 있게 이력에 전체를 남김
             $items = array_map(fn($r) => [$r['section'], self::json($r['data']), self::json($r['subs'])], Db::all('SELECT section, data, subs FROM contract_items WHERE contract_id = ? ORDER BY sort', [$id]));
             $chains = array_map(fn($s) => ['section' => $s['section']] + self::chain($s), Db::all('SELECT * FROM contract_sections WHERE contract_id = ?', [$id]));
@@ -658,6 +663,14 @@ class ContractController
         });
         ContractFiles::drop($files);
         return ['ok' => true];
+    }
+
+    /** 업체 하나의 정산서 발송 여부 {party, send}. 바로 저장함 (2027-01-02 사용자) */
+    public function docSend(Request $req): array
+    {
+        self::requireEdit();
+        $in = $req->input();
+        return Db::transaction(fn() => ['items' => DocSend::save(self::find($req->id(), true), (string)Input::str($in, 'party', 100), !empty($in['send']))]);
     }
 
     /** 계약서 첨부 (2027-01-02 사용자) */
