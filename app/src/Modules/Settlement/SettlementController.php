@@ -62,7 +62,7 @@ class SettlementController
             $sum = $s['status'] === 'confirmed' ? self::fixed($s)[1] : self::evaluate($s)['summary'];
             $items[] = self::head($s) + ['summary' => $sum];
         }
-        return ['ym' => $ym, 'items' => $items, 'plan' => self::plan($ym), 'sections' => self::SECTIONS, 'months' => array_column(Db::all('SELECT DISTINCT ym FROM partner_settlements ORDER BY ym DESC LIMIT 60'), 'ym')];
+        return ['ym' => $ym, 'items' => $items, 'plan' => self::plan($ym), 'none' => array_merge([], ...array_map(fn($l) => array_values(array_map(fn($n) => ['customer' => $n['customer_name'], 'section' => $n['section'], 'by' => $n['by_name'], 'at' => $n['created_at']], $l)), array_values(NoneMark::of($ym)))), 'sections' => self::SECTIONS, 'months' => array_column(Db::all('SELECT DISTINCT ym FROM partner_settlements ORDER BY ym DESC LIMIT 60'), 'ym')];
     }
 
     /** 그 달에 쓸 수 있는 계약의 고객사와 계약 항목 = 이 달에 정산할 것 (엑셀 "대시보드"의 정산 진행 표) @return array<array{customer:string,sections:string[]}> */
@@ -276,6 +276,7 @@ class SettlementController
     /** 정산에 줄 넣기. @param array $rows create 와 같고, 일곱째는 구글 시트의 줄 열쇠(없으면 생략) */
     public static function addRows(int $id, array $rows): void
     {
+        NoneMark::lift($id, $rows);
         $sheet = (bool)array_filter($rows, fn($r) => isset($r[6])); // 178 을 실행하기 전에도 다른 정산은 만들 수 있게
         foreach (array_chunk($rows, 200) as $part) {
             $p = [];
@@ -315,6 +316,7 @@ class SettlementController
         $changes = $bills ? BillSource::changes(array_map(fn($x) => [$x['bill_row'], $x['customer'], $x['section']], array_intersect_key(array_column($r['rows'], null, 'id'), $bills))) : [];
         // 확정한 뒤 수송 정산이 바뀌었는지. 확정한 금액은 그대로 두고 알려만 줌
         $trips = $s['status'] === 'confirmed' ? TripMatch::attach(array_map(fn($x) => ['id' => $x['id'], 'dispatch_id' => $x['dispatch'], 'customer_name' => $x['customer']], $r['rows']), $s['ym']) : [];
+        $r['rows'] = self::stacks($r['rows']);
         foreach ($r['rows'] as &$x) {
             $x['data'] = (object)StockMoves::named($x['section'], $x['customer'], (array)$x['data']); // 금액을 계산한 뒤라 단가와 확정 금액은 그대로
             $now = $trips[$x['id']] ?? null;
@@ -408,7 +410,7 @@ class SettlementController
     }
 
     /** 주문 처리·권역·메모·보관 청구 수량·보관 센터·일한 협력사 {ids, resolve?, manual?, note?, region?, qty?, center?, worker?, pick?: {set|ship|grade: 값, '-' 일반, '' 자동},
-     * base?: 이 주문에만 쓸 정산등급('' 자동), dup?: 'ok' 중복 아님 | 'drop' 중복이라 제외 | '' 되돌리기, extra?: {key, as?, levels?, none?, undo?} 추가비의 종류와 단계별 금액, free?: 오출고 회송이라 0원(입출고비)}. 보낸 칸만 바꿈 */
+     * base?: 이 주문에만 쓸 정산등급('' 자동), dup?: 'ok' 중복 아님 | 'drop' 중복이라 제외 | '' 되돌리기, extra?: {key, as?, levels?, none?, undo?} 추가비의 종류와 단계별 금액, free?: 오출고 회송이라 0원(입출고비), held?: 'charge' 취소·보류지만 청구 | '' 되돌리기}. 보낸 칸만 바꿈 */
     public function updateRows(Request $req): array
     {
         self::guard();
@@ -472,6 +474,10 @@ class SettlementController
             if (!empty($in['free']) && array_filter($rows, fn($r) => $r['section'] !== 'handling')) {
                 throw HttpException::validation(['free' => '오출고 0원은 입출고비에만 쓸 수 있습니다.']);
             }
+            $held = $in['held'] ?? null;
+            if ($held !== null && (!in_array($held, ['charge', ''], true) || array_filter($rows, fn($r) => $r['section'] !== 'handling' || !Calc::held(array_diff_key(self::json($r['data']), ['held_ok' => 1]))))) {
+                throw HttpException::validation(['held' => '상태가 취소나 보류인 입출고 줄에만 쓸 수 있습니다.']);
+            }
             $dups = $dup === 'ok' || $dup === 'drop' ? self::duplicates($s, self::rows((int)$s['id'])) : [];
             $log = [];
             foreach ($rows as $r) {
@@ -482,13 +488,17 @@ class SettlementController
                     unset($data['manual'], $data['resolved']);
                     $data += ($manual ? ['manual' => (object)$manual] : []) + ($resolve ? ['resolved' => $stamp] : []);
                     if ($resolve === '') { // 처리 취소는 중복·추가비를 정한 것까지 모두 처음으로
-                        unset($data['dup_ok'], $data['fix'], $data['free']);
+                        unset($data['dup_ok'], $data['fix'], $data['free'], $data['held_ok']);
                     }
                 }
                 if (!empty($in['free'])) { // 금액을 직접 적거나 제외한 처리는 풀고 0원으로
                     unset($data['manual'], $data['resolved']);
                     $set['resolve_as'] = null;
                     $data['free'] = $stamp;
+                }
+                if ($held !== null) {
+                    unset($data['held_ok']);
+                    $data += $held === 'charge' ? ['held_ok' => $stamp] : [];
                 }
                 if ($dup !== null) {
                     if ($dup !== '' && !isset($dups[$r['id']])) {
@@ -529,7 +539,7 @@ class SettlementController
                 }
                 if ($d = Audit::diff($r, $set)) {
                     Db::update('partner_settlement_rows', $set, (int)$r['id']);
-                    $log[$r['id']] = isset($d['data']) ? array_filter(['free' => !empty($in['free']) ?: null, 'region' => $region, 'qty' => $qty, 'center' => $center, 'worker' => $worker, 'base' => $base, 'pick' => $pick ?: null, 'manual' => $manual ?: null, 'dup' => $dup, 'extra' => $extra], fn($x) => $x !== null) + array_diff_key($d, ['data' => 1]) : $d;
+                    $log[$r['id']] = isset($d['data']) ? array_filter(['free' => !empty($in['free']) ?: null, 'held' => $held, 'region' => $region, 'qty' => $qty, 'center' => $center, 'worker' => $worker, 'base' => $base, 'pick' => $pick ?: null, 'manual' => $manual ?: null, 'dup' => $dup, 'extra' => $extra], fn($x) => $x !== null) + array_diff_key($d, ['data' => 1]) : $d;
                 }
             }
             if ($resolve || $worker || $base || $pick || ($extra && !$extra['undo'])) { // 고친 결과로 금액이 정해지는지 확인. 안 되면 되돌림
@@ -747,6 +757,31 @@ class SettlementController
         return $hit ? ['per_plt' => (float)$hit['per_plt'], 'area' => $hit['area'] === null ? null : (float)$hit['area'], 'per_center' => $hit['center_name'], 'per_code' => $hit['item_code']] + $data : $data;
     }
 
+    /**
+     * 파레트로 청구하지 않는 계약의 입출고비에도 품목별 적재량과 파레트 수를 참고로 붙임 (2027-01-02 사용자 "품목별 파레트 적재가 왜 안나오지").
+     * 금액을 계산한 뒤 화면에만 쓰는 값(stack)이라 청구 금액도 확정한 금액도 바뀌지 않음. 적재량은 지금 저장된 기준
+     */
+    private static function stacks(array $rows): array
+    {
+        $need = array_filter($rows, fn($x) => $x['section'] === 'handling' && !isset($x['calc']['pallet']));
+        $list = $filed = [];
+        foreach ($need ? Db::all('SELECT customer_name, center_name, item_code, item_name, per_plt, area FROM settlement_storage_items ORDER BY updated_at DESC') : [] as $p) {
+            $list[$p['customer_name']][] = $p;
+        }
+        foreach ($need ? $rows : [] as $x) { // 같은 정산의 보관비 파일에 적힌 적재량
+            $d = (array)$x['data'];
+            if ($x['section'] === 'storage' && !empty($d['per_plt'])) {
+                $filed[$x['customer']][] = ['center_name' => null, 'item_code' => $d['item_code'] ?? null, 'item_name' => $d['item'] ?? null, 'per_plt' => $d['per_plt'], 'area' => null];
+            }
+        }
+        foreach ($need as $i => $x) {
+            $d = self::handlingPallet((array)$x['data'], $list[$x['customer']] ?? []);
+            $d = empty($d['per_plt']) ? self::handlingPallet($d, $filed[$x['customer']] ?? []) : $d;
+            $rows[$i]['stack'] = ['plt' => Calc::movePlt($d), 'per_plt' => $d['per_plt'] ?? null, 'area' => $d['area'] ?? null, 'center' => $d['per_center'] ?? null, 'code' => $d['per_code'] ?? null];
+        }
+        return $rows;
+    }
+
     /** 지난달 보관비 정산의 품목별 월말 재고 [고객사|품목 열쇠] => 수량. 제외한 줄은 뺌 */
     private static function lastStock(string $ym): array
     {
@@ -896,7 +931,7 @@ class SettlementController
             }
             [$order, $known] = $orders[$r['id']] ?? [null, true];
             $calc = Calc::row($raw, $data + array_filter(['order_done' => isset($billed[$order]['base']), 'work_done' => isset($billed[$order]['work'])]) + ['no_memo' => !$memo[$raw]] + ($once[$r['id']] ?? []), $data['carrier'] ?? $sender, $contract, $target);
-            if (($dup = $dups[$r['id']] ?? null) && ($data['dup_ok']['of'] ?? null) !== self::dupScope($dup)) { // [중복 아님]으로 정한 주문은 다시 묻지 않음
+            if (($dup = $dups[$r['id']] ?? null) && empty($calc['held']) && ($data['dup_ok']['of'] ?? null) !== self::dupScope($dup)) { // [중복 아님]으로 정한 주문은 다시 묻지 않음
                 $calc['issues'][] = 'dup';
                 $calc['dup'] = $dup;
             }

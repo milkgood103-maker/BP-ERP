@@ -13,7 +13,7 @@ use App\Modules\Core\CenterController;
 /**
  * 보관료를 파일 없이 계산 (2027-01-02 사용자 "전월재고 수량에서 입고와 출고건을 계산해서 산출해야해 그래서 올릴파일이 없어").
  * 전월재고에서 시작해 날마다 전일재고 + 입고 − 출고 = 당일재고. 입고·출고는 그 달 입출고비 정산에 올린 줄, 전월재고는 지난달 보관비 정산의 월말 재고이고 처음 한 번만 사람이 적음.
- * 만든 줄은 파일을 올린 것과 같은 모양(data.daily)이고 data.moves = 1. 재고로 세는 줄: 제외하지 않은 줄 모두. 오출고 회송은 청구는 0원이어도 재고는 늘어남
+ * 만든 줄은 파일을 올린 것과 같은 모양(data.daily)이고 data.moves = 1. 재고로 세는 줄: 제외하지 않은 줄 모두. 상태가 취소·보류인 줄은 움직이지 않은 것이라 뺌(글로벌심층수 12월 월말 재고와 맞음). 오출고 회송은 청구는 0원이어도 재고는 늘어남
  */
 final class StockMoves
 {
@@ -173,8 +173,13 @@ final class StockMoves
             $d = json_decode($r['data'], true) ?: [];
             $own = self::way(array_diff_key($d, ['stock_way' => 1]));
             $way = self::way($d, (string)$r['file_name']);
-            $from[$r['id']] ??= ['id' => (int)$r['id'], 'file' => $r['file_name'], 'in' => 0, 'out' => 0, 'none' => 0, 'blank' => 0, 'by_file' => 0, 'by_hand' => 0, 'vague' => 0];
+            $from[$r['id']] ??= ['id' => (int)$r['id'], 'file' => $r['file_name'], 'in' => 0, 'out' => 0, 'none' => 0, 'blank' => 0, 'by_file' => 0, 'by_hand' => 0, 'vague' => 0, 'held' => 0];
             $s = &$from[$r['id']];
+            if (Calc::held($d)) {
+                $s['held']++;
+                unset($s);
+                continue;
+            }
             $s[['입고' => 'in', '출고' => 'out'][$way ?? ''] ?? 'none']++;
             $s['blank'] += ($d['date'] ?? '') === '' && is_numeric($d['qty'] ?? null) ? 1 : 0;
             $s['by_hand'] += isset($d['stock_way']) ? 1 : 0;

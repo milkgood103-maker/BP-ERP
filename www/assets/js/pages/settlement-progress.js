@@ -4,7 +4,7 @@ import { api, can, esc, fail, modal, pad, toast, won } from '../core.js';
 import { billItem, chargePills, chargeTable } from '../settle-charges.js';
 import { settleMonth } from '../settle-import.js';
 
-const STATE = { none: ['자료 전', ''], data: ['자료 있음', 'navy'], draft: ['확인 중', 'orange'], done: ['확정', 'green'] };
+const STATE = { none: ['자료 전', ''], skip: ['정산없음', ''], data: ['자료 있음', 'navy'], draft: ['확인 중', 'orange'], done: ['확정', 'green'] };
 const ymText = ym => `${ym.slice(0, 4)}년 ${Number(ym.slice(5))}월`;
 const md = d => d ? `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}` : '';
 const pct = (a, b) => (b > 0 ? `${(a / b * 100).toFixed(1)}%` : '—');
@@ -44,7 +44,7 @@ export async function render(page, actions) {
     return list.sort((a, b) => a.customer.localeCompare(b.customer, 'ko'));
   }
   /** 확정하지 않은 정산 항목이 있는 고객사 */
-  function left(c) { return Object.values(c.sections).some(v => v !== 'done'); }
+  function left(c) { return Object.values(c.sections).some(v => v !== 'done' && v !== 'skip'); }
   function draw() {
     const list = rows(), planned = list.filter(c => Object.keys(c.sections).length), shown = list.filter(c => (!open || left(c)) && (!unclosed || !c.closed)), shut = list.filter(c => c.closed).length;
     const unlinked = waiting.filter(w => !w.customer).reduce((a, w) => a + w.cnt, 0);

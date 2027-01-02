@@ -19,6 +19,7 @@ use App\Modules\Settlement\ProgressController;
 use App\Modules\Settlement\Receipts;
 use App\Modules\Settlement\SettlementController;
 use App\Modules\Settlement\SheetSource;
+use App\Modules\Settlement\NoneMark;
 use App\Modules\Settlement\StockMoves;
 use App\Modules\Settlement\TripMatch;
 
@@ -29,6 +30,7 @@ $router->add('GET', "$s/setup", [SettlementController::class, 'setup'], 'settle.
 $router->add('DELETE', "$s/formats/{id}", [SettlementController::class, 'deleteFormat'], 'settle.edit');
 
 $router->add('GET', $s, [SettlementController::class, 'index'], 'settle.view');
+$router->add('POST', "$s/none", [NoneMark::class, 'save'], 'settle.edit'); // 이 달에 정산할 것이 없는 항목
 $router->add('GET', "$s/search", [SettlementController::class, 'search'], 'settle.view');
 $router->add('GET', "$s/bills", [BillSource::class, 'preview'], 'settle.edit');
 $router->add('POST', "$s/bills", [BillSource::class, 'store'], 'settle.edit');

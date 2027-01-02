@@ -650,7 +650,7 @@ function detail(page, actions, c) {
     const regionTabs = tabs || ruleBar ? `<div class="ct-region"${tabs ? ' role="group" aria-label="지역"' : ''}>${tabs}${ruleBar}</div>` : '';
     // 수수료율은 설치팀이 계약 구조에 있을 때만. 원가 권한이 없으면 tiers 가 비어 있어 나오지 않음
     const rateBar = !nets ? '' : `<div class="ct-region ct-crew"><b>설치팀 수수료율</b>${every.map(p => `<label>${esc(head(cur, p))} ${edit ? `<input class="inp sm num" data-crew-rate="${p.key}" value="${crewRate(p.key) ?? ''}" inputmode="decimal" autocomplete="off" aria-label="${esc(head(cur, p))} 설치팀 수수료율"> %` : `<b>${crewRate(p.key) == null ? '<span class="sub o">수수료율 없음</span>' : `${crewRate(p.key)}%`}</b>`}</label>`).join('')}<span class="sub">이 고객사에만 적용됩니다. 실지급 = 설치팀 단가 − 단가 × 수수료율${edit ? '. 수수료가 없는 권역은 0을 적으세요' : ''}</span></div>`;
-    box.innerHTML = `${regionTabs}${rateBar}
+    box.innerHTML = `${gapBar()}${regionTabs}${rateBar}
       ${list.length ? `<div class="scroll-x"><table class="t ct-price${wide ? ' wide' : ''}"><thead>
         <tr>${checks ? `<th class="ck"${group ? ' rowspan="2"' : ''}><input type="checkbox" data-all aria-label="모든 행 선택"></th>` : ''}${info.map(x => `<th class="${stick(x)}"${group ? ' rowspan="2"' : ''}>${esc(head(cur, x))}</th>`).join('')}${perTier.map(p => `<th class="g" colspan="${slots + 1}">${esc(head(cur, p))}</th>`).join('')}${prices.map(p => `<th class="g" colspan="${slots + 1 + nets}">${esc(head(cur, p))}${wide ? ' 단가' : ''}</th>${wide && slots ? `<th class="mg first" colspan="${slots}">${esc(head(cur, p))} 손익</th>` : ''}`).join('')}${note.map(x => `<th${group ? ' rowspan="2"' : ''}>${esc(head(cur, x))}</th>`).join('')}${open1 ? `<th${group ? ' rowspan="2"' : ''}></th>` : ''}</tr>
         ${group ? `<tr>${pcols.map(th2).join('')}</tr>` : ''}</thead><tbody>
@@ -1018,6 +1018,20 @@ function detail(page, actions, c) {
     };
   }
 
+  /** 견적에는 없고 계약에서만 적는 칸이 비어 금액이 달라질 수 있는 것 (2027-01-02: 새 계약의 청구단위가 비어 파레트 대신 낱개 수량으로 계산됨). 값은 짐작해 채우지 않음.
+   *  say = 지금 어떻게 계산하는지, odd = 적힌 말과 맞지 않아 보임 */
+  function unitGaps() {
+    const on = k => c.sections.includes(k) ? (c.items[k] || []).filter(filled) : [], text = r => ['load', 'basis', 'apply', 'note'].map(k => r.data[k] || '').join(' '), out = [];
+    const per = on('handling').filter(r => empty(r.data.per)), odd = per.some(r => /plt|파렛|파레|팔레|\bn-?1[12]\b/i.test(text(r)));
+    if (per.length) out.push({ k: 'handling', odd, say: `입출고비 ${per.length}줄의 청구단위가 "수량"입니다. 파일의 주문수량 × 단가로 계산합니다.${odd ? ' 사용기준에는 파레트로 보이는 말이 적혀 있습니다.' : ''} 파레트 수로 청구하면 "파레트"로 바꿔 주세요` });
+    const work = on('handling').filter(r => empty(r.data.work) && /작업/.test(`${r.data.load || ''}${r.data.basis || ''}`));
+    if (work.length) out.push({ k: 'handling', odd: true, say: `작업비로 보이는 ${work.length}줄에 작업비 대상이 비어 있습니다. 작업비로 따로 더하지 않고 일반 입출고비 단가로 봅니다. 밀크런처럼 작업비를 받을 출고의 내역을 적어 주세요` });
+    const month = on('storage').filter(r => r.data.method !== DAILY), day = month.some(r => /일별|하루|1일|일당/.test(text(r)));
+    if (month.length) out.push({ k: 'storage', odd: day, say: `보관비 ${month.length}줄의 정산방식이 "월말재고"입니다. 월말 재고로 한 번만 계산합니다. 날마다의 파레트로 청구하면 "일별 파레트"로 바꿔 주세요` });
+    return out;
+  }
+  const gapBar = () => { const l = unitGaps().filter(x => edit || x.odd); return l.length ? `<div style="padding:12px 20px;display:flex;flex-direction:column;gap:8px">${l.map(x => `<div class="notice${x.odd ? '' : ' navy'}"><div>${esc(x.say)}.${edit ? '' : ' [수정]에서 고칠 수 있습니다.'}</div></div>`).join('')}</div>` : ''; };
+
   async function save() {
     if (busy) return;
     if (shots?.busy) { toast('계약서를 올리는 중입니다. 끝난 뒤 저장해 주세요.', true); return; }
@@ -1027,7 +1041,7 @@ function detail(page, actions, c) {
     if (c.sections.includes('parcel') && lone >= 0) { toast(`택배비 추가비용 ${lone + 1}번째 행에 기타비용(부가합계)을 적어 주세요.`, true); cur = FEE; drawPrices(); return; }
     const blank = tables().filter(k => c.items[k].length && tiersOf(k).length && tiersOf(k).some((_, i) => c.items[k].some(r => c.price_keys[k].some(p => !empty(r.data[p]) && empty(r.subs?.[p]?.[i])))));
     const none = c.sections.filter(k => c.items[k].length && !tiersOf(k).length);
-    const msg = [none.length && `협력사가 없는 항목: ${none.map(k => def(k).label).join(', ')}`, blank.length && `하불 단가가 비어 있는 항목: ${blank.map(k => def(k).label).join(', ')}`].filter(Boolean);
+    const msg = [none.length && `협력사가 없는 항목: ${none.map(k => def(k).label).join(', ')}`, blank.length && `하불 단가가 비어 있는 항목: ${blank.map(k => def(k).label).join(', ')}`, ...(isNew ? unitGaps() : unitGaps().filter(x => x.odd)).map(x => `${x.say}.`)].filter(Boolean);
     if (msg.length && !confirm(`${msg.join('\n')}\n\n이대로 저장할까요? 나중에 [수정]에서 채울 수 있습니다.`)) return;
     busy = true;
     try {

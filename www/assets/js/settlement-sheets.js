@@ -120,7 +120,7 @@ const DETAIL = {
   return: ['반품비', 5, { B: REG, C: 'recipient', E: 'address', F: 'carrier', G: 'order_no2', H: 'order_no', I: 'item', J: one, K: 'extra', L: 'pay', M: x => x.manual ? '' : x.rate ?? 1, O: x => x.amount - (x.extra || 0) - PLUS(x, '작업비') - PLUS(x, '합포장비'), P: x => PLUS(x, '작업비'), Q: x => PLUS(x, '합포장비'), R: 'amount' }, 'JKNOPQR'],
   transport: ['운송비', 5, { C: 'date', D: 'from', E: 'via', F: 'to', G: x => x.ton || x.item, H: x => x.amount - (x.extra || 0), I: 'extra_names', J: 'extra', K: 'amount' }, 'HJK'],
   storage: ['보관비', 5, { C: 'item_code', D: 'item', E: 'stock', G: 'per_plt', H: x => x.plt ?? (x.qty_unit === 'PLT' ? x.charge_qty : ''), I: x => !x.qty_unit || x.qty_unit === '평' ? x.charge_qty ?? x.qty : '', J: 'unit', K: 'amount' }, 'EFHIK'],
-  handling: ['입출고비', 6, { C: REG, D: 'center', E: 'item', G: one, H: 'load', I: load, J: x => x.handling_order && !x.charge_qty ? '' : x.unit, K: x => x.amount - (x.extra || 0), M: 'extra_names', O: 'extra', P: 'extra', Q: 'amount' }, 'KLPQ'],
+  handling: ['입출고비', 6, { C: REG, D: 'center', E: 'item', G: one, H: 'load', I: load, J: x => x.handling_order && !x.charge_qty ? '' : x.unit, K: x => x.amount - (x.extra || 0), M: x => x.extra_names || x.held, O: 'extra', P: 'extra', Q: 'amount' }, 'KLPQ'],
   labor: ['기타청구', 5, { C: REG, D: x => x.form || x.item, F: x => x.manual ? x.note : x.item, I: 'amount' }, 'I'],
 };
 /** 줄마다 합계금액 = 다른 칸으로 계산되는 식. 값이 식과 다르면(직접 적은 금액 등) 값 그대로 둠 */

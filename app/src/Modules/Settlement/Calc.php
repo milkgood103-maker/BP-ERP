@@ -858,6 +858,16 @@ class Calc
         return !empty($row['free']) || str_contains(self::squash(($row['note'] ?? '') . ($row['memo'] ?? '') . ($row['type'] ?? '')), '오출고');
     }
 
+    /**
+     * 상태가 취소나 보류인 입출고 줄 (2027-01-02 사용자 "취소/보류인 경우는 청구율이 0% … 정산서에는 노출되고 청구는 없는 걸로"). 파일에는 "취소/보류" 한 낱말로 적힘.
+     * 취소요청처럼 끝나지 않은 말은 짐작하지 않음. 담당자가 청구하기로 한 줄(held_ok)은 보통 줄로 봄
+     */
+    public static function held(array $row): bool
+    {
+        $words = array_filter(preg_split('#[/,·|]+#u', self::squash($row['status'] ?? '')), 'strlen');
+        return $words && empty($row['held_ok']) && !preg_grep('/^(주문|출고|입고|배송)?(취소|보류)(됨|완료|건)?$/u', $words, PREG_GREP_INVERT);
+    }
+
     /** 이 줄의 내역·비고에 작업 대상이 적혀 있는 작업비 줄들. 대상은 쉼표로 여럿 @return array<int,array> */
     public static function works(array $row, array $items): array
     {
@@ -1192,6 +1202,14 @@ class Calc
                     $out['issues'][] = 'extra';
                 }
             }
+        }
+        if ($section === 'handling' && self::held($row)) { // 취소·보류: 모든 단계 0원. 단가나 수량을 몰라도 확인할 것이 없음. 줄은 정산서에 남음
+            $base = $known = array_fill_keys($path, 0.0);
+            $extras = $parts = [];
+            $out['issues'] = array_intersect($out['issues'], ['contract', 'worker']);
+            $out['notes'] = ['held'];
+            $out['blank'] = [];
+            $out['free_move'] = $out['held'] = true;
         }
         if ($pay === 0.0) { // 0원이므로 단가를 찾지 못해도 확인할 것이 없음
             $base = $known = array_fill_keys($path, 0.0);

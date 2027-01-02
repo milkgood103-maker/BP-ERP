@@ -420,6 +420,7 @@ select.q-st { font-weight: 600; } select.q-st.orange { color: #C2410C; } select.
 .ps-cats, .ps-plan-list { display: flex; flex-wrap: wrap; gap: 8px; } .ps-cats .btn[aria-pressed="true"] { background: var(--navy); border-color: var(--navy); color: #fff; }
 .ps-plans > summary { cursor: pointer; list-style: none; } .ps-plans > summary::-webkit-details-marker { display: none; }
 .ps-plan { display: inline-flex; gap: 6px; padding: 5px 11px; border: 1px solid var(--line); border-radius: 99px; font-size: 13px; color: var(--text-2); text-decoration: none; background: #fff; } .ps-plan b { color: var(--muted); font-weight: 600; } a.ps-plan:hover { border-color: var(--navy); }
+span.ps-plan > a { color: inherit; text-decoration: none; } span.ps-plan > a:hover { color: var(--navy); } .ps-plan .ct-link { font-size: 12px; border-left: 1px solid var(--line); padding-left: 7px; margin-left: 1px; } .ps-plan.none { background: #F1F3F6; color: var(--muted); }
 .ps-plan.now { background: var(--orange-l); border-color: transparent; } .ps-plan.now b { color: var(--orange); } .ps-plan.done { background: var(--green-l); border-color: transparent; } .ps-plan.done b { color: var(--green); }
 .ps-extra { border-top: 1px solid var(--line); padding: 12px 20px; } .ps-extra summary { cursor: pointer; font-weight: 600; margin-bottom: 6px; }
 .ps-region { border: 1px solid var(--line); border-radius: 6px; background: #fff; font: inherit; font-size: 12px; padding: 1px 4px; color: var(--text-2); }

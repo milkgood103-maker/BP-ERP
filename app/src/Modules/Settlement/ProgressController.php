@@ -63,6 +63,13 @@ class ProgressController
             }
             $out[$c]['docs'][] = ['name' => $d['customer'], 'party' => $d['party'], 'role' => $d['role'], 'levels' => $d['levels'], 'supply' => $d['supply'], 'total' => $d['total'], 'unknown' => $d['unknown'], 'mailed_at' => $d['mailed_at'], 'mail_changed' => $d['mail_changed']];
         }
+        foreach (NoneMark::of($ym) as $key => $list) { // 정산없음으로 정한 항목 (2027-01-02 사용자)
+            foreach (isset($keys[$key]) ? $list : [] as $section => $_) {
+                if (($out[$keys[$key]]['sections'][$section] ?? '') === 'none') {
+                    $out[$keys[$key]]['sections'][$section] = 'skip';
+                }
+            }
+        }
         foreach ($docs['pairs'] as $p) {
             $out[$at($p['customer'])]['pairs'][] = ['counts' => (object)$p['counts']] + $p;
         }
