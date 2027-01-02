@@ -34,7 +34,7 @@ final class StockMoves
 
     /**
      * 품목마다 날마다의 입고·출고. 출고 자료에는 품목코드가 없기도 해서, 그 품목명의 코드가 하나뿐이면 같은 품목으로 봄. 둘 이상이면 짐작하지 않고 따로 둠
-     * @param array $stocks 재고를 아는 품목 [{item_code, item, …}] @param array $moves 입출고비 줄의 data @param array $names 코드와 이름만 참고할 품목
+     * @param array $stocks 재고를 아는 품목 [{item_code, item, …}] @param array $moves 입출고비 줄의 data @param array $names 코드와 이름만 참고할 품목. 파일에 품목명이 없으면 같은 코드의 이름을 씀
      * @return array{items:array<string,array>,bad:array<string,int>,left:array} left = 일자가 없거나 이 달이 아니거나 수량·품목이 없어 빠진 줄. 품목 => {item_code, item, by: {일자: [입고, 출고]}, from: $stocks 의 순번들}
      */
     public static function items(array $stocks, array $moves, array $names, string $ym, int $days): array
@@ -80,6 +80,16 @@ final class StockMoves
             $items[$key]['by'][$day][$way === '입고' ? 0 : 1] += (float)$d['qty'];
             $items[$key]['per'] ??= ($d['per_plt'] ?? 0) > 0 ? (float)$d['per_plt'] : null; // 입출고비 파일에 적힌 적재량
         }
+        $known = [];
+        foreach ([...$moves, ...$names] as $d) { // 품목명 없이 코드만 적힌 품목 (2027-01-02 사용자 "품목명이 안나오는 건 머지"). 앞에 있는 이름이 먼저
+            if (trim((string)($d['item'] ?? '')) !== '' && ($c = Calc::squash($d['item_code'] ?? '')) !== '') {
+                $known[$c] ??= (string)$d['item'];
+            }
+        }
+        foreach ($items as &$x) {
+            $x['item'] = $x['item'] !== '' ? $x['item'] : ($known[Calc::squash($x['item_code'])] ?? '');
+        }
+        unset($x);
         return ['items' => $items, 'bad' => array_filter($bad), 'left' => $left];
     }
 
@@ -224,7 +234,19 @@ final class StockMoves
 
     private static function names(string $customer): array
     {
-        return Db::all('SELECT DISTINCT item_code, item_name AS item FROM settlement_storage_items WHERE customer_name = ?', [$customer]);
+        $list = Db::all('SELECT DISTINCT item_code, item_name AS item FROM settlement_storage_items WHERE customer_name = ?', [$customer]);
+        $has = array_flip(array_map(fn($d) => Calc::squash($d['item_code']), array_filter($list, fn($d) => trim((string)$d['item']) !== '')));
+        $seen = [];
+        // 적재 기준에 없는 코드는 앞선 입출고비·보관비 정산에 적힌 이름. 최근 것이 먼저이고 코드마다 하나
+        foreach (Db::all("SELECT r.data FROM partner_settlement_rows r JOIN partner_settlements s ON s.id = r.settlement_id WHERE r.customer_name = ? AND r.section IN ('handling', 'storage') AND s.ym >= ? ORDER BY s.ym DESC, s.id DESC, r.sort", [$customer, date('Y-m', strtotime('-13 months'))]) as $r) {
+            $d = json_decode($r['data'], true) ?: [];
+            $c = Calc::squash($d['item_code'] ?? '');
+            if ($c !== '' && trim((string)($d['item'] ?? '')) !== '' && !isset($has[$c]) && !isset($seen[$c])) {
+                $seen[$c] = true;
+                $list[] = ['item_code' => (string)$d['item_code'], 'item' => (string)$d['item']];
+            }
+        }
+        return $list;
     }
 
     /** 이 달 계약의 보관비 정산방식과 일별 파레트 단가들 @return array{0:?string,1:array} */

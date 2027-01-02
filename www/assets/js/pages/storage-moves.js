@@ -101,7 +101,7 @@ export function stockCard({ box, st, finish, note }) {
       const typed = new Map(rows.map(x => [keyOf(x), x])), added = rows.filter(x => x.added || !r.items.some(i => keyOf(i) === keyOf(x))), was = { center, from };
       await load();
       if (!r || !box.innerHTML) return;
-      rows = rows.map(x => { const o = typed.get(keyOf(x)); return o ? { ...x, ...Object.fromEntries(['open', 'per_plt', 'factor', 'price'].filter(k => num(o[k]) != null).map(k => [k, o[k]])) } : x; }); // 적던 값은 그대로
+      rows = rows.map(x => { const o = typed.get(keyOf(x)); return o ? { ...x, item: x.item || o.item, ...Object.fromEntries(['open', 'per_plt', 'factor', 'price'].filter(k => num(o[k]) != null).map(k => [k, o[k]])) } : x; }); // 적던 값은 그대로
       rows.push(...added.filter(x => !rows.some(y => keyOf(y) === keyOf(x)))); center = was.center; from = was.from; draw();
     };
     box.querySelectorAll('[data-blanks]').forEach(el => { el.onclick = () => fillBlanks(el.dataset.blanks, again); });
@@ -138,6 +138,7 @@ export function stockCard({ box, st, finish, note }) {
       if (!x && !g.stock) continue;
       const to = x || rows[rows.push({ item_code: g.item_code, item: g.item, by: {} }) - 1];
       if (!squash(to.item_code) && g.item_code) to.item_code = g.item_code;
+      if (!squash(to.item) && g.item) to.item = g.item; // 입출고 파일에 품목명이 없던 품목
       to.open = used.has(to) ? num(to.open) + g.stock : g.stock; used.add(to);
       for (const k of ['per_plt', 'factor', 'price']) if (g[k] && !num(to[k])) to[k] = g[k];
     }

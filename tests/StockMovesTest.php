@@ -41,6 +41,8 @@ check('전일재고 + 입고 − 출고', [$d[0], $d[1], $d[2], $d[29]], [['2026
 check('파레트는 날마다 올림, 음수인 날은 0', Calc::dailyPlt($d, 10), 1 + 28 * 3);
 $two = StockMoves::items([], [['date' => '2026-11-02', 'item' => '컵', 'qty' => 1, 'inout' => '출고']], [['item_code' => 'C1', 'item' => '컵'], ['item_code' => 'C2', 'item' => '컵']], '2026-11', 30);
 check('이름이 같은 코드가 둘이면 짐작하지 않음', array_keys($two['items']), ['n:컵']);
+$name = StockMoves::items([], [['date' => '2026-11-02', 'item_code' => 'D1', 'qty' => 1, 'inout' => '출고'], ['date' => '2026-11-02', 'item_code' => 'D2', 'qty' => 1, 'inout' => '출고'], ['date' => '2026-12-02', 'item_code' => 'D2', 'item' => '뚜껑', 'qty' => 1, 'inout' => '출고'], ['date' => '2026-11-02', 'item_code' => 'D3', 'qty' => 1, 'inout' => '출고']], [['item_code' => 'd1', 'item' => '접시']], '2026-11', 30);
+check('품목명이 없으면 같은 코드의 이름, 아는 이름이 없으면 비워 둠', array_column($name['items'], 'item', 'item_code'), ['D1' => '접시', 'D2' => '뚜껑', 'D3' => '']);
 check('계산하는 날수', [StockMoves::days('2026-11', '2026-12-05'), StockMoves::days('2026-12', '2026-12-05'), StockMoves::days('2027-01', '2026-12-05')], [30, 5, 0]);
 
 $calc = Calc::settle(Calc::row('etc', ['item' => '야간 작업비', 'qty' => 2, 'no_amount' => 1, 'chain' => [['level' => 0, 'name' => '가', 'unit' => 500, 'amount' => 1000], ['level' => 2, 'name' => '나', 'unit' => 400, 'amount' => 800]]], null, null, fn() => null), null);
