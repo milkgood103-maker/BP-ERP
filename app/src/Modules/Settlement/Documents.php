@@ -316,7 +316,7 @@ class Documents
         $section = $r['section'];
         $text = Calc::squash(implode(' ', array_map(fn($k) => $data[$k] ?? '', ['order_type', 'status', 'kind', 'load', 'size'])));
         $group = $section === 'parcel' && preg_match('/반품|회수/u', $text) ? 'return' : $section;
-        $items = [];
+        $items = $parts = [];
         if ($amount !== null) {
             foreach ($extras as $k => $v) {
                 $name = $section === 'install' ? (self::EXTRA_ITEMS[$k] ?? '기타 추가비') : ($section === 'parcel' || $section === 'return' ? '기타비용' : null); // 운송 추가비는 엑셀 정산서에 칸이 없어 용차비에 들어가고, 운송비 시트에 나눠 적음
@@ -325,7 +325,7 @@ class Documents
                 }
             }
             // 택배비 단가를 이루는 작업비·합포장비. 직접 고친 금액이면 나누지 않음
-            $parts = !$claimed && isset($level['parts']) && abs(array_sum($level['parts']) + array_sum($extras) - $amount) < 1 ? $level['parts'] : [];
+            $parts = (!$claimed || $section === 'handling') && isset($level['parts']) && abs(array_sum(array_filter($level['parts'], 'is_numeric')) + array_sum($extras) - $amount) < 1 ? $level['parts'] : [];
             foreach (['work' => '작업비', 'pack' => '합포장비'] as $k => $name) {
                 if (!empty($parts[$k])) {
                     $items[$name] = $parts[$k];
@@ -347,7 +347,8 @@ class Documents
             'settlement_id' => $r['settlement_id'], 'own' => $last, 'claimed' => $claimed, 'group' => $group, 'amount' => $amount, 'items' => $items,
             'cod' => $group === 'install' ? (float)($data['cod'] ?? 0) : 0.0,
             'dup' => !$old || ($r['order_no'] ?? null) === null ? null : implode('|', [$section, Calc::waybill($section, $r['order_no']), Calc::squash(Calc::source($section, $data, true)), Calc::squash(($data['order_type'] ?? '') . '|' . ($data['status'] ?? ''))]),
-            'detail' => ($type ? ['size' => $type['type']] : []) + (empty($calc['pallet']['daily']) || !isset($data['daily']) ? [] : ['daily' => $data['daily'], 'factor' => $calc['pallet']['times'] ?? $calc['pallet']['factor'] ?? 1]) + array_intersect_key($data, array_flip(self::DETAIL)) + ['settlement' => $r['settlement_id'], 'form' => $items ? array_key_last($items) : null, 'items' => $items, 'carrier' => $courier,
+            'detail' => ($section !== 'handling' ? [] : ['handling_plt' => ($calc['qty_unit'] ?? null) === Calc::PER_PLT, 'grade' => $calc['grade'] ?? null, 'note' => $data['note'] ?? (empty($data['free']) ? null : '오출고 회송건'), 'type' => $data['type'] ?? null, 'ea' => $data['ea'] ?? null, 'works' => $parts ? array_map(fn($w, $u) => ['label' => $w['label'], 'qty' => $w['qty'], 'unit' => $u], $calc['works'] ?? [], $level['parts']['work_units'] ?? []) : []])
+                + ($type ? ['size' => $type['type']] : []) + (empty($calc['pallet']['daily']) || !isset($data['daily']) ? [] : ['daily' => $data['daily'], 'factor' => $calc['pallet']['times'] ?? $calc['pallet']['factor'] ?? 1]) + array_intersect_key($data, array_flip(self::DETAIL)) + ['settlement' => $r['settlement_id'], 'form' => $items ? array_key_last($items) : null, 'items' => $items, 'carrier' => $courier,
                 'extra_names' => implode(', ', array_intersect_key(Calc::EXTRAS, $extras)), 'plt' => $calc['pallet']['plt'] ?? null, 'per_plt' => $calc['pallet']['per_plt'] ?? null, 'qty_unit' => $calc['qty_unit'] ?? null] + [
                 'region' => $region ? Calc::REGIONS[$region] : null, 'cod' => $group === 'install' ? ($data['cod'] ?? null) : null, 'extra' => array_sum($extras) ?: null,
                 'unit' => $claimed ? ($data['unit'] ?? null) : (isset($level['unit'], $level['fee_rate']) ? round($level['unit'] * (1 - $level['fee_rate'] / 100), 2) : ($level['unit'] ?? null)), 'rate' => $claimed && !isset($calc['pay']['rate']) ? ($data['rate'] ?? $level['rate'] ?? null) : ($level['rate'] ?? null), 'pay' => $calc['pay']['label'] ?? null,

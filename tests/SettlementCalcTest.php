@@ -384,5 +384,30 @@ $lab = array_map(fn($i) => Calc::label('storage', $two['items']['storage'][$i]['
 check('직접 이은 줄: 280원이면 배수를 빼고, 140원이면 배수를 곱함 (파일 단가가 없어도)', [$won2(['factor' => 2.0], $lab[1]), $won2(['factor' => 2.0], $lab[0])] == [[1120, 520], [1120, 1040]]);
 check('배수 4, 단가 두 배면 2배만', Calc::dailyTimes(['factor' => 4.0, 'plt_fee' => 140.0], ['price' => 280], []) === 2.0 && Calc::dailyTimes(['factor' => 2.0, 'plt_fee' => 140.0], ['price' => 150], []) === 2.0);
 
+// 입출고비: 주문수량 → 파레트 수, 밀크런 작업비 따로 (2027-01-02 사용자)
+$mv = ['id' => 1, 'contract_name' => '계약물류', 'chains' => ['handling' => ['structure' => 'seq', 'tiers' => ['일차물류']]], 'items' => ['handling' => [
+    ['data' => ['load' => '입출고비', 'basis' => 'PLT', 'per' => '파레트', 'price' => 300], 'subs' => ['price' => [280]]],
+    ['data' => ['load' => '작업비', 'basis' => '단포장', 'per' => '파레트', 'work' => '밀크런', 'price' => 100], 'subs' => ['price' => [90]]]]]];
+$mr = fn(array $more, ?array $c = null) => Calc::row('handling', $more + ['item' => '상자', 'qty' => 101.0, 'per_plt' => 50, 'no_amount' => 1.0], null, $c ?? $mv, $none);
+$ma = fn(array $r) => array_column($r['levels'], 'amount');
+check('입고: 101개 ÷ 50 = 3파레트', $ma($r = $mr(['kind' => '입고'])) == [900, 840] && $r['qty'] == 3 && !$r['issues'] && !$r['notes']);
+check('밀크런 출고: 입출고비 + 작업비', $ma($r = $mr(['kind' => '출고', 'type' => '가상-밀크런'])) == [1200, 1110] && array_sum([$r['levels'][0]['parts']['price'], $r['levels'][0]['parts']['work']]) == 1200);
+check('다른 내역에는 작업비 없음', $ma($mr(['type' => '마트'])) == [900, 840]);
+check('오출고는 0원', $ma($mr(['type' => '밀크런', 'note' => '오출고 회송건'])) == [0, 0]);
+check('적재량을 모르면 확인, 파일의 PLT 수량이 있으면 그 수량', $mr(['per_plt' => null])['issues'] === ['qty'] && $ma($mr(['per_plt' => null, 'plt' => 4.0])) == [1200, 1120]);
+check('파일의 PLT 수량이 다르면 알림', $mr(['plt' => 2.0])['notes'] === ['pltgap']);
+$no = $mv; unset($no['items']['handling'][1]);
+check('작업비 줄이 없는 밀크런은 알림', $mr(['type' => '밀크런'], $no)['notes'] === ['nowork']);
+$blank = $mv; $blank['items']['handling'][1]['subs'] = [];
+check('협력사 작업비 단가가 비면 확인', $mr(['type' => '밀크런'], $blank)['issues'] === ['price'] && $ma($mr(['type' => '밀크런'], $blank)) == [1200, null]);
+$box = $mv; unset($box['items']['handling'][1]['data']['per']);
+check('작업비를 수량으로 청구', $ma($mr(['type' => '밀크런'], $box)) == [900 + 10100, 840 + 9090]);
+$old = $mv; unset($old['items']['handling'][0]['data']['per'], $old['items']['handling'][1]);
+check('청구단위를 비우면 전처럼 수량 × 단가, 저절로 잇지 않음', $mr(['kind' => '입고'], $old)['issues'] === ['item'] && $ma($mr(['size' => 'PLT'], $old)) == [30300, 28280]);
+$hp = [\App\Modules\Settlement\SettlementController::class, 'handlingPallet'];
+$sv = fn($center, $per, $code = 'C1') => ['center_name' => $center, 'item_code' => $code, 'item_name' => '상자', 'per_plt' => $per, 'area' => null];
+check('보관 적재량 쓰기: 이름으로, 센터가 다르면 같은 값일 때만', [$hp(['item' => '상자', 'center' => '납품처'], [$sv('가', 50), $sv('나', 50)])['per_plt'] ?? 0, $hp(['item' => '상자', 'center' => '납품처'], [$sv('가', 50), $sv('나', 60)])['per_plt'] ?? 0,
+    $hp(['item' => '상자', 'center' => '나'], [$sv('가', 50), $sv('나', 60)])['per_plt'] ?? 0, $hp(['item' => '상자', 'item_code' => 'C2'], [$sv('가', 50)])['per_plt'] ?? 0] == [50, 0, 60, 0]);
+
 echo $fail ? "실패 $fail\n" : "모두 통과\n";
 exit($fail ? 1 : 0);

@@ -28,7 +28,8 @@ export const FIELDS = {
   transport: [['date', '일자', ['상차일', ...DATE]], ['customer', '고객사', CUSTOMER], ['ton', '톤수', ['톤급', '톤수', '차량톤수', '차종', '차량']], ['from', '상차지', ['상차지', '출발지']], ['via', '경유지', ['경유지', '경유', '경유1', '경유지1']], ['to', '하차지', ['하차지', '도착지']], ['qty', '대수', ['대수', '회전수']], ['unit', '단가', ['단가']],
     ['amount', '금액', ['운송임', '운송비', '운임', '합계금액', '금액', '합계']], ['other', '추가비', ['추가비', '경유비', '기타비용']], ['note', '비고', NOTE]],
   handling: [['date', '일자', ['입고일자', '입고일', '출고일', ...DATE]], REG, ['customer', '고객사', CUSTOMER], ['item_code', '품목코드', ['품목코드', '상품코드']], ['item', '품목명', ['품목명', '품목', '상품명']], ['kind', '구분', ['구분']], ['size', '기타', ['CONT/용차크기', '용차크기', '크기', '규격', '사용기준']], ['load', '수작업여부', ['벌크/팔레트', '수작업여부', '벌크', '적재기준']],
-    ['qty', '수량', ['수량']], ['unit', '단가', ['상하차비단가', '단가']], ['amount', '금액', ['합계금액', '금액', '상하차비합계', '합계', '상하차비']], MSG, MEMO, REST],
+    ['center', '센터·납품처', ['센터명', '센터', '납품처']], ['type', '내역 (쿠팡-밀크런 등)', ['내역', '출고내역', '출고처구분']], ['qty', '수량', ['수량', '주문수량']], ['plt', 'PLT 수량', ['PLT수량', '파렛트수량', '파레트수량', '팔레트수량']], ['per_plt', '1파렛트 적재량', ['적재량']], ['ea', '단위', ['단위']],
+    ['unit', '단가', ['상하차비단가', '단가']], ['amount', '금액', ['합계금액', '금액', '상하차비합계', '합계', '상하차비']], MSG, MEMO, REST],
   storage: [['center', '센터', ['센터', '센터명', '보관센터', '창고명', '물류센터']], ['date', '입고일', ['입고일', '시작일', ...DATE]], ['customer', '고객사', CUSTOMER], ['days', '추가 사용일', ['추가사용일', '사용일수', '일수']], ['qty', '평수·파렛트 수', ['사용평수', '평수', 'PLT수량', 'PLT']], ['stock', '재고 수량', ['실사수량', '재고수량', '당월재고', '양품', '수량']], ['per_plt', '1파렛트 적재량', ['적재량']], ['unit', '단가', ['창고비단가', '보관비단가', '보관단가', '단가', '임대료']], ['amount', '금액', ['창고비합계', '보관비합계', '합계금액', '금액', '합계', '창고비', '보관비']], ['item_code', '품목코드', ['품목코드', '상품코드', '코드']], ['item', '구분·품목명', ['구분', '품목명', '품목', '센터', '코드명']], ['note', '비고', NOTE]],
   parcel: [['date', '일자', ['집하일', '발송일', ...DATE]], REG, ['customer', '고객사', CUSTOMER], ['order_no', '운송장번호', ['운송장번호', '송장번호', '주문번호']], ['recipient', '받는 분', ['수하인명', '고객명', '수취인', '받는분']], ['address', '주소', ['주소', '수하인주소']], ['item_code', '품목코드', ['품목코드', '상품코드']], ['item', '품목명', ['품목명', '상품명', '품목']], ['size', '세변합·운임타입', ['세변합', 'BCR합계', '운임타입']],
     ['qty', '수량', ['박스수량', '수량']], ['rate', '청구율', ['청구율']], ['unit', '단가', ['택배단가', '기본운임', '단가']], ['amount', '금액', ['택배비합계', '운임합계', '운임료', '합계금액', '금액', '합계', '운임']], ['other', '기타비용 (금액에 든 제주·도서 추가 운임)', ['기타운임계', '기타운임']], ['levy', '기타비용에서 뺄 사회적합의금', ['사회적합의금']], ['pay', '지불조건 (신용·착불)', ['지불조건', '운임지불조건', '지불방법', '지급조건', '결제조건', '결제구분', '운임구분', '신용구분', '선착불', '선착불구분']], MSG, MEMO, REST, ...SPLIT],
@@ -37,7 +38,7 @@ export const FIELDS = {
 // 칸이 같은 카테고리
 FIELDS.return = FIELDS.parcel;
 FIELDS.labor = FIELDS.etc;
-const NUM = new Set(['qty', 'rate', 'unit', 'amount', 'cod', 'days', 'ladder', 'lift', 'lower', 'toll', 'region_fee', 'bs', 'other', 'levy', 'stock', 'per_plt']);
+const NUM = new Set(['qty', 'rate', 'unit', 'amount', 'cod', 'days', 'ladder', 'lift', 'lower', 'toll', 'region_fee', 'bs', 'other', 'levy', 'stock', 'per_plt', 'plt']);
 export const EXTRA_KEYS = ['region_fee', 'ladder', 'lift', 'lower', 'toll', 'bs', 'other'];
 
 export const squash = v => String(v ?? '').replace(/\s+/g, '').toLowerCase();
@@ -116,6 +117,7 @@ export function guessCols(section, header) {
       if (i >= 0) { cols[key] = i; used.add(i); break; }
     }
   }
+  if (section === 'handling' && cols.qty == null && cols.plt != null) { cols.qty = cols.plt; delete cols.plt; } // 수량 열이 파레트 수뿐인 파일은 전처럼 그 수량으로
   // 날짜 열이 등록일 하나뿐이면 일자와 등록일에 함께 씀
   if (FIELDS[section].includes(REG) && cols.date != null && cols.reg_date == null && REG[2].some(w => heads[cols.date].includes(w))) cols.reg_date = cols.date;
   return cols;
@@ -233,10 +235,13 @@ export function setSection(sheet, section) {
   return sheet;
 }
 
+/** 입고·출고 자료 시트 (입고Data, 출고 데이터) */
+const isMove = s => s.section === 'handling' && /^(입고|출고)(data|데이터|자료)$/.test(squash(s.name));
 /** 파일을 처음 열었을 때 */
 export const guessBook = book => {
   const codes = itemCodes(book), out = book.map(s => setSection({ ...s, codes }, s.hidden ? '' : dailySheet(s.rows) ? 'storage' : guessSection(s.name)));
   if (out.some(s => s.daily)) out.forEach(s => { if (s.section === 'storage' && !s.daily) setSection(s, ''); }); // 같은 재고를 정리한 다른 시트(재고확인증 등)를 또 읽지 않게
+  if (out.some(isMove)) out.forEach(s => { if (s.section === 'handling' && !isMove(s)) setSection(s, ''); }); // 입고Data·출고Data 를 정리한 시트(입출고비·입출고정산)를 또 읽어 두 번 청구하지 않게
   return out;
 };
 
@@ -271,6 +276,7 @@ export function applyConfig(book, config) {
       if (k !== 'reg_date' && s.cols.note === guess[k]) delete s.cols.note; // 전에는 기사메모를 비고로 읽었음
     }
     if (s.cols.team == null && guess.team != null && !Object.values(s.cols).includes(guess.team)) s.cols.team = guess.team; // 설치팀 칸이 생기기 전 양식 (12-31)
+    for (const k of c.section === 'handling' ? ['center', 'type', 'plt', 'per_plt', 'ea'] : []) if (s.cols[k] == null && guess[k] != null && !Object.values(s.cols).includes(guess[k])) s.cols[k] = guess[k]; // 파레트 청구가 생기기 전 양식 (2027-01-02)
     if (s.cols.pay == null) setPay(s);
     hits += want.length;
   }
@@ -334,6 +340,10 @@ export function extract(sheet, customer = '') {
     const named = { install: r.order_no || r.item || r.recipient, transport: r.date || r.from || r.to || r.ton, handling: r.date || r.item || r.kind || r.unit, storage: r.date || r.unit || r.days || (none && (r.item || r.item_code) && (r.stock ?? r.qty) != null), parcel: r.order_no || r.item, etc: r.item || r.date }[{ return: 'parcel', labor: 'etc' }[sheet.section] || sheet.section];
     if (!named || (!money && !none && !['install', 'parcel', 'return'].includes(sheet.section))) return;
     if (sheet.section === 'storage' && !r.amount && !none) return;
+    if (none && sheet.section === 'handling') {
+      if (sheet.cols.qty != null && r.qty == null && r.plt == null) return; // 수량이 없는 줄은 정리하지 않은 원본 줄
+      if (!r.kind) { const k = /^(입고|출고)/.exec(squash(sheet.name))?.[1]; if (k) r.kind = k; }
+    }
     if (none) r.no_amount = 1;
     for (const [label, raw] of wrong) bad.push(`${sheet.name} ${line}행 ${label}: ${raw}`);
     if (r.amount == null && r.unit != null) r.amount = Math.round(r.unit * (r.qty ?? 1) * (r.rate ?? 1) * 100) / 100;

@@ -83,5 +83,11 @@ check('설치비: 밀린 칸의 수식', [code.cells[5][24].fx, code.cells[2][24
 check('입출고비: 합친 칸도 밀림', detailSheets('handling', '입출고비', [{ item: '상자', item_code: 'B', qty: 1, unit: 5, amount: 5, items: {} }])[0].merges, ['B2:F2', 'B4:G4', 'H4:L4', 'M4:Q4']);
 const both = detailSheets('storage', '보관비', [dd('가', { item_code: 'C-1' }), dd('나', { unit: 280, amount: 1120 })]);
 check('일별: 품목코드 칸, 두 배 단가는 같은 시트에서 2를 곱함', [both.length, both[0].cells[1].slice(4, 7).map(c => c.v), both[0].cells[2].slice(4, 7).map(c => c.v), both[0].cells[7][16].fx, both[0].cells[4][15].v], [1, ['순번', '품목코드', '품목명'], [1, 'C-1', '가'], 'O7*($B$1+$B$2)*2', 1120]);
+// 파레트로 청구하는 입출고비 (2027-01-02 사용자)
+const mo = { handling_plt: true, per_plt: 50, qty: 101, charge_qty: 3, grade: '입출고비 · PLT', unit: 300, form: '입출고비', amount: 900, items: { 입출고비: 900 }, sheet: '입고Data', date: '2026-11-02' };
+const ms = detailSheets('handling', '입출고비', [mo, { ...mo, sheet: '출고Data', type: '밀크런', works: [{ label: '작업비 · 단포장', qty: 3, unit: 100 }], amount: 1200, items: { 작업비: 300, 입출고비: 900 } }, { ...mo, note: '오출고', amount: 0, items: {} }, { manual: 1, form: '컨테이너', date: '2026-11-05', amount: 70, items: { 컨테이너: 70 } }]), m1 = ms[0].cells;
+check('입출고비: 입고·출고를 한 장에, 단가1·단가2', [ms.length, ms[0].sheet, m1[7].slice(10, 20).map(c => c.v)], [1, '입출고비', [3, '입출고비', 'PLT', 300, 900, '작업비', '단포장', 100, 300, 1200]]);
+check('입출고비: 수식, 0원 줄은 값 그대로', [m1[7][10].fx, m1[7][14].fx, m1[7][18].fx, m1[7][19].fx, m1[8][14].fx, m1[8][14].v], ['ROUNDUP(I7/50,0)', 'J7*M7', 'J7*Q7', 'N7+R7', undefined, 0]);
+check('입출고비: 합계와 항목별 합계', [m1[2][14].v, m1[2][18].v, m1[2][19].v, m1.slice(6, 11).map(r => [r[21].v, r[22].v])], [1870, 300, 2170, [['입출고비', 1800], ['컨테이너', 70], ['수작업비', 0], ['작업비', 300], ['청구합계', 2170]]]);
 console.log(bad ? `실패 ${bad}` : '모두 통과');
 process.exit(bad ? 1 : 0);

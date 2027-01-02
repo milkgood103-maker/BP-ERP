@@ -113,4 +113,10 @@ check('일별 시트를 알아보고 다른 재고 시트는 읽지 않음', dg.
 check('일별 재고 읽기: 코드, 월말 재고, 배수', de.rows.map(r => [r.item, r.item_code, r.per_plt, r.stock, r.daily.length, r.factor]), [['품목1', 'A-1', 10, 10, 2, undefined], ['품목2', undefined, 10, 0, 2, 2]]);
 check('일별 재고가 이어지지 않는 곳', [de.info.billed, de.info.breaks.length, de.bad.length], [500, 1, 0]);
 check('일별 양식을 저장했다 다시 씀', I.applyConfig(db, I.toConfig(dg))?.sheets.map(s => Boolean(s.daily)), [true, false]);
+// 입고·출고 자료로 입출고비 (2027-01-02 사용자)
+const mh = ['일자', '센터명', '품목명', '내역', '단위', '구분', '수량', 'PLT수량', '비고'], mb = [{ name: '입출고비', rows: [[...mh, '청구단가', '청구합계'], ['2026.11.02', '가', '상자', '', '팩', '입고', 100, 2, '', 300, 600]] }, { name: '입고Data', rows: [mh, ['2026.11.02', '가', '상자', '', '팩', '', 100, 2, '오출고 회송건'], ['2026.11.02', '', '', '', '', '', '', '', '']] }, { name: '출고Data', rows: [mh, ['2026.11.03', '납품처', '상자', '가상-밀크런', '팩', '출고', 50, 1, '']] }];
+const mg = I.guessBook(mb), mx = mg.flatMap(s => I.extract(s, '가상').rows);
+check('입고·출고 자료가 있으면 정리한 입출고비 시트는 읽지 않음', mg.map(s => s.section), ['', 'handling', 'handling']);
+check('내역·센터·수량·PLT 수량·비고, 빠진 구분은 시트 이름으로', mx.map(r => [r.kind, r.center, r.type, r.qty, r.plt, r.note, r.ea, r.no_amount]), [['입고', '가', undefined, 100, 2, '오출고 회송건', '팩', 1], ['출고', '납품처', '가상-밀크런', 50, 1, undefined, '팩', 1]]);
+check('PLT 수량 열만 있으면 전처럼 수량', I.guessCols('handling', ['일자', 'PLT수량', '단가']), { date: 0, unit: 2, qty: 1 });
 process.exit(bad ? 1 : 0);

@@ -150,6 +150,7 @@ export function splitParts(key, list) {
  */
 const times = (v, u) => { const n = (Number(v) || 0) / u; return n === Math.round(n) ? n : Number(v) === u || !Number(v) && !u ? 1 : 0; };
 function sheetsOf(key, label, list) {
+  if (key === 'handling' && list.some(x => x.handling_plt)) return [{ name: label, rows: list, source: '' }]; // 파레트로 청구하는 입출고비는 사용자 양식처럼 입고와 출고를 한 장에
   const parts = splitParts(key, list);
   const centers = key === 'storage' && new Set(list.map(x => x.center || '')).size > 1;
   // 일별 파레트로 정산한 보관비는 양식이 다르고, 단가 칸이 시트에 하나라 단가마다 따로 (2027-01-02 사용자)
@@ -160,7 +161,7 @@ function sheetsOf(key, label, list) {
   return sheets.map((x, i) => ({ name: sheets.length > 1 ? `${label}${i + 1}` : label, ...x }));
 }
 /** 카테고리 세부 정산서 */
-export const detailSheets = (key, label, list) => sheetsOf(key, label, list).map(p => Object.assign(key === 'etc' ? etcSheet(p.name, p.rows) : p.rows[0]?.daily ? dailySheet(p.name, p.rows) : detail(key, p.name, p.rows), { source: p.source }));
+export const detailSheets = (key, label, list) => sheetsOf(key, label, list).map(p => Object.assign(key === 'etc' ? etcSheet(p.name, p.rows) : key === 'handling' && p.rows.some(x => x.handling_plt) ? moveSheet(p.name, p.rows) : p.rows[0]?.daily ? dailySheet(p.name, p.rows) : detail(key, p.name, p.rows), { source: p.source }));
 
 /** 정산서의 청구금액은 세 칸 */
 const COLS = 3;
@@ -250,6 +251,53 @@ function etcSheet(sheet, list) {
   }
   const total = list.reduce((n, x) => n + Number(x.amount), 0);
   calc(sh, 'I2', `SUM($I$5:$I$${last})`, total); calc(sh, 'L2', `SUM($L$5:$L$${end})`, total);
+  return sh;
+}
+
+/**
+ * 파레트로 청구하는 입출고비 (2027-01-02 사용자가 준 양식의 "입출고비" 시트): 단가1 = 입출고비(PLT수량 × 단가), 단가2 = 밀크런 등의 작업비.
+ * 정산 단가와 수량으로 계산되는 금액은 식으로, 오출고 0원이나 직접 적은 금액은 값 그대로 둠
+ */
+const MOVE = ['입출고비', '컨테이너', '수작업비', '작업비'];
+function moveSheet(sheet, list) {
+  const sh = { sheet, widths: [6.5, 10.63, 14, 30, 13, 7, 14, 7, 9, 9, 10.63, 10.63, 10.63, 12, 10.63, 13, 10.63, 12, 13, 1.62, 10.63, 13], heights: [0, 5.1, 20.1, 5.1, 20.1, 20.1], merges: ['A4:J4', 'K4:N4', 'O4:R4', 'S4:S5', 'U4:U5', 'V4:V5'], cells: [], landscape: true, head: 5 };
+  const names = [...new Set([...MOVE, ...list.map(x => x.form || '입출고비')])], last = 5 + Math.max(list.length, names.length + 1, 22), sum = f => list.reduce((n, x) => n + (Number(f(x)) || 0), 0);
+  const name = t => String(t || '').split(' · ').at(-1), work = x => x.works?.length ? PLUS(x, '작업비') : 0, main = x => Number(x.amount) - work(x);
+  sh.cells[1] = []; sh.cells[3] = [];
+  sh.cells[2] = Object.assign([], Object.fromEntries([1, 9, 10, 14, 18, 19].map(c => [c, box(c === 1 ? '합계' : '', 'yellow')])));
+  const heads = { 1: '기본사항', 11: '정산 단가1', 15: '정산 단가2', 19: '총 청구금액', 21: '항목', 22: '금액' }, cols = ['순번', '일자', '센터명', '품목명', '내역', '구분', '비고', '단위', '수량', 'PLT수량', '구분', '항목', '청구단가', '청구합계', '구분', '항목', '청구단가', '청구합계'];
+  sh.cells[4] = []; sh.cells[5] = [];
+  for (let c = 1; c <= 22; c++) if (c !== 20) { // 합친 칸은 끝 칸에도 테두리가 있어야 함
+    const bg = c < 11 || c > 20 ? 'gray' : 'green';
+    sh.cells[4][c] = box(heads[c], bg, ''); sh.cells[5][c] = box(cols[c - 1], bg, '');
+  }
+  for (let r = 6; r <= last; r++) {
+    const x = list[r - 6], line = sh.cells[r] = [], set = (c, v) => { line[c].v = v ?? ''; };
+    for (let c = 1; c <= 19; c++) line[c] = box('', '', c > 8 && ![11, 12, 15, 16].includes(c) ? NUM : '', c === 2 ? { f: 'yyyy/mm/dd;@', date: 1 } : {});
+    sh.heights[r] = 20.1;
+    if (x) {
+      const w = x.works || [], unit2 = w.length && w.every(y => y.qty === w[0].qty && y.unit != null) ? w.reduce((a, y) => a + y.unit, 0) : null;
+      const plt = x.handling_plt ? x.charge_qty : x.plt, n = x.qty ?? (x.manual ? 1 : plt);
+      const money = (to, at, unit, from, v) => { if (unit != null && unit !== '' && Math.abs(Number(line[from === 'J' ? 10 : 9].v) * unit - v) < .01) calc(sh, `${to}${r}`, `${from}${r}*${at}${r}`, v); else put(sh, `${to}${r}`, v); };
+      [r - 5, x.manual ? x.date : REG(x), x.center, x.item, x.type, x.kind, x.note, x.ea, n].forEach((v, i) => set(i + 1, v));
+      if (plt != null && Number(x.per_plt) > 0 && Math.ceil(Math.round(n / x.per_plt * 1e6) / 1e6) === plt) calc(sh, `J${r}`, `ROUNDUP(I${r}/${Number(x.per_plt)},0)`, plt); else set(10, plt);
+      set(11, x.form || '입출고비'); set(12, x.manual ? '' : name(x.grade)); set(13, x.unit);
+      money('N', 'M', x.unit, x.handling_plt ? 'J' : 'I', main(x));
+      if (w.length) {
+        set(15, '작업비'); set(16, w.map(y => name(y.label)).join(', ')); set(17, unit2);
+        money('R', 'Q', unit2, w[0].qty === plt ? 'J' : 'I', work(x));
+      }
+      calc(sh, `S${r}`, `N${r}+R${r}`, Number(x.amount));
+    }
+    const k = names[r - 6];
+    if (k || r === 6 + names.length) {
+      line[21] = box(k || '청구합계', k ? '' : 'yellow', ''); line[22] = box('', k ? '' : 'yellow');
+      if (k) calc(sh, `V${r}`, `SUMIF($K$6:$K$${last},$U${r},$N$6:$N$${last})${k === '작업비' ? `+SUM($R$6:$R$${last})` : ''}`, sum(x => ((x.form || '입출고비') === k ? main(x) : 0) + (k === '작업비' ? work(x) : 0)));
+      else calc(sh, `V${r}`, `SUM(V6:V${r - 1})`, sum(x => x.amount));
+    }
+  }
+  const total = (c, v) => calc(sh, `${c}2`, `SUM(${c}6:${c}${last})`, v), down = c => sh.cells.slice(6).reduce((n, l) => n + (Number(l[c].v) || 0), 0);
+  total('I', down(9)); total('J', down(10)); total('N', sum(main)); total('R', sum(work)); total('S', sum(x => x.amount));
   return sh;
 }
 

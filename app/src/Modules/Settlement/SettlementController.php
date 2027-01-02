@@ -24,8 +24,8 @@ use App\Modules\Quote\QuoteController;
 class SettlementController
 {
     public const SECTIONS = ['install' => '설치비', 'parcel' => '택배비', 'return' => '반품비', 'transport' => '운송비', 'storage' => '보관비', 'handling' => '입출고비', 'etc' => '기타 정산', 'labor' => '도급비'];
-    private const TEXT = ['date', 'reg_date', 'order_no', 'order_no2', 'recipient', 'address', 'addr', 'item_code', 'item', 'type', 'order_type', 'status', 'center', 'team', 'from', 'via', 'to', 'ton', 'kind', 'load', 'size', 'note', 'msg', 'memo', 'cod_text', 'set', 'ship', 'grade', 'sheet', 'pay'];
-    private const NUM = ['qty', 'rate', 'unit', 'amount', 'cod', 'days', 'ladder', 'lift', 'lower', 'toll', 'region_fee', 'bs', 'other', 'stock', 'per_plt', 'no_amount'];
+    private const TEXT = ['date', 'reg_date', 'order_no', 'order_no2', 'recipient', 'address', 'addr', 'item_code', 'item', 'type', 'order_type', 'status', 'center', 'team', 'from', 'via', 'to', 'ton', 'kind', 'load', 'size', 'note', 'msg', 'memo', 'cod_text', 'set', 'ship', 'grade', 'sheet', 'pay', 'ea'];
+    private const NUM = ['qty', 'rate', 'unit', 'amount', 'cod', 'days', 'ladder', 'lift', 'lower', 'toll', 'region_fee', 'bs', 'other', 'stock', 'per_plt', 'plt', 'no_amount'];
     private const RESOLVE = ['contract', 'real', 'manual', 'exclude'];
     private const MAX_ROWS = 5000;
 
@@ -395,7 +395,7 @@ class SettlementController
     }
 
     /** 주문 처리·권역·메모·보관 청구 수량·보관 센터·일한 협력사 {ids, resolve?, manual?, note?, region?, qty?, center?, worker?, pick?: {set|ship|grade: 값, '-' 일반, '' 자동},
-     * base?: 이 주문에만 쓸 정산등급('' 자동), dup?: 'ok' 중복 아님 | 'drop' 중복이라 제외 | '' 되돌리기, extra?: {key, as?, levels?, none?, undo?} 추가비의 종류와 단계별 금액}. 보낸 칸만 바꿈 */
+     * base?: 이 주문에만 쓸 정산등급('' 자동), dup?: 'ok' 중복 아님 | 'drop' 중복이라 제외 | '' 되돌리기, extra?: {key, as?, levels?, none?, undo?} 추가비의 종류와 단계별 금액, free?: 오출고 회송이라 0원(입출고비)}. 보낸 칸만 바꿈 */
     public function updateRows(Request $req): array
     {
         self::guard();
@@ -456,6 +456,9 @@ class SettlementController
             if ($center !== null && array_filter($rows, fn($r) => $r['section'] !== 'storage')) {
                 throw HttpException::validation(['center' => '센터는 보관비에만 정할 수 있습니다.']);
             }
+            if (!empty($in['free']) && array_filter($rows, fn($r) => $r['section'] !== 'handling')) {
+                throw HttpException::validation(['free' => '오출고 0원은 입출고비에만 쓸 수 있습니다.']);
+            }
             $dups = $dup === 'ok' || $dup === 'drop' ? self::duplicates($s, self::rows((int)$s['id'])) : [];
             $log = [];
             foreach ($rows as $r) {
@@ -466,8 +469,13 @@ class SettlementController
                     unset($data['manual'], $data['resolved']);
                     $data += ($manual ? ['manual' => (object)$manual] : []) + ($resolve ? ['resolved' => $stamp] : []);
                     if ($resolve === '') { // 처리 취소는 중복·추가비를 정한 것까지 모두 처음으로
-                        unset($data['dup_ok'], $data['fix']);
+                        unset($data['dup_ok'], $data['fix'], $data['free']);
                     }
+                }
+                if (!empty($in['free'])) { // 금액을 직접 적거나 제외한 처리는 풀고 0원으로
+                    unset($data['manual'], $data['resolved']);
+                    $set['resolve_as'] = null;
+                    $data['free'] = $stamp;
                 }
                 if ($dup !== null) {
                     if ($dup !== '' && !isset($dups[$r['id']])) {
@@ -508,7 +516,7 @@ class SettlementController
                 }
                 if ($d = Audit::diff($r, $set)) {
                     Db::update('partner_settlement_rows', $set, (int)$r['id']);
-                    $log[$r['id']] = isset($d['data']) ? array_filter(['region' => $region, 'qty' => $qty, 'center' => $center, 'worker' => $worker, 'base' => $base, 'pick' => $pick ?: null, 'manual' => $manual ?: null, 'dup' => $dup, 'extra' => $extra], fn($x) => $x !== null) + array_diff_key($d, ['data' => 1]) : $d;
+                    $log[$r['id']] = isset($d['data']) ? array_filter(['free' => !empty($in['free']) ?: null, 'region' => $region, 'qty' => $qty, 'center' => $center, 'worker' => $worker, 'base' => $base, 'pick' => $pick ?: null, 'manual' => $manual ?: null, 'dup' => $dup, 'extra' => $extra], fn($x) => $x !== null) + array_diff_key($d, ['data' => 1]) : $d;
                 }
             }
             if ($resolve || $worker || $base || $pick || ($extra && !$extra['undo'])) { // 고친 결과로 금액이 정해지는지 확인. 안 되면 되돌림
@@ -644,7 +652,7 @@ class SettlementController
         $save = self::palletInput(array_slice(is_array($in['items'] ?? null) ? array_values($in['items']) : [], 0, self::MAX_ROWS));
         Db::transaction(function () use ($req, $customer, $save) {
             $s = self::draft($req->id());
-            if (!Db::value("SELECT id FROM partner_settlement_rows WHERE settlement_id = ? AND customer_name = ? AND section = 'storage' LIMIT 1", [$s['id'], $customer])) {
+            if (!Db::value("SELECT id FROM partner_settlement_rows WHERE settlement_id = ? AND customer_name = ? AND section IN ('storage', 'handling') LIMIT 1", [$s['id'], $customer])) {
                 throw HttpException::validation(['customer' => '이 정산본에 없는 고객사입니다.']);
             }
             self::savePallets($customer, $save);
@@ -707,6 +715,23 @@ class SettlementController
     {
         $find = fn(?string $center) => $saved[self::storageHash($data['item_code'] ?? null, $data['item'] ?? null, $center) ?? ''] ?? [];
         return $find($data['center'] ?? null) + $find(null) + $data;
+    }
+
+    /**
+     * 입출고비 줄의 1파렛트 적재량 (2027-01-02 사용자). 보관비에 적어 둔 값을 그대로 씀. 출고 자료는 센터 칸이 납품처이고 품목코드가 없기도 해서
+     * 코드나 품목명이 같은 기준을 찾음: 이 센터의 것 → 센터 없이 적은 것 → 센터마다 적재량이 모두 같으면 그 값. 다르면 짐작하지 않고 적게 함
+     * @param array $list 그 고객사의 settlement_storage_items 줄
+     */
+    public static function handlingPallet(array $data, array $list): array
+    {
+        $same = fn($a, $b) => Calc::squash($a) !== '' && Calc::squash($a) === Calc::squash($b);
+        $hits = array_filter($list, fn($p) => $same($p['item_code'], $data['item_code'] ?? '')) ?: array_filter($list, fn($p) => (Calc::squash($p['item_code']) === '' || Calc::squash($data['item_code'] ?? '') === '') && $same($p['item_name'], $data['item'] ?? ''));
+        $hits = array_values(array_filter($hits, fn($p) => (float)$p['per_plt'] > 0));
+        $hit = current(array_filter($hits, fn($p) => $same($p['center_name'], $data['center'] ?? ''))) ?: current(array_filter($hits, fn($p) => Calc::squash($p['center_name']) === ''));
+        if (!$hit && count(array_unique(array_map(fn($p) => (float)$p['per_plt'], $hits))) === 1) {
+            $hit = ['center_name' => null, 'area' => null] + $hits[0];
+        }
+        return $hit ? ['per_plt' => (float)$hit['per_plt'], 'area' => $hit['area'] === null ? null : (float)$hit['area'], 'per_center' => $hit['center_name'], 'per_code' => $hit['item_code']] + $data : $data;
     }
 
     /** 지난달 보관비 정산의 품목별 월말 재고 [고객사|품목 열쇠] => 수량. 제외한 줄은 뺌 */
@@ -793,6 +818,17 @@ class SettlementController
         ['on' => $vat, 'rows' => $rows] = $vatInfo = self::prepare($s, $rows);
         $monthEnd = date('Y-m-t', strtotime($s['ym'] . '-01'));
         $pallets = in_array('storage', array_column($rows, 'section'), true) ? self::pallets() : [];
+        $moves = [];
+        foreach (in_array('handling', array_column($rows, 'section'), true) ? Db::all('SELECT customer_name, center_name, item_code, item_name, per_plt, area FROM settlement_storage_items ORDER BY updated_at DESC') : [] as $p) {
+            $moves[$p['customer_name']][] = $p;
+        }
+        $filed = [];
+        foreach (in_array('handling', array_column($rows, 'section'), true) ? $rows : [] as $r) { // 같은 정산의 보관비 파일에 적힌 적재량. 저장해 둔 기준이 먼저
+            $d = $r['section'] === 'storage' ? self::json($r['data']) : [];
+            if (!empty($d['per_plt'])) {
+                $filed[$r['customer_name']][] = ['center_name' => null, 'item_code' => $d['item_code'] ?? null, 'item_name' => $d['item'] ?? null, 'per_plt' => $d['per_plt'], 'area' => null];
+            }
+        }
         $centers = array_flip(CenterController::labels(true));
         $out = $choices = [];
         $kinds = $seen = [];
@@ -824,6 +860,10 @@ class SettlementController
             }
             if ($section === 'storage' && Calc::noClaim($data)) {
                 $data = self::withPallet($data, $pallets[$customer] ?? []);
+            }
+            if ($section === 'handling') {
+                $data = self::handlingPallet($data, $moves[$customer] ?? []);
+                $data = empty($data['per_plt']) ? self::handlingPallet($data, $filed[$customer] ?? []) : $data;
             }
             $target = fn(string $kind, string $sec, string $src): ?string => $maps["$kind|$customer|$sec|" . self::hash($src)] ?? null;
             if ($section === 'parcel' && $target('bytype', 'parcel', 'type') === '1') { // 운임타입으로 정산등급을 매칭하는 고객사
@@ -887,7 +927,7 @@ class SettlementController
             foreach ($usable as $c) {
                 foreach ([$section, 'delivery', 'extra'] as $sec) {
                     if ($sec !== 'delivery' || $section === 'install') {
-                        $choices["$customer|" . ($sec === $section ? $raw : $sec)][$c['id']] ??= array_merge($sec === 'extra' && $section === 'parcel' ? array_map(fn($it) => Calc::feeName($it['data']), $c['items']['fee'] ?? []) : [], array_map(fn($it) => Calc::baseLabel($sec, $it['data']), $c['items'][$sec] ?? []));
+                        $choices["$customer|" . ($sec === $section ? $raw : $sec)][$c['id']] ??= array_merge($sec === 'extra' && $section === 'parcel' ? array_map(fn($it) => Calc::feeName($it['data']), $c['items']['fee'] ?? []) : [], array_map(fn($it) => Calc::baseLabel($sec, $it['data']), array_filter($c['items'][$sec] ?? [], fn($it) => $sec !== 'handling' || !Calc::isWork($it['data']))));
                     }
                 }
             }
