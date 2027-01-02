@@ -30,10 +30,10 @@ const pill = c => `<span class="pill ${STATE[c.state][1]}">${c.state === 'extend
 let filter = { q: '', state: 'active', section: '', biz: '' };
 const bizTags = list => list.map(b => `<span class="tag">${esc(b)}</span>`).join(' ') || '—';
 /** 보관비 정산방식: 날마다의 파레트 수 × 하루 단가 (서버 Calc::DAILY) */
-const DAILY = '일별 파레트';
+const DAILY = '일별 파레트', MONTHLY = '월말재고';
 
 export async function render(page, actions, rest) {
-  if (rest[0]) return detail(page, actions, await api(`/contracts/${Number(rest[0])}`));
+  if (rest[0]) return detail(page, actions, await api(`/contracts/${Number(rest[0])}`), rest[1]);
   if (canEdit()) actions.innerHTML = `<a class="btn primary" href="#/contract-new" style="text-decoration:none;color:#fff">${icon.plus}계약 등록</a>`;
   page.innerHTML = `<div data-due></div><div data-wait></div><section class="card">
     <div style="padding:14px 16px;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:10px;align-items:center">
@@ -193,7 +193,8 @@ function renew(c, today, done) {
 }
 
 /* ---------- 계약 한 건: 새로 등록 · 조회 · 수정 ---------- */
-function detail(page, actions, c) {
+/** open = 바로 고칠 계약 항목 (정산 화면에서 정산방식을 고르러 올 때) */
+function detail(page, actions, c, open = '') {
   c.renewals ||= [];
   c.last_end = c.end_date;
   if (c.first_end) c.end_date = c.first_end; // 이 화면의 종료일은 연장 전 원래 종료일
@@ -207,7 +208,7 @@ function detail(page, actions, c) {
   const picked = new Set(); // 체크한 줄 (12-22 사용자): 있으면 그 줄만 다시 계산
   let startSync = isNew; // 적용 시작일은 계약일을 따라감. 시작일을 직접 고치면 멈춤
   let bizSync = isNew && !c.biz.length; // 직접 등록은 고른 계약 항목에 맞춰 사업 구분도 켜짐. 직접 누르면 멈춤
-  let edit = isNew, cur = c.sections[0] || '', dirty = false, busy = false;
+  let edit = isNew || (!!open && canEdit()), cur = c.sections.includes(open) ? open : c.sections[0] || '', dirty = false, busy = false;
   const touch = () => { dirty = true; };
   for (const k of c.sections) { c.chains[k] ||= { structure: 'seq', tiers: [] }; c.items[k] ||= []; }
   /* 택배비 추가비용 (12-24 사용자): 제주·도서 운임처럼 택배비에 더 붙는 금액. 저장은 택배비 행으로 하고(claim = 협력사 청구 금액) 화면에서만 따로 둠.
@@ -561,7 +562,7 @@ function detail(page, actions, c) {
     const wide = cur === 'install', slots = wide && edit && cost ? Math.max(4, tiers.length) : tiers.length; // 5차 칸은 5차가 있는 계약만: 4차까지의 엑셀 표를 그대로 붙여 넣을 수 있게
     const used = col => (wide && edit ? grades.includes(col.key) || (open1 && !['item', 'spec'].includes(col.key)) : open1 || (edit && grades.includes(col.key))) || list.some(r => !empty(r.data[col.key === SUPPLY ? 'claim' : col.key])); // 공급가액은 저장하지 않으므로 부가합계로 봄
     // 협력사마다 따로 적는 칸 (반영평수, 12-24 사용자). 비우면 고객사와 같음
-    const tierKeys = c.tier_keys[cur] || [], perTier = def(cur).cols.filter(x => tierKeys.includes(x.key) && (used(x) || (cost && list.some(r => r.subs?.[x.key]?.some(v => !empty(v))))));
+    const tierKeys = c.tier_keys[cur] || [], allDaily = cur === 'storage' && list.length > 0 && list.every(r => r.data.method === DAILY), perTier = allDaily ? [] : def(cur).cols.filter(x => tierKeys.includes(x.key) && (used(x) || (cost && list.some(r => r.subs?.[x.key]?.some(v => !empty(v))))));
     const info = def(cur).cols.filter(x => !keys.includes(x.key) && !tierKeys.includes(x.key) && x.key !== 'note' && x.key !== 'total' && used(x));
     const every = def(cur).cols.filter(x => (keys.includes(x.key) || x.key === 'total') && used(x));
     // 한 지역씩 적기 (12-22 사용자): 수도권 → 지방권 → 제주권 탭
@@ -628,15 +629,15 @@ function detail(page, actions, c) {
       const v = r.data.center || '', lost = v && !c.center_names.includes(v), warn = lost ? '<div class="sub o">센터 등록에 없는 이름</div>' : '';
       return type ? `<input class="inp sm" data-x="${x}" data-center value="${esc(v)}" placeholder="모든 센터" aria-label="${y + 1}번째 행 센터" autocomplete="off" maxlength="200">${warn}` : (esc(v) || '모든 센터') + warn;
     };
-    /** 보관비의 정산방식 (2027-01-02 사용자): 월말재고는 비워 둔 것과 같음 */
     /** 입출고비 청구단위 (2027-01-02 사용자): 파레트면 주문수량 ÷ 1파렛트 적재량 */
     const perCell = (r, x, y, type) => {
       const now = ['파레트', '주문 건'].find(v => v === r.data.per) || '', hint = now ? `<div class="sub">${now === '파레트' ? '주문수량 ÷ 적재량' : '한 주문에 한 번'}</div>` : '';
       return (type ? `<select class="inp sm" data-x="${x}" aria-label="${y + 1}번째 행 청구단위" style="min-width:96px"><option value="">수량</option>${['파레트', '주문 건'].map(v => `<option value="${v}"${now === v ? ' selected' : ''}>${v}</option>`).join('')}</select>` : now || '수량') + hint;
     };
+    /** 보관비의 정산방식 (2027-01-02 사용자): 고르지 않으면 월말재고로 계산하고, 정산에서 맞는지 물음 */
     const methodCell = (r, x, y, type) => {
-      const on = r.data.method === DAILY, hint = on ? '<div class="sub">단가 = 1파렛트 하루</div>' : '';
-      return (type ? `<select class="inp sm" data-x="${x}" aria-label="${y + 1}번째 행 정산방식" style="min-width:112px"><option value="">월말재고</option><option value="${DAILY}"${on ? ' selected' : ''}>${DAILY}</option></select>` : on ? DAILY : '월말재고') + hint;
+      const now = [DAILY, MONTHLY].find(v => v === r.data.method) || '', hint = now === DAILY ? '<div class="sub">단가 = 1파렛트 하루</div>' : now ? '' : '<div class="sub o">지금은 월말재고로 계산</div>';
+      return (type ? `<select class="inp sm" data-x="${x}" aria-label="${y + 1}번째 행 정산방식" style="min-width:112px"><option value="">고르세요</option>${[DAILY, MONTHLY].map(v => `<option${now === v ? ' selected' : ''}>${v}</option>`).join('')}</select>` : now || '안 고름') + hint;
     };
     const stick = p => p.key === 'settle' ? ' stick' : '';
     const recalcText = () => picked.size ? `선택 ${picked.size}행 규칙대로 계산` : '규칙대로 다시 계산';
@@ -661,7 +662,7 @@ function detail(page, actions, c) {
           if (t > tiers.length) return `<td class="off" data-c="${x}"></td>`;
           return `<td class="${tierKeys.includes(p.key) ? 'tk ' : ''}${t > 0 ? 'cost' : t === 0 ? 'g' : p.type === 'text' ? `tx${stick(p)}` : ''}" data-c="${x}">${p.key === 'center' ? centerCell(r, x, y, canType(col, r)) : p.key === 'method' ? methodCell(r, x, y, canType(col, r)) : p.key === 'per' ? perCell(r, x, y, canType(col, r)) : canType(col, r) ? `<input class="inp sm${p.type === 'text' ? '' : ' num'}" data-x="${x}"${grades.includes(p.key) ? ` list="ct-g-${p.key}" maxlength="300"${cur === 'parcel' && p.key === 'settle' ? ' style="min-width:136px"' : ''}` : ''} value="${esc(v)}"${t > 0 && tierKeys.includes(p.key) ? ` placeholder="${esc(fmt(p, r.data[p.key]))}"` : ''} aria-label="${y + 1}번째 행 ${esc(head(cur, p))}${t >= 0 ? ` ${esc(names[t])}` : ''}" autocomplete="off">` : t < 0 ? esc(v) : t > 0 && tierKeys.includes(p.key) && !v ? `<span class="sub">${esc(fmt(p, r.data[p.key])) || '—'}</span>` : `<b>${esc(v) || '—'}</b>`}${t > 0 && !wide ? `<span data-m>${marginHtml(r, p, t)}</span>` : ''}</td>`;
         }).join('')}${open1 ? `<td>${own(r) ? `<button type="button" class="btn sm" data-rm="${y}" aria-label="${y + 1}번째 행 삭제" title="행 삭제">×</button>` : ''}</td>` : ''}</tr>`).join('')}</tbody></table></div>` : '<div class="empty">이 항목에는 단가 행이 없습니다.</div>'}
-      <div class="card-b">${edit && USUAL[cur] && tiers.length ? `<div><button type="button" class="btn sm" data-usual>빈 칸을 기본값으로 채우기</button></div><span class="sub">${cur === 'delivery' ? '기본값: 1차는 고객사 청구율과 같고, 2차부터 출발 후 취소와 교환회수는 50%, 설치 후 회수는 150%까지입니다. 이동 설치는 직접 적어 주세요.' : '기본값: 양중비(계단배송비), 사다리차, 내림서비스는 모든 단계가 고객사 단가와 같습니다. 통행료 등 나머지는 직접 적어 주세요.'}</span>` : ''}${edit && cur === 'transport' ? '<span class="sub">하차지와 톤수가 같은데 단가가 다르면 상차지명을 적어 나눠 주세요. 정산 파일의 상차지와 같은 이름이어야 하고, 비우면 모든 상차지에 씁니다.</span>' : ''}${edit && cur === 'storage' ? '<span class="sub">정산방식이 월말재고면 월말 재고로 한 달 보관료를, 일별 파레트면 날마다 재고 ÷ 1파렛트 적재량(올림)을 더한 파렛트 수 × 단가로 계산합니다. 일별 파레트의 단가는 1파렛트 하루 값이고 반영평수는 쓰지 않습니다. 반영평수는 파렛트 1개를 몇 평으로 청구할지 정한 값입니다 (예: 0.8). 보관비 정산에서 파렛트 수 × 반영평수 × 단가로 계산합니다. 정산 검증이나 매칭 관리에서 품목에 따로 적은 평수가 있으면 고객사 평수 대신 그 값을 씁니다. 협력사 칸은 고객사와 다를 때만 적으세요. 비우면 고객사와 같은 평수로 계산합니다. 평수가 다르면 손익률도 평수를 곱한 금액으로 계산합니다.</span>' : ''}${edit ? `<div><button type="button" class="btn sm" data-row${list.length >= 300 ? ' disabled' : ''}>+ 행 추가</button></div>${cur === FEE ? '<span class="sub">기타비용(부가합계)에는 택배사가 청구하는 추가 운임을 부가세까지 넣어 적습니다. 공급가액은 부가합계 ÷ 1.1로 저절로 나옵니다. 정산 검증은 부가합계가 같은 행의 정산등급을 가져와 계약사와 1~5차 단가를 넣습니다. 협력사는 택배비의 계약 구조를 따릅니다.</span>' : ''}` : ''}${wide && edit && tiers.length < TIERS ? '<span class="sub">회색 칸은 협력사가 없는 단계입니다. 위 계약 구조에 협력사를 적으면 열립니다.</span>' : ''}${group ? `<span class="sub">${wide ? '손익의 금액은 한 건에 남는 돈,' : '금액 아래'} %는 손익률입니다. (주는 업체가 받는 단가 − 주는 단가) ÷ 받는 단가${nets ? '. 설치팀은 수수료를 뺀 실지급액으로 계산합니다' : ''}${edit ? ' · 엑셀에서 복사한 금액을 칸에 붙여 넣으면 여러 행이 한 번에 들어갑니다' : ''}</span>` : edit ? `<span class="sub">위 계약 구조에 협력사를 적으면 하불 단가 칸이 생깁니다.${free ? ' 엑셀에서 복사한 표를 붙여 넣으면 여러 행이 한 번에 들어갑니다.' : ''}</span>` : ''}</div>`;
+      <div class="card-b">${edit && USUAL[cur] && tiers.length ? `<div><button type="button" class="btn sm" data-usual>빈 칸을 기본값으로 채우기</button></div><span class="sub">${cur === 'delivery' ? '기본값: 1차는 고객사 청구율과 같고, 2차부터 출발 후 취소와 교환회수는 50%, 설치 후 회수는 150%까지입니다. 이동 설치는 직접 적어 주세요.' : '기본값: 양중비(계단배송비), 사다리차, 내림서비스는 모든 단계가 고객사 단가와 같습니다. 통행료 등 나머지는 직접 적어 주세요.'}</span>` : ''}${edit && cur === 'transport' ? '<span class="sub">하차지와 톤수가 같은데 단가가 다르면 상차지명을 적어 나눠 주세요. 정산 파일의 상차지와 같은 이름이어야 하고, 비우면 모든 상차지에 씁니다.</span>' : ''}${edit && cur === 'storage' ? allDaily ? '<span class="sub">날마다 (전일재고 + 입고 − 출고) ÷ 적재량(올림) = 파렛트 수, 파렛트 수 × 하루 단가로 계산합니다.</span>' : '<span class="sub">정산방식이 월말재고면 월말 재고로 한 달 보관료를, 일별 파레트면 날마다 재고 ÷ 1파렛트 적재량(올림)을 더한 파렛트 수 × 단가로 계산합니다. 일별 파레트의 단가는 1파렛트 하루 값이고 반영평수는 쓰지 않습니다. 반영평수는 파렛트 1개를 몇 평으로 청구할지 정한 값입니다 (예: 0.8). 보관비 정산에서 파렛트 수 × 반영평수 × 단가로 계산합니다. 정산 검증이나 매칭 관리에서 품목에 따로 적은 평수가 있으면 고객사 평수 대신 그 값을 씁니다. 협력사 칸은 고객사와 다를 때만 적으세요. 비우면 고객사와 같은 평수로 계산합니다. 평수가 다르면 손익률도 평수를 곱한 금액으로 계산합니다.</span>' : ''}${edit ? `<div><button type="button" class="btn sm" data-row${list.length >= 300 ? ' disabled' : ''}>+ 행 추가</button></div>${cur === FEE ? '<span class="sub">기타비용(부가합계)에는 택배사가 청구하는 추가 운임을 부가세까지 넣어 적습니다. 공급가액은 부가합계 ÷ 1.1로 저절로 나옵니다. 정산 검증은 부가합계가 같은 행의 정산등급을 가져와 계약사와 1~5차 단가를 넣습니다. 협력사는 택배비의 계약 구조를 따릅니다.</span>' : ''}` : ''}${wide && edit && tiers.length < TIERS ? '<span class="sub">회색 칸은 협력사가 없는 단계입니다. 위 계약 구조에 협력사를 적으면 열립니다.</span>' : ''}${group ? `<span class="sub">${wide ? '손익의 금액은 한 건에 남는 돈,' : '금액 아래'} %는 손익률입니다. (주는 업체가 받는 단가 − 주는 단가) ÷ 받는 단가${nets ? '. 설치팀은 수수료를 뺀 실지급액으로 계산합니다' : ''}${edit ? ' · 엑셀에서 복사한 금액을 칸에 붙여 넣으면 여러 행이 한 번에 들어갑니다' : ''}</span>` : edit ? `<span class="sub">위 계약 구조에 협력사를 적으면 하불 단가 칸이 생깁니다.${free ? ' 엑셀에서 복사한 표를 붙여 넣으면 여러 행이 한 번에 들어갑니다.' : ''}</span>` : ''}</div>`;
     box.querySelectorAll('[data-region]').forEach(b => b.onclick = () => { region = b.dataset.region; drawPrices(); });
     box.querySelector('[data-haul]')?.addEventListener('click', () => haulPrices(chosen()).catch(fail));
     box.querySelector('[data-parcel]')?.addEventListener('click', () => parcelPrices().catch(fail));
@@ -1026,8 +1027,8 @@ function detail(page, actions, c) {
     if (per.length) out.push({ k: 'handling', odd, say: `입출고비 ${per.length}줄의 청구단위가 "수량"입니다. 파일의 주문수량 × 단가로 계산합니다.${odd ? ' 사용기준에는 파레트로 보이는 말이 적혀 있습니다.' : ''} 파레트 수로 청구하면 "파레트"로 바꿔 주세요` });
     const work = on('handling').filter(r => empty(r.data.work) && /작업/.test(`${r.data.load || ''}${r.data.basis || ''}`));
     if (work.length) out.push({ k: 'handling', odd: true, say: `작업비로 보이는 ${work.length}줄에 작업비 대상이 비어 있습니다. 작업비로 따로 더하지 않고 일반 입출고비 단가로 봅니다. 밀크런처럼 작업비를 받을 출고의 내역을 적어 주세요` });
-    const month = on('storage').filter(r => r.data.method !== DAILY), day = month.some(r => /일별|하루|1일|일당/.test(text(r)));
-    if (month.length) out.push({ k: 'storage', odd: day, say: `보관비 ${month.length}줄의 정산방식이 "월말재고"입니다. 월말 재고로 한 번만 계산합니다. 날마다의 파레트로 청구하면 "일별 파레트"로 바꿔 주세요` });
+    const month = on('storage').filter(r => ![DAILY, MONTHLY].includes(r.data.method)), day = month.some(r => /일별|하루|1일|일당/.test(text(r)));
+    if (month.length) out.push({ k: 'storage', odd: day, say: `보관비 ${month.length}줄의 정산방식을 고르지 않아 월말 재고로 한 번만 계산합니다. 날마다의 파레트로 청구하면 "일별 파레트", 월말 재고가 맞으면 "월말재고"를 골라 주세요` });
     return out;
   }
   const gapBar = () => { const l = unitGaps().filter(x => edit || x.odd); return l.length ? `<div style="padding:12px 20px;display:flex;flex-direction:column;gap:8px">${l.map(x => `<div class="notice${x.odd ? '' : ' navy'}"><div>${esc(x.say)}.${edit ? '' : ' [수정]에서 고칠 수 있습니다.'}</div></div>`).join('')}</div>` : ''; };
@@ -1066,6 +1067,7 @@ function detail(page, actions, c) {
     } catch (e) { toast(Object.values(e.fields || {}).join(' ') || e.message, true); } finally { busy = false; }
   }
   draw();
+  if (open) requestAnimationFrame(() => page.querySelector('[data-prices]')?.scrollIntoView({ block: 'start' }));
 }
 
 /** 견적을 확정한 직후: 계약 등록으로 이어 갈지 물어봄. 등록하러 가면 true */

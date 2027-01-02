@@ -828,6 +828,12 @@ class SettlementController
                     $say = "계약 단가가 0원인 줄이 {$free}개 있습니다. 확인하고 다시 확정해 주세요.";
                     throw new HttpException(409, $say, ['zero' => $say]);
                 }
+                // 계약의 보관비 정산방식을 정하지 않아 월말재고로 계산한 줄: 알고 확정하게 함 (2027-01-02)
+                $month = count(array_filter($r['rows'], fn($row) => $row['resolve'] !== 'exclude' && in_array('method', $row['calc']['notes'], true)));
+                if ($month && !$req->get('month_ok')) {
+                    $say = "계약의 보관비 정산방식을 정하지 않아 월말재고로 계산한 줄이 {$month}개 있습니다. 확인하고 다시 확정해 주세요.";
+                    throw new HttpException(409, $say, ['method' => $say]);
+                }
                 foreach ($r['rows'] as $row) {
                     Db::query('UPDATE partner_settlement_rows SET calc = ? WHERE id = ?', [json_encode($row['calc'], JSON_UNESCAPED_UNICODE), $row['id']]);
                 }

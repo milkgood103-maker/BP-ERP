@@ -132,7 +132,7 @@ final class StockMoves
         $r = self::items($stocks, $moves, self::names($customer), $ym, $days);
         $center = $made[0]['data']['center'] ?? SettlementController::lastCenter($customer);
         $pallets = SettlementController::pallets()[$customer] ?? [];
-        [$method, $lines] = self::lines($customer, $ym);
+        [$method, $lines, $contract] = self::lines($customer, $ym);
         $items = [];
         foreach ($r['items'] as $x) {
             $mine = array_map(fn($i) => $stocks[$i], array_filter($x['from'], fn($i) => $i < count($made)));
@@ -150,7 +150,7 @@ final class StockMoves
         }
         $s = $made ? $made[0]['settlement'] : null;
         return ['days' => $days, 'month_days' => (int)date('t', strtotime("$ym-01")), 'sources' => $sources, 'bad' => (object)$r['bad'], 'left' => array_slice($r['left'], 0, 100), 'items' => $items, 'prev' => $prev ? $prevYm : null, 'center' => $center, 'centers' => CenterController::labels(),
-            'method' => $method, 'lines' => $lines, 'made' => $s, 'other' => count($now) > count($made)];
+            'method' => $method, 'contract' => $contract, 'lines' => $lines, 'made' => $s, 'other' => count($now) > count($made)];
     }
 
     /** 가장 싼 단가의 몇 배인 단가 (전에 청구 배수로 적어 둔 품목) */
@@ -276,19 +276,20 @@ final class StockMoves
         return $list;
     }
 
-    /** 이 달 계약의 보관비 정산방식과 일별 파레트 단가들 @return array{0:?string,1:array} */
+    /** 이 달 계약의 보관비 정산방식(open = 정하지 않아 월말재고로 계산)과 하루 단가들, 계약 번호 @return array{0:?string,1:array,2:?int} */
     private static function lines(string $customer, string $ym): array
     {
         $c = SettlementController::usable(SettlementController::contracts([$customer])[$customer] ?? [], 'storage', date('Y-m-t', strtotime("$ym-01")))[0] ?? null;
         $all = $c['items']['storage'] ?? [];
+        $open = (bool)array_filter($all, fn($it) => trim((string)($it['data']['method'] ?? '')) === '');
         $out = [];
         foreach ($all as $it) {
             $p = $it['data']['price'] ?? null;
-            if (Calc::isDaily($it['data']) && is_numeric($p) && $p > 0) {
+            if ((Calc::isDaily($it['data']) || Calc::looksDaily($it['data'])) && is_numeric($p) && $p > 0) {
                 $out[(string)(float)$p] ??= ['price' => (float)$p, 'name' => trim((string)($it['data']['apply'] ?? '')) ?: (string)($it['data']['basis'] ?? '')];
             }
         }
-        return [!$all ? null : ($out ? 'daily' : 'month'), array_values($out)];
+        return [!$all ? null : ($open ? 'open' : ($out ? 'daily' : 'month')), array_values($out), $c['id'] ?? null];
     }
 
     /**

@@ -368,6 +368,19 @@ check('일별 파레트: 청구 배수', array_column($st($day, ['item' => '가'
 check('일별 파레트: 일자별 재고가 없으면 월말 재고로 대신하지 않고 확인', $st($day, ['item' => '가', 'stock' => 100.0, 'per_plt' => 50, 'no_amount' => 1.0])['issues'] === ['daily']);
 check('일별 파레트: 적재량이 없으면 확인', $st($day, ['item' => '가', 'stock' => 100.0, 'daily' => $days, 'no_amount' => 1.0])['issues'] === ['qty']);
 check('월말재고 계약은 일자별 파일이어도 월말 재고로', array_column($st([], ['item' => '가', 'stock' => 99.0, 'per_plt' => 50, 'daily' => $days, 'no_amount' => 1.0])['levels'], 'amount') == [280, 260]);
+// 정산방식을 정하지 않은 일별 단가 (2027-01-02): 월말재고로 계산하되 알리고, 일별로 계산하면 얼마인지 함께. 평수는 묻지 않음
+$sm = fn(array $item, array $row) => Calc::row('storage', $row + ['center' => '가상센터'], null, ['id' => 1, 'contract_name' => '계약물류', 'chains' => ['storage' => ['structure' => 'seq', 'tiers' => ['일차물류']]], 'items' => ['storage' => [['data' => $item + ['basis' => 'PLT', 'price' => 140], 'subs' => ['price' => [130]]]]]], $none);
+$r0 = ['item' => '가', 'stock' => 99.0, 'per_plt' => 50, 'daily' => $days, 'no_amount' => 1.0];
+$r = $sm(['basis' => '파레트당', 'apply' => '일별 기준'], $r0);
+check('정산방식을 안 고른 일별 단가: 금액은 그대로, 알림과 일별 금액', [array_column($r['levels'], 'amount'), $r['notes'], $r['as_daily'], $r['areas'], $r['issues']] == [[280, 260], ['method'], ['plt' => 4.0, 'amount' => 560.0], false, []]);
+check('사용기준에 파레트가 없어도 평수를 묻지 않음', $sm(['basis' => '', 'apply' => '일별 기준'], $r0)['issues'] === [] && $sm(['basis' => '', 'apply' => '일별 기준'], $r0)['qty'] === 2.0);
+check('계약에서 고르면 알리지 않음', [$sm(['method' => '월말재고', 'apply' => '일별 기준'], $r0)['notes'], $sm(['method' => '일별 파레트', 'apply' => '일별 기준'], $r0)['notes'], $sm(['method' => '일별 파레트', 'area' => 0.5], $r0)['areas']] == [[], [], false]);
+$r = $sm(['basis' => '평당'], ['area' => 0.5] + $r0);
+check('평 단위 계약: 평수는 필요, 일자별 재고가 있으면 알리되 일별 금액은 짐작하지 않음', [$r['areas'], $r['notes'], $r['as_daily'], $r['qty']] == [true, ['method'], ['plt' => null, 'amount' => null], 1.0]);
+check('월말 재고만 있는 평 단위 계약은 전과 같음', $sm(['basis' => '평당'], ['item' => '가', 'stock' => 99.0, 'per_plt' => 50, 'area' => 0.5, 'no_amount' => 1.0])['notes'] === []);
+$un = ['method' => ''] + ['basis' => '파레트당', 'apply' => '일별 기준', 'price' => 140]; $un2 = ['apply' => '일별기준', 'price' => 280] + $un;
+$pick2 = fn(string $m, string $to) => Calc::match('storage', $r0, array_map(fn($d) => ['data' => ['method' => $m] + $d], [$un, $un2]), $to)['data']['price'] ?? null;
+check('정산방식을 나중에 골라도 이어 둔 항목 그대로', [$pick2('일별 파레트', Calc::label('storage', $un)), $pick2('일별 파레트', Calc::label('storage', $un2)), $pick2('월말재고', Calc::label('storage', $un2))] === [140, 280, 280]);
 // 하불 구조를 정한 추가 정산의 손익: 우리 회사 단계가 매출, 그 아래 첫 다른 업체가 매입
 $sides = fn(array $n, array $o) => array_values(\App\Modules\Profit\ProfitController::sides($n, array_flip($o)));
 check('하불 구조의 매출·매입 단계', [$sides(['가', '나', '다'], []), $sides(['가', '나', '다'], ['나']), $sides(['나', '라', '다'], ['나', '라']), $sides(['가', '나'], ['나'])] === [[0, 1], [1, 2], [0, 2], [1, null]]);

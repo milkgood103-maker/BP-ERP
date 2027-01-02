@@ -395,12 +395,12 @@ class Calc
         return $settle !== '' ? $settle : self::label($section, self::splits($section) ? array_diff_key($data, self::SPLITS) : $data);
     }
 
-    /** 전에 이어 둔 이름표: v238 까지는 구분까지, v246 까지는 품목명·규격까지 붙어 있었음 @return string[] */
+    /** 전에 이어 둔 이름표: v238 까지는 구분까지, v246 까지는 품목명·규격까지 붙어 있었음. 보관비는 계약에서 정산방식을 나중에 골라도 이어지게 그 앞의 이름도 @return string[] */
     public static function oldLabels(string $section, array $data): array
     {
         $out = [];
         foreach (isset($data['_settle']) ? [$data, ['settle' => $data['_settle']] + $data] : [$data] as $d) {
-            array_push($out, self::label($section, $d), self::label($section, array_diff_key($d, self::SPLITS)));
+            array_push($out, self::label($section, $d), self::label($section, array_diff_key($d, self::SPLITS)), ...($section === 'storage' ? [self::label($section, array_diff_key($d, ['method' => 1]))] : []));
             if (isset($data['_settle'])) {
                 $out[] = trim((string)$d['settle']);
             }
@@ -598,7 +598,7 @@ class Calc
                     return $it;
                 }
             }
-            foreach (self::splits($section) ? $items : [] as $it) {
+            foreach (self::splits($section) || $section === 'storage' ? $items : [] as $it) {
                 if (in_array($target, self::oldLabels($section, $it['data']), true)) {
                     return $it;
                 }
@@ -656,7 +656,7 @@ class Calc
         if (empty($row['daily']) || $fee <= 0) {
             return null;
         }
-        $items = $target !== null ? array_filter($items, fn($it) => self::label('storage', $it['data']) === $target) : $items;
+        $items = $target !== null ? array_filter($items, fn($it) => in_array($target, self::oldLabels('storage', $it['data']), true)) : $items;
         $mine = array_filter($items, fn($it) => $eq($it['data']['center'] ?? '', $row['center'] ?? ''));
         $hits = array_filter($mine ?: array_filter($items, fn($it) => $target !== null || self::squash($it['data']['center'] ?? '') === ''),
             fn($it) => self::isDaily($it['data']) && abs((float)($it['data']['price'] ?? 0) - $fee) < $fee * 0.005);
@@ -924,6 +924,37 @@ class Calc
         return self::squash($item['method'] ?? '') === self::squash(self::DAILY);
     }
 
+    /** 일별 단가로 보이는데(사용기준에 "일별" 등) 정산방식은 정하지 않은 계약 줄 */
+    public static function looksDaily(array $item): bool
+    {
+        return self::squash($item['method'] ?? '') === '' && preg_match('/일별|일자별|하루/u', self::squash(($item['basis'] ?? '') . ($item['apply'] ?? ''))) === 1;
+    }
+
+    /** 평수를 적어야 계산되는 계약 줄인지. 파레트·개수로 청구하면 필요 없음 (2027-01-02 사용자 "일자별로 계산할때는 평수는 필요 없는데") */
+    public static function needsArea(array $item): bool
+    {
+        return self::storageQty([], $item)['unit'] === '평';
+    }
+
+    /**
+     * 정산방식을 정하지 않은 계약이라 월말재고로 계산한 보관비인지: 일별 단가로 보이거나 일자별 재고가 있는 줄. 계약에서 월말재고나 일별 파레트를 고르면 null (2027-01-02)
+     * @return array{plt:?float,amount:?float}|null 일별 파레트로 계산하면 나올 파레트 수와 고객사 금액
+     */
+    private static function unsetMethod(array $row, ?array $it, array $items): ?array
+    {
+        $look = array_filter($it ? [$it] : $items, fn($x) => self::squash($x['data']['method'] ?? '') === '' && (!empty($row['daily']) || self::looksDaily($x['data'])));
+        if (!$look) {
+            return null;
+        }
+        $as = fn(array $x) => ['data' => ['method' => self::DAILY] + $x['data']] + $x;
+        $unit = $it['data']['price'] ?? null;
+        if (!$it || empty($row['daily']) || !is_numeric($unit) || !self::looksDaily($it['data'])) { // 평당 단가 등은 일별 금액을 짐작하지 않음
+            return ['plt' => null, 'amount' => null];
+        }
+        $q = self::storageQty(['times' => self::dailyTimes($row, $as($it)['data'], array_map($as, $items))] + $row, $as($it)['data']);
+        return ['plt' => $q['plt'], 'amount' => $q['qty'] === null ? null : round($q['qty'] * (float)$unit, 2)];
+    }
+
     /** 재고를 파레트 수로(올림). 적재량을 모르면 null */
     public static function plt($stock, $per): ?float
     {
@@ -954,7 +985,7 @@ class Calc
         }
         $text = self::squash(($item['basis'] ?? '') . ($item['apply'] ?? ''));
         $area = str_contains($text, '평');
-        $unit = !$area && preg_match('/plt|파렛|파레|팔레/u', $text) ? 'PLT' : (!$area && preg_match('/개(?!월)|ea|박스|box/u', $text) ? '개' : '평');
+        $unit = !$area && preg_match('/plt|파렛|파레|팔레/u', $text) ? 'PLT' : (!$area && preg_match('/개(?!월)|ea|박스|box/u', $text) ? '개' : (!$area && empty($item['area']) && self::looksDaily($item) ? 'PLT' : '평'));
         $stock = $row['stock'] ?? null;
         $per = (float)($row['per_plt'] ?? 0);
         $size = (float)($row['area'] ?? 0) ?: (float)($item['area'] ?? 0);
@@ -1080,7 +1111,7 @@ class Calc
             }
             // 청구율과 품목 단가는 서로 기다리지 않고 따로 찾음. 한쪽을 못 찾아도 다른 쪽은 보여 줌
             $it = self::match($section, $row, $items, self::linked($raw, $row, $target), $exact);
-            if ($it && isset($row['base']) && self::baseLabel($section, $it['data']) !== $row['base']) {
+            if ($it && isset($row['base']) && self::baseLabel($section, $it['data']) !== $row['base'] && !($section === 'storage' && in_array($row['base'], self::oldLabels($section, $it['data']), true))) {
                 $it = null; // 직접 고른 정산등급이 계약에서 없어짐. 다른 등급으로 조용히 계산하지 않음
             }
             if ($it) {
@@ -1116,6 +1147,13 @@ class Calc
                     $out['issues'][] = 'daily';
                 } elseif ($row['qty'] === null || (isset($row['stock']) && !$q['auto'])) { // 재고가 있는데 적재 기준이 없으면 적힌 수량이 있어도 확인
                     $out['issues'][] = 'qty';
+                }
+            }
+            if ($noClaim && $section === 'storage') {
+                $out['areas'] = (bool)array_filter($it ? [$it] : $items, fn($x) => self::needsArea($x['data']));
+                if ($unset = self::unsetMethod($row, $it, $items)) {
+                    $out['notes'][] = 'method';
+                    $out['as_daily'] = $unset;
                 }
             }
             $lost = $noClaim && $section === 'storage' && ($row['qty'] ?? null) === null;

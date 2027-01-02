@@ -926,10 +926,12 @@ class ContractController
     private static function center(string $section, array $data): array
     {
         $key = fn($v) => preg_replace('/\s+/u', '', mb_strtolower((string)$v));
-        if ($section === 'storage' && isset($data['method'])) { // 월말재고는 비워 둔 것과 같으므로 저장하지 않음
+        if ($section === 'storage' && isset($data['method'])) { // 비워 두면 월말재고로 계산하되, 정산에서 맞는지 물음. 월말재고를 고르면 묻지 않음 (2027-01-02)
             if (Calc::isDaily($data)) {
                 $data['method'] = Calc::DAILY;
-            } elseif (in_array($key($data['method']), ['', Calc::MONTHLY], true)) {
+            } elseif ($key($data['method']) === Calc::MONTHLY) {
+                $data['method'] = Calc::MONTHLY;
+            } elseif ($key($data['method']) === '') {
                 unset($data['method']);
             } else {
                 throw HttpException::validation(['items' => '보관비의 정산방식은 ' . Calc::MONTHLY . '와 ' . Calc::DAILY . ' 가운데 골라 주세요.']);
