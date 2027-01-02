@@ -690,7 +690,7 @@ body.m .crew-cols, body.m .crew-cars { grid-template-columns: minmax(0, 1fr); } 
 /* 계약서와 정산서 발송을 나란히 (2027-01-02 사용자) */
 .ct-side { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; } .ct-side > .ct-send { padding: 16px 20px; border-left: 1px solid var(--line); align-self: stretch; } .ct-side > :only-child { grid-column: 1 / -1; }
 .ct-send h3 { margin: 0 0 8px; font-size: 14px; } .ct-send-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; }
-.ct-send-list label { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r); cursor: pointer; } .ct-send-list label > span { min-width: 0; flex: 1; } .ct-send-list label > .pill { flex: none; } .ct-send-list label b { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.ct-send-list label { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--r); cursor: pointer; } .ct-send-list label > span { min-width: 0; flex: 1; } .ct-send-list label > .pill { flex: none; } .ct-send-list label:has(:disabled) { cursor: default; } .ct-send-list label b { display: block; font-weight: 600; overflow-wrap: anywhere; }
 @media (max-width: 800px) { .ct-side { grid-template-columns: minmax(0, 1fr); } .ct-side > .ct-send { border-left: 0; border-top: 1px solid var(--line); } } .ct-files .cp-list { grid-template-columns: repeat(auto-fill, 104px); } .ct-files .cp-none { padding: 18px 12px; }
 
 /* 큰 창(거래처 등록, 설치팀 정보): PC 에서 스크롤 없이 한눈에, 넘쳐도 [저장]은 늘 보임 (12-30 사용자) */

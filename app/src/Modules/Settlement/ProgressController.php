@@ -9,7 +9,6 @@ use App\Core\Db;
 use App\Core\HttpException;
 use App\Core\Input;
 use App\Core\Request;
-use App\Modules\Contract\DocSend;
 use App\Modules\Profit\ProfitController;
 
 /**
@@ -143,9 +142,6 @@ class ProgressController
                 $block[] = ['text' => "{$d['party']} 정산서 " . ($d['mailed_at'] ? '금액이 보낸 뒤 바뀜' : '발송 전'), 'to' => 'send'];
             }
         }
-        if ($skip = array_column(array_filter($bills, fn($d) => $d['no_send'] && (!$d['mailed_at'] || $d['mail_changed'])), 'party')) { // 안 보내면 마감할 수 없게 되므로 막지 않고 확인만
-            $left[] = ['text' => '계약에서 보내지 않기로 한 고객사 정산서: ' . implode(', ', $skip), 'to' => ''];
-        }
         if (!$bills) {
             $left[] = ['text' => '고객사에 보낼 정산서가 없습니다', 'to' => 'settlement-docs'];
         }
@@ -196,13 +192,9 @@ class ProgressController
             $c = self::one($ym, (string)Input::str($in, 'customer', 100));
             Closing::assertOpen($ym, $c['customer']);
             NoneMark::assertNone($c['customer'], NoneMark::waitingOutput($ym, $c['customer']), '발송 확정');
-            $bills = array_filter($c['docs'], fn($d) => $d['role'] === 'customer');
-            if ($bills && !array_filter($bills, fn($d) => !$d['no_send'])) {
-                throw new HttpException(409, DocSend::SAY);
-            }
             $n = 0;
-            foreach ($bills as $d) {
-                if (self::unsent($d)) {
+            foreach ($c['docs'] as $d) {
+                if ($d['role'] === 'customer' && self::unsent($d)) {
                     $id = Db::insert('settlement_doc_logs', ['ym' => $ym, 'customer_name' => $d['name'], 'party_name' => $d['party'], 'party_role' => 'customer', 'mail_to' => '', 'files' => '발송 확정 (직접 보냄)', 'supply' => $d['supply'], 'created_by' => Auth::id()]);
                     Audit::log('settlement', 'doc_log', $id, 'sent', ['ym' => $ym, 'customer' => $d['name'], 'party' => $d['party'], 'supply' => $d['supply']]);
                     $n++;

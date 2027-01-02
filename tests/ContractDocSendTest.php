@@ -26,4 +26,6 @@ check('둘 다 끄면 막음', DocSend::decide([$c(1, 0, ['가']), $c(2, 0, ['�
 check('그 업체가 없는 다른 계약은 상관없음', DocSend::decide([$c(1, 0, ['가']), $c(2, 0, ['나'])], [1 => ['가' => true]]) === ['가상생수' => ['가' => true]]);
 check('새 계약으로 바뀐 달은 새 계약의 체크', DocSend::decide([$c(1, 0, ['가', '나']), $c(2, 1, ['가'])], [2 => ['가' => true]]) === ['가상생수' => ['가' => true]]);
 check('다른 고객사 계약은 막지 않음', !isset(DocSend::decide([$c(1, 0, ['가']), $c(2, 0, ['가'], '가상과자')], [1 => ['가' => true]])['가상과자']));
+$l = DocSend::listed('가상물류', [['tier1_name' => '가상일차', 'tier2_name' => '가상 물류']], ['가상물류' => true, '가상일차' => true]);
+check('계약사는 늘 발송이고 잠김, 협력사는 끌 수 있음', array_column($l, 'send') === [true, false] && array_column($l, 'locked') === [true, false]);
 exit($fail ? 1 : 0);

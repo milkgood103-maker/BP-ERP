@@ -11,7 +11,7 @@ use App\Modules\Settlement\Calc;
 
 /**
  * 계약의 업체마다 정산서를 보낼지 (2027-01-02 사용자, 203). 안 보내는 업체만 적어 두고, 없으면 발송.
- * 업체의 체크는 그 업체가 공급자인 문서에 걸림: 계약사 = 고객사에 나가는 거래명세서·정산서, 협력사 = 그 협력사 정산서.
+ * 협력사의 체크는 그 협력사 정산서에 걸림. 계약사는 늘 발송이고 끌 수 없음(사용자 "계약사는 막자"), 고객사에 나가는 문서는 막지 않음.
  * 메일 쓰기와 발송 확정만 막고 미리 보기·엑셀·인쇄는 막지 않음
  */
 final class DocSend
@@ -59,11 +59,12 @@ final class DocSend
         return $out;
     }
 
-    /** 화면에 보일 업체와 발송 여부 @return array<array{name:string,roles:string[],send:bool}> */
+    /** 화면에 보일 업체와 발송 여부 @return array<array{name:string,roles:string[],send:bool,locked:bool}> */
     public static function listed(?string $contractor, array $sections, array $skips): array
     {
         $all = self::parties($contractor, $sections);
-        return array_values(array_map(fn($k, $p) => $p + ['send' => !isset($skips[$k])], array_keys($all), $all));
+        $top = Calc::plain((string)$contractor);
+        return array_values(array_map(fn($k, $p) => $p + ['send' => $k === $top || !isset($skips[$k]), 'locked' => $k === $top], array_map('strval', array_keys($all)), $all));
     }
 
     /**
@@ -81,6 +82,9 @@ final class DocSend
             WHERE c.start_date <= ? AND (c.end_date IS NULL OR c.end_date >= ? OR (c.status <> 'ended' AND NOT EXISTS (SELECT 1 FROM contracts n WHERE n.prev_contract_id = c.id)))", [date('Y-m-t', strtotime("$ym-01")), "$ym-01"]);
         if (!$rows) {
             return [];
+        }
+        foreach ($rows as $r) {
+            unset($skips[(int)$r['id']][Calc::plain((string)$r['contract_name'])]); // 계약사는 늘 발송
         }
         $sections = [];
         foreach (Db::all('SELECT * FROM contract_sections WHERE contract_id IN (' . implode(',', array_map(fn($r) => (int)$r['id'], $rows)) . ')') as $s) {
@@ -105,9 +109,9 @@ final class DocSend
         return array_filter(array_map(fn($l) => array_map(fn() => true, array_filter($l, fn($on) => !$on)), $send));
     }
 
-    public static function isBlocked(string $ym, string $customer, string $party): bool
+    public static function isBlocked(string $ym, string $customer, string $party, string $role): bool
     {
-        return isset(self::blocked($ym)[Calc::plain($customer)][Calc::plain($party)]);
+        return $role === 'partner' && isset(self::blocked($ym)[Calc::plain($customer)][Calc::plain($party)]);
     }
 
     /** 계약 한 건에서 업체 하나의 발송 여부를 바꿈 */
@@ -117,6 +121,9 @@ final class DocSend
         $sections = Db::all('SELECT * FROM contract_sections WHERE contract_id = ?', [$id]);
         $key = Calc::plain($party);
         $p = self::parties($contract['contract_name'], $sections)[$key] ?? throw new HttpException(409, '이 계약에 없는 업체입니다. 새로 고쳐 확인해 주세요.');
+        if (!$send && $key === Calc::plain((string)$contract['contract_name'])) {
+            throw new HttpException(409, '계약사 정산서는 고객사에 나가는 정산서라 끌 수 없습니다.');
+        }
         $was = !isset(self::skips($id)[$id][$key]);
         if ($was !== $send) {
             try {

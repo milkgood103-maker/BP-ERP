@@ -50,7 +50,7 @@ class DocumentController
                 'supply' => $t['supply'], 'vat' => $t['vat'], 'total' => $t['total'], 'unknown' => $t['unknown'],
                 'compare' => isset($compares[$k]) ? self::compareOut($compares[$k]) : null,
                 'mailed_at' => $log['created_at'] ?? null, 'mail_changed' => $log && (float)$log['supply'] !== $t['supply'],
-                'no_send' => isset($blocked[Calc::plain($d['customer'])][Calc::plain($d['party'])])]; // 계약에서 정산서를 보내지 않기로 한 업체 (203)
+                'no_send' => $d['role'] === 'partner' && isset($blocked[Calc::plain($d['customer'])][Calc::plain($d['party'])])]; // 계약에서 정산서를 보내지 않기로 한 업체 (203)
         }
         usort($items, fn($a, $b) => [$a['customer'], $a['role'], $a['levels'][0] ?? 9, $a['party']] <=> [$b['customer'], $b['role'], $b['levels'][0] ?? 9, $b['party']]);
         $others = array_values(array_map([self::class, 'compareOut'], array_diff_key($compares, $docs))); // 계약에 없는 택배사·운송사, 매출 청구데이터, 모두 제외한 업체
@@ -178,7 +178,7 @@ class DocumentController
             $details['handling'] = DocColumns::fill($details['handling'], $cols, $customer, $role);
         }
         $sources = array_values(array_unique(array_column($d['rows'], 'settlement_id')));
-        return ['columns' => ['all' => DocColumns::ALL, 'on' => $cols], 'ym' => $ym, 'customer' => $customer, 'party' => $party, 'role' => $role, 'no_send' => DocSend::isBlocked($ym, $customer, $party), 'closed' => isset(Closing::of($ym)[Calc::plain($customer)]), 'customer_info' => self::company($customer), 'from' => $from, 'to' => $to, 'mail_name' => $mail['short'],
+        return ['columns' => ['all' => DocColumns::ALL, 'on' => $cols], 'ym' => $ym, 'customer' => $customer, 'party' => $party, 'role' => $role, 'no_send' => DocSend::isBlocked($ym, $customer, $party, $role), 'closed' => isset(Closing::of($ym)[Calc::plain($customer)]), 'customer_info' => self::company($customer), 'from' => $from, 'to' => $to, 'mail_name' => $mail['short'],
             'contacts' => $mail['id'] ? Db::all("SELECT name, email, duty, recv_email FROM partner_contacts WHERE partner_id = ? AND COALESCE(email, '') <> '' ORDER BY recv_email DESC, is_primary DESC, sort, id", [$mail['id']]) : [],
             'memos' => self::memos($ym, $customer, $docs, [$party, $role]),
             'lines' => $lines, 'receipts' => Receipts::forDoc($ym, $customer, $party, $role), 'details' => (object)$details, 'stock' => Documents::stock($rows, $party, $role), 'missing' => $role === 'customer' ? ($missing[$customer] ?? 0) : 0,
@@ -332,7 +332,7 @@ class DocumentController
         self::guard();
         $in = $req->input();
         [$ym, $customer, $party, $role] = self::target($in);
-        if (DocSend::isBlocked($ym, $customer, $party)) {
+        if (DocSend::isBlocked($ym, $customer, $party, $role)) {
             throw new HttpException(409, DocSend::SAY);
         }
         NoneMark::assertNone($customer, NoneMark::waitingOutput($ym, $customer), '정산서를 출력');
