@@ -216,7 +216,7 @@ async function upload(page, actions, [customer0, section0]) {
     <div data-bills></div>
     <div data-stock></div>
     <div data-etc></div>
-    <section class="card"><div class="card-h"><h2>2. 정산서 등록</h2><span class="sub" data-or></span></div><div class="card-b"><label class="drop-box"><b>정산서 엑셀 파일을 여기에 끌어다 놓으세요</b><span class="sub">눌러서 골라도 됩니다 · .xlsx, .csv</span><input type="file" data-file accept=".xlsx,.csv" aria-label="정산서 엑셀 파일"></label><span class="sub">${KEEP_NOTE} 정산에 쓰는 표에는 전화번호와 상세 주소를 저장하지 않고, 권역을 정하는 데 필요한 주소 앞부분만 남깁니다. 배송메세지와 기사메모에 적힌 전화번호, 현관 비밀번호, 동·호수는 가려서 저장합니다.</span></div></section>
+    <section class="card"><div class="card-h"><h2>2. 정산서 등록</h2><span class="sub" data-or></span></div><div class="card-b"><label class="drop-box"><b>정산서 엑셀 파일을 여기에 끌어다 놓으세요</b><span class="sub">눌러서 골라도 됩니다 · .xlsx, .csv</span><input type="file" data-file accept=".xlsx,.csv" aria-label="정산서 엑셀 파일"></label><span class="sub">${KEEP_NOTE} 입출고비의 연락처와 전체 주소는 암호화해 저장하고 화면에는 가려서 보여 줍니다. 그 밖의 정산에는 전화번호와 상세 주소를 저장하지 않고, 권역을 정하는 데 필요한 주소 앞부분만 남깁니다. 배송메세지와 기사메모에 적힌 전화번호, 현관 비밀번호, 동·호수는 가려서 저장합니다.</span></div></section>
     <div data-body class="stack-cards"></div>`;
   const $ = q => page.querySelector(q), body = $('[data-body]');
   /** 양식 이름: 카테고리마다 따로 저장되게 */
