@@ -114,11 +114,12 @@ export function etcCard({ box, st, finish }) {
     const c = chainBox({ host: m.el.querySelector('[data-chain]'), S, chain, touched: chain.length > 0, get: () => ({ customer: st.customer, section: 'etc', amount: p => amount({ qty: qty(), sign }, p) }) });
     chain.length ? c.draw() : c.fill();
     el.qty.addEventListener('input', c.sum);
-    // 구매 금액을 단가로. 수량으로 나누어떨어지지 않으면 수량을 1로 두고 개수는 품목명에 적어 금액을 맞춤
+    // 구매 금액을 단가로. 수량으로 나누어떨어지지 않으면 수량을 1로 두어 금액을 맞춤
     m.el.querySelectorAll('[data-use]').forEach(b => { b.onclick = () => {
       const all = Math.round(from.amount / Number(b.dataset.use)), even = all % from.qty === 0;
       el.qty.value = even ? from.qty : 1;
-      if (from.qty > 1) { const goods = fm.querySelector('[name="goods"]'), tail = ` ${from.qty}개`, base = goods.value.endsWith(tail) ? goods.value.slice(0, -tail.length) : goods.value; goods.value = even ? base : base + tail; }
+      const goods = fm.querySelector('[name="goods"]'), tail = ` ${from.qty}개`; // v470까지 품목명 뒤에 붙이던 개수는 뗌. 품목명에는 이름만 (2027-01-02 사용자)
+      if (goods.value === from.name + tail) goods.value = from.name;
       c.price(0, even ? all / from.qty : all);
       if (!even) toast(`${won(all)}원이 ${from.qty}개로 나누어떨어지지 않아 수량을 1로 바꿨습니다.`);
     }; });
