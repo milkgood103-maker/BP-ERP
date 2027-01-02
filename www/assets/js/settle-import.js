@@ -27,7 +27,7 @@ export const FIELDS = {
   ],
   transport: [['date', '일자', ['상차일', ...DATE]], ['customer', '고객사명', CUSTOMER], ['ton', '톤수', ['톤급', '톤수', '차량톤수', '차종', '차량']], ['from', '상차지', ['상차지', '출발지']], ['via', '경유지', ['경유지', '경유', '경유1', '경유지1']], ['to', '하차지', ['하차지', '도착지']], ['qty', '대수', ['대수', '회전수']], ['unit', '단가', ['단가']],
     ['amount', '금액', ['운송임', '운송비', '운임', '합계금액', '금액', '합계']], ['other', '추가비', ['추가비', '경유비', '기타비용']], ['note', '비고', NOTE]],
-  handling: [['date', '일자', ['입고일자', '입고일', '출고일', ...DATE]], REG, ['recipient', '고객명', ['고객명', '수화주명', '수하인명', '수취인', '받는분']], ['item_code', '품목코드', ['품목코드', '상품코드']], ['item', '품목명', ['품목명', '품목', '상품명']], ['kind', '구분', ['구분']], ['size', '기타', ['CONT/용차크기', '용차크기', '크기', '규격', '사용기준']], ['load', '수작업여부', ['벌크/팔레트', '수작업여부', '벌크', '적재기준']],
+  handling: [['date', '일자', ['입고일자', '입고일', '출고일', ...DATE]], REG, ['recipient', '고객명', ['고객명', '수화주명', '수하인명', '수취인', '받는분']], ['item_code', '품목코드', ['품목코드', '상품코드']], ['item', '품목명', ['품목명', '품목', '상품명', '제품명', '품명', '자재명']], ['kind', '구분', ['구분']], ['size', '기타', ['CONT/용차크기', '용차크기', '크기', '규격', '사용기준']], ['load', '수작업여부', ['벌크/팔레트', '수작업여부', '벌크', '적재기준']],
     ['center', '센터·납품처', ['센터명', '센터', '납품처']], ['type', '내역 (쿠팡-밀크런 등)', ['내역', '출고내역', '출고처구분']], ['qty', '수량', ['수량', '주문수량']], ['plt', 'PLT 수량', ['PLT수량', '파렛트수량', '파레트수량', '팔레트수량']], ['per_plt', '1파렛트 적재량', ['적재량']], ['ea', '단위', ['단위']],
     ['unit', '단가', ['상하차비단가', '단가']], ['amount', '금액', ['합계금액', '금액', '상하차비합계', '합계', '상하차비']], MSG, MEMO, REST,
     ['customer', '고객사명', CUSTOMER]], // 2027-01-02 사용자: 입출고비의 고객사 칸을 고객명(납품받는 곳)으로. 고객사를 가르는 칸은 맨 뒤에 두고 이름은 모든 자료에서 "고객사명"
@@ -122,6 +122,31 @@ export function guessCols(section, header) {
   // 날짜 열이 등록일 하나뿐이면 일자와 등록일에 함께 씀
   if (FIELDS[section].includes(REG) && cols.date != null && cols.reg_date == null && REG[2].some(w => heads[cols.date].includes(w))) cols.reg_date = cols.date;
   return cols;
+}
+
+/**
+ * 품목명·품목코드 열이 비지 않게 (2027-01-02: 저장한 양식이나 빈 열 때문에 출고 122건이 품목명 없이 올라감). 이미 지정한 열에 글이 있으면 그대로 두고,
+ * 열이 없거나 그 열이 모두 비었으면 머리글이 맞고 글이 적힌 다른 열 → 품목명은 품목코드마다 글이 하나씩만 붙은 열
+ */
+export function findItem(s) {
+  if (!s.section || s.daily || !FIELDS[s.section]) return;
+  const body = s.rows.slice(s.header + 1), heads = (s.rows[s.header] || []).map(squash), has = i => body.some(r => cellText(r[i])), words = k => (FIELDS[s.section].find(f => f[0] === k)?.[2] || []).map(squash);
+  for (const k of ['item_code', 'item']) {
+    if (!words(k).length || (s.cols[k] != null && has(s.cols[k]))) continue;
+    const other = k === 'item' ? 'item_code' : 'item', user = i => Object.keys(s.cols).find(x => s.cols[x] === i), free = i => i !== s.cols[other] && !words(other).includes(heads[i]) && has(i);
+    let at = heads.findIndex((h, i) => h && free(i) && words(k)[0] === h); // "품목명"·"품목코드"라고 적힌 열은 다른 칸으로 잘못 골라 둔 것이어도 가져옴
+    if (at < 0) for (const w of words(k)) if ((at = heads.findIndex((h, i) => h === w && free(i) && !user(i))) >= 0) break;
+    if (at < 0 && k === 'item' && s.section === 'handling' && s.cols.item_code != null) at = heads.findIndex((h, i) => {
+      if (!h || user(i) || !free(i)) return false;
+      const name = new Map(), codes = new Map();
+      for (const r of body) { const c = cellText(r[s.cols.item_code]), v = cellText(r[i]); if (!c || r.some(x => TOTAL.test(squash(x)))) continue; if (!/[가-힣a-z]{2}/i.test(v) || (name.has(c) && name.get(c) !== v) || (codes.has(v) && codes.get(v) !== c)) return false; name.set(c, v); codes.set(v, c); }
+      return name.size >= 3;
+    });
+    if (at < 0) continue;
+    const was = user(at);
+    if (was) delete s.cols[was];
+    s.cols[k] = at;
+  }
 }
 
 /** 머리글 줄 짐작: 앞 30줄 가운데 아는 머리글이 가장 많은 줄 */
@@ -279,6 +304,7 @@ function setBase(sheet, section) {
   if (section && section !== 'statement') {
     sheet.header = guessHeader(section, sheet.rows);
     sheet.cols = guessCols(section, sheet.rows[sheet.header]);
+    findItem(sheet);
     setPay(sheet);
   } else { sheet.header = 0; sheet.cols = {}; }
   return sheet;
@@ -355,7 +381,8 @@ export function applyConfig(book, config) {
     s.section = c.section;
     const want = Object.entries(c.cols || {});
     if (c.section === 'statement') continue;
-    const at = s.rows.slice(0, 30).findIndex(r => { const h = headKeys(r); return want.length && want.every(([, t]) => h.includes(t)); });
+    // 머리글이 두 줄이면 아는 이름이 더 많은 줄
+    const fits = s.rows.slice(0, 30).map((r, i) => { const h = headKeys(r); return want.length && want.every(([, t]) => h.includes(t)) ? [i, Object.keys(guessCols(c.section, r)).length] : null; }).filter(Boolean), at = fits.length ? fits.reduce((a, b) => b[1] > a[1] ? b : a)[0] : -1;
     if (at < 0) return null;
     const heads = headKeys(s.rows[at]);
     s.header = at;
@@ -368,6 +395,7 @@ export function applyConfig(book, config) {
     if (s.cols.team == null && guess.team != null && !Object.values(s.cols).includes(guess.team)) s.cols.team = guess.team; // 설치팀 칸이 생기기 전 양식 (12-31)
     // 양식에 없던 글자 칸은 머리글로 채움 (2027-01-02: 품목명 열이 없는 입고 파일의 양식이 출고 파일에 맞아 품목명이 빠졌음). 직원이 [없음]으로 둔 칸은 그대로
     for (const k of c.section === 'handling' ? ['date', 'item', 'item_code', 'size', 'kind', 'note', 'order_no', 'center', 'type', 'qty', 'plt', 'per_plt', 'ea', 'recipient'] : ['item', 'item_code', 'order_no']) if (s.cols[k] == null && guess[k] != null && !(c.off || []).includes(k) && !Object.values(s.cols).includes(guess[k])) s.cols[k] = guess[k];
+    findItem(s);
     if (s.cols.pay == null) setPay(s);
     guessMove(s);
     if (s.section === 'handling' && MOVES[c.move]) { // 양식에 고른 입고·출고 (2027-01-02 전의 양식은 시트 이름으로 짐작)

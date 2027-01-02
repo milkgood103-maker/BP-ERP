@@ -344,6 +344,7 @@ class DocumentController
             if ($trip = $calc['trip'] ?? null) { // 수송 정산에서 불러온 줄: 확정한 때 청구한 업체. 청구가 없었으면 배차의 운송사
                 $data['carrier'] = $trip['billed_by'] ?? $trip['haul_carrier'] ?? $trip['carrier'];
             }
+            $data = StockMoves::named($r['section'], $r['customer_name'], $data);
             $out[] = ['settlement_id' => (int)$r['settlement_id'], 'data' => $data, 'calc' => $calc] + $r;
         }
         return $out;

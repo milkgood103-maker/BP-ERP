@@ -44,15 +44,16 @@ final class BlankFill
 
     private static function rows(int $id, bool $lock = false): array
     {
-        return array_map(fn($r) => ['data' => json_decode($r['data'], true) ?: []] + $r, Db::all("SELECT id, sort, data FROM partner_settlement_rows WHERE settlement_id = ? AND section = 'handling' ORDER BY sort, id" . ($lock ? ' FOR UPDATE' : ''), [$id]));
+        return array_map(fn($r) => ['data' => json_decode($r['data'], true) ?: []] + $r, Db::all("SELECT id, sort, customer_name, data FROM partner_settlement_rows WHERE settlement_id = ? AND section = 'handling' ORDER BY sort, id" . ($lock ? ' FOR UPDATE' : ''), [$id]));
     }
 
     public function show(Request $req): array
     {
         SettlementController::guard();
         $s = Db::one('SELECT id, status, version, original_id, file_name FROM partner_settlements WHERE id = ?', [$req->id()]) ?? throw new HttpException(404, '정산본을 찾을 수 없습니다.');
-        return ['rows' => self::find(self::rows((int)$s['id'])), 'status' => $s['status'], 'version' => (int)$s['version'], 'original' => (int)$s['original_id'], 'file' => $s['file_name'],
-            'order' => array_map(fn($r) => [$r['data']['sheet'] ?? '', $r['data']['item_code'] ?? '', $r['data']['item'] ?? '', $r['data']['qty'] ?? null, (int)$r['id']], self::rows((int)$s['id'])), 'keys' => self::KEYS];
+        $rows = self::rows((int)$s['id']);
+        return ['rows' => self::find(array_map(fn($r) => ['data' => StockMoves::named('handling', (string)$r['customer_name'], $r['data'])] + $r, $rows)), 'status' => $s['status'], 'version' => (int)$s['version'], 'original' => (int)$s['original_id'], 'file' => $s['file_name'],
+            'order' => array_map(fn($r) => [$r['data']['sheet'] ?? '', $r['data']['item_code'] ?? '', $r['data']['item'] ?? '', $r['data']['qty'] ?? null, (int)$r['id']], $rows), 'keys' => self::KEYS];
     }
 
     /** {rows: [{id, date?}], all: 0 일자만 | 1 내역까지, apply, version}. apply 가 없으면 금액이 얼마나 바뀌는지만 보여 줌 */

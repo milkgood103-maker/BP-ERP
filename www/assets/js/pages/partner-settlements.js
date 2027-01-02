@@ -393,7 +393,7 @@ async function upload(page, actions, [customer0, section0]) {
     const vague = parts.filter(p => p.s.section === 'handling' && p.s.move === 'both').map(p => [p.s.name, p.rows.filter(r => !r.inout).length]).filter(x => x[1]);
     // 말없이 빠지는 줄이 없게 (2027-01-02)
     const lines = list => `${list.slice(0, 12).join(', ')}${list.length > 12 ? ' …' : ''}행`, skips = parts.flatMap(p => Object.keys(I.SKIPS).map(why => ({ name: p.s.name, why, list: (p.skipped || []).filter(x => x.why === why).map(x => x.line) }))).filter(x => x.list.length);
-    const noItem = parts.filter(p => p.s.section === 'handling' && p.rows.length && (p.s.cols.item == null || p.s.cols.item_code == null)).map(p => ({ name: p.s.name, both: p.s.cols.item == null && p.s.cols.item_code == null, what: [p.s.cols.item == null && '품목명', p.s.cols.item_code == null && '품목코드'].filter(Boolean).join('과 ') }));
+    const noItem = parts.filter(p => p.s.section === 'handling' && p.rows.length && (!I.filled(p.s, 'item') || !I.filled(p.s, 'item_code'))).map(p => ({ name: p.s.name, both: !I.filled(p.s, 'item') && !I.filled(p.s, 'item_code'), what: [!I.filled(p.s, 'item') && '품목명', !I.filled(p.s, 'item_code') && '품목코드'].filter(Boolean).join('과 ') }));
     const openSheets = new Set([...body.querySelectorAll('details[open]')].map(d => d.dataset.sheet));
     body.innerHTML = `<section class="card"><div class="card-h"><h2>3. 시트와 열 확인</h2><span class="sub">${st.format ? `저장한 양식 "${esc(st.format.name)}"을 적용했습니다` : '머리글을 보고 짐작한 지정입니다. 다르면 고쳐 주세요'}</span>${st.format ? '<button type="button" class="btn sm" data-guess>양식 없이 다시 읽기</button>' : ''}</div>
       <div class="scroll-x"><table class="t"><thead><tr><th>시트</th><th>정산 카테고리</th>${moving ? '<th>입고·출고</th>' : ''}<th class="r">주문건수</th><th class="r">금액 합계</th><th></th></tr></thead><tbody>
@@ -406,7 +406,7 @@ async function upload(page, actions, [customer0, section0]) {
         ${vague.map(([n, c]) => `<div class="notice">${esc(n)} 시트에서 입고인지 출고인지 정해지지 않은 줄이 ${won(c)}건 있습니다. 위 표에서 가르는 열과 값을 골라 주세요. 그대로 올리면 입출고비는 계산하지만 보관료의 재고 계산에서는 빠집니다.</div>`).join('')}
         ${parts.filter(p => p.merged).map(p => `<div class="notice navy">${esc(p.s.name)} 시트에서 엑셀에 합쳐진 칸을 줄마다 채워 읽었습니다(${won(p.merged)}건). 수량과 금액 칸은 채우지 않습니다.</div>`).join('')}
         ${parts.filter(p => p.lack?.length).map(p => `<div class="notice">${esc(p.s.name)} 시트에 일자가 빈 줄이 ${won(p.lack.length)}건 있습니다(${p.lack.slice(0, 8).join(', ')}${p.lack.length > 8 ? ' …' : ''}행). 합쳐진 칸이 아니라 짐작해 채우지 않았습니다. 파일에 일자와 내역을 적어 다시 고르거나, 정산을 만든 뒤 [빈칸 채우기]에서 위 줄의 값으로 채워 주세요.</div>`).join('')}
-        ${noItem.map(x => `<div class="notice">${esc(x.name)} 시트에 ${x.what} 열이 지정되지 않았습니다. 파일에 있으면 위의 [열 지정]에서 골라 주세요.${x.both ? ' 품목을 모르면 파레트 수와 재고를 계산할 수 없습니다.' : ''}</div>`).join('')}
+        ${noItem.map(x => `<div class="notice">${esc(x.name)} 시트에 ${x.what} 열이 지정되지 않았거나 비어 있습니다. 파일에 있으면 위의 [열 지정]에서 골라 주세요.${x.both ? ' 품목을 모르면 파레트 수와 재고를 계산할 수 없습니다.' : ''}</div>`).join('')}
         ${skips.map(x => `<div class="notice${x.why === 'total' ? ' navy' : ''}">${esc(x.name)} 시트에서 읽지 않은 줄: ${I.SKIPS[x.why]} ${won(x.list.length)}건 (${lines(x.list)})${x.why === 'total' ? '' : '. 청구할 주문이면 파일이나 열 지정을 고쳐 주세요'}</div>`).join('')}
         ${same.map(([a, b, n]) => `<div class="notice">${esc(a)} 시트와 ${esc(b)} 시트에 같은 입출고가 ${won(n)}건 있습니다. 둘 다 올리면 두 번 청구되니 한 시트는 [읽지 않음]으로 바꿔 주세요.</div>`).join('')}
         ${lack.length ? `<div class="notice">${esc(lack.map(k => S.sections[k]).join(', '))} 시트를 찾지 못했습니다. 위 표에서 시트의 정산 카테고리를 골라 주세요.</div>` : ''}
@@ -428,7 +428,7 @@ async function upload(page, actions, [customer0, section0]) {
       </div></section>`;
     body.querySelector('[data-fresh]')?.addEventListener('click', () => { fresh.forEach(x => { x.s.cols[x.k] = x.i; }); draw(); });
     body.querySelectorAll('[data-memo-col]').forEach(el => { el.onchange = () => { const [i, k] = el.dataset.memoCol.split(':'), s = st.sheets[i]; if (el.value === '') delete s.cols[k]; else s.cols[k] = Number(el.value); st.touched = true; draw(); }; });
-    bind(rows, blank, same, [...noItem.filter(x => x.both || x.what === '품목명').map(x => `${x.name} 시트에 ${x.what} 열이 지정되지 않았습니다.`), ...skips.filter(x => x.why !== 'total').map(x => `${x.name} 시트의 ${I.SKIPS[x.why]} ${won(x.list.length)}건은 정산에 들어가지 않습니다 (${lines(x.list)}).`)]);
+    bind(rows, blank, same, [...noItem.filter(x => x.both || x.what === '품목명').map(x => `${x.name} 시트에 ${x.what} 열이 지정되지 않았거나 비어 있습니다.`), ...skips.filter(x => x.why !== 'total').map(x => `${x.name} 시트의 ${I.SKIPS[x.why]} ${won(x.list.length)}건은 정산에 들어가지 않습니다 (${lines(x.list)}).`)]);
   }
   /** 입고·출고 고르기. 섞인 시트는 가르는 열과, 말로 알 수 없는 값의 입고·출고도 */
   function movePick(s, i) {
@@ -450,7 +450,7 @@ async function upload(page, actions, [customer0, section0]) {
     each('[data-move-col]', el => { el.onchange = () => change(() => { const s = st.sheets[el.dataset.moveCol]; delete s.move_map; if (el.value === '') delete s.move_col; else s.move_col = Number(el.value); }); });
     each('[data-move-val]', el => { el.onchange = () => change(() => { const [i, k] = el.dataset.moveVal.split(':'), s = st.sheets[i]; s.move_map = { ...s.move_map, [I.squash(I.moveValues(s)[k][0])]: el.value }; }); });
     each('[data-toggle]', el => { el.onclick = () => { const d = body.querySelector(`details[data-sheet="${el.dataset.toggle}"]`); d.open = !d.open; if (d.open) d.scrollIntoView({ block: 'nearest' }); }; });
-    each('[data-head]', el => { el.onchange = () => change(() => { const s = st.sheets[el.dataset.head]; s.header = Math.max(0, Math.min(s.rows.length, Number(el.value) || 1) - 1); s.cols = I.guessCols(s.section, s.rows[s.header]); I.setPay(s); I.guessMove(s); }); });
+    each('[data-head]', el => { el.onchange = () => change(() => { const s = st.sheets[el.dataset.head]; s.header = Math.max(0, Math.min(s.rows.length, Number(el.value) || 1) - 1); s.cols = I.guessCols(s.section, s.rows[s.header]); I.findItem(s); I.setPay(s); I.guessMove(s); }); });
     each('[data-col]', el => { el.onchange = () => change(() => { const [i, k] = el.dataset.col.split(':'); if (el.value === '') delete st.sheets[i].cols[k]; else st.sheets[i].cols[k] = Number(el.value); }); });
     each('[data-map]', el => { el.onchange = () => { st.map[el.dataset.map] = el.value; draw(); }; });
     body.querySelector('[data-name]').oninput = e => { st.name = e.target.value; };

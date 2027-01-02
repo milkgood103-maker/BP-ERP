@@ -146,7 +146,15 @@ check('입출고비: 고객명은 납품받는 곳, 고객사는 화주', I.gues
   check('읽지 않은 줄은 행 번호와 까닭', y.skipped, [{ line: 4, why: 'name' }, { line: 6, why: 'total' }, { line: 7, why: 'qty' }]);
   const inHead = ['일자', '품목코드', '수량', '비고'], saved = I.toConfig([I.setSection(f([['2026-12-01', 'A1', 1, '']], inHead)[0], 'handling')]);
   check('품목명 없는 파일의 양식이 맞아도 품목명을 찾아 채움', I.applyConfig(f(rows), saved).sheets[0].cols.item, 2);
-  check('직원이 [없음]으로 둔 칸은 양식에서도 비워 둠', I.applyConfig(f(rows), I.toConfig([t])).sheets[0].cols.item ?? null, null);
+  const nt = I.setSection(f(rows)[0], 'handling'); delete nt.cols.note;
+  check('직원이 [없음]으로 둔 칸은 양식에서도 비워 둠', I.applyConfig(f(rows), I.toConfig([nt])).sheets[0].cols.note ?? null, null);
+  check('품목명은 [없음]으로 저장한 양식에서도 채움', I.applyConfig(f(rows), I.toConfig([t])).sheets[0].cols.item, 2);
+  const nm = (head, body, cols) => { const z = [{ name: 'Sheet1', rows: [head, ...body] }], s0 = I.setSection({ ...z[0] }, 'handling'), c0 = I.toConfig([s0]); if (cols) c0.sheets[0].cols = cols; return [s0.cols.item ?? null, I.applyConfig(z, c0).sheets[0].cols.item ?? null]; };
+  const b3 = [['2026-12-01', 'A1', '', 1, '상자'], ['2026-12-01', 'A2', '', 1, '봉투'], ['2026-12-02', 'A1', '', 1, '상자'], ['2026-12-02', 'A3', '', 1, '끈끈']];
+  check('품목명 열이 비어 있으면 글이 있는 같은 이름의 열', nm(['일자', '품목코드', '품목명', '수량', '품목명'], b3), [4, 4]);
+  check('다른 칸으로 골라 둔 품목명 열도 품목명으로', nm(['일자', '품목코드', '', '수량', '품목명'], b3, { date: '일자', item_code: '품목코드', qty: '수량', note: '품목명' }), [4, 4]);
+  check('머리글이 낯설면 코드마다 글이 하나인 열', nm(['일자', '품목코드', '', '수량', '내품'], b3), [4, 4]);
+  check('코드와 짝이 안 맞는 열은 품목명으로 보지 않음', nm(['일자', '품목코드', '', '수량', '받는곳'], b3.map((r, i) => [...r.slice(0, 4), `거래처${i}`])), [null, null]);
   const old = I.toConfig([t]); delete old.sheets[0].off;
   check('전에 저장한 양식은 품목명을 채움', I.applyConfig(f(rows), old).sheets[0].cols.item, 2);
   const u = I.extract(I.setSection(f([['2026-12-01', '상자', 10, 500], ['2026-12-01', '봉투', 4, '']], ['일자', '품목명', '수량', '금액'])[0], 'handling'));

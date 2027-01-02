@@ -307,6 +307,7 @@ class SettlementController
         // 확정한 뒤 수송 정산이 바뀌었는지. 확정한 금액은 그대로 두고 알려만 줌
         $trips = $s['status'] === 'confirmed' ? TripMatch::attach(array_map(fn($x) => ['id' => $x['id'], 'dispatch_id' => $x['dispatch'], 'customer_name' => $x['customer']], $r['rows']), $s['ym']) : [];
         foreach ($r['rows'] as &$x) {
+            $x['data'] = (object)StockMoves::named($x['section'], $x['customer'], (array)$x['data']); // 금액을 계산한 뒤라 단가와 확정 금액은 그대로
             $now = $trips[$x['id']] ?? null;
             $was = $x['calc']['trip'] ?? null;
             $x['source'] = $changes[$x['id']] ?? ($now && $x['resolve'] !== 'exclude' && (!$now['trip'] || ($was && array_intersect_key($now['trip'], $was) != array_diff_key($was, ['billed_by' => 1]))) ? 'tripchanged' : null);

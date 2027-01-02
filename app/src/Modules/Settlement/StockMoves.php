@@ -232,6 +232,28 @@ final class StockMoves
         return $out;
     }
 
+    /**
+     * 품목명 없이 품목코드만 올라온 입출고비·보관비 줄에 같은 코드의 이름을 붙임 (2027-01-02). 보여 줄 때만 쓰고 저장하지 않음.
+     * 계약 단가를 찾는 데에도 품목명을 쓰므로 반드시 금액을 계산한 뒤에 부를 것
+     */
+    public static function named(string $section, string $customer, array $data): array
+    {
+        static $known = [];
+        $code = Calc::squash($data['item_code'] ?? '');
+        if ($code === '' || trim((string)($data['item'] ?? '')) !== '' || !in_array($section, ['handling', 'storage'], true)) {
+            return $data;
+        }
+        if (!isset($known[$customer])) {
+            $known[$customer] = [];
+            foreach (self::names($customer) as $d) {
+                if (trim((string)$d['item']) !== '' && ($c = Calc::squash($d['item_code'])) !== '') {
+                    $known[$customer][$c] ??= (string)$d['item'];
+                }
+            }
+        }
+        return isset($known[$customer][$code]) ? ['item' => $known[$customer][$code]] + $data : $data;
+    }
+
     private static function names(string $customer): array
     {
         $list = Db::all('SELECT DISTINCT item_code, item_name AS item FROM settlement_storage_items WHERE customer_name = ?', [$customer]);

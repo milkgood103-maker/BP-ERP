@@ -13,7 +13,7 @@ export function mergedRows(book, order) {
   for (const name of names) {
     const s = sheets.find(x => x.name === name), mine = order.filter(o => o[0] === name);
     if (!s) return null;
-    const list = extract(s).rows, lines = fillMerged(s), same = list.length === mine.length && list.every((r, i) => squash(r.item) === squash(mine[i][2]) && Number(r.qty) === Number(mine[i][3]));
+    const list = extract(s).rows, lines = fillMerged(s), same = list.length === mine.length && list.every((r, i) => (!squash(mine[i][2]) || squash(r.item) === squash(mine[i][2])) && (!squash(mine[i][1]) || squash(r.item_code) === squash(mine[i][1])) && Number(r.qty) === Number(mine[i][3]));
     if (!same) return null;
     list.forEach((r, i) => { out[mine[i][4]] = s.cols.date != null && s.merges?.some(m => m.col === s.cols.date && r.line > m.top + 1 && r.line <= m.end + 1) && lines[r.line - 1] !== s.rows[r.line - 1]; });
   }
