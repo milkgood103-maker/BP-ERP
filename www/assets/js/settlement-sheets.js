@@ -160,8 +160,12 @@ function sheetsOf(key, label, list) {
     .map(([c, some]) => ({ rows: some, source: [parts.length > 1 && !(carrier && !source) ? source || '시트 이름 없음' : '', centers ? c || '센터 없음' : ''].filter(Boolean).join(' · ') })));
   return sheets.map((x, i) => ({ name: sheets.length > 1 ? `${label}${i + 1}` : label, ...x }));
 }
-/** 카테고리 세부 정산서 */
-export const detailSheets = (key, label, list) => sheetsOf(key, label, list).map(p => Object.assign(key === 'etc' ? etcSheet(p.name, p.rows) : key === 'handling' && p.rows.some(x => x.handling_plt) ? moveSheet(p.name, p.rows) : p.rows[0]?.daily ? dailySheet(p.name, p.rows) : detail(key, p.name, p.rows), { source: p.source }));
+/** 카테고리 세부 정산서. more = 입출고비 시트에 더 넣을 주문 정보 칸 [[열쇠, 머리글], …] (2027-01-02 사용자). 고르지 않으면 양식 그대로 */
+export const detailSheets = (key, label, list, more = []) => sheetsOf(key, label, list).map(p => {
+  const sh = key === 'etc' ? etcSheet(p.name, p.rows) : key === 'handling' && p.rows.some(x => x.handling_plt) ? moveSheet(p.name, p.rows) : p.rows[0]?.daily ? dailySheet(p.name, p.rows) : detail(key, p.name, p.rows);
+  if (key === 'handling') for (const [k, head] of more) addColumn(sh, 6, p.rows, ['품목코드', '품목명'], head, x => x.more?.[k], { address: 34, phone: 14, msg: 20, memo: 20, order_no: 16 }[k] || 11, /date$/.test(k));
+  return Object.assign(sh, { source: p.source });
+});
 
 /** 정산서의 청구금액은 세 칸 */
 const COLS = 3;
@@ -211,18 +215,20 @@ function detail(key, sheet, list) {
   Object.assign(sh, { landscape: true, head: first - 1 });
   return key !== 'storage' && list.some(x => x.item_code) ? codeColumn(sh, first, list) : sh; // 보관비는 양식에 품목코드 칸이 있음
 }
-/** 품목명 앞에 품목코드 칸을 끼움 (2027-01-02 사용자). 뒤 칸을 가리키는 합친 칸과 수식도 한 칸씩 밈 */
-function codeColumn(sh, first, list) {
-  const at = sh.cells.slice(0, first).flatMap(r => r ? [r.findIndex(c => c?.v === '품목명')] : []).find(c => c > 0);
+/** 품목명 앞에 품목코드 칸을 끼움 (2027-01-02 사용자) */
+const codeColumn = (sh, first, list) => addColumn(sh, first, list, ['품목명'], '품목코드', x => x.item_code, 12);
+/** 머리글이 before 가운데 하나인 첫 칸 앞에 칸을 끼움. 뒤 칸을 가리키는 합친 칸과 수식도 한 칸씩 밈 */
+function addColumn(sh, first, list, before, head, value, width, date = false) {
+  const at = sh.cells.slice(0, first).flatMap(r => r ? [r.findIndex(c => before.includes(c?.v))] : []).find(c => c > 0);
   if (!at) return sh;
   const move = t => t.replace(/([A-Z]+)(?=\$?\d)/g, a => { const c = ref(`${a}1`)[1]; return c >= at ? colName(c) : a; }); // colName 은 0부터라 한 칸 뒤 이름이 됨
-  sh.widths = [...sh.widths.slice(0, at - 1), 12, ...sh.widths.slice(at - 1)];
+  sh.widths = [...sh.widths.slice(0, at - 1), width, ...sh.widths.slice(at - 1)];
   sh.merges = sh.merges.map(m => { const [r1, c1, r2, c2] = range(m), n = c => colName(c - 1); return `${n(c1 >= at ? c1 + 1 : c1)}${r1}:${n(c2 >= at ? c2 + 1 : c2)}${r2}`; });
   sh.cells.forEach((row, r) => {
     if (!row) return;
     row.forEach(c => { if (c?.fx) c.fx = move(c.fx); });
-    const was = row[at], x = r >= first ? list[r - first]?.item_code : was?.v === '품목명' ? '품목코드' : '';
-    if (row.length > at) row.splice(at, 0, was && { v: x || '', s: { ...was.s } });
+    const was = row[at], x = r >= first ? list[r - first] && value(list[r - first]) : before.includes(was?.v) ? head : '';
+    if (row.length > at) row.splice(at, 0, was && { v: x || '', s: { ...was.s, ...(date && r >= first ? { f: 'yyyy/mm/dd;@', date: 1 } : {}) } });
   });
   return sh;
 }

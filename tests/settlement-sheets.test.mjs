@@ -87,6 +87,9 @@ check('일별: 품목코드 칸, 두 배 단가는 같은 시트에서 2를 곱�
 const mo = { handling_plt: true, per_plt: 50, qty: 101, charge_qty: 3, grade: '입출고비 · PLT', unit: 300, form: '입출고비', amount: 900, items: { 입출고비: 900 }, sheet: '입고Data', date: '2026-11-02' };
 const ms = detailSheets('handling', '입출고비', [mo, { ...mo, sheet: '출고Data', type: '밀크런', works: [{ label: '작업비 · 단포장', qty: 3, unit: 100 }], amount: 1200, items: { 작업비: 300, 입출고비: 900 } }, { ...mo, note: '오출고', amount: 0, items: {} }, { manual: 1, form: '컨테이너', date: '2026-11-05', amount: 70, items: { 컨테이너: 70 } }]), m1 = ms[0].cells;
 check('입출고비: 입고·출고를 한 장에, 단가1·단가2', [ms.length, ms[0].sheet, m1[7].slice(10, 20).map(c => c.v)], [1, '입출고비', [3, '입출고비', 'PLT', 300, 900, '작업비', '단포장', 100, 300, 1200]]);
+const mm = detailSheets('handling', '입출고비', [{ ...mo, more: { recipient: '가상매장', address: '가상로 1' } }], [['recipient', '수취인'], ['address', '주소']])[0], gen = detailSheets('handling', '입출고비', [{ item: '상자', item_code: 'B', qty: 2, unit: 5, amount: 10, items: {}, more: { phone: '010-0000-1234' } }], [['phone', '연락처']])[0];
+check('입출고비: 고른 칸은 품목명 앞에, 수식도 밀림', [mm.cells[5].slice(3, 7).map(c => c.v), mm.cells[6].slice(4, 6).map(c => c.v), mm.cells[6][12].fx, mm.cells[2][16].fx], [['센터명', '수취인', '주소', '품목명'], ['가상매장', '가상로 1'], 'ROUNDUP(K6/50,0)', 'SUM(P6:P27)']);
+check('입출고비 양식: 고른 칸 다음에 품목코드', gen.cells[6].slice(5, 8).map(c => c.v), ['010-0000-1234', 'B', '상자']);
 check('입출고비: 수식, 0원 줄은 값 그대로', [m1[7][10].fx, m1[7][14].fx, m1[7][18].fx, m1[7][19].fx, m1[8][14].fx, m1[8][14].v], ['ROUNDUP(I7/50,0)', 'J7*M7', 'J7*Q7', 'N7+R7', undefined, 0]);
 check('입출고비: 합계와 항목별 합계', [m1[2][14].v, m1[2][18].v, m1[2][19].v, m1.slice(6, 11).map(r => [r[21].v, r[22].v])], [1870, 300, 2170, [['입출고비', 1800], ['컨테이너', 70], ['수작업비', 0], ['작업비', 300], ['청구합계', 2170]]]);
 const mw = detailSheets('handling', '입출고비', [{ ...mo, way: '입고', fee: '입고비' }, { ...mo, way: '출고', fee: '출고비', kind: '기타' }, { ...mo, way: '출고', fee: '출고비' }])[0].cells;

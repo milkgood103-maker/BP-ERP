@@ -171,6 +171,7 @@ async function detail(page, actions, key) {
       ${show.bill && (!d.from.id || info.length) ? `<div class="notice no-print">거래명세서의 공급자 칸이 비어 있습니다. ${d.from.id ? `거래처 관리에서 ${esc(d.party)}의 ${info.join(', ')} 칸을 채워 주세요.` : `거래처 관리에 ${esc(d.party)}이(가) 없습니다. 등록해 주세요.`} <a href="#/partners">거래처 관리</a></div>` : ''}
       ${d.customer_info.id ? '' : `<div class="notice no-print">거래처 관리에 ${esc(d.customer)}이(가) 없어 문서에 상호명 대신 이 이름이 나갑니다. <a href="#/partners">거래처 관리</a></div>`}
       ${show.stock && d.stock.excluded ? `<div class="notice no-print">정산에서 제외한 재고 ${won(d.stock.excluded)}건은 재고확인증에 들어 있지 않습니다.</div>` : ''}
+      ${columnsCard()}
       ${linesCard()}
       ${receiptsCard()}
       <div class="sf-view" data-docs>${paperHtml(2)}</div>
@@ -203,7 +204,7 @@ async function detail(page, actions, key) {
   function details() {
     return Object.keys(d.form).flatMap(k => {
       const list = detailList(k);
-      return list.length ? detailSheets(k, k === 'etc' ? '기타정산' : d.form[k].label, list) : [];
+      return list.length ? detailSheets(k, k === 'etc' ? '기타정산' : d.form[k].label, list, d.columns.on.map(c => [c, d.columns.all[c]])) : [];
     });
   }
   /** limit = 시트마다 보일 쪽 수 */
@@ -218,6 +219,10 @@ async function detail(page, actions, key) {
     const list = [...(centers() ? [`보관 센터: ${centers()}`] : []), ...d.lines.filter(l => l.note).map(l => `${l.item}: ${l.note}`)];
     return [...list, ...wrapMemo(d.memos.find(x => x.open).memo, 6 - list.length)];
   };
+
+  /** 입출고비 시트에 더 넣을 주문 정보 칸 (2027-01-02 사용자). 고객사마다, 고객사 정산서와 협력사 정산서를 따로 기억 */
+  const columnsCard = () => !d.details.handling?.length ? '' : `<section class="card no-print"><div class="card-h"><h2>입출고비 시트에 넣을 칸</h2><span class="sub">${esc(d.customer)}의 ${d.role === 'customer' ? '고객사 정산서' : '협력사 정산서 모두'}에 적용되고, 다음 달에도 그대로 씁니다.</span></div>
+    <div style="padding:14px 20px 16px;display:flex;flex-wrap:wrap;gap:8px 16px">${Object.entries(d.columns.all).map(([k, l]) => `<label class="ck"><input type="checkbox" data-col="${k}"${d.columns.on.includes(k) ? ' checked' : ''}${can('settle.edit') ? '' : ' disabled'}> ${esc(l)}</label>`).join('')}</div></section>`;
 
   /** 기타 정산 항목마다 영수증과 붙일지 여부. 확정한 뒤에도 여기서 붙일 수 있음 */
   function receiptsCard() {
@@ -242,6 +247,8 @@ async function detail(page, actions, key) {
 
   function bind() {
     page.querySelectorAll('[data-show]').forEach(c => { c.onchange = () => { show[c.dataset.show] = c.checked; draw(); pull().catch(fail); }; });
+    const cols = [...page.querySelectorAll('[data-col]')];
+    cols.forEach(c => { c.onchange = async () => { const on = cols.filter(x => x.checked).map(x => x.dataset.col); cols.forEach(x => { x.disabled = true; }); try { await api('/settlement-docs/columns', { method: 'PUT', body: { ...key, cols: on } }); } catch (e) { fail(e); } await load().catch(fail); }; });
     page.querySelectorAll('[data-rc-on]').forEach(c => { c.onchange = () => { off[c.checked ? 'delete' : 'add'](d.receipts[c.dataset.rcOn].key); draw(); pull().catch(fail); }; });
     page.querySelectorAll('[data-rc]').forEach(b => { const x = d.receipts[b.dataset.rc]; b.onclick = () => receiptsModal({ name: x.item, box: x.box, target: x.row ? { row: x.row } : { extra: x.extra }, done: y => { if (y.count !== x.files.length || y.box !== x.box) { got = '-'; load().catch(fail); } } }); });
     page.querySelector('[data-date]').onchange = e => { if (e.target.value) { date = e.target.value; draw(); } };

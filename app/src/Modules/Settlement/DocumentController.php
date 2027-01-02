@@ -170,8 +170,12 @@ class DocumentController
                 $details[$r['group']][] = $r['detail'];
             }
         }
+        $cols = DocColumns::of($customer, $role);
+        if (isset($details['handling'])) {
+            $details['handling'] = DocColumns::fill($details['handling'], $cols, $customer, $role);
+        }
         $sources = array_values(array_unique(array_column($d['rows'], 'settlement_id')));
-        return ['ym' => $ym, 'customer' => $customer, 'party' => $party, 'role' => $role, 'closed' => isset(Closing::of($ym)[Calc::plain($customer)]), 'customer_info' => self::company($customer), 'from' => $from, 'to' => $to, 'mail_name' => $mail['short'],
+        return ['columns' => ['all' => DocColumns::ALL, 'on' => $cols], 'ym' => $ym, 'customer' => $customer, 'party' => $party, 'role' => $role, 'closed' => isset(Closing::of($ym)[Calc::plain($customer)]), 'customer_info' => self::company($customer), 'from' => $from, 'to' => $to, 'mail_name' => $mail['short'],
             'contacts' => $mail['id'] ? Db::all("SELECT name, email, duty, recv_email FROM partner_contacts WHERE partner_id = ? AND COALESCE(email, '') <> '' ORDER BY recv_email DESC, is_primary DESC, sort, id", [$mail['id']]) : [],
             'memos' => self::memos($ym, $customer, $docs, [$party, $role]),
             'lines' => $lines, 'receipts' => Receipts::forDoc($ym, $customer, $party, $role), 'details' => (object)$details, 'stock' => Documents::stock($rows, $party, $role), 'missing' => $role === 'customer' ? ($missing[$customer] ?? 0) : 0,
@@ -208,6 +212,15 @@ class DocumentController
     }
 
     /** 정산비고 저장 {ym, customer, party, role, memo, targets: [{party, role, before}]}. 고른 문서에 같은 문구를 넣고, 비우면 지움. before = 창을 열 때의 문구 */
+    public function saveColumns(Request $req): array
+    {
+        self::guard();
+        $in = $req->input();
+        [, $customer, , $role] = self::target($in);
+        DocColumns::save($customer, $role, $in['cols'] ?? null);
+        return ['ok' => true];
+    }
+
     public function saveMemos(Request $req): array
     {
         self::guard();
@@ -395,6 +408,7 @@ class DocumentController
             Db::value('SELECT vat_in FROM partner_settlements LIMIT 1'); // 119
             Db::value('SELECT 1 FROM settlement_doc_memos LIMIT 1'); // 126
             Db::value('SELECT chain_id FROM settlement_extras LIMIT 1'); // 198
+            Db::value('SELECT 1 FROM settlement_doc_columns LIMIT 1'); // 201
         } catch (\PDOException $e) {
             if (in_array($e->getCode(), ['42S02', '42S22'], true)) {
                 throw new HttpException(409, '프로그램 업데이트(setup.php)를 마친 뒤 쓸 수 있습니다.');
