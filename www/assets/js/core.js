@@ -145,6 +145,18 @@ export function toast(msg, err = false) {
   setTimeout(() => el.remove(), err ? 4500 : 2600);
 }
 export function fail(e) { toast(e?.message || String(e), true); }
+// 프로그램 오류로 말없이 멈추지 않게 (2027-01-02 사용자 "확인 후 넘어가지 않아"): 아무도 처리하지 않은 오류는 알림으로. 같은 오류는 5초에 한 번
+if (typeof window !== 'undefined' && window.addEventListener) {
+  let last = '', at = 0;
+  const show = e => {
+    const why = e?.message || String(e || '');
+    if (!why || /ResizeObserver|^Script error|AbortError|aborted|play\(\)/i.test(`${e?.name || ''} ${why}`) || (why === last && Date.now() - at < 5000)) return;
+    last = why; at = Date.now();
+    toast(e instanceof ApiError ? why : `화면 오류로 처리를 마치지 못했습니다. 이 글을 캡처해 알려 주세요. (${why.slice(0, 120)})`, true);
+  };
+  window.addEventListener('error', e => { if (e.error) show(e.error); });
+  window.addEventListener('unhandledrejection', e => show(e.reason));
+}
 
 // 글자를 끌어 선택(복사)하려던 동작은 클릭으로 치지 않음: 목록 줄을 누르면 열리는 창 등이 끌기 끝에 열리지 않게 (모든 메뉴 공통)
 {

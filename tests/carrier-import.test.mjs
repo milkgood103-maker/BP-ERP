@@ -113,6 +113,13 @@ const dg = I.guessBook(db), de = I.extract(dg[0], '가상');
 check('일별 시트를 알아보고 다른 재고 시트는 읽지 않음', dg.map(s => [s.section, Boolean(s.daily)]), [['storage', true], ['', false]]);
 check('일별 재고 읽기: 코드, 월말 재고, 배수', de.rows.map(r => [r.item, r.item_code, r.per_plt, r.stock, r.daily.length, r.factor]), [['품목1', 'A-1', 10, 10, 2, undefined], ['품목2', undefined, 10, 0, 2, 2]]);
 check('일별 재고가 이어지지 않는 곳', [de.info.billed, de.info.breaks.length, de.bad.length], [500, 1, 0]);
+{ // 2027-01-02: 거래명세표 시트가 함께 있는 파일은 양식을 적다가 멈춰 정산을 만들지 못했음. 한 열을 추가비 두 칸에 지정하면 하나만
+  const h = ['주문번호', '상품명', '수량', 'BS비용', '배송비 청구합'], two = [{ name: '배송비', rows: [h, ['A1', '가상 피아노', 1, 15000, 65000]] }, { name: '거래명세표', rows: [['공급가', 65000]] }];
+  const ss = [I.setSection({ ...two[0] }, 'install'), I.setSection({ ...two[1] }, 'statement')], cfg = I.toConfig(ss);
+  check('거래명세표가 있는 파일의 양식', [cfg.sheets.map(x => x.section), I.applyConfig(two, cfg)?.sheets.map(x => x.section)], [['install', 'statement'], ['install', 'statement']]);
+  check('같은 열은 방금 고른 추가비 칸만', I.oneFee({ bs: 3, lower: 3, ladder: 1 }, 'bs'), { bs: 3, ladder: 1 });
+  check('양식에 둘 다 있으면 내림서비스만', I.oneFee({ bs: 3, lower: 3, toll: 2, region_fee: 2 }), { lower: 3, toll: 2 });
+}
 check('일별 양식을 저장했다 다시 씀', I.applyConfig(db, I.toConfig(dg))?.sheets.map(s => Boolean(s.daily)), [true, false]);
 // 입고·출고 자료로 입출고비 (2027-01-02 사용자)
 const mh = ['일자', '센터명', '품목명', '내역', '단위', '구분', '수량', 'PLT수량', '비고'], mb = [{ name: '입출고비', rows: [[...mh, '청구단가', '청구합계'], ['2026.11.02', '가', '상자', '', '팩', '입고', 100, 2, '', 300, 600]] }, { name: '입고Data', rows: [mh, ['2026.11.02', '가', '상자', '', '팩', '', 100, 2, '오출고 회송건'], ['2026.11.02', '', '', '', '', '', '', '', '']] }, { name: '출고Data', rows: [mh, ['2026.11.03', '납품처', '상자', '가상-밀크런', '팩', '출고', 50, 1, '']] }];

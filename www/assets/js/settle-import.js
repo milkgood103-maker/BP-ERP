@@ -417,7 +417,14 @@ const headKeys = row => { const n = {}; return (row || []).map(h => { const s = 
 /** 비워 둔 것을 기억하지 않는 칸. 없으면 재고와 금액을 계산할 수 없음 */
 const NEED = ['date', 'qty'];
 /** 머리글로 찾은 열인데 직원이 빈칸으로 둔 칸. 양식에 적어 두어야 다음에 저절로 채우지 않음 */
-const offKeys = s => { const guess = guessCols(s.section, s.rows[s.header]); return { off: Object.keys(guess).filter(k => s.cols[k] == null && !NEED.includes(k) && !Object.values(s.cols).includes(guess[k])) }; };
+const offKeys = s => { if (!FIELDS[s.section]) return {}; /* 거래명세표 시트는 열이 없음 */ const guess = guessCols(s.section, s.rows[s.header]); return { off: Object.keys(guess).filter(k => s.cols[k] == null && !NEED.includes(k) && !Object.values(s.cols).includes(guess[k])) }; };
+/** 추가비 칸. 한 열을 두 칸에 지정하면 같은 금액이 두 번 계산되므로 하나만 남김 (2027-01-02). now = 방금 고른 칸, 없으면 정산서에 이름이 있는 칸이 먼저 */
+const FEES = ['ladder', 'lift', 'toll', 'lower', 'region_fee', 'bs', 'other'];
+export function oneFee(cols, now) {
+  const seen = new Set();
+  for (const k of [now, ...FEES]) { if (!FEES.includes(k) || cols[k] == null || (k === now && seen.size)) continue; if (seen.has(cols[k])) delete cols[k]; else seen.add(cols[k]); }
+  return cols;
+}
 export function toConfig(sheets) {
   return { sheets: sheets.filter(s => s.section).map(s => {
     if (s.daily) return { name: s.name, section: s.section, cols: {}, daily: 1 };
@@ -453,6 +460,7 @@ export function applyConfig(book, config) {
     for (const k of c.section === 'handling' ? ['date', 'item', 'item_code', 'size', 'kind', 'note', 'order_no', 'order_no2', 'reg_kind', 'ship_kind', 'center', 'type', 'qty', 'plt', 'per_plt', 'ea', 'recipient', 'fix_date', ...ORDER.map(f => f[0])] : ['item', 'item_code', 'order_no']) if (s.cols[k] == null && guess[k] != null && (NEED.includes(k) || !(c.off || []).includes(k)) && !Object.values(s.cols).includes(guess[k])) s.cols[k] = guess[k];
     findItem(s); findDate(s);
     if (s.cols.pay == null) setPay(s);
+    oneFee(s.cols);
     guessMove(s);
     if (s.section === 'handling' && MOVES[c.move]) { // 양식에 고른 입고·출고 (2027-01-02 전의 양식은 시트 이름으로 짐작)
       const col = c.move === 'both' ? heads.indexOf(c.move_col) : -1;

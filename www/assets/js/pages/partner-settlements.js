@@ -503,21 +503,23 @@ async function upload(page, actions, [customer0, section0]) {
     each('[data-move-val]', el => { el.onchange = () => change(() => { const [i, k] = el.dataset.moveVal.split(':'), s = st.sheets[i]; s.move_map = { ...s.move_map, [I.squash(I.moveValues(s)[k][0])]: el.value }; }); });
     each('[data-toggle]', el => { el.onclick = () => { const d = body.querySelector(`details[data-sheet="${el.dataset.toggle}"]`); d.open = !d.open; if (d.open) d.scrollIntoView({ block: 'nearest' }); }; });
     each('[data-head]', el => { el.onchange = () => change(() => { const s = st.sheets[el.dataset.head]; s.header = Math.max(0, Math.min(s.rows.length, Number(el.value) || 1) - 1); s.cols = I.guessCols(s.section, s.rows[s.header]); I.findItem(s); I.findDate(s); I.setPay(s); I.guessMove(s); }); });
-    each('[data-col]', el => { el.onchange = () => change(() => { const [i, k] = el.dataset.col.split(':'); if (el.value === '') delete st.sheets[i].cols[k]; else st.sheets[i].cols[k] = Number(el.value); }); });
+    each('[data-col]', el => { el.onchange = () => change(() => { const [i, k] = el.dataset.col.split(':'); if (el.value === '') delete st.sheets[i].cols[k]; else I.oneFee(Object.assign(st.sheets[i].cols, { [k]: Number(el.value) }), k); }); });
     each('[data-map]', el => { el.onchange = () => { st.map[el.dataset.map] = el.value; draw(); }; });
     body.querySelector('[data-name]').oninput = e => { st.name = e.target.value; };
     body.querySelector('[data-guess]')?.addEventListener('click', () => change(() => { st.format = null; st.sheets = pickCats(I.guessBook(st.book)); }));
     const btn = body.querySelector('[data-send]');
+    const stop = say => { let box = body.querySelector('[data-stop]'); if (!say) { box?.remove(); return; } if (!box) { btn.parentElement.insertAdjacentHTML('beforebegin', '<div class="notice" data-stop role="alert"></div>'); box = body.querySelector('[data-stop]'); } box.textContent = `정산을 만들지 못했습니다. ${say}`; }; // 알림은 금방 사라져 단추 위에도 남김 (2027-01-02)
     btn.onclick = async () => {
+      stop('');
       if (!st.name.trim()) { toast('양식 이름을 적어 주세요.', true); return; }
       if (warns.length && !confirm(`${warns.join('\n')}\n\n이대로 정산을 만들까요?`)) return;
       if (blank.length && !confirm(`${blank.map(s => s.name).join(', ')} 시트의 배송메세지와 기사메모 열을 고르지 않았습니다.\n이대로 올리면 단순배송 같은 구분을 정할 수 없어 확인할 주문이 많이 나옵니다.\n\n메모 없이 올릴까요? 열을 고르려면 [취소]를 누르세요.`)) { body.querySelector('[data-memo-card]')?.scrollIntoView({ block: 'center' }); return; }
       if (same.length && !confirm(`${same.map(x => `${x[0]} 시트와 ${x[1]} 시트`).join(', ')}에 같은 입출고가 있어 두 번 청구될 수 있습니다.\n그래도 둘 다 올릴까요?`)) return;
-      const config = I.toConfig(st.sheets), way = I.formatWay(config), twin = S.formats.find(f => I.plain(f.partner_name) === I.plain(st.partner) && I.plain(f.name) === I.plain(st.name));
-      if (way && twin && I.formatWay(twin.config) && I.formatWay(twin.config) !== way) st.name = `${st.name.trim().slice(0, 90)} (${way === 'in' ? '입고' : '출고'})`; // 입고 양식과 출고 양식이 서로 덮어쓰지 않게 (2027-01-02)
-      const send = { ym: st.ym, partner_name: st.partner, file_name: st.file, sheet_supply: rows.some(r => !r.no_amount) ? I.statementSupply(st.sheets) : null, rows, customer_map: Object.fromEntries([...new Set(rows.map(r => r.customer))].map(c => [c, erpName(c)])), format: { name: st.name.trim(), config } };
-      btn.disabled = true;
       try {
+        const config = I.toConfig(st.sheets), way = I.formatWay(config), twin = S.formats.find(f => I.plain(f.partner_name) === I.plain(st.partner) && I.plain(f.name) === I.plain(st.name));
+        if (way && twin && I.formatWay(twin.config) && I.formatWay(twin.config) !== way) st.name = `${st.name.trim().slice(0, 90)} (${way === 'in' ? '입고' : '출고'})`; // 입고 양식과 출고 양식이 서로 덮어쓰지 않게 (2027-01-02)
+        const send = { ym: st.ym, partner_name: st.partner, file_name: st.file, sheet_supply: rows.some(r => !r.no_amount) ? I.statementSupply(st.sheets) : null, rows, customer_map: Object.fromEntries([...new Set(rows.map(r => r.customer))].map(c => [c, erpName(c)])), format: { name: st.name.trim(), config } };
+        btn.disabled = true;
         let r;
         try { r = await api('/partner-settlements', { method: 'POST', body: send, pace: spent }); }
         catch (e) {
@@ -526,7 +528,7 @@ async function upload(page, actions, [customer0, section0]) {
         }
         keep(st.raw, { settlements: r.ids });
         finish(r);
-      } catch (e) { btn.disabled = false; toast(errText(e), true); }
+      } catch (e) { btn.disabled = false; stop(errText(e)); toast(errText(e), true); }
     };
   }
 }
