@@ -62,7 +62,7 @@ class SettlementController
             $sum = $s['status'] === 'confirmed' ? self::fixed($s)[1] : self::evaluate($s)['summary'];
             $items[] = self::head($s) + ['summary' => $sum];
         }
-        return ['ym' => $ym, 'items' => $items, 'plan' => self::plan($ym), 'none' => array_merge([], ...array_map(fn($l) => array_values(array_map(fn($n) => ['customer' => $n['customer_name'], 'section' => $n['section'], 'by' => $n['by_name'], 'at' => $n['created_at']], $l)), array_values(NoneMark::of($ym)))), 'sections' => self::SECTIONS, 'months' => array_column(Db::all('SELECT DISTINCT ym FROM partner_settlements ORDER BY ym DESC LIMIT 60'), 'ym')];
+        return ['ym' => $ym, 'items' => $items, 'plan' => self::plan($ym), 'none' => NoneMark::listed($ym), 'sections' => self::SECTIONS, 'months' => array_column(Db::all('SELECT DISTINCT ym FROM partner_settlements ORDER BY ym DESC LIMIT 60'), 'ym')];
     }
 
     /** 그 달에 쓸 수 있는 계약의 고객사와 계약 항목 = 이 달에 정산할 것 (엑셀 "대시보드"의 정산 진행 표) @return array<array{customer:string,sections:string[]}> */

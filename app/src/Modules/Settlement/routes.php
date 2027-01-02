@@ -30,6 +30,7 @@ $router->add('GET', "$s/setup", [SettlementController::class, 'setup'], 'settle.
 $router->add('DELETE', "$s/formats/{id}", [SettlementController::class, 'deleteFormat'], 'settle.edit');
 
 $router->add('GET', $s, [SettlementController::class, 'index'], 'settle.view');
+$router->add('GET', "$s/none", [NoneMark::class, 'index'], 'settle.edit');
 $router->add('POST', "$s/none", [NoneMark::class, 'save'], 'settle.edit'); // 이 달에 정산할 것이 없는 항목
 $router->add('GET', "$s/search", [SettlementController::class, 'search'], 'settle.view');
 $router->add('GET', "$s/bills", [BillSource::class, 'preview'], 'settle.edit');

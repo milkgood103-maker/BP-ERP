@@ -4,7 +4,7 @@ import { api, can, esc, fail, modal, pad, toast, won } from '../core.js';
 import { billItem, chargePills, chargeTable } from '../settle-charges.js';
 import { settleMonth } from '../settle-import.js';
 
-const STATE = { none: ['자료 전', ''], skip: ['정산없음', ''], data: ['자료 있음', 'navy'], draft: ['확인 중', 'orange'], done: ['확정', 'green'] };
+const STATE = { none: ['자료 전', ''], skip: ['정산없음', 'red'], data: ['자료 있음', 'navy'], draft: ['확인 중', 'orange'], done: ['확정', 'green'] };
 const ymText = ym => `${ym.slice(0, 4)}년 ${Number(ym.slice(5))}월`;
 const md = d => d ? `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}` : '';
 const pct = (a, b) => (b > 0 ? `${(a / b * 100).toFixed(1)}%` : '—');

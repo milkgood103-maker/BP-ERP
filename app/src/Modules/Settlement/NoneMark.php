@@ -32,6 +32,19 @@ final class NoneMark
         return $out;
     }
 
+    /** 정산 만들기 화면에서 쓰는 그 달의 정산없음 ?ym */
+    public function index(Request $req): array
+    {
+        SettlementController::guard();
+        return ['items' => self::listed(SettlementController::ym($req->query('ym')))];
+    }
+
+    /** @return array<array{customer:string,section:string,by:?string,at:string}> */
+    public static function listed(string $ym): array
+    {
+        return array_merge([], ...array_map(fn($l) => array_values(array_map(fn($n) => ['customer' => $n['customer_name'], 'section' => $n['section'], 'by' => $n['by_name'], 'at' => $n['created_at']], $l)), array_values(self::of($ym))));
+    }
+
     /** {ym, customer, section, none: true|false, force?} */
     public function save(Request $req): array
     {
@@ -55,11 +68,11 @@ final class NoneMark
             }
             $plan = array_filter(SettlementController::plan($ym), fn($p) => Calc::plain($p['customer']) === Calc::plain($customer) && in_array($section, $p['sections'], true));
             if (!$plan) {
-                throw new HttpException(409, "이 달 {$customer} 계약에 {$label} 항목이 없습니다. 새로 고쳐 주세요.");
+                throw new HttpException(409, "{$customer} 계약에 이 달 {$label} 항목이 없어 정산할 것으로 잡혀 있지 않습니다. 정산없음으로 처리하지 않아도 됩니다.");
             }
             foreach (Db::all('SELECT DISTINCT r.customer_name FROM partner_settlement_rows r JOIN partner_settlements s ON s.id = r.settlement_id WHERE s.ym = ? AND r.section = ?', [$ym, $section]) as $r) {
                 if (Calc::plain($r['customer_name']) === Calc::plain($customer)) {
-                    throw new HttpException(409, "이미 만든 {$label} 정산이 있어 정산없음으로 바꿀 수 없습니다. 새로 고쳐 주세요.");
+                    throw new HttpException(409, "이미 만든 {$label} 정산이 있어 정산없음으로 바꿀 수 없습니다. 정산할 것이 없으면 그 정산을 먼저 삭제해 주세요.");
                 }
             }
             if (empty($in['force'])) { // 올려 둔 청구데이터가 있으면 청구가 빠지지 않게 한 번 더 물음
