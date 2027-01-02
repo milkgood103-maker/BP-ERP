@@ -1,4 +1,4 @@
-// 창 오른쪽의 사진·파일 칸: 설치팀 정보, 직원 정보, 거래처 정보, 센터 등록이 같이 씀
+// 창 오른쪽의 사진·파일 칸: 설치팀 정보, 직원 정보, 거래처 정보, 센터 등록이 같이 씀. 계약 화면의 계약서 칸도 씀(창이 아니라 화면 안)
 import { api, esc, fail, icon, toast } from './core.js';
 import { download } from './xlsx.js';
 
@@ -40,7 +40,7 @@ async function toJpg(file, max, quality) {
  * at 이 없으면 아직 등록 전(12-31 사용자): 고른 것을 창에 들고 있다가 저장한 뒤 flush(주소)로 올림.
  * at = 목록·올리기 주소, one = 사진 하나의 주소. 올리고 지울 수 있는지(edits)는 서버가 알려 줌. 창 오른쪽에서 등록·크게 보기·전체/선택 내려받기. 사진 원본과 파일은 눌렀을 때만 받음
  */
-export function photoBox(box, { name: owner, at: path, one, tip = '' }, lock) {
+export function photoBox(box, { name: owner, at: path, one, tip = '', title = '사진·파일' }, lock) {
   const me = { changed: false, busy: false, waiting: () => path ? 0 : items.length, flush, stop: () => { live = false; document.removeEventListener('paste', paste); Object.values(big).forEach(x => URL.revokeObjectURL(x)); } };
   let live = true, items = path ? null : [], hidden = 0, edits = !path, note = '', seq = 0;
   const photos = () => items.filter(p => !p.name), docs = () => items.filter(p => p.name), put = r => { items = r.items; hidden = r.hidden; edits = r.edits; };
@@ -94,13 +94,13 @@ export function photoBox(box, { name: owner, at: path, one, tip = '' }, lock) {
     const n = items?.length || 0, P = items ? photos() : [], D = items ? docs() : [], room = P.length < MAX_PHOTOS || D.length < MAX_FILES;
     for (const id of picked) if (!items?.some(p => p.id === id)) picked.delete(id);
     const top = box.querySelector('.cf-list')?.scrollTop || 0;
-    box.innerHTML = `<div class="cp-h"><b>사진·파일</b>${edits && items && room && !me.busy ? `<label class="btn sm primary">${icon.plus}사진·파일 등록<input type="file" accept="${ACCEPT}" multiple hidden></label>` : ''}</div>
+    box.innerHTML = `<div class="cp-h"><b>${title}</b>${edits && items && room && !me.busy ? `<label class="btn sm primary">${icon.plus}${title} 등록<input type="file" accept="${ACCEPT}" multiple hidden></label>` : ''}</div>
       <div style="display:${path ? 'grid' : 'none'};grid-template-columns:1fr 1fr;gap:8px"><button type="button" class="btn sm" data-get-all${me.busy || !n ? ' disabled' : ''}>${icon.down}전체 다운로드</button><button type="button" class="btn sm" data-get disabled>${icon.down}선택 다운로드</button></div>
       <div style="display:flex;justify-content:space-between;gap:8px"><span class="sub" data-num>${items ? `사진 ${P.length}/${MAX_PHOTOS}장${edits ? ` · 파일 ${D.length}/${MAX_FILES}개` : hidden ? ` · 파일 ${hidden}개` : ''}` : ''}</span>${n && path ? '<label class="ck"><input type="checkbox" data-all> 모두 고르기</label>' : ''}</div>
       ${P.length ? `<div class="cp-list">${P.map((p, i) => `<div class="cp"><button type="button" class="cp-see" data-see="${p.id}" aria-label="사진 ${i + 1} 크게 보기">${p.thumb ? `<img src="data:image/jpeg;base64,${esc(p.thumb)}" alt="">` : '보기'}</button>${path ? `<label class="cp-ck"><input type="checkbox" data-pick="${p.id}" aria-label="사진 ${i + 1} 고르기"${picked.has(p.id) ? ' checked' : ''}></label>` : ''}${me.busy || !edits ? '' : `<button type="button" class="cp-x" data-del="${p.id}" aria-label="사진 ${i + 1} 지우기">×</button>`}</div>`).join('')}</div>` : ''}
       ${D.length ? `<div class="cf-list">${D.map(p => `<div class="cf">${path ? `<input type="checkbox" data-pick="${p.id}" aria-label="${esc(p.name)} 고르기"${picked.has(p.id) ? ' checked' : ''}><button type="button" class="btn link sm" data-doc="${p.id}" title="${esc(p.name)} 내려받기">${esc(p.name)}</button>` : `<span title="${esc(p.name)}" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p.name)}</span>`}<span class="sub">${size(p.size)}</span>${me.busy || !edits ? '' : `<button type="button" class="cf-x" data-del="${p.id}" aria-label="${esc(p.name)} 지우기">×</button>`}</div>`).join('')}</div>` : ''}
-      ${items && !n ? '<div class="cp-none">등록한 사진이나 파일이 없습니다</div>' : ''}
-      <span class="sub" role="status">${esc(note || (!items ? '불러오는 중' : edits ? `끌어다 놓거나 캡처한 화면을 Ctrl+V로 붙여 넣어도 됩니다. ${path ? '등록하면 바로 저장됩니다.' : '이 창을 저장할 때 함께 올라갑니다.'} 파일은 PDF·엑셀·워드·한글·파워포인트, 하나에 ${MAX_MB}MB까지입니다.${tip ? ` ${tip}` : ''}` : hidden ? '파일은 등록·수정 권한이 있어야 열 수 있습니다.' : ''))}</span>`;
+      ${items && !n ? `<div class="cp-none">${title === '사진·파일' ? '등록한 사진이나 파일이' : `첨부한 ${title}가`} 없습니다</div>` : ''}
+      <span class="sub" role="status">${esc(note || (!items ? '불러오는 중' : edits ? `끌어다 놓거나 캡처한 화면을 Ctrl+V로 붙여 넣어도 됩니다. ${path ? '등록하면 바로 저장됩니다.' : '저장할 때 함께 올라갑니다.'} 파일은 PDF·엑셀·워드·한글·파워포인트, 하나에 ${MAX_MB}MB까지입니다.${tip ? ` ${tip}` : ''}` : hidden ? '파일은 등록·수정 권한이 있어야 열 수 있습니다.' : ''))}</span>`;
     if (top) box.querySelector('.cf-list')?.scrollTo(0, top);
     box.querySelectorAll('[data-doc]').forEach(x => { x.onclick = () => get([Number(x.dataset.doc)], x); });
     box.querySelectorAll('[data-see]').forEach(x => { x.onclick = () => show(Number(x.dataset.see)); });
@@ -185,8 +185,9 @@ export function photoBox(box, { name: owner, at: path, one, tip = '' }, lock) {
   };
   /** 캡처한 화면이나 복사한 파일 붙여넣기 (12-30 사용자). 글자가 함께 있으면(엑셀 칸 등) 글 붙여넣기로 두고, 위에 다른 창이 떠 있으면 받지 않음 */
   function paste(e) {
+    if (!box.isConnected) { if (!me.busy) me.stop(); return; } // 다른 메뉴로 옮겨 간 화면
     const files = [...e.clipboardData?.files || []];
-    if (!files.length || e.clipboardData.getData('text/plain').trim() || !edits || [...document.querySelectorAll('.modal-bg, .lightbox')].pop() !== box.closest('.modal-bg')) return;
+    if (!files.length || e.clipboardData.getData('text/plain').trim() || !edits || [...document.querySelectorAll('.modal-bg, .lightbox')].pop() != box.closest('.modal-bg')) return; // 창 밖(화면 안)이면 둘 다 없음
     e.preventDefault();
     if (!items || me.busy) toast('올리는 중입니다. 끝난 뒤 다시 붙여 넣어 주세요.', true);
     else send(files);

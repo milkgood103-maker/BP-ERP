@@ -672,6 +672,9 @@ body.m .at-kpis { grid-template-columns: repeat(4, 1fr); gap: 6px; } body.m .at-
 @media (max-width: 1000px) { .crew-cols { grid-template-columns: minmax(0, 1fr); } .crew-cars { grid-template-columns: minmax(0, 1fr); } .crew-photos { position: static; padding: 18px 0 0; border-left: 0; border-top: 1px solid var(--line); } }
 body.m .crew-cols, body.m .crew-cars { grid-template-columns: minmax(0, 1fr); } body.m .crew-photos { position: static; padding: 18px 0 0; border-left: 0; border-top: 1px solid var(--line); }
 
+/* 계약 화면의 계약서 칸 (2027-01-02 사용자) */
+.ct-files { display: grid; grid-template-columns: minmax(0, 560px); gap: 10px; } .ct-files .cp-list { grid-template-columns: repeat(auto-fill, 104px); } .ct-files .cp-none { padding: 18px 12px; }
+
 /* 큰 창(거래처 등록, 설치팀 정보): PC 에서 스크롤 없이 한눈에, 넘쳐도 [저장]은 늘 보임 (12-30 사용자) */
 /* 센터 등록: 왼쪽 정보, 오른쪽 사진 (12-31 사용자) */
 .modal.center-pop { max-width: min(1120px, calc(100vw - 32px)); } .center-pop .cp-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }

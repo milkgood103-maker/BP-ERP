@@ -113,6 +113,7 @@ class ContractController
             }
         }
         $items = [];
+        $files = self::canEdit() ? ContractFiles::counts() : null; // 계약서는 등록·수정하는 사람에게만
         foreach ($rows as $r) {
             $id = (int)$r['id'];
             $sections = [];
@@ -120,7 +121,8 @@ class ContractController
                 $sections[] = ['key' => $s] + ($chains[$id][$s] ?? self::chain([]));
             }
             $items[] = ['id' => $id, 'state' => self::state($r), 'sections' => $sections, 'biz' => self::bizOf($r)]
-                + array_intersect_key($r, array_flip(['customer_name', 'contract_name', 'title', 'contract_date', 'start_date', 'end_date'])) + self::renewal($r);
+                + array_intersect_key($r, array_flip(['customer_name', 'contract_name', 'title', 'contract_date', 'start_date', 'end_date'])) + self::renewal($r)
+                + ($files === null ? [] : ['files' => array_sum($files[$id] ?? [])]);
         }
         return [
             'today' => $today,
@@ -632,16 +634,54 @@ class ContractController
     {
         QuoteController::internal();
         $id = $req->id();
-        Db::transaction(function () use ($id) {
+        $files = Db::transaction(function () use ($id) {
             $c = self::find($id, true);
+            $files = ContractFiles::forget($id);
             // 지운 뒤에도 하불 단가를 확인할 수 있게 이력에 전체를 남김
             $items = array_map(fn($r) => [$r['section'], self::json($r['data']), self::json($r['subs'])], Db::all('SELECT section, data, subs FROM contract_items WHERE contract_id = ? ORDER BY sort', [$id]));
             $chains = array_map(fn($s) => ['section' => $s['section']] + self::chain($s), Db::all('SELECT * FROM contract_sections WHERE contract_id = ?', [$id]));
             Db::query('UPDATE contracts SET prev_contract_id = NULL WHERE prev_contract_id = ?', [$id]);
             Db::query('DELETE FROM contracts WHERE id = ?', [$id]);
-            Audit::log('contract', 'contract', $id, 'delete', ['contract_no' => $c['contract_no'], 'quote_id' => $c['quote_id'], 'customer' => $c['customer_name'], 'title' => $c['title'], 'start_date' => $c['start_date'], 'end_date' => $c['end_date'], 'chains' => $chains, 'items' => $items]);
+            Audit::log('contract', 'contract', $id, 'delete', ['contract_no' => $c['contract_no'], 'quote_id' => $c['quote_id'], 'customer' => $c['customer_name'], 'title' => $c['title'], 'start_date' => $c['start_date'], 'end_date' => $c['end_date'], 'chains' => $chains, 'items' => $items, 'files' => count($files)]);
+            return $files;
         });
+        ContractFiles::drop($files);
         return ['ok' => true];
+    }
+
+    /** 계약서 첨부 (2027-01-02 사용자) */
+    public function files(Request $req): array
+    {
+        self::requireEdit();
+        return ContractFiles::list((int)self::find($req->id())['id']);
+    }
+
+    public function addFile(Request $req): array
+    {
+        self::requireEdit();
+        $id = (int)self::find($req->id())['id'];
+        ContractFiles::upload($id, $req->files('files') ?: throw HttpException::validation(['files' => '올릴 계약서를 골라 주세요.']), $req->get('thumb'), (bool)$req->get('doc'));
+        return ContractFiles::list($id);
+    }
+
+    public function fileZip(Request $req): void
+    {
+        self::requireEdit();
+        $c = self::find($req->id());
+        $ids = (string)$req->query('ids', '');
+        ContractFiles::sendZip((int)$c['id'], $c['customer_name'] . ' 계약서', $ids === '' ? null : array_map('intval', explode(',', $ids)));
+    }
+
+    public function file(Request $req): void
+    {
+        self::requireEdit();
+        ContractFiles::send(ContractFiles::one($req->id()));
+    }
+
+    public function deleteFile(Request $req): array
+    {
+        self::requireEdit();
+        return ContractFiles::list(ContractFiles::delete($req->id()));
     }
 
     /** @return array 계약 기본 정보 (고객사·계약사·제목은 견적을 따름) */
