@@ -34,7 +34,7 @@ export function receiptsModal({ name, box, target, attach = null, supply = null,
 export function receiptPane(host, { name, box, target, attach, supply = null, lock }) {
   let now = box, turn = 0, seen = null, bought = [];
   host.innerHTML = `<div class="rv" data-rv></div>${supply ? '<div data-supply style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"></div>' : ''}<label class="ck"><input type="checkbox" data-attach${attach ? ' checked' : ''}> 이 영수증을 고객사 정산서와 함께 내보내기</label><div data-box></div>`;
-  const rv = host.querySelector('[data-rv]'), none = () => { turn++; seen = null; rv.innerHTML = '<span class="sub">붙인 영수증이 없습니다. 아래에서 등록하면 여기에 크게 보입니다.</span>'; };
+  const rv = host.querySelector('[data-rv]'), none = () => { turn++; seen = null; rv.innerHTML = '<span class="sub">붙인 영수증이 없습니다.</span>'; };
   const see = async (key, title, url, pdf = false) => {
     const mine = ++turn;
     seen = key; rv.innerHTML = '<span class="sub">불러오는 중</span>';
