@@ -3,6 +3,7 @@
 import { api, can, esc, fail, icon, modal, toast } from '../core.js';
 import { comma, liveComma } from './quotes.js';
 import { bindSuggest, onePlace } from '../address.js';
+import { photoBox } from '../photo-box.js';
 
 // extended = 종료일이 지나 정한 년수만큼 연장된 계약. 그 연장도 끝나면 다시 expired 가 되어 연장할지 물음 (12-24 사용자)
 // expired = 종료일이 지났지만 아직 [계약 종료]를 누르지 않은 계약. 저절로 종료되지 않고 [진행중]에도 함께 보임 (12-22 사용자: 갱신 협의 중인 계약이 있음)
@@ -55,11 +56,12 @@ export async function render(page, actions, rest) {
     due.querySelector('[data-go]')?.addEventListener('click', () => page.querySelector('[data-s="expired"]').click());
     page.querySelector('[data-wait]').innerHTML = r.waiting.length ? `<section class="card"><div class="card-h"><h2>계약 등록을 기다리는 확정 견적 ${r.waiting.length}건</h2></div><div class="scroll-x"><table class="t"><tbody>
       ${r.waiting.map(x => `<tr><td><b>${esc(x.customer_name)}</b></td><td>${esc(x.contract_name)}</td><td class="wrap">${esc(x.title)}</td><td>${esc(x.quote_date)} · ${x.revision}차</td><td class="r"><a class="btn sm primary" href="#/contract-new/${x.id}" style="text-decoration:none;color:#fff">계약 등록</a></td></tr>`).join('')}</tbody></table></div></section>` : '';
-    box.innerHTML = r.items.length ? `<table class="t"><thead><tr><th>고객사</th><th>계약사</th><th>사업 구분</th><th>항목별 협력사</th><th>계약일부터</th><th>적용 기간</th><th>상태</th></tr></thead><tbody>
+    box.innerHTML = r.items.length ? `<table class="t"><thead><tr><th>고객사</th><th>계약사</th><th>사업 구분</th><th>항목별 협력사</th><th>계약일부터</th><th>적용 기간</th>${canEdit() ? '<th>계약서</th>' : ''}<th>상태</th></tr></thead><tbody>
       ${r.items.map(c => `<tr class="click" data-id="${c.id}" tabindex="0"><td><b>${esc(c.customer_name)}</b></td><td>${esc(c.contract_name)}</td><td class="wrap" style="min-width:96px">${bizTags(c.biz)}</td>
         <td class="wrap" style="min-width:210px"><div class="stack">${groupChains(c.sections).map(([names, tiers, structure]) => `<span><span class="tag">${names.map(k => esc(r.section_labels[k])).join(' · ')}</span> ${tiers.length ? esc(chainText(structure, tiers)) : '<span class="sub">협력사 없음</span>'}</span>`).join('')}</div></td>
         <td><div class="stack"><b>${since(c, r.today) || '—'}</b><span class="sub">${esc(c.contract_date || '계약일 없음')}</span></div></td>
         <td><div class="stack"><span>${esc(c.start_date)}</span><span>~ ${esc(c.end_date || '계속')}</span></div></td>
+        ${canEdit() ? `<td>${c.files ? `${c.files}개` : '<span class="sub">없음</span>'}</td>` : ''}
         <td>${pill(c)}${c.state === 'expired' && can('contract.edit') ? ` <button type="button" class="btn sm" data-renew="${c.id}">연장</button> <button type="button" class="btn sm" data-end="${c.id}">종료</button>` : ''}</td></tr>`).join('')}</tbody></table>`
       : `<div class="empty">${filter.q || filter.state || filter.section || filter.biz ? '조건에 맞는 계약이 없습니다.' : '등록된 계약이 없습니다. 위 [계약 등록]을 눌러 시작하세요.'}</div>`;
     box.querySelectorAll('[data-id]').forEach(tr => {
@@ -335,13 +337,23 @@ function detail(page, actions, c) {
   if (isNew) syncFollow();
   if (isNew && canEdit()) tables().forEach(k => { const list = c.items[k]; c.items[k] = []; withRules(k, () => { c.items[k] = list; }); }); // 견적에서 온 단가의 빈 칸 채우기
 
-  const leaveOk = () => !dirty || confirm('저장하지 않은 내용이 있습니다. 나갈까요?');
+  /* 계약서 첨부 (2027-01-02 사용자). 등록 전에는 들고 있다가 [계약 등록] 뒤 올리고, 등록한 계약은 [수정]을 누르지 않아도 바로 올림.
+     draw() 가 화면을 다시 그려도 고른 파일이 남도록 칸은 한 번만 만들어 옮겨 붙임 */
+  const filesCard = canEdit() ? document.createElement('section') : null;
+  let shots = null;
+  if (filesCard) {
+    filesCard.className = 'card';
+    filesCard.innerHTML = '<div class="card-b ct-files"></div>';
+    shots = photoBox(filesCard.firstChild, { name: `${c.customer_name || '새 계약'} 계약서`, at: isNew ? null : `/contracts/${c.id}/files`, one: '/contract-files', title: '계약서', tip: '계약을 등록·수정하는 사람만 볼 수 있습니다.' }, () => {});
+  }
+
+  const leaveOk = () => (!dirty && !shots?.waiting()) || confirm('저장하지 않은 내용이 있습니다. 나갈까요?');
   const onLink = e => {
     if (!page.isConnected) { off(); return; }
     const a = e.target.closest?.('a[href^="#/"]');
     if (a && !leaveOk()) { e.preventDefault(); e.stopPropagation(); }
   };
-  const onUnload = e => { if (page.isConnected && dirty) e.preventDefault(); };
+  const onUnload = e => { if (page.isConnected && (dirty || shots?.busy || shots?.waiting())) e.preventDefault(); };
   const off = () => { document.removeEventListener('click', onLink, true); window.removeEventListener('beforeunload', onUnload); };
   document.addEventListener('click', onLink, true);
   window.addEventListener('beforeunload', onUnload);
@@ -365,7 +377,7 @@ function detail(page, actions, c) {
       try { await api(`/contracts/${c.id}/end`, { method: 'POST', body: { ended: !c.ended } }); await reload(); } catch (e) { fail(e); }
     });
     on('del', async () => {
-      if (!confirm(`${c.customer_name} 계약(${c.biz.join('·') || c.title})을 지울까요? 적어 둔 하불 단가도 함께 지워집니다.${c.prev ? `\n이전 계약(${period(c.prev)})의 종료일은 그대로 남습니다.` : ''}`)) return;
+      if (!confirm(`${c.customer_name} 계약(${c.biz.join('·') || c.title})을 지울까요? 적어 둔 하불 단가와 첨부한 계약서도 함께 지워집니다.${c.prev ? `\n이전 계약(${period(c.prev)})의 종료일은 그대로 남습니다.` : ''}`)) return;
       try { await api(`/contracts/${c.id}`, { method: 'DELETE' }); toast('지웠습니다.'); location.hash = '#/contracts'; } catch (e) { fail(e); }
     });
   }
@@ -405,6 +417,7 @@ function detail(page, actions, c) {
     ${edit ? Object.entries(c.grade_words).map(([k, list]) => `<datalist id="ct-g-${k}">${opts(list)}</datalist>`).join('') : ''}
     <datalist id="ct-partners">${opts([...new Set([...c.partners, ...(c.all_partners || [])])])}</datalist>
     ${edit && free ? `<datalist id="ct-cust">${opts(c.customers)}</datalist><datalist id="ct-all">${opts(c.all_partners)}</datalist>` : ''}`;
+    if (filesCard) page.querySelector('section.card').after(filesCard);
     const f = page.querySelector('[data-head]');
     // 년수를 고르면 종료일은 시작일을 따라가고, [직접 입력]일 때만 날짜를 적음
     const syncTerm = () => {
@@ -988,6 +1001,7 @@ function detail(page, actions, c) {
 
   async function save() {
     if (busy) return;
+    if (shots?.busy) { toast('계약서를 올리는 중입니다. 끝난 뒤 저장해 주세요.', true); return; }
     if (!c.biz.length) { toast('사업 구분을 하나 이상 고르세요.', true); page.querySelector('[data-biz]').scrollIntoView({ block: 'center' }); return; }
     // 협력사 없이, 또는 하불 단가를 비운 채 등록하는 것은 막지 않고 한 번 알려 줌
     const lone = (c.items[FEE] || []).findIndex(r => filled(r) && !isFee(r)); // 기타비용이 없으면 추가비용인지 알 수 없음
@@ -1010,8 +1024,12 @@ function detail(page, actions, c) {
       };
       const r = await api(isNew ? '/contracts' : `/contracts/${c.id}`, { method: isNew ? 'POST' : 'PUT', body });
       dirty = false;
-      toast(isNew ? '계약을 등록했습니다.' : '저장했습니다.');
-      if (isNew) { off(); location.hash = `#/contracts/${r.id}`; } else await reload();
+      if (!isNew) { toast('저장했습니다.'); await reload(); return; }
+      const left = shots ? await shots.flush(`/contracts/${r.id}/files`) : 0;
+      if (left) toast(`계약은 등록했지만 계약서 ${left}개를 올리지 못했습니다. 이 계약에서 다시 올려 주세요.`, true);
+      else toast('계약을 등록했습니다.');
+      off();
+      if (page.isConnected) location.hash = `#/contracts/${r.id}`;
     } catch (e) { toast(Object.values(e.fields || {}).join(' ') || e.message, true); } finally { busy = false; }
   }
   draw();
