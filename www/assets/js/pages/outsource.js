@@ -136,7 +136,6 @@ async function bill(box, actions, f, ym, go) {
       ${lost.length && !done ? `<div class="notice">${icon.shield}<div><b>단가테이블에 없어 금액에서 빠진 사람 ${lost.length}명</b><div>${lost.map(esc).join(', ')}</div>${r.common ? '<button type="button" class="btn sm" data-add style="margin-top:8px">단가테이블에 공통 단가로 넣기</button>' : ''}</div></div>` : ''}
       ${r.rows.length ? `<div class="kpis" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">
         <div class="kpi dark"><span class="l">${r.open ? '월말 예상 공급가액' : '공급가액'}</span><span class="v">${won(T.supply)}<small>원</small></span><span class="sub">${esc(r.payer || '주는 회사 미정')} → ${esc(r.firm)}</span></div>
-        <div class="kpi"><span class="l">부가세</span><span class="v">${won(T.vat)}<small>원</small></span><span class="sub">합계 ${won(T.sum)}원</span></div>
         ${r.now ? `<div class="kpi"><span class="l">오늘까지 공급가액</span><span class="v">${won(r.now.supply)}<small>원</small></span><span class="sub">남은 날은 빼고 계산</span></div>` : ''}
         <div class="kpi"><span class="l">인원</span><span class="v">${r.rows.filter(x => x.pay.total > 0).length}<small>명</small></span><span class="sub">단가 ${ymText(r.from_ym)}부터</span></div>
         ${diff == null ? '' : `<div class="kpi${diff ? ' warn' : ''}"><span class="l">도급사 청구와 차이</span><span class="v">${diff > 0 ? '+' : ''}${won(diff)}<small>원</small></span><span class="sub">청구 공급가액 ${won(r.billed)}원</span></div>`}

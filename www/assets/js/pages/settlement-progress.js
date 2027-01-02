@@ -1,5 +1,5 @@
 // 정산 진행 (12-29): 한 달 정산이 고객사마다 어디까지 왔는지와 고객사별 매출·매입·손익 (계산서·입금은 경리나라, 12-31 사용자)
-// 고객사마다 다른 메뉴의 청구 건·귀책을 모아 보이고, 확정 → 정산서 발송 → 정산 마감으로 끝냄 (12-31 사용자)
+// 고객사마다 다른 메뉴의 청구건(귀책 포함)을 모아 보이고, 확정 → 정산서 발송 → 정산 마감으로 끝냄 (12-31 사용자)
 import { api, can, esc, fail, modal, pad, toast, won } from '../core.js';
 import { billItem, chargePills, chargeTable } from '../settle-charges.js';
 import { settleMonth } from '../settle-import.js';
@@ -35,7 +35,7 @@ export async function render(page, actions) {
     for (const w of waiting) { // 청구데이터가 올라와 있는데 정산에 아직 안 넣은 것
       if (!w.customer) continue;
       let c = list.find(y => plain(y.customer) === plain(w.customer));
-      if (!c) list.push(c = { customer: w.customer, sections: {}, docs: [], charges: [], closed: null });
+      if (!c) list.push(c = { customer: w.customer, sections: {}, docs: [], pairs: [], charges: [], closed: null });
       c.charges.push(billItem(w));
       if (w.state === 'new' && (c.sections[w.section] || 'none') !== 'draft') c.sections[w.section] = 'data';
     }
@@ -52,10 +52,16 @@ export async function render(page, actions) {
     const [sale, cost] = total(list), none = '<span class="sub">—</span>', big = v => (r.can_money ? `${won(v)}<small> 원</small>` : '—');
     const cells = (s, b, bold = '') => (r.can_money && (s || b) ? `<td class="r">${won(s)}</td><td class="r">${won(b)}</td><td class="r"${red(s - b)}>${bold ? `<b>${won(s - b)}</b>` : won(s - b)}</td><td class="r"${red(s - b)}>${pct(s - b, s)}</td>` : `<td class="r">${none}</td>`.repeat(4));
     const mail = d => (d.mailed_at ? `${md(d.mailed_at)} 보냄${d.mail_changed ? '<div class="sub o">그 뒤 금액 바뀜</div>' : ''}` : '<span class="sub">보내기 전</span>');
+    /** 누가 누구에게 정산하는지의 한 줄 (1-2 사용자: "신도리코-Tw로지스 정산"). 매출 = 그 업체가 앞 업체에게 받는 공급가, 매입 = 아래 업체에 주는 공급가. 아래가 없는 곳은 매입을 알 수 없어 비움 */
+    const pairRow = (c, p) => {
+      const d = c.docs.find(x => x.party === p.party && x.role === p.role), lost = [p.unknown && `매출 모르는 ${won(p.unknown)}건 제외`, p.cost_unknown && `매입 모르는 ${won(p.cost_unknown)}건 제외`].filter(Boolean);
+      const money = !r.can_money || p.cost != null ? cells(p.sale, p.cost || 0) : `<td class="r">${won(p.sale)}</td>${`<td class="r">${none}</td>`.repeat(3)}`;
+      return `<tr><td></td><td class="wrap">${p.payer ? `${esc(p.payer)}-` : ''}${esc(p.party)} 정산 <span class="sub" style="white-space:nowrap">${p.role === 'customer' ? '고객사 청구' : esc(p.levels.map(l => `${l}차`).join(', ') || '협력사')}</span>${lost.length ? `<div class="sub o">${lost.join(' · ')}</div>` : ''}</td>${money}<td class="wrap">${Object.entries(p.counts).map(([k, n]) => `<span class="pill" style="margin:2px 4px 2px 0">${esc(r.names[k] || k)} ${won(n)}건</span>`).join('') || none}</td><td colspan="2">${d ? mail(d) : none}</td></tr>`;
+    };
     const detail = c => Object.entries(c.money?.kinds || {}).map(([k, [s, b]]) => `<tr><td></td><td class="sub">${esc(r.names[k] || k)}${k === 'transport' && c.sections.transport !== 'done' ? ' (배차에 적은 금액)' : k === 'fault' ? ' (당사 귀책 배차)' : ''}</td>${cells(s, b)}<td colspan="3"></td></tr>`).join('')
-      + c.docs.map(d => `<tr><td></td><td colspan="5"><span class="sub">정산서</span> ${esc(d.party)} <span class="sub">${d.role === 'customer' ? '고객사 청구' : esc(d.levels.map(l => `${l}차`).join(', ') || '협력사')} · 부가세 포함 ${won(d.total)}${d.unknown ? ` · 금액 모르는 ${won(d.unknown)}건 제외` : ''}</span></td><td></td><td colspan="2">${mail(d)}</td></tr>`).join('')
-      + (c.charges.length ? `<tr><td></td><td colspan="${COLS - 1}" style="white-space:normal"><b>고객사 청구 건·귀책</b>${chargeTable(c.charges)}</td></tr>` : '')
-      + (c.closed ? `<tr><td></td><td colspan="${COLS - 1}" class="sub" style="white-space:normal">${esc(c.closed.at.slice(0, 16))} ${esc(c.closed.by || '')} 마감${c.closed.detail.total ? ` · 정산서 합계 ${won(c.closed.detail.total)}` : ''}${c.closed.detail.left?.length ? `<div>남은 것을 확인하고 마감함: ${c.closed.detail.left.map(esc).join(' / ')}</div>` : ''}</td></tr>` : '');
+      + c.pairs.map(p => pairRow(c, p)).join('')
+      + (c.charges.length ? `<tr><td></td><td colspan="${COLS - 1}" style="white-space:normal"><b>고객사 청구건</b>${chargeTable(c.charges)}</td></tr>` : '')
+      + (c.closed ? `<tr><td></td><td colspan="${COLS - 1}" class="sub" style="white-space:normal">${esc(c.closed.at.slice(0, 16))} ${esc(c.closed.by || '')} 마감${c.closed.detail.supply ? ` · 정산서 공급가액 ${won(c.closed.detail.supply)}` : ''}${c.closed.detail.left?.length ? `<div>남은 것을 확인하고 마감함: ${c.closed.detail.left.map(esc).join(' / ')}</div>` : ''}</td></tr>` : '');
     /** 확정 → 발송 → 마감 가운데 지금 할 것 */
     const finish = c => {
       if (c.closed) return `<span class="pill navy">마감 ${md(c.closed.at)}</span>${c.closed.changed ? '<div class="sub o">마감 뒤 금액 바뀜</div>' : ''}${r.can_reopen ? `<div><button type="button" class="btn sm" data-reopen="${esc(c.customer)}">마감 해제</button></div>` : ''}`;
@@ -77,8 +83,8 @@ export async function render(page, actions) {
     ${r.gaps.length ? `<div class="notice">매출과 매입에 아직 다 들어가지 않았습니다. ${esc(r.gaps.join(', '))}</div>` : ''}
     ${unlinked ? `<div class="notice">청구데이터에 고객사를 정하지 않은 줄이 ${unlinked.toLocaleString('ko-KR')}건 있습니다. 청구데이터에서 고객사를 정해야 정산에 들어갑니다.</div>` : ''}
     ${r.hidden.length ? `<div class="notice">권한이 없어 청구 건을 볼 수 없는 메뉴: ${esc(r.hidden.join(', '))}</div>` : ''}
-    <section class="card"><div class="card-h"><h2>고객사별 정산 현황</h2><label class="ck"><input type="checkbox" data-open${open ? ' checked' : ''}> 미확정</label><label class="ck"><input type="checkbox" data-unclosed${unclosed ? ' checked' : ''}> 미마감</label><div class="spacer"></div><span class="sub">확정한 정산과 배차 금액입니다. 급여·임대료 등은 손익 관리에서 봅니다. 줄을 누르면 항목별 금액, 정산서, 청구 건·귀책 내역이 나옵니다</span></div>
-      ${shown.length ? `<div class="scroll-x"><table class="t"><thead><tr><th>고객사</th><th>정산 항목</th><th class="r">매출</th><th class="r">매입</th><th class="r">손익금</th><th class="r">손익률</th><th>청구 건·귀책</th><th>정산서 발송</th><th>마감</th></tr></thead><tbody>
+    <section class="card"><div class="card-h"><h2>고객사별 정산 현황</h2><label class="ck"><input type="checkbox" data-open${open ? ' checked' : ''}> 미확정</label><label class="ck"><input type="checkbox" data-unclosed${unclosed ? ' checked' : ''}> 미마감</label><div class="spacer"></div><span class="sub">확정한 정산과 배차 금액입니다. 급여·임대료 등은 손익 관리에서 봅니다. 줄을 누르면 항목별 금액, 업체마다 주고받는 정산, 청구건 내역이 나옵니다</span></div>
+      ${shown.length ? `<div class="scroll-x"><table class="t"><thead><tr><th>고객사</th><th>정산 항목</th><th class="r">매출</th><th class="r">매입</th><th class="r">손익금</th><th class="r">손익률</th><th>청구건</th><th>정산서 발송</th><th>마감</th></tr></thead><tbody>
       ${shown.map(line).join('')}
       <tr style="background:#FAFBFC"><td><b>합계</b></td><td class="sub">${shown.length}곳</td>${cells(s1, b1, 'b')}<td colspan="3"></td></tr></tbody></table></div>` : `<div class="empty">${list.length ? '조건에 맞는 고객사가 없습니다.' : '이 달에 정산할 계약이나 배차가 없습니다.'}</div>`}</section>`;
     page.querySelector('[data-open]').onchange = e => { open = e.target.checked; draw(); };
@@ -105,7 +111,7 @@ export async function render(page, actions) {
     const rows = l => `<ul style="margin:6px 0 0;padding-left:18px;line-height:1.9">${l.map(i => `<li>${esc(i.text)}${links[i.to] ? ` <a href="#/${i.to}" data-leave>${links[i.to]}</a>` : ''}</li>`).join('')}</ul>`;
     const show = () => {
       const unsent = x.block.some(b => b.to === 'send'), mails = x.docs.filter(d => d.role === 'customer');
-      body.innerHTML = `${mails.length ? `<table class="t"><thead><tr><th>고객사 정산서</th><th class="r">합계(부가세 포함)</th><th>발송</th></tr></thead><tbody>${mails.map(d => `<tr><td>${esc(d.party)}</td><td class="r">${won(d.total)}</td><td>${d.mailed_at ? `${md(d.mailed_at)}${d.mail_changed ? ' <span class="o">그 뒤 금액 바뀜</span>' : ''}` : '보내기 전'}</td></tr>`).join('')}</tbody></table>` : ''}
+      body.innerHTML = `${mails.length ? `<table class="t"><thead><tr><th>고객사 정산서</th><th class="r">공급가액</th><th>발송</th></tr></thead><tbody>${mails.map(d => `<tr><td>${esc(d.party)}</td><td class="r">${won(d.supply)}</td><td>${d.mailed_at ? `${md(d.mailed_at)}${d.mail_changed ? ' <span class="o">그 뒤 금액 바뀜</span>' : ''}` : '보내기 전'}</td></tr>`).join('')}</tbody></table>` : ''}
         ${x.block.length ? `<div style="margin-top:14px"><b class="o">먼저 해야 마감할 수 있습니다</b>${rows(x.block)}</div>` : ''}
         ${unsent ? `<div style="margin-top:10px">${r.can_send ? '<button type="button" class="btn" data-sent>정산서 발송 확정</button>' : ''} <span class="sub">정산서 출력에서 메일을 만들면 저절로 발송으로 적힙니다. 카톡 등 다른 방법으로 이미 보냈으면 발송 확정을 누르세요.</span></div>` : ''}
         ${x.left.length ? `<div style="margin-top:14px"><b>아직 남은 것</b>${rows(x.left)}</div>${x.block.length ? '' : '<label class="ck" style="margin-top:10px"><input type="checkbox" data-know> 남은 것을 확인했고 이대로 마감합니다</label>'}` : x.block.length ? '' : '<div style="margin-top:14px">남은 청구 건이 없습니다.</div>'}

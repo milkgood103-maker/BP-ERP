@@ -24,7 +24,7 @@ class DocumentController
     }
 
     /** 정산 진행(ProgressController)도 씀 */
-    public static function month(string $ym): array
+    public static function month(string $ym, bool $pairs = false): array
     {
         self::guard();
         $ym = self::ym($ym);
@@ -52,9 +52,35 @@ class DocumentController
         usort($items, fn($a, $b) => [$a['customer'], $a['role'], $a['levels'][0] ?? 9, $a['party']] <=> [$b['customer'], $b['role'], $b['levels'][0] ?? 9, $b['party']]);
         $others = array_values(array_map([self::class, 'compareOut'], array_diff_key($compares, $docs))); // 계약에 없는 택배사·운송사, 매출 청구데이터, 모두 제외한 업체
         usort($others, fn($a, $b) => [$a['customer'], $a['party']] <=> [$b['customer'], $b['party']]);
-        return ['ym' => $ym, 'items' => $items, 'others' => $others, 'hidden' => $hidden, 'missing' => (object)$missing, 'closed' => array_column(Closing::of($ym), 'customer_name'),
+        return ($pairs ? ['pairs' => self::pairs($ym, $docs, $lines)] : []) + ['ym' => $ym, 'items' => $items, 'others' => $others, 'hidden' => $hidden, 'missing' => (object)$missing, 'closed' => array_column(Closing::of($ym), 'customer_name'),
             'drafts' => Db::all("SELECT id, category, partner_name, customer_list FROM partner_settlements WHERE ym = ? AND status <> 'confirmed' ORDER BY id", [$ym]),
             'months' => array_column(Db::all('SELECT DISTINCT ym FROM partner_settlements ORDER BY ym DESC LIMIT 60'), 'ym')];
+    }
+
+    /** 고객사마다 누가 누구에게 정산하는지와 그 짝의 매출·매입 (정산 진행) @return array<array{customer:string,...}> */
+    private static function pairs(string $ym, array $docs, array $lines): array
+    {
+        // 하불 구조를 정한 추가 정산은 바로 위 단계가 주는 곳
+        $chains = $from = $by = $out = [];
+        foreach (Db::all('SELECT chain_id, line_id, customer_name, party_name FROM settlement_extras WHERE ym = ? AND chain_id IS NOT NULL ORDER BY chain_id, tier', [$ym]) as $e) {
+            $chains[$e['chain_id']][] = $e;
+        }
+        foreach ($chains as $list) {
+            $names = [null, $list[0]['customer_name'], ...array_column($list, 'party_name')];
+            foreach ($list as $i => $e) {
+                $from[(int)$e['line_id']] = ['payer' => $names[$i + 1], 'above' => $names[$i]];
+            }
+        }
+        foreach ($docs as $k => $d) {
+            $by[Calc::plain($d['customer'])][$k] = $d;
+        }
+        foreach ($by as $list) {
+            $mine = array_map(fn($l) => array_map(fn($x) => $x + ($from[(int)$x['id']] ?? []), $l), array_intersect_key($lines, $list));
+            foreach (Documents::pairs($list, $mine) as $p) {
+                $out[] = ['customer' => reset($list)['customer']] + $p;
+            }
+        }
+        return $out;
     }
 
     /** 목록에 보일 원자료·확정·오차 (내부 확인용). 주문 내용은 오차 창에서만 */

@@ -35,13 +35,13 @@ class ProgressController
     private static function board(string $ym): array
     {
         SettlementController::guard(); // contract.cost 까지 확인
-        $docs = DocumentController::month($ym);
+        $docs = DocumentController::month($ym, true);
         $ym = $docs['ym'];
         $out = $keys = [];
         // 이름 표기가 조금 달라도 같은 고객사는 한 줄
         $at = function (string $c) use (&$out, &$keys): string {
             $c = $keys[Calc::plain($c)] ??= $c;
-            $out[$c] ??= ['customer' => $c, 'sections' => [], 'docs' => [], 'charges' => [], 'closed' => null];
+            $out[$c] ??= ['customer' => $c, 'sections' => [], 'docs' => [], 'pairs' => [], 'charges' => [], 'closed' => null];
             return $c;
         };
         foreach (SettlementController::plan($ym) as $p) {
@@ -62,6 +62,9 @@ class ProgressController
                 }
             }
             $out[$c]['docs'][] = ['name' => $d['customer'], 'party' => $d['party'], 'role' => $d['role'], 'levels' => $d['levels'], 'supply' => $d['supply'], 'total' => $d['total'], 'unknown' => $d['unknown'], 'mailed_at' => $d['mailed_at'], 'mail_changed' => $d['mail_changed']];
+        }
+        foreach ($docs['pairs'] as $p) {
+            $out[$at($p['customer'])]['pairs'][] = ['counts' => (object)$p['counts']] + $p;
         }
         // 배차의 매출·매입도 들어가므로 두 금액을 모두 볼 수 있는 직원에게만
         $can = count(CarrierBillController::sides()) === 2;

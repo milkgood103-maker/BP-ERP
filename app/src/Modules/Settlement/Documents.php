@@ -49,8 +49,11 @@ class Documents
                 $missing[$r['customer_name']] = ($missing[$r['customer_name']] ?? 0) + 1;
                 $levels = [['level' => null, 'name' => $r['partner_name'], 'amount' => $calc['settled'] ?? null]];
             }
-            $seen = [];
+            $seen = $from = [];
+            $order = SettlementController::orderKey($r, $r['data'] + array_filter(['order_no' => $r['order_no']]));
             foreach ($levels as $i => $l) {
+                $payer = $i > 0 ? (string)$levels[$i - 1]['name'] : ($l['level'] === 0 ? $r['customer_name'] : null);
+                $from[Calc::plain($l['name'])] ??= $payer;
                 if ($l['level'] === 0 && isset($l['free'])) {
                     continue; // 고객사에 청구하지 않고 협력사에만 주는 기타 정산: 고객사 정산서에 0원 줄을 만들지 않음
                 }
@@ -68,7 +71,8 @@ class Documents
                 if ($i > 0) {
                     $docs[$k]['payers'][$levels[$i - 1]['name']] = true;
                 }
-                $docs[$k]['rows'][] = self::line($r, $l, $old && $i === count($levels) - 1, $old);
+                $docs[$k]['rows'][] = self::line($r, $l, $old && $i === count($levels) - 1, $old)
+                    + ['payer' => $payer, 'above' => $payer === null ? null : ($from[Calc::plain($payer)] ?? null), 'order' => $order]; // 누가 주는지, 그 업체는 누구에게 받는지 (pairs)
             }
         }
         foreach ($docs as &$d) {
@@ -79,6 +83,86 @@ class Documents
         }
         unset($d);
         return ['docs' => $docs, 'missing' => $missing];
+    }
+
+    /**
+     * 누가 누구에게 정산하는지의 짝마다 매출·매입 (2027-01-02 사용자). 단계 번호가 아니라 주문마다 실제로 이어진 업체를 따름:
+     * 같은 업체 아래에 한진은 3차, 롯데는 4차로 적혀 있어도 둘 다 그 업체가 준 것.
+     *  - sale: 그 업체가 payer 에게 받는 공급가(문서의 공급가액과 같음), cost: 그 가운데 아래 업체들에게 주는 공급가. 아래가 없으면 null
+     *  - 고객사 한 곳의 문서만 넣을 것
+     * @param array<string,array> $docs collect() 의 docs, @param array<string,array> $lines 문서마다 직접 추가한 줄. payer·above 가 있으면 그대로, 없으면 그 문서의 주는 곳이 하나뿐일 때만 이음
+     * @return array<array{payer:?string,party:string,role:string,levels:int[],sale:float,cost:?float,unknown:int,cost_unknown:int,counts:array<string,int>}>
+     */
+    public static function pairs(array $docs, array $lines = []): array
+    {
+        $plain = fn(?string $n) => $n === null ? '' : Calc::plain($n);
+        $only = []; // 업체 → 그 업체에 주는 곳 (한 곳뿐일 때)
+        foreach ($docs as $d) {
+            $from = [];
+            foreach ($d['role'] === 'customer' ? [['payer' => $d['customer']]] : $d['rows'] as $r) {
+                if (isset($r['payer'])) {
+                    $from[$plain($r['payer'])] = $r['payer'];
+                }
+            }
+            $at = &$only[$plain($d['party'])];
+            $at = ($at ?? []) + $from;
+            unset($at);
+        }
+        $one = fn(?string $n) => count($only[$plain($n)] ?? []) === 1 ? reset($only[$plain($n)]) : null;
+        $out = $below = [];
+        foreach ($docs as $k => $d) {
+            $mine = [];
+            foreach ($d['rows'] as $r) {
+                $mine[$plain($r['payer'] ?? null)]['rows'][] = $r;
+                $mine[$plain($r['payer'] ?? null)]['payer'] = $r['payer'] ?? null;
+                $below[$plain($r['payer'] ?? null)][$plain($r['above'] ?? null)][$k]['rows'][] = $r;
+            }
+            foreach ($lines[$k] ?? [] as $l) {
+                $payer = $l['payer'] ?? ($d['role'] === 'customer' ? $d['customer'] : $one($d['party']));
+                $above = $l['above'] ?? ($d['role'] === 'customer' ? null : $one($payer));
+                $mine[$plain($payer)]['lines'][] = $l;
+                $mine[$plain($payer)]['payer'] = $payer;
+                $below[$plain($payer)][$plain($above)][$k]['lines'][] = $l;
+            }
+            foreach ($mine as $m) {
+                $t = self::totals($m['rows'] ?? [], $m['lines'] ?? []);
+                $orders = [];
+                foreach ($m['rows'] ?? [] as $i => $r) {
+                    $orders[$r['group']][$r['order'] ?? "#$i"] = true; // 주문번호가 같은 줄은 한 건 (정산 검증의 주문건수와 같음)
+                }
+                foreach ($m['lines'] ?? [] as $i => $l) {
+                    $orders[$l['section']]["+$i"] = true;
+                }
+                $out[] = ['payer' => $m['payer'], 'party' => $d['party'], 'role' => $d['role'], 'levels' => $d['levels'], 'sale' => $t['supply'], 'cost' => null, 'unknown' => $t['unknown'], 'cost_unknown' => 0, 'counts' => array_map('count', $orders)];
+            }
+        }
+        $names = [];
+        foreach ($docs as $d) {
+            $names += [$plain($d['customer']) => $d['customer'], $plain($d['party']) => $d['party']];
+            foreach ($d['rows'] as $r) {
+                $names += [$plain($r['payer'] ?? null) => $r['payer'] ?? null];
+            }
+        }
+        $customer = $docs ? $plain(reset($docs)['customer']) : '';
+        $has = array_fill_keys(array_map(fn($p) => $plain($p['party']) . '|' . $plain($p['payer']), $out), true);
+        foreach ($below as $party => $from) { // 받은 것 없이 주기만 한 곳 (고객사에 청구하지 않는 기타 정산)
+            foreach (array_keys($from) as $payer) {
+                if (!in_array((string)$party, ['', $customer], true) && !isset($has["$party|$payer"])) {
+                    $top = $customer === (string)$payer;
+                    $out[] = ['payer' => $names[$payer] ?? null, 'party' => $names[$party] ?? (string)$party, 'role' => $top ? 'customer' : 'partner', 'levels' => $top ? [0] : [], 'sale' => 0.0, 'cost' => null, 'unknown' => 0, 'cost_unknown' => 0, 'counts' => []];
+                }
+            }
+        }
+        foreach ($out as &$p) {
+            foreach ($below[$plain($p['party'])][$plain($p['payer'])] ?? [] as $b) {
+                $t = self::totals($b['rows'] ?? [], $b['lines'] ?? []);
+                $p['cost'] = ($p['cost'] ?? 0.0) + $t['supply'];
+                $p['cost_unknown'] += $t['unknown'];
+            }
+        }
+        unset($p);
+        usort($out, fn($a, $b) => [$a['role'], $a['levels'][0] ?? 9, $a['payer'], $a['party']] <=> [$b['role'], $b['levels'][0] ?? 9, $b['payer'], $b['party']]);
+        return $out;
     }
 
     /** 원자료 금액과 확정 금액이 다른 까닭 */

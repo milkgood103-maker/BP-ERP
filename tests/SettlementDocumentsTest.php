@@ -128,5 +128,25 @@ check('부가세 별도 파일은 1원 차이도 오차', $net(2137, 0, 2136, 0,
 $size = fn(string $partner, $v, array $d = []) => $doc(Documents::collect([$row(['partner_name' => $partner, 'section' => 'parcel', 'data' => ['size' => $v] + $d, 'calc' => ['v' => 2, 'settled' => 80.0, 'levels' => [$lv(0, '계약택배', 100.0), $lv(1, $partner, 80.0)]]])]), '계약택배', 'customer')['rows'][0]['detail']['size'];
 check('롯데택배는 직접 올린 파일도 세변합 대신 운임타입', $size('롯데택배', '76') === 'A' && $size('롯데택배', '59.5') === 'S' && $size('롯데택배', '164') === 'E-1' && $size('가물류', '100', ['worker' => '롯데택배']) === 'C' && $size('롯데택배', 'B') === 'B' && $size('롯데택배', '0') === null);
 check('다른 택배사는 파일에 적힌 그대로', $size('한진택배', 'A') === 'A' && $size('경동택배', '76') === '76');
+// 누가 누구에게 정산하는지의 짝 (1-2 사용자)
+$ship = fn(string $no, array $lv) => $row(['section' => 'parcel', 'order_no' => $no, 'data' => ['order_no' => $no], 'calc' => ['v' => 2, 'settled' => $lv[0]['amount'], 'levels' => $lv]]);
+$rows = [
+    $ship('H1', [$lv(0, '계약택배', 1000), $lv(1, '가나로지스', 1000), $lv(2, '사아교역', 800), $lv(3, '한진택배', 790)]),
+    $ship('H1', [$lv(0, '계약택배', 500), $lv(1, '가나로지스', 500), $lv(2, '사아교역', 400), $lv(3, '한진택배', 400)]),
+    $ship('L1', [$lv(0, '계약택배', 100), $lv(1, '가나로지스', 90), $lv(2, '사아교역', 70), $lv(4, '롯데택배', 60)]),
+];
+$docs = Documents::collect($rows)['docs'];
+$say = fn(array $ps) => array_map(fn($p) => "{$p['payer']}-{$p['party']} {$p['sale']} " . ($p['cost'] ?? '없음'), $ps);
+$ps = Documents::pairs($docs);
+check('짝마다 매출·매입: 4차 롯데도 실제로 준 2차 아래로', $say($ps) === ['소리악기-계약택배 1600 1590', '계약택배-가나로지스 1590 1270', '가나로지스-사아교역 1270 1250', '사아교역-한진택배 1190 없음', '사아교역-롯데택배 60 없음']);
+check('청구건은 주문건수 (같은 주문번호는 한 건)', $ps[0]['counts'] === ['parcel' => 2] && $ps[4]['counts'] === ['parcel' => 1]);
+$docs = Documents::collect([$rows[0], $ship('D1', [$lv(0, '계약택배', 300), $lv(3, '한진택배', 200)])])['docs'];
+check('같은 업체라도 주는 곳이 다르면 따로', $say(Documents::pairs($docs)) === ['소리악기-계약택배 1300 1200', '계약택배-가나로지스 1000 800', '가나로지스-사아교역 800 790', '계약택배-한진택배 200 없음', '사아교역-한진택배 790 없음']);
+$line = fn(string $role, string $party, int $won, array $o = []) => [Documents::key('소리악기', $party, $role) => [['section' => 'etc', 'item' => '기타', 'amount' => $won] + $o]];
+$docs = Documents::collect([$rows[0]])['docs'];
+check('직접 추가한 줄도 주는 곳 아래로, 매출·매입 모두', $say(Documents::pairs($docs, $line('customer', '계약택배', 50) + $line('partner', '가나로지스', 30))) === ['소리악기-계약택배 1050 1030', '계약택배-가나로지스 1030 800', '가나로지스-사아교역 800 790', '사아교역-한진택배 790 없음']);
+$docs = Documents::collect([$row(['section' => 'etc', 'calc' => ['v' => 2, 'settled' => 0.0, 'levels' => [$lv(0, '계약택배', 0) + ['free' => 1], $lv(1, '가나로지스', 70)]]])])['docs'];
+check('고객사에 청구하지 않고 협력사에만 준 것', $say(Documents::pairs($docs)) === ['소리악기-계약택배 0 70', '계약택배-가나로지스 70 없음']);
+
 echo $fail ? "실패 $fail\n" : "모두 통과\n";
 exit($fail ? 1 : 0);
