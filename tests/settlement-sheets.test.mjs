@@ -1,7 +1,7 @@
 // 실행: node tests/settlement-sheets.test.mjs  (업체·금액은 모두 지어낸 값)
 globalThis.document = { createElement: () => ({ getContext: () => ({ measureText: () => ({ width: 0 }) }) }), addEventListener() {}, querySelector: () => null, documentElement: { dataset: {}, style: {} } };
 globalThis.window = globalThis; globalThis.addEventListener ||= () => {}; globalThis.localStorage ||= { getItem: () => null, setItem() {}, removeItem() {} }; globalThis.location ||= { hash: '', pathname: '/', search: '' };
-const { detailSheets, settleSheet, splitColumns, wrapMemo } = await import('../www/assets/js/settlement-sheets.js');
+const { detailSheets, settleSheet, splitColumns, stockSheet, wrapMemo } = await import('../www/assets/js/settlement-sheets.js');
 let bad = 0;
 const check = (name, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) bad++; console.log(ok ? 'PASS' : 'FAIL', name, ok ? '' : `\n  got  ${JSON.stringify(got)}\n  want ${JSON.stringify(want)}`); };
 
@@ -95,4 +95,11 @@ check('입출고비: 합계와 항목별 합계', [m1[2][14].v, m1[2][18].v, m1[
 const mw = detailSheets('handling', '입출고비', [{ ...mo, way: '입고', fee: '입고비' }, { ...mo, way: '출고', fee: '출고비', kind: '기타' }, { ...mo, way: '출고', fee: '출고비' }])[0].cells;
 check('입고비·출고비: 고른 구분대로 이름과 항목 합계', [mw.slice(6, 8).map(r => [r[6].v, r[11].v]), mw.slice(6, 8).map(r => [r[21].v, r[22].v])], [[['입고', '입고비'], ['출고', '출고비']], [['입고비', 900], ['출고비', 1800]]]);
 console.log(bad ? `실패 ${bad}` : '모두 통과');
+{ // 2027-01-02 사용자: 비고 칸 중간 줄 없음, 재고확인증 머리글 바탕색과 파란 선
+  const { sh } = make({});
+  check('정산서 비고 칸은 위·아래에만 줄', [22, 23, 24, 25, 26, 27].map(r => (sh.cells[r][14].s.bd || '----').slice(2)), ['t-', '--', '--', '--', '--', '-t']);
+  const st = stockSheet({ from: { name: '가상물류', ceo_name: '이가상' }, ym: '2026-12', items: Array.from({ length: 10 }, (_, i) => ({ code: `A${i}`, name: '가상 품목', qty: i })) });
+  check('재고확인증 머리글', [3, 4, 5, 6].map(c => [st.cells[13][c].v, st.cells[13][c].s.bg, st.cells[13][c].s.bd[2]]), ['순번', '품목코드', '품목명', '재고수량'].map(v => [v, 'D0CECE', 'b']));
+  check('재고확인증은 적어도 15줄, 합계', [st.cells.length - 1, st.cells[11][6].v, st.cells[14][6].s.f], [28, 45, '#,##0']);
+}
 process.exit(bad ? 1 : 0);

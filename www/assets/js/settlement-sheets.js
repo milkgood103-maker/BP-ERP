@@ -394,7 +394,7 @@ function show({ v, s }) {
   if (f === '#,##0') return [comma(v), false];
   return [String(v), !s.h];
 }
-const px = w => Math.round(w * 7 + 5), line = { t: '1px solid #000', m: '2px solid #000', d: '3px double #000' };
+const px = w => Math.round(w * 7 + 5), line = { t: '1px solid #000', m: '2px solid #000', d: '3px double #000', b: '2px solid #4472C4', w: '1px solid #fff' };
 const ruler = document.createElement('canvas').getContext('2d');
 export const sheetWidth = sh => sh.widths.reduce((a, w) => a + px(w), 0);
 

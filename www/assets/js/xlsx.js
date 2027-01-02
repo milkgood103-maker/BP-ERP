@@ -223,7 +223,8 @@ function pack(names, styles, sheets, defined = '', pics = []) {
 export function makeFormBook(list) {
   const pool = () => { const keys = new Map(); return { at: k => { if (!keys.has(k)) keys.set(k, keys.size); return keys.get(k); }, all: () => [...keys.keys()] }; };
   const fonts = pool(), fills = pool(), borders = pool(), formats = pool(), xfs = pool();
-  const side = (tag, b) => ({ t: 'thin', m: 'medium', d: 'double' })[b] ? `<${tag} style="${{ t: 'thin', m: 'medium', d: 'double' }[b]}"><color auto="1"/></${tag}>` : `<${tag}/>`;
+  const LINE = { t: ['thin'], m: ['medium'], d: ['double'], b: ['medium', '4472C4'], w: ['thin', 'FFFFFF'] };
+  const side = (tag, b) => LINE[b] ? `<${tag} style="${LINE[b][0]}"><color ${LINE[b][1] ? `rgb="FF${LINE[b][1]}"` : 'auto="1"'}/></${tag}>` : `<${tag}/>`;
   const font = (s = {}) => fonts.at(`<font>${s.b ? '<b/>' : ''}<sz val="${s.sz || 11}"/><color rgb="FF${s.c || '000000'}"/><name val="맑은 고딕"/><family val="3"/><charset val="129"/></font>`);
   const xf = s => {
     const bd = s.bd || '----';

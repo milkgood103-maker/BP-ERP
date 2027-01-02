@@ -184,12 +184,10 @@ async function detail(page, actions, key) {
 
   /** 받는 곳: 고객사 문서는 고객사, 협력사 거래명세서는 돈을 주는 위 단계 업체 */
   const toName = () => d.to.map(x => x.name).join(', ');
-  /** 거래명세서의 줄: 기타 정산에 도급비를 합침 (엑셀과 같음) */
-  /** 거래명세서 보관비 줄의 비고: 센터 이름 (12-22 사용자) */
-  const centers = () => [...new Set((d.details.storage || []).map(x => x.center).filter(Boolean))].join(', ');
+  /** 거래명세서의 줄: 기타 정산에 도급비를 합침 (엑셀과 같음). 비고에는 아무것도 저절로 넣지 않음 (2027-01-02 사용자) */
   const billRows = () => {
     const g = k => d.groups.find(x => x.key === k);
-    const list = ['install', 'parcel', 'return', 'transport', 'storage', 'handling', 'etc'].map(k => { const v = g(k).total + (k === 'etc' ? g('labor').total : 0); return [g(k).label, v, withVat(v), k === 'storage' ? centers() : '']; });
+    const list = ['install', 'parcel', 'return', 'transport', 'storage', 'handling', 'etc'].map(k => { const v = g(k).total + (k === 'etc' ? g('labor').total : 0); return [g(k).label, v, withVat(v), '']; });
     // 줄마다 반올림한 합계의 합이 맨 아래 합계와 같도록, 1원 차이는 금액이 가장 큰 줄에서 맞춤
     const big = list.reduce((a, x) => Math.abs(x[1]) > Math.abs(a[1]) ? x : a);
     big[2] += d.total - list.reduce((a, x) => a + x[2], 0);
@@ -217,9 +215,9 @@ async function detail(page, actions, key) {
       + list.map(p => `<div class="sf-page${p.landscape ? ' land' : ''}"><div style="zoom:${p.scale.toFixed(4)}">${p.html}</div></div>`).join('')
       + (list.total > list.length ? `<div class="sub sf-more no-print">${esc(sh.sheet)} ${won(list.total)}쪽 가운데 ${list.length}쪽만 보입니다. 엑셀·인쇄에는 모두 들어갑니다.</div>` : '');
   }).join('') + receiptPages(shots) || '<section class="card no-print"><div class="empty">보여 줄 문서를 고르세요.</div></section>';
-  /** 정산서 비고: 보관 센터(12-22 사용자)와 직접 추가한 항목의 비고, 그 아래에 직원이 적은 정산비고(12-26 사용자) */
+  /** 정산서 비고: 직원이 적은 것만 (직접 추가한 항목의 비고, 정산비고). 보관 센터는 넣지 않음 (2027-01-02 사용자) */
   const notes = () => {
-    const list = [...(centers() ? [`보관 센터: ${centers()}`] : []), ...d.lines.filter(l => l.note).map(l => `${l.item}: ${l.note}`)];
+    const list = d.lines.filter(l => l.note).map(l => `${l.item}: ${l.note}`);
     return [...list, ...wrapMemo(d.memos.find(x => x.open).memo, 6 - list.length)];
   };
 
