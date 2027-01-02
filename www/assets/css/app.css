@@ -414,6 +414,8 @@ select.q-st { font-weight: 600; } select.q-st.orange { color: #C2410C; } select.
 .ps-guide li { display: flex; align-items: center; gap: 7px; } .ps-guide i { font-style: normal; font-size: 12px; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line); display: grid; place-items: center; } .ps-guide li.now { color: var(--navy); font-weight: 700; } .ps-guide li.now i { background: var(--navy); border-color: var(--navy); color: #fff; } .ps-guide li b { color: var(--orange); }
 .ps-guide > div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
 .t.ps-rows td, .t.ps-rows th { padding-left: 6px; padding-right: 6px; }
+/* 주문 목록: 품목명은 한 줄, 고객명 칸은 좁게. 넘치면 줄여 보이고 마우스를 올리면 전체 (2027-01-02 사용자) */
+.one-who { display: block; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; } .one-item, .one-item > span { max-width: 300px; } .one-item.slim, .one-item.slim > span { max-width: 230px; } .one-item > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tag.ps-note { background: #F2F4F7; color: var(--muted-2); }
 .ps-cats, .ps-plan-list { display: flex; flex-wrap: wrap; gap: 8px; } .ps-cats .btn[aria-pressed="true"] { background: var(--navy); border-color: var(--navy); color: #fff; }
 .ps-plans > summary { cursor: pointer; list-style: none; } .ps-plans > summary::-webkit-details-marker { display: none; }
