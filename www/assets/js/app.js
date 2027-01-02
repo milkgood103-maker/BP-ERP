@@ -18,7 +18,6 @@ import * as carrierBills from './pages/carrier-bills.js';
 import * as settlementMaps from './pages/settlement-maps.js';
 import * as settlementDocs from './pages/settlement-docs.js';
 import * as settlementProgress from './pages/settlement-progress.js';
-import * as faults from './pages/faults.js';
 import * as fixedCosts from './pages/fixed-costs.js';
 import * as settlementExtras from './pages/settlement-extras.js';
 import * as attendance from './pages/attendance.js';
@@ -53,9 +52,9 @@ import { bottomBar, clearDraft, inAndroidApp, isMobile, onModeChange, syncMobile
 
 export const ROUTES = {
   dashboard: { page: dashboard, title: '대시보드', crumb: '홈' },
-  faults: { page: faults, title: '귀책 관리', crumb: '정산운영', perm: 'fault.view' },
+  faults: { redirect: 'settlement-extras/faults' }, // 귀책 관리는 추가 정산 관리로 합침 (2027-01-02 사용자)
   'fixed-costs': { page: fixedCosts, title: '고정비 관리', crumb: '정산운영', perm: 'fixed.view' },
-  'settlement-extras': { page: settlementExtras, title: '추가 정산 관리', crumb: '정산운영', perm: 'settle.view' },
+  'settlement-extras': { page: settlementExtras, title: '추가 정산 관리', crumb: '정산운영', when: u => u?.internal && (can('settle.view') || can('fault.view')) },
   dispatch: { page: dispatch, title: '배차 관리', crumb: '수송관리', perm: 'transport.dispatch.view' },
   settlement: { page: settlement, title: '수송 정산', crumb: '정산관리', perm: 'transport.settlement.view' },
   analytics: { page: analytics, title: '손익 분석', crumb: '수송관리', perm: 'transport.settlement.view' },
@@ -120,7 +119,7 @@ function layout(current) {
   <nav class="side" aria-label="주 메뉴">
     <div class="brand"><img src="assets/img/symbol-reverse.svg" alt="BP프렌즈 로고"><div><b>BP프렌즈</b><small>ERP</small></div></div>
     <div class="nav nav-group">${navLink('dashboard', '대시보드', icon.dash, current)}${isMobile() || !u.internal || LIMITED.includes(u.role) ? navLink('punch', '출퇴근', icon.clock, current) : ''}</div>
-    ${u.internal && (canSee('faults') || canSee('settlement-extras') || canSee('fixed-costs')) ? `<div class="nav nav-group"><div class="nav-title">정산운영</div>${navLink('faults', '귀책 관리', icon.shield, current)}${navLink('settlement-extras', '추가 정산 관리', icon.wallet, current)}${navLink('fixed-costs', '고정비 관리', icon.doc, current)}</div>` : ''}
+    ${u.internal && (canSee('settlement-extras') || canSee('fixed-costs')) ? `<div class="nav nav-group"><div class="nav-title">정산운영</div>${navLink('settlement-extras', '추가 정산 관리', icon.wallet, current)}${navLink('fixed-costs', '고정비 관리', icon.doc, current)}</div>` : ''}
     <div class="nav nav-group"><div class="nav-title">수송관리</div>
       ${navLink('dispatch', '배차 관리', icon.truck, current, '<span class="badge" data-sub-badge hidden></span>')}
       ${navLink('analytics', '손익 분석', icon.chart, current)}

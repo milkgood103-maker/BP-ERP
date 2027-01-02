@@ -101,7 +101,7 @@ export async function render(page, actions) {
     let x = await api('/settlement-progress/check', { query: { ym: at, customer } });
     const m = modal(`${customer} ${ymText(at)} 정산 마감`, '<div data-body></div>', { footer: '<button type="button" class="btn" data-close>닫기</button><button type="button" class="btn primary" data-go>정산 마감</button>' });
     const body = m.el.querySelector('[data-body]'), go = m.el.querySelector('[data-go]');
-    const links = { 'partner-settlements': '정산 검증', 'settlement-docs': '정산서 출력', 'carrier-bills': '청구데이터', supplies: '비품 구매', settlement: '수송 정산', faults: '귀책 관리', 'settlement-extras': '추가 정산 관리' };
+    const links = { 'partner-settlements': '정산 검증', 'settlement-docs': '정산서 출력', 'carrier-bills': '청구데이터', supplies: '비품 구매', settlement: '수송 정산', 'settlement-extras/faults': '귀책', 'settlement-extras': '추가 정산 관리' };
     const rows = l => `<ul style="margin:6px 0 0;padding-left:18px;line-height:1.9">${l.map(i => `<li>${esc(i.text)}${links[i.to] ? ` <a href="#/${i.to}" data-leave>${links[i.to]}</a>` : ''}</li>`).join('')}</ul>`;
     const show = () => {
       const unsent = x.block.some(b => b.to === 'send'), mails = x.docs.filter(d => d.role === 'customer');

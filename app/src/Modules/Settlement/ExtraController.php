@@ -13,9 +13,10 @@ use App\Modules\Core\Names;
 use App\Modules\Quote\QuoteController;
 
 /**
- * 정산운영 > 추가 정산 관리 (12-24 사용자): 계약 단가에 없는 청구·지급·공제를 모아 두었다가 정산서에 넣음
- *  - 정산서에 넣으면 정산서 출력의 "직접 추가한 항목"(settlement_doc_lines)에 한 줄이 생김. 금액이 들어가는 길은 그 한 곳뿐이라 두 번 더해지지 않음
- *  - 한 건을 계약사와 1~5차로 나눠 적을 수 있음 (2027-01-02 사용자: 기타 정산은 계약구조가 매번 바뀜). 단계마다 한 줄이고 chain_id 로 묶여 함께 넣고 빼고 고치고 지움
+ * 정산운영 > 추가 정산 관리 (12-24 사용자): 계약 단가에 없는 청구·지급·공제를 직원이 적는 곳
+ *  - 정산 검증에서 담당자가 기타 정산으로 처리함 (2027-01-02 사용자, EtcEntry). 정산 줄의 data.from_extras 에 여기 id 가 남아 한 건은 한 정산에만 들어감. 그 정산에서 빼거나 정산을 지우면 처리 전으로 돌아옴
+ *  - 예전에 [정산서에 넣기]로 넣은 줄(settlement_doc_lines, line_id)은 그대로 두고, 빼면 처리 전이 됨. 새로 넣는 길은 없음
+ *  - 한 건을 계약사와 1~5차로 나눠 적을 수 있음 (2027-01-02 사용자: 기타 정산은 계약구조가 매번 바뀜). 단계마다 한 줄이고 chain_id 로 묶여 함께 고치고 지움
  *  - 정산서 출력에서 바로 적은 항목도 같은 목록에 보여 줌 (읽기만)
  *  - 배차 추가비(경유비·회차비 등)는 수송 정산에 이미 들어 있어 참고로만 보여 줌
  */
@@ -24,7 +25,7 @@ class ExtraController
     /** 정산서의 기타정산 시트에 나가는 칸 */
     private const SHEET = ['item_date' => 1, 'recipient' => 1, 'goods' => 1, 'remark' => 1];
 
-    /** ?ym : 그 달의 줄(rows), 달과 상관없이 정산서에 안 들어간 줄(wait), 그 달의 배차 추가비(dispatch) */
+    /** ?ym : 그 달의 줄(rows), 달과 상관없이 정산에 안 들어간 줄(wait), 그 달의 배차 추가비(dispatch) */
     public function index(Request $req): array
     {
         self::guard();
@@ -33,13 +34,14 @@ class ExtraController
         return ['ym' => $ym, 'rows' => $rows, 'wait' => $wait, 'dispatch' => $this->dispatchExtras($ym)];
     }
 
-    /** 정산 진행(Charges)도 씀. 권한은 부르는 쪽에서 확인 @return array{0:array,1:array} [그 달의 줄, 아직 정산서에 안 들어간 줄] */
-    public static function month(string $ym): array
+    /** 정산 진행(Charges)도 씀. 권한은 부르는 쪽에서 확인 @return array{0:array,1:array} [그 달의 줄, 아직 정산에 안 들어간 줄]. applied = 들어감, settled = 그 정산(예전에 정산서에 바로 넣은 것은 null) */
+    public static function month(string $ym, int $own = 0): array
     {
         $rows = $wait = [];
+        $used = array_filter(self::used(), fn($s) => $s['id'] !== $own);
         foreach (Db::all('SELECT e.*, l.id AS live, u.name AS created_name FROM settlement_extras e LEFT JOIN settlement_doc_lines l ON l.id = e.line_id LEFT JOIN users u ON u.id = e.created_by
             WHERE e.ym = ? OR l.id IS NULL ORDER BY e.ym DESC, e.id DESC', [$ym]) as $r) {
-            $v = ['id' => (int)$r['id'], 'src' => $r['fault_id'] !== null ? 'fault' : (($r['fixed_bill_id'] ?? null) !== null ? 'fixed' : 'extra'), 'fault_id' => $r['fault_id'] === null ? null : (int)$r['fault_id'], 'applied' => $r['live'] !== null, 'removed' => $r['line_id'] !== null && $r['live'] === null,
+            $v = ['id' => (int)$r['id'], 'src' => $r['fault_id'] !== null ? 'fault' : (($r['fixed_bill_id'] ?? null) !== null ? 'fixed' : 'extra'), 'fault_id' => $r['fault_id'] === null ? null : (int)$r['fault_id'], 'applied' => $r['live'] !== null || isset($used[$r['id']]), 'settled' => $used[$r['id']] ?? null, 'removed' => $r['line_id'] !== null && $r['live'] === null && !isset($used[$r['id']]),
                 'qty' => $r['qty'] === null ? null : (float)$r['qty'], 'unit_price' => $r['unit_price'] === null ? null : (float)$r['unit_price'], 'memo' => $r['memo'], 'created_name' => $r['created_name'],
                 'chain_id' => $r['chain_id'] === null ? null : (int)$r['chain_id'], 'tier' => $r['tier'] === null ? null : (int)$r['tier']] + array_intersect_key($r, self::SHEET) + self::line($r);
             if (!$v['applied']) {
@@ -50,9 +52,71 @@ class ExtraController
             }
         }
         foreach (Db::all('SELECT l.*, u.name AS created_name FROM settlement_doc_lines l LEFT JOIN users u ON u.id = l.created_by WHERE l.ym = ? AND NOT EXISTS (SELECT 1 FROM settlement_extras e WHERE e.line_id = l.id) ORDER BY l.id DESC', [$ym]) as $r) {
-            $rows[] = ['id' => null, 'src' => 'doc', 'fault_id' => null, 'applied' => true, 'removed' => false, 'qty' => null, 'unit_price' => null, 'memo' => null, 'created_name' => $r['created_name']] + self::line($r);
+            $rows[] = ['id' => null, 'src' => 'doc', 'fault_id' => null, 'applied' => true, 'settled' => null, 'removed' => false, 'qty' => null, 'unit_price' => null, 'memo' => null, 'created_name' => $r['created_name']] + self::line($r);
         }
         return [$rows, $wait];
+    }
+
+    /** 정산 검증의 기타 정산에 넣은 추가 정산 줄 => 그 정산 @return array<int,array{id:int,ym:string,status:string}> */
+    public static function used(): array
+    {
+        $out = [];
+        foreach (Db::all("SELECT r.data, s.id, s.ym, s.status FROM partner_settlement_rows r JOIN partner_settlements s ON s.id = r.settlement_id WHERE r.section = 'etc' AND r.data LIKE '%\"from_extras\"%'") as $r) {
+            foreach ((json_decode($r['data'], true) ?: [])['from_extras'] ?? [] as $n) {
+                $out[(int)$n] = ['id' => (int)$r['id'], 'ym' => $r['ym'], 'status' => $r['status']];
+            }
+        }
+        return $out;
+    }
+
+    /** 정산에 들어간 줄의 상태 @return array<int,string> id => in 정산서에 넣었거나 확정한 정산 / draft 확정 전 */
+    public static function done(): array
+    {
+        return array_fill_keys(array_map('intval', array_column(Db::all('SELECT e.id FROM settlement_extras e JOIN settlement_doc_lines l ON l.id = e.line_id'), 'id')), 'in')
+            + array_map(fn($s) => $s['status'] === 'confirmed' ? 'in' : 'draft', self::used());
+    }
+
+    /**
+     * 정산 검증에서 처리할 건. $own = 고치고 있는 정산: 거기 넣은 것도 함께(화면에서 빼면 다시 고를 수 있게). 한 건의 단계를 묶고, 단계를 안 적은 협력사 줄은 계약의 단계에 둠. 귀책은 고객사 줄과 협력사 줄이 한 건
+     * @return array<array{ids:int[],ym:string,customer:string,src:string,item:string,levels:array<array{tier:int,party_name:string,unit_price:?int}>,...}>
+     */
+    public static function pending(int $own = 0): array
+    {
+        $contracts = self::contracts();
+        $by = [];
+        foreach (array_reverse(self::month('', $own)[1]) as $e) {
+            $by[$e['chain_id'] !== null ? "c{$e['chain_id']}" : ($e['fault_id'] !== null ? "f{$e['fault_id']}|{$e['ym']}|{$e['item']}" : "e{$e['id']}")][] = $e;
+        }
+        return array_values(array_map(function (array $list) use ($contracts): array {
+            $e = $list[0];
+            $c = $contracts[$e['customer_name']] ?? null;
+            $qty = $e['qty'] ?? 1.0;
+            $sum = array_sum(array_column($list, 'amount'));
+            $levels = [0 => ['tier' => 0, 'party_name' => $c['contractor'] ?? '', 'unit_price' => null]]; // 고객사에 청구하지 않는 건은 계약사 단가가 비어 있음
+            foreach ($list as $x) {
+                $tier = $x['tier'] ?? ($x['party_role'] === 'customer' ? 0 : self::tierOf($c['tiers'] ?? [], $x['party_name']));
+                while ($tier && isset($levels[$tier]) && $tier < \App\Modules\Contract\ContractController::TIERS) {
+                    $tier++;
+                }
+                $levels[$tier] = ['tier' => $tier, 'party_name' => $x['party_name'], 'unit_price' => (int)abs($x['unit_price'] ?? $x['amount'])];
+            }
+            ksort($levels);
+            return ['ids' => array_column($list, 'id'), 'ym' => $e['ym'], 'customer' => $e['customer_name'], 'src' => $e['src'], 'item' => $e['item'], 'date' => $e['item_date'], 'recipient' => $e['recipient'], 'goods' => $e['goods'], 'remark' => $e['remark'], 'note' => $e['note'], 'memo' => $e['memo'], 'by' => $e['created_name'],
+                'qty' => $qty, 'sign' => $sum < 0 ? 'minus' : 'plus', 'levels' => array_values($levels)];
+        }, $by));
+    }
+
+    /** 계약에서 이 협력사가 맡은 단계. 없으면 1차 */
+    private static function tierOf(array $tiers, string $name): int
+    {
+        foreach ($tiers as $list) {
+            foreach ($list as $i => $n) {
+                if ($n !== null && Calc::plain($n) === Calc::plain($name)) {
+                    return $i + 1;
+                }
+            }
+        }
+        return 1;
     }
 
     public function meta(Request $req): array
@@ -110,38 +174,6 @@ class ExtraController
             }
         });
         return ['ok' => true];
-    }
-
-    /** 정산서에 넣기 {ids:[]}. 하나라도 이미 들어갔으면 모두 넣지 않음 */
-    public function apply(Request $req): array
-    {
-        self::guard();
-        $ids = $req->input()['ids'] ?? null;
-        $ids = is_array($ids) ? array_values(array_unique(array_filter(array_map('intval', array_filter($ids, 'is_scalar'))))) : [];
-        if (!$ids || count($ids) > 200) {
-            throw new HttpException(422, $ids ? '한 번에 200줄까지 넣을 수 있습니다.' : '정산서에 넣을 줄을 골라 주세요.');
-        }
-        sort($ids);
-        $list = [];
-        Db::transaction(function () use ($ids, &$list) {
-            $done = [];
-            foreach ($ids as $pick) {
-                if (isset($done[$pick])) {
-                    continue;
-                }
-                $mates = $this->mates($this->waiting($pick), false); // 하불 구조가 있으면 모든 단계를 함께. 정산서에서 한 단계만 지웠던 것은 그 단계만
-                array_push($list, ...$mates);
-                $done += array_flip(array_column($mates, 'id'));
-            }
-            foreach ($list as $r) {
-                $id = (int)$r['id'];
-                Closing::assertOpen($r['ym'], $r['customer_name']);
-                $line = Db::insert('settlement_doc_lines', array_intersect_key($r, array_flip(['ym', 'customer_name', 'party_name', 'party_role', 'section', 'item', 'amount', 'note'])) + ['created_by' => Auth::id()]);
-                Db::update('settlement_extras', ['line_id' => $line], $id);
-                Audit::log('settlement', 'extra', $id, 'apply', ['line_id' => $line, 'ym' => $r['ym'], 'amount' => $r['amount']]);
-            }
-        });
-        return ['count' => count(array_unique(array_map(fn($r) => $r['chain_id'] ?? 'r' . $r['id'], $list)))];
     }
 
     /** 정산서에서 빼기 */
@@ -375,19 +407,10 @@ class ExtraController
         return $first;
     }
 
-    /** 같은 건의 모든 단계 (잠금). $strict = 정산서에 이미 들어간 단계가 있으면 거절, 아니면 그 단계만 뺌 */
-    private function mates(array $r, bool $strict = true): array
+    /** 같은 건의 모든 단계 (잠금). 하나라도 이미 정산에 들어갔으면 거절 */
+    private function mates(array $r): array
     {
-        if ($r['chain_id'] === null) {
-            return [$r];
-        }
-        $list = [];
-        foreach (Db::all('SELECT * FROM settlement_extras WHERE chain_id = ? ORDER BY tier FOR UPDATE', [$r['chain_id']]) as $m) {
-            if ($strict || $m['line_id'] === null || !Db::value('SELECT id FROM settlement_doc_lines WHERE id = ?', [$m['line_id']])) {
-                $list[] = $this->waiting((int)$m['id']);
-            }
-        }
-        return $list;
+        return $r['chain_id'] === null ? [$r] : array_map(fn($m) => $this->waiting((int)$m['id']), Db::all('SELECT id FROM settlement_extras WHERE chain_id = ? ORDER BY tier FOR UPDATE', [$r['chain_id']]));
     }
 
     private function data(array $in, ?array $old = null): array
@@ -431,12 +454,15 @@ class ExtraController
         return $r;
     }
 
-    /** 아직 정산서에 없는 줄 */
+    /** 아직 정산에 없는 줄 */
     private function waiting(int $id): array
     {
         $r = $this->lock($id);
         if ($r['line_id'] !== null && Db::value('SELECT id FROM settlement_doc_lines WHERE id = ?', [$r['line_id']])) {
             throw new HttpException(409, '이미 정산서에 들어간 줄입니다. [정산서에서 빼기]를 먼저 눌러 주세요.');
+        }
+        if ($u = self::used()[$id] ?? null) {
+            throw new HttpException(409, (int)substr($u['ym'], 5) . '월 기타 정산에 넣은 건입니다. 정산 검증의 그 정산에서 먼저 빼 주세요.');
         }
         return $r;
     }

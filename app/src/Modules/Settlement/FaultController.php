@@ -13,10 +13,10 @@ use App\Modules\Quote\QuoteController;
 use App\Modules\Transport\DispatchController;
 
 /**
- * 정산운영 > 귀책 관리 (12-24 사용자)
+ * 정산운영 > 추가 정산 관리 > 귀책 (12-24 사용자, 2027-01-02 귀책 관리 메뉴를 추가 정산 관리로 합침)
  *  - 당사 귀책 배차는 배차에서 그대로 읽어 보여 줌(따로 등록하지 않음). 처리 내용을 적으면 그 배차에 이어진 건이 하나 생기고 목록에는 한 줄로만 나옴
  *  - 배차 운송비는 저장하지 않고 배차에서 읽음 → 수송 정산의 당사 귀책 비용과 늘 같고 두 번 더해지지 않음
- *  - 금액은 여기서 정하고, 정산서에는 추가 정산(ExtraController)을 거쳐 들어감
+ *  - 금액은 여기서 정하고, 추가 정산(ExtraController)으로 넘기면 정산 검증에서 기타 정산으로 처리함
  */
 class FaultController
 {
@@ -46,13 +46,16 @@ class FaultController
         $from = "$ym-01";
         $to = date('Y-m-d', strtotime("$from +1 month"));
         $on = 'COALESCE(DATE(d.load_at), f.occurred_on)';
-        $rows = $open = [];
-        foreach (Db::all("SELECT f.*, COALESCE(c.name, f.customer_name) AS customer, $on AS on_date, d.id AS d_id, d.dispatch_no, (" . self::FAULT . ") AS d_fault, d.purchase_amount + d.extra_purchase AS d_cost, u.name AS created_name,
-                (SELECT COUNT(*) FROM settlement_extras e WHERE e.fault_id = f.id) AS sent,
-                (SELECT COUNT(*) FROM settlement_extras e JOIN settlement_doc_lines l ON l.id = e.line_id WHERE e.fault_id = f.id) AS applied
+        $rows = $open = $sent = [];
+        $done = ExtraController::done();
+        foreach (Db::all('SELECT id, fault_id FROM settlement_extras WHERE fault_id IS NOT NULL') as $e) {
+            $sent[$e['fault_id']][] = $done[$e['id']] ?? 'out';
+        }
+        foreach (Db::all("SELECT f.*, COALESCE(c.name, f.customer_name) AS customer, $on AS on_date, d.id AS d_id, d.dispatch_no, (" . self::FAULT . ") AS d_fault, d.purchase_amount + d.extra_purchase AS d_cost, u.name AS created_name
             FROM fault_cases f LEFT JOIN customers c ON c.id = f.customer_id LEFT JOIN dispatches d ON d.id = f.dispatch_id LEFT JOIN users u ON u.id = f.created_by
             WHERE f.status = 'open' OR ($on >= ? AND $on < ?) ORDER BY on_date DESC, f.id DESC", [$from, $to]) as $r) {
-            $v = $me->view($r);
+            $states = $sent[$r['id']] ?? [];
+            $v = $me->view($r + ['sent' => count($states), 'applied' => count(array_diff($states, ['out'])), 'draft' => count(array_intersect($states, ['draft']))]);
             if ($r['status'] === 'open') {
                 $open[] = $v;
             }
@@ -153,7 +156,7 @@ class FaultController
         [$comp, $etc, $recover] = [(int)$r['comp_amount'], (int)$r['cost_amount'], (int)$r['recover_amount']];
         return ['id' => (int)$r['id'], 'dispatch_id' => $r['d_id'] === null ? null : (int)$r['d_id'], 'dispatch_no' => $r['dispatch_no'], 'dispatch_changed' => $r['dispatch_id'] !== null && !$linked,
             'on' => $r['on_date'], 'customer_id' => $r['customer_id'] === null ? null : (int)$r['customer_id'], 'customer' => $r['customer'], 'comp' => $comp, 'cost' => $etc, 'recover' => $recover, 'dispatch_cost' => $cost,
-            'burden' => FaultMath::burden($comp, $etc, $cost, $recover), 'sent' => (int)$r['sent'], 'applied' => (int)$r['applied'], 'version' => (int)$r['version'], 'created_name' => $r['created_name']]
+            'burden' => FaultMath::burden($comp, $etc, $cost, $recover), 'sent' => (int)$r['sent'], 'applied' => (int)$r['applied'], 'draft' => (int)($r['draft'] ?? 0), 'version' => (int)$r['version'], 'created_name' => $r['created_name']]
             + array_intersect_key($r, array_flip(['center', 'work', 'reason', 'detail', 'ref_no', 'fault_by', 'party_name', 'action', 'status']));
     }
 

@@ -51,6 +51,9 @@ class Documents
             }
             $seen = [];
             foreach ($levels as $i => $l) {
+                if ($l['level'] === 0 && isset($l['free'])) {
+                    continue; // 고객사에 청구하지 않고 협력사에만 주는 기타 정산: 고객사 정산서에 0원 줄을 만들지 않음
+                }
                 $plain = Calc::plain($l['name']);
                 if (isset($seen[$plain])) {
                     continue; // 한 업체가 두 단계를 맡으면 위 단계 하나로

@@ -15,7 +15,7 @@ use App\Modules\Core\Names;
 /**
  * 기타 정산을 파일 없이 적어서 만들기 (2027-01-02 사용자 "기타정산을 정산검증에서 만들수가 없는데").
  * 기타 정산은 계약구조가 매번 바뀌므로 줄마다 계약사와 1~5차, 단계별 단가를 data.chain 에 적음 [{level, name, unit, amount}]. 금액은 계약을 보지 않고 이 값 그대로(Calc::row).
- * 추가 정산 관리(settlement_extras)와는 따로: 여기서 만든 것은 정산 검증의 정산이라 확정하면 정산서와 손익에 들어감. 같은 건이 추가 정산에도 있으면 만들기 전에 물음
+ * 직원이 추가 정산 관리와 비품 구매에 적은 것을 담당자가 여기서 기타 정산으로 처리함 (2027-01-02 사용자). 어느 건인지 data.from_extras(추가 정산 줄 id들)·data.supply(비품 id)에 남겨 한 번만 들어가고, 확정하면 정산서와 손익에 들어감
  */
 final class EtcEntry
 {
@@ -36,7 +36,51 @@ final class EtcEntry
             }
         }
         ExtraController::ready();
-        return ['made' => $made, 'items' => $items, 'supplies' => self::supplies($ym, $customer, $made['id'] ?? 0), 'supply_line' => (bool)Db::value("SELECT id FROM settlement_doc_lines WHERE ym = ? AND customer_name = ? AND party_role = 'customer' AND item LIKE '%비품%' LIMIT 1", [$ym, $customer]), 'extras' => (int)Db::value("SELECT COUNT(DISTINCT COALESCE(chain_id, id)) FROM settlement_extras WHERE ym = ? AND customer_name = ? AND section = 'etc'", [$ym, $customer])];
+        return ['made' => $made, 'items' => $items, 'supplies' => self::supplies($ym, $customer, $made['id'] ?? 0), 'supply_line' => (bool)Db::value("SELECT id FROM settlement_doc_lines WHERE ym = ? AND customer_name = ? AND party_role = 'customer' AND item LIKE '%비품%' LIMIT 1", [$ym, $customer]), 'extras' => self::extras($ym, $customer, $made['id'] ?? 0),
+            'lines' => (int)Db::value('SELECT COUNT(DISTINCT COALESCE(e.chain_id, e.id)) FROM settlement_extras e JOIN settlement_doc_lines l ON l.id = e.line_id WHERE e.ym = ? AND e.customer_name = ?', [$ym, $customer])];
+    }
+
+    /** 직원이 적은 것 가운데 이 달 기타 정산으로 처리할 건을 모두 (정산 검증 목록) ?ym. older = 지난 달에 남은 추가 정산 */
+    public function waiting(Request $req): array
+    {
+        SettlementController::guard();
+        $ym = SettlementController::ym($req->query('ym'));
+        $items = $older = [];
+        if (Auth::can('contract.cost')) {
+            ExtraController::ready();
+            foreach (ExtraController::pending() as $e) {
+                if ($e['ym'] === $ym) {
+                    $items[] = ['customer' => $e['customer'], 'src' => $e['src'], 'on' => $e['date'], 'text' => $e['item'], 'sub' => implode(' · ', array_filter([$e['recipient'], $e['goods'], $e['note'], $e['memo']])), 'by' => $e['by'],
+                        'levels' => array_map(fn($l) => ['tier' => $l['tier'], 'name' => $l['party_name'], 'amount' => round($l['unit_price'] * $e['qty']) * ($e['sign'] === 'minus' ? -1 : 1)], array_values(array_filter($e['levels'], fn($l) => $l['unit_price'])))];
+                } elseif ($e['ym'] < $ym) {
+                    $older[$e['ym']] = ($older[$e['ym']] ?? 0) + 1;
+                }
+            }
+        }
+        if (Auth::can('supply.manage')) {
+            $used = self::usedSupplies();
+            $lines = array_flip(array_map([Calc::class, 'plain'], array_column(Db::all("SELECT DISTINCT customer_name FROM settlement_doc_lines WHERE ym = ? AND party_role = 'customer' AND item LIKE '%비품%'", [$ym]), 'customer_name')));
+            foreach (Charges::supplyRows($ym) as $r) {
+                if (!isset($used[$r['id']]) && !isset($lines[Calc::plain($r['customer'])])) { // 예전에 정산서에 비품구매로 적은 고객사는 뺌
+                    $won = $r['price'] === null ? null : (int)$r['price'] + (int)$r['shipping'];
+                    $items[] = ['customer' => $r['customer'], 'src' => 'supply', 'on' => $r['bought_on'], 'text' => $r['item'] . ($r['buy_qty'] === null ? '' : " {$r['buy_qty']}개"), 'sub' => (string)$r['center'], 'by' => null, 'levels' => $won === null ? [] : [['tier' => 0, 'name' => '', 'amount' => $won]]];
+                }
+            }
+        }
+        // 비품의 청구처 이름은 띄어쓰기가 다를 수 있어 정산의 고객사 이름으로 맞춤. 없는 이름이면 바로 처리할 수 없음
+        $known = [];
+        foreach (SettlementController::customers() as $n) {
+            $known[Calc::plain($n)] = $n;
+        }
+        $items = array_map(fn($x) => ['customer' => $known[Calc::plain($x['customer'])] ?? $x['customer'], 'ok' => isset($known[Calc::plain($x['customer'])])] + $x, $items);
+        ksort($older);
+        return ['ym' => $ym, 'items' => $items, 'older' => (object)$older];
+    }
+
+    /** 이 달 이 고객사의 추가 정산 가운데 아직 처리하지 않은 것. */
+    private static function extras(string $ym, string $customer, int $own): array
+    {
+        return array_values(array_filter(ExtraController::pending($own), fn($e) => $e['ym'] === $ym && Calc::plain($e['customer']) === Calc::plain($customer)));
     }
 
     /**
@@ -110,15 +154,49 @@ final class EtcEntry
                 }
             }
         }
+        $seen = [];
+        foreach ($rows as $i => $r) {
+            foreach ($r['data']['from_extras'] ?? [] as $n) {
+                if (isset($seen[$n])) {
+                    throw HttpException::validation(['items' => ($i + 1) . '번째 항목: 같은 추가 정산 건이 두 번 들어 있습니다.']);
+                }
+                $seen[$n] = true;
+            }
+        }
         if (empty($in['force']) && ($twice = self::twice($ym, $customer, array_column($rows, 'data')))) {
-            throw new HttpException(409, '추가 정산 관리에 내역과 금액이 같은 건이 있습니다: ' . implode(', ', array_slice($twice, 0, 5)) . '. 둘 다 두면 정산서에 두 번 들어갑니다.');
+            throw new HttpException(409, '직원이 추가 정산 관리에 적은 것과 내역·금액이 같은 항목을 따로 적었습니다: ' . implode(', ', array_slice($twice, 0, 5)) . '. 둘 다 처리하면 정산서에 두 번 들어갑니다.');
         }
         if (!$replace && self::mine($ym, $customer) && empty($in['force'])) {
             throw new HttpException(409, "같은 달 {$customer} 직접 적은 기타 정산이 이미 있습니다. 새로 고치면 그 정산에 이어 적을 수 있습니다.");
         }
-        $id = Db::transaction(fn() => $replace ? self::renew($replace, $ym, $customer, $rows)
-            : SettlementController::create(['ym' => $ym, 'category' => 'etc', 'partner_name' => '', 'customer_list' => $customer, 'file_name' => self::FILE], array_map(fn($i, $r) => [$i, 'etc', $customer, $r['data'], null], array_keys($rows), $rows)));
+        $id = Db::transaction(function () use ($seen, $replace, $ym, $customer, $rows) {
+            self::claim(array_keys($seen), $ym, $customer, $replace);
+            return $replace ? self::renew($replace, $ym, $customer, $rows) : SettlementController::create(['ym' => $ym, 'category' => 'etc', 'partner_name' => '', 'customer_list' => $customer, 'file_name' => self::FILE], array_map(fn($i, $r) => [$i, 'etc', $customer, $r['data'], null], array_keys($rows), $rows));
+        });
         return ['id' => $id, 'ids' => [$id]];
+    }
+
+    /** 가져온 추가 정산을 잠그고, 이 달 이 고객사의 것이며 다른 정산이나 정산서에 들어가지 않았는지 확인 */
+    private static function claim(array $ids, string $ym, string $customer, int $own): void
+    {
+        if (!$ids) {
+            return;
+        }
+        Auth::require('contract.cost');
+        $in = implode(',', array_map('intval', $ids));
+        $got = Db::all("SELECT e.id, e.ym, e.customer_name, e.item, e.chain_id, e.fault_id, l.id AS live FROM settlement_extras e LEFT JOIN settlement_doc_lines l ON l.id = e.line_id WHERE e.id IN ($in) FOR UPDATE");
+        $used = ExtraController::used();
+        if (count($got) < count($ids)) {
+            throw new HttpException(409, '가져온 추가 정산 가운데 직원이 지우거나 고친 건이 있습니다. 화면을 새로 고쳐 다시 가져와 주세요.');
+        }
+        foreach ($got as $e) {
+            if ($e['ym'] !== $ym || Calc::plain($e['customer_name']) !== Calc::plain($customer)) {
+                throw new HttpException(422, "\"{$e['item']}\"은(는) 이 달 이 고객사의 추가 정산이 아닙니다.");
+            }
+            if ($e['live'] !== null || (isset($used[$e['id']]) && $used[$e['id']]['id'] !== $own)) {
+                throw new HttpException(409, "\"{$e['item']}\"은(는) 이미 정산에 들어간 추가 정산입니다. 화면을 새로 고쳐 주세요.");
+            }
+        }
     }
 
     /** 한 건 확인 */
@@ -154,7 +232,10 @@ final class EtcEntry
             $label = $tier ? "{$tier}차 협력사" : '계약사';
             $name = (string)Input::str($l, 'party_name', 100);
             $unit = $num($l['unit_price'] ?? '');
-            if ($name === '' || !preg_match('/^\d{1,11}$/', $unit) || !(int)$unit) {
+            if (!$tier && $name !== '' && $unit === '') {
+                $unit = '0'; // 고객사에 청구하지 않고 협력사에만 주거나 빼는 건
+            }
+            if ($name === '' || !preg_match('/^\d{1,11}$/', $unit) || ($tier && !(int)$unit)) {
                 throw $bad($name === '' ? "{$label}를 적어 주세요. 없는 단계면 단가도 비워 주세요." : "{$label}의 단가를 적어 주세요. 정산하지 않는 단계면 업체도 비워 주세요.");
             }
             $name = (string)Names::partner($name, 'items', $tier ? '협력사' : '계약사', null, $tier ? $partners : $contractors);
@@ -162,24 +243,28 @@ final class EtcEntry
                 throw $bad("{$name}이(가) 두 단계에 있습니다.");
             }
             $seen[Calc::plain($name)] = true;
-            $chain[$tier] = ['level' => $tier, 'name' => $name, 'unit' => (int)$unit * $sign, 'amount' => round((float)$qty * (int)$unit) * $sign];
+            $chain[$tier] = ['level' => $tier, 'name' => $name, 'unit' => (int)$unit * $sign, 'amount' => round((float)$qty * (int)$unit) * $sign ?: 0];
         }
         ksort($chain);
-        if (!isset($chain[0])) {
-            throw $bad('계약사와 고객사 청구 단가를 적어 주세요. 고객사에 청구하지 않고 협력사에게만 주는 금액은 추가 정산 관리에서 등록합니다.');
+        if (!isset($chain[0]) || !array_filter(array_column($chain, 'unit'))) {
+            throw $bad('계약사와 단가를 적어 주세요. 고객사에 청구하지 않는 건은 계약사만 적고 계약사 단가를 비웁니다.');
         }
-        return $out + ((int)($x['supply'] ?? 0) > 0 ? ['supply' => (int)$x['supply']] : []) + ['qty' => (float)$qty, 'no_amount' => 1, 'chain' => array_values($chain)];
+        $from = array_values(array_unique(array_filter(array_map(fn($n) => is_scalar($n) ? (int)$n : 0, is_array($x['from_extras'] ?? null) ? $x['from_extras'] : []), fn($n) => $n > 0)));
+        return $out + ($from ? ['from_extras' => $from] : []) + ((int)($x['supply'] ?? 0) > 0 ? ['supply' => (int)$x['supply']] : []) + ['qty' => (float)$qty, 'no_amount' => 1, 'chain' => array_values($chain)];
     }
 
-    /** 추가 정산 관리에 같은 달, 같은 내역, 같은 금액으로 있는 것 @return string[] */
+    /** 가져오지 않고 직접 적은 항목 가운데, 추가 정산 관리에 같은 달, 같은 내역, 같은 금액으로 있는 것 @return string[] */
     private static function twice(string $ym, string $customer, array $items): array
     {
         ExtraController::ready();
         $there = [];
-        foreach (Db::all("SELECT item, amount FROM settlement_extras WHERE ym = ? AND customer_name = ? AND section = 'etc'", [$ym, $customer]) as $r) {
-            $there[Calc::squash($r['item']) . '|' . (int)round((float)$r['amount'])] = true;
+        $mine = array_flip(array_merge([], ...array_column($items, 'from_extras')));
+        foreach (Db::all('SELECT id, item, amount FROM settlement_extras WHERE ym = ? AND customer_name = ?', [$ym, $customer]) as $r) {
+            if (!isset($mine[$r['id']])) {
+                $there[Calc::squash($r['item']) . '|' . (int)round((float)$r['amount'])] = true;
+            }
         }
-        return array_values(array_unique(array_column(array_filter($items, fn($d) => array_filter($d['chain'], fn($l) => isset($there[Calc::squash($d['item']) . '|' . (int)$l['amount']]))), 'item')));
+        return array_values(array_unique(array_column(array_filter($items, fn($d) => empty($d['from_extras']) && array_filter($d['chain'], fn($l) => isset($there[Calc::squash($d['item']) . '|' . (int)$l['amount']]))), 'item')));
     }
 
     private static function renew(int $id, string $ym, string $customer, array $rows): int

@@ -50,7 +50,7 @@ class Charges
             $in = isset($lines[Calc::plain($r['customer'])]);
             $own = ['confirmed' => ['in', '정산에 넣고 확정함'], 'draft' => ['draft', '정산에 넣고 확정 전']][$used[$r['id']]['status'] ?? ''] ?? null;
             $add($r['customer'], ['src' => 'supply', 'on' => $r['bought_on'], 'text' => $r['item'] . ($r['buy_qty'] === null ? '' : " {$r['buy_qty']}개"), 'sub' => $r['center'], 'cnt' => 1,
-                'amount' => $r['price'] === null ? null : (int)$r['price'] + (int)$r['shipping'], 'state' => $own[0] ?? ($in ? 'in' : 'out'), 'say' => $own[1] ?? ($in ? '정산서에 비품구매 항목 있음' : '정산서에 비품구매 항목 없음')]);
+                'amount' => $r['price'] === null ? null : (int)$r['price'] + (int)$r['shipping'], 'state' => $own[0] ?? ($in ? 'in' : 'out'), 'say' => $own[1] ?? ($in ? '정산서에 비품구매 항목 있음' : '정산 검증에서 처리 전')]);
         }
     }
 
@@ -102,7 +102,7 @@ class Charges
         }
     }
 
-    /** 귀책 관리의 그 달 건. 정산서에 들어가는 금액은 추가 정산으로 넘기는 금액과 같음 @return array<int,true> 여기 보인 건 */
+    /** 귀책 관리의 그 달 건. 정산에 들어가는 금액은 추가 정산으로 넘기는 금액과 같음 @return array<int,true> 여기 보인 건 */
     private static function faults(string $ym, callable $add): array
     {
         $seen = [];
@@ -115,8 +115,9 @@ class Charges
                 $f['fault_by'] === 'unknown' => ['check', '귀책처 확인 중'],
                 !$lines => ['own', '고객사에 청구하지 않음'],
                 !$f['sent'] => ['out', '추가 정산으로 안 넘김'],
-                $f['applied'] < $f['sent'] => ['out', '정산서에 넣기 전'],
-                default => ['in', '정산서에 들어감'],
+                $f['applied'] < $f['sent'] => ['out', '정산 검증에서 처리 전'],
+                $f['draft'] > 0 => ['draft', '정산에 넣고 확정 전'],
+                default => ['in', '정산에 들어감'],
             };
             $who = FaultController::BY[$f['fault_by']] . ' 귀책' . ($f['fault_by'] === 'partner' && $f['party_name'] ? " ({$f['party_name']})" : '');
             $won = array_filter(['고객사 배상' => $f['comp'], ($f['fault_by'] === 'customer' ? '고객사 청구' : '협력사 청구') => $f['recover'], '처리 비용' => $f['cost'], '배차 운송비' => (int)$f['dispatch_cost']]);
@@ -128,12 +129,19 @@ class Charges
     /** 추가 정산 관리의 고객사 청구와 정산서에 직접 적은 항목. 위에서 보인 귀책은 다시 보이지 않음 */
     private static function extras(string $ym, array $faults, callable $add): void
     {
-        foreach (array_reverse(ExtraController::month($ym)[0]) as $e) {
-            if ($e['party_role'] !== 'customer' || isset($faults[$e['fault_id'] ?? 0])) {
+        $rows = array_reverse(ExtraController::month($ym)[0]);
+        $billed = array_flip(array_filter(array_map(fn($e) => $e['party_role'] === 'customer' ? $e['chain_id'] ?? null : null, $rows)));
+        foreach ($rows as $e) {
+            $pay = $e['party_role'] !== 'customer'; // 고객사에 청구하지 않고 협력사에만 주거나 빼는 건
+            if (isset($faults[$e['fault_id'] ?? 0]) || ($pay && ($e['src'] === 'doc' || $e['applied'] || isset($billed[$e['chain_id'] ?? 0])))) {
                 continue;
             }
-            $add($e['customer_name'], ['src' => 'extra', 'on' => null, 'text' => (Documents::FORM[$e['section']][0] ?? $e['section']) . " · {$e['item']}", 'sub' => $e['note'], 'cnt' => 1, 'amount' => (int)$e['amount'],
-                'state' => $e['applied'] ? 'in' : 'out', 'say' => $e['applied'] ? ($e['src'] === 'doc' ? '정산서에 직접 적음' : '정산서에 들어감') : ($e['removed'] ? '정산서에서 지워짐' : '정산서에 넣기 전')]);
+            [$state, $say] = match (true) {
+                !$e['applied'] => ['out', '정산 검증에서 처리 전'],
+                $e['settled'] !== null => $e['settled']['status'] === 'confirmed' ? ['in', '정산에 넣고 확정함'] : ['draft', '정산에 넣고 확정 전'],
+                default => ['in', $e['src'] === 'doc' ? '정산서에 직접 적음' : '정산서에 들어감'],
+            };
+            $add($e['customer_name'], ['src' => 'extra', 'on' => null, 'text' => (Documents::FORM[$e['section']][0] ?? $e['section']) . " · {$e['item']}", 'sub' => $e['note'], 'cnt' => 1, 'amount' => $pay ? null : (int)$e['amount'], 'parts' => (object)($pay ? ["협력사 지급 ({$e['party_name']})" => (int)$e['amount']] : []), 'state' => $state, 'say' => $say]);
         }
     }
 

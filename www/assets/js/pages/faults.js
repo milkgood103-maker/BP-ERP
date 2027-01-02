@@ -1,4 +1,4 @@
-// 정산운영 > 귀책 관리 (12-24 사용자). 당사 귀책 배차는 자동으로 보이고, 그 밖의 사고(오출고·파손·재고 차이 등)는 직접 등록
+// 정산운영 > 추가 정산 관리 > 귀책 (12-24 사용자, 2027-01-02 귀책 관리 메뉴를 합침). 당사 귀책 배차는 자동으로 보이고, 그 밖의 사고(오출고·파손·재고 차이 등)는 직접 등록
 import { combo } from '../combo.js';
 import { settleMonth } from '../settle-import.js';
 import { api, can, esc, fail, formData, icon, md, modal, options, showErrors, today, toast, won } from '../core.js';
@@ -72,7 +72,7 @@ export async function render(page, actions) {
     body.querySelectorAll('[data-i]').forEach(tr => { tr.onclick = () => detail(list[tr.dataset.i]); tr.onkeydown = e => { if (e.key === 'Enter') tr.onclick(); }; });
   }
   const pill = ([l, c]) => `<span class="pill ${c}">${l}</span>`;
-  const sentText = x => !x.sent ? '' : x.applied === x.sent ? '<span class="sub g">정산서에 넣음</span>' : '<span class="sub o">추가 정산 대기</span>';
+  const sentText = x => !x.sent ? '' : x.applied === x.sent ? `<span class="sub g">${x.draft ? '정산에 넣음 (확정 전)' : '정산에 넣음'}</span>` : '<span class="sub o">정산 검증에서 처리 전</span>';
   const table = list => `<div class="scroll-x"><table class="t sup-l"><thead><tr><th>상태</th><th>발생일</th><th>고객사</th><th>업무</th><th>사유 · 내용</th><th>귀책처</th><th class="r">고객사 배상</th><th class="r">처리 비용</th><th class="r">배차 운송비</th><th class="r">귀책처 청구</th><th class="r">당사 부담</th></tr></thead><tbody>
       ${list.map((x, i) => `<tr class="click" data-i="${i}" tabindex="0"><td><span class="stack">${pill(STATUS[x.status])}${sentText(x)}</span></td><td>${md(`${x.on} 00:00:00`)}</td><td><span class="stack"><b>${esc(x.customer)}</b><span class="sub">${esc(x.center || '')}</span></span></td><td>${esc(x.work)}</td>
         <td class="wrap"><b>${esc(x.reason)}</b><div class="sub">${esc(x.detail.length > 90 ? `${x.detail.slice(0, 90)}…` : x.detail)}</div>${x.ref_no ? `<div class="sub">${esc(x.ref_no)}</div>` : ''}${x.dispatch_changed ? '<div class="sub o">배차가 당사 귀책이 아닌 것으로 바뀌어 운송비를 뺐습니다</div>' : ''}</td>
@@ -108,7 +108,7 @@ export async function render(page, actions) {
     const withOld = (list, v) => v && !list.includes(v) ? [...list, v] : list, amount = v => v ? won(v) : '';
     const customers = x.customer_id && !meta.customers.some(c => c.id === x.customer_id) ? [...meta.customers, { id: x.customer_id, name: x.customer }] : meta.customers;
     const m = modal(x.id ? '귀책 고치기' : linked ? `${x.dispatch_no} 처리 내용` : '귀책 등록', `<form style="display:contents">
-      ${lock ? '<div class="notice">추가 정산으로 넘긴 건이라 고객사, 귀책처, 배상·청구 금액은 고칠 수 없습니다. 추가 정산 관리에서 이 건의 줄을 지우면 고칠 수 있습니다.</div>' : ''}
+      ${lock ? '<div class="notice">추가 정산으로 넘긴 건이라 고객사, 귀책처, 배상·청구 금액은 고칠 수 없습니다. 추가 정산 목록에서 이 건의 줄을 지우면 고칠 수 있습니다.</div>' : ''}
       <div class="grid g3"><label class="field">발생일<input type="date" class="inp" name="occurred_on" max="${today()}" value="${esc(x.on || today())}"${dis(linked)}></label>
         <label class="field">고객사<select class="inp" name="customer_id"${dis(linked || lock)}>${options(customers, x.customer_id, { empty: '선택' })}</select></label>
         <label class="field">센터<select class="inp" name="center">${options(named(withOld(meta.centers, x.center)), x.center, { empty: '선택 안 함' })}</select></label>
@@ -174,7 +174,7 @@ export async function render(page, actions) {
     { footer: '<button type="button" class="btn" data-close>닫기</button><button type="button" class="btn primary" data-ok>넘기기</button>' });
     const c = m.el.querySelector('[name=contractor]');
     if (c) combo(c, { placeholder: '계약사 이름을 적어 찾기' });
-    submit(m, async fm => { await api(`/settlement-extras/fault/${x.id}`, { method: 'POST', body: formData(fm) }); m.close(); await again('추가 정산에 넘겼습니다. 추가 정산 관리에서 정산서에 넣어 주세요.'); });
+    submit(m, async fm => { await api(`/settlement-extras/fault/${x.id}`, { method: 'POST', body: formData(fm) }); m.close(); await again('추가 정산에 넘겼습니다. 정산 검증에서 기타 정산으로 처리하면 정산서에 들어갑니다.'); });
   }
 
   function excel() {
@@ -183,7 +183,7 @@ export async function render(page, actions) {
     const c = v => ({ v, s: 'cell' }), n = v => ({ v, s: 'num' });
     const rows = [['상태', '발생일', '고객사', '센터', '업무', '사유', '내용', '번호', '귀책처', '협력사', '고객사 배상', '처리 비용', '배차 운송비', '귀책처 청구', '당사 부담', '조치'].map(v => ({ v, s: 'head' })),
       ...list.map(x => [c(STATUS[x.status][0]), c(x.on), c(x.customer), c(x.center), c(x.work), c(x.reason), c(x.detail), c(x.ref_no), c(BY[x.fault_by][0]), c(x.party_name), n(x.comp), n(x.cost), n(x.dispatch_cost), n(x.recover), n(x.burden), c(x.action)])];
-    download(makeStyledXlsx(rows, { sheet: '귀책 관리', widths: [14, 12, 16, 16, 11, 16, 40, 18, 9, 16, 13, 13, 13, 13, 13, 30], landscape: true }), `귀책관리_${f.tab === 'open' ? `처리중_${today()}` : f.ym}.xlsx`);
+    download(makeStyledXlsx(rows, { sheet: '귀책', widths: [14, 12, 16, 16, 11, 16, 40, 18, 9, 16, 13, 13, 13, 13, 13, 30], landscape: true }), `귀책_${f.tab === 'open' ? `처리중_${today()}` : f.ym}.xlsx`);
   }
   await load();
 }

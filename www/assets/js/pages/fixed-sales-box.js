@@ -4,7 +4,7 @@ import { amountOf, fromCosts, isBlank, sendState, sumSales } from '../fixed-sale
 import { ymText } from './faults.js';
 import { comma, liveComma } from './quotes.js';
 
-const STATE = { wait: '고객사 정산서로 넘기기 전입니다.', stale: '넘긴 뒤 금액이 바뀌었습니다. 다시 넘겨 주세요.', sent: '추가 정산으로 넘겼습니다. 추가 정산 관리에서 [정산서에 넣기]를 눌러야 고객사 정산서와 손익에 들어갑니다.', done: '고객사 정산서에 넣었습니다.' };
+const STATE = { wait: '고객사 정산서로 넘기기 전입니다.', stale: '넘긴 뒤 금액이 바뀌었습니다. 다시 넘겨 주세요.', sent: '추가 정산으로 넘겼습니다. 담당자가 정산 검증에서 기타 정산으로 처리하면 고객사 정산서와 손익에 들어갑니다.', done: '고객사 정산에 넣었습니다.' };
 
 /** @param o {b, edit, auto 새 달이면 지난 매출을 미리 채움, costs() 매입 품목, supply() 매입 공급가, changed(), send()} */
 export function salesBox(el, o) {

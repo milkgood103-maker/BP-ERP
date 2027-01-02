@@ -39,4 +39,8 @@ check('계산하는 날수', [StockMoves::days('2026-11', '2026-12-05'), StockMo
 $calc = Calc::settle(Calc::row('etc', ['item' => '야간 작업비', 'qty' => 2, 'no_amount' => 1, 'chain' => [['level' => 0, 'name' => '가', 'unit' => 500, 'amount' => 1000], ['level' => 2, 'name' => '나', 'unit' => 400, 'amount' => 800]]], null, null, fn() => null), null);
 check('직접 적은 기타 정산: 계약 없이 적은 하불 구조 그대로', [$calc['issues'], $calc['settled'], array_column($calc['levels'], 'amount', 'level')], [[], 1000, [0 => 1000, 2 => 800]]);
 
+$only = Calc::settle(Calc::row('etc', ['item' => '공제', 'qty' => 1, 'no_amount' => 1, 'chain' => [['level' => 0, 'name' => '가', 'unit' => 0, 'amount' => 0], ['level' => 1, 'name' => '나', 'unit' => -500, 'amount' => -500]]], null, null, fn() => null), null);
+$docs = App\Modules\Settlement\Documents::collect([['id' => 1, 'settlement_id' => 1, 'section' => 'etc', 'customer_name' => '고객', 'partner_name' => '', 'order_no' => null, 'resolve_as' => null, 'data' => ['item' => '공제', 'qty' => 1, 'chain' => [1]], 'calc' => ['v' => 1] + $only]])['docs'];
+check('고객사에 청구하지 않는 기타 정산은 협력사 정산서에만', array_map(fn($d) => [$d['role'], $d['party'], $d['rows'][0]['amount']], array_values($docs)), [['partner', '나', -500.0]]);
+
 exit($fail ? 1 : 0);

@@ -104,8 +104,24 @@ async function list(page, actions) {
   const months = [...new Set([ym, thisMonth(), lastMonth(), ...r.months])].sort().reverse();
   actions.innerHTML = `<select class="inp" data-ym aria-label="정산월" style="width:auto">${months.map(m => `<option value="${m}"${m === ym ? ' selected' : ''}>${ymText(m)}</option>`).join('')}</select>
     ${can('settle.edit') ? `<a class="btn primary" href="#/partner-settlements/new" style="text-decoration:none;color:#fff">${icon.plus}정산 만들기</a>` : ''}`;
-  actions.querySelector('[data-ym]').onchange = async e => { ym = e.target.value; try { r = await api('/partner-settlements', { query: { ym } }); draw(); loadBoard(); } catch (err) { fail(err); } };
-  let found = null, cat = '', board = { ym: '', map: new Map() };
+  actions.querySelector('[data-ym]').onchange = async e => { ym = e.target.value; try { r = await api('/partner-settlements', { query: { ym } }); draw(); loadBoard(); loadWait(); } catch (err) { fail(err); } };
+  let found = null, cat = '', board = { ym: '', map: new Map() }, wait = null;
+  /** 직원이 추가 정산 관리와 비품 구매에 적은 것 가운데 아직 처리하지 않은 것. 담당자가 기타 정산으로 처리 (2027-01-02 사용자) */
+  const loadWait = async () => { const at = ym; try { const w = await api('/partner-settlements/etc-waiting', { query: { ym: at } }); if (at !== ym || !page.isConnected) return; wait = w; const el = page.querySelector('[data-wait]'); if (el) { el.innerHTML = waitCard(); bindWait(); } } catch (e) { fail(e); } };
+  const bindWait = () => page.querySelectorAll('[data-older]').forEach(b => { b.onclick = () => { const s = actions.querySelector('[data-ym]'), m = b.dataset.older; if (![...s.options].some(o => o.value === m)) s.add(new Option(ymText(m), m)); s.value = m; s.onchange({ target: s }); }; });
+  function waitCard() {
+    if (!wait || wait.ym !== ym) return '';
+    const by = new Map(), older = Object.entries(wait.older);
+    for (const x of wait.items) by.has(x.customer) ? by.get(x.customer).push(x) : by.set(x.customer, [x]);
+    if (!by.size && !older.length) return '';
+    const from = { supply: '비품 구매', fault: '귀책', fixed: '고정비' };
+    return `<section class="card"><div class="card-h"><h2>기타 정산으로 처리할 건</h2><span class="sub">직원이 추가 정산 관리와 비품 구매에 적은 것입니다${wait.items.length ? ` · ${ymText(ym)} ${won(wait.items.length)}건` : ''}</span></div>
+      ${older.length ? `<div class="card-b"><div class="notice"><div>지난 달에 처리하지 않은 추가 정산이 있습니다. ${older.map(([m, n]) => `<button type="button" class="btn sm" data-older="${m}">${ymText(m)} ${won(n)}건</button>`).join(' ')}</div></div></div>` : ''}
+      ${by.size ? `<div class="scroll-x"><table class="t"><thead><tr><th>고객사</th><th>출처</th><th>날짜</th><th>내역</th><th class="r">고객사 청구</th><th>협력사 지급</th>${can('settle.edit') ? '<th></th>' : ''}</tr></thead><tbody>${[...by].sort((a, b) => a[0].localeCompare(b[0], 'ko')).map(([c, l]) => l.map((x, i) => {
+        const top = x.levels.find(v => !v.tier);
+        return `<tr>${i ? '' : `<td rowspan="${l.length}"><b>${esc(c)}</b><div class="sub">${l.length}건</div></td>`}<td>${from[x.src] || '추가 정산'}</td><td>${x.on ? esc(x.on.slice(5).replace('-', '/')) : '—'}</td><td class="wrap" style="min-width:180px"><b>${esc(x.text)}</b>${[x.sub, x.by && `적은 사람 ${x.by}`].filter(Boolean).map(v => `<div class="sub">${esc(v)}</div>`).join('')}</td><td class="r">${top ? `<b>${won(top.amount)}</b>` : x.levels.length ? '—' : '<span class="tag o">금액 없음</span>'}</td><td>${x.levels.filter(v => v.tier).map(v => `<div>${esc(v.name)} ${won(v.amount)}</div>`).join('') || '—'}</td>${can('settle.edit') && !i ? `<td rowspan="${l.length}">${x.ok ? `<a class="btn sm primary" style="color:#fff;text-decoration:none" href="${esc(newHref(c, 'etc'))}">기타 정산으로 처리</a>` : '<span class="sub">등록된 고객사 이름이 아닙니다</span>'}</td>` : ''}</tr>`;
+      }).join('')).join('')}</tbody></table></div>` : ''}</section>`;
+  }
   /** 고객사마다 청구 건·귀책과 마감 (12-31 사용자). 정산 진행의 것을 읽어 오므로 목록을 먼저 보이고 나중에 붙임 */
   const loadBoard = async () => { const at = ym; try { const [b, w] = await Promise.all([api('/settlement-progress', { query: { ym: at } }), api('/settlement-docs/pending', { query: { ym: at, done: 1 } })]); for (const x of w.items) b.items.find(c => c.customer === x.customer)?.charges.push(billItem(x)); if (at === ym && page.isConnected && page.querySelector('.ps-plans')) { board = { ym: at, map: new Map(b.items.map(c => [c.customer, c])) }; const el = page.querySelector('.ps-plans'), was = el.open; el.outerHTML = planCard(); page.querySelector('.ps-plans').open = was; } } catch { /* 목록은 그대로 */ } };
   const search = async () => { found = listFind.q ? await api('/partner-settlements/search', { query: listFind }) : null; };
@@ -148,7 +164,7 @@ async function list(page, actions) {
     const items = r.items.filter(s => !cat || catsOf(s).includes(cat)), sum = f => items.reduce((a, s) => a + f(s.summary), 0), open = items.filter(s => s.status !== 'confirmed').length;
     const shown = STAGES.filter((_, l) => l < 5 || items.some(x => x.summary.stages.some(g => g.level === l))); // 5차 열은 5차가 있는 정산이 있을 때만
     const top = m => m.stages.filter(x => x.level === 0), gain = sum(m => top(m).reduce((a, x) => a + (x.gain ?? x.supply), 0)), bill = sum(m => m.settled_total.supply);
-    page.innerHTML = searchCard() + planCard() + (r.items.length ? `${cats.length > 1 ? `<div class="seg" role="group" aria-label="정산 카테고리" style="align-self:flex-start">${['', ...cats].map(k => `<button type="button" data-cat="${k}" aria-pressed="${cat === k}">${k ? esc(r.sections[k]) : '전체'}</button>`).join('')}</div>` : ''}
+    page.innerHTML = searchCard() + `<div data-wait style="display:contents">${waitCard()}</div>` + planCard() + (r.items.length ? `${cats.length > 1 ? `<div class="seg" role="group" aria-label="정산 카테고리" style="align-self:flex-start">${['', ...cats].map(k => `<button type="button" data-cat="${k}" aria-pressed="${cat === k}">${k ? esc(r.sections[k]) : '전체'}</button>`).join('')}</div>` : ''}
       <section class="kpis" aria-label="정산 요약">
         <div class="kpi"><span class="l">고객사 청구</span><span class="v">${won(bill)}<small> 원</small></span><span class="sub">공급가 · 정산 ${items.length}건</span></div>
         <div class="kpi"><span class="l">계약사 손익</span><span class="v">${won(gain)}<small> 원</small></span><span class="sub">고객사 청구에서 바로 아래 협력사 지급액을 뺀 금액${bill ? ` · ${(gain / bill * 100).toFixed(1)}%` : ''}</span></div>
@@ -163,14 +179,14 @@ async function list(page, actions) {
         <div class="sub" style="padding:12px 16px;border-top:1px solid var(--line)">단계마다 받는 금액(공급가)과, 다음 단계에 주고 남는 손익입니다. "—"는 계약에 없거나 동급이라 일하지 않은 단계입니다. 확인할 주문과 제외한 주문은 금액에 들어 있지 않습니다.</div></section>`
       : `<section class="card"><div class="empty">${ymText(r.ym)}에 만든 정산이 없습니다.${can('settle.edit') ? ' 위 [정산 만들기]를 눌러 카테고리를 정하고 정산서를 등록하세요.' : ''}</div></section>`);
     page.querySelectorAll('[data-cat]').forEach(b => { b.onclick = () => { cat = b.dataset.cat; draw(); }; });
-    bindSearch();
+    bindSearch(); bindWait();
     page.querySelectorAll('[data-del]').forEach(b => { b.onclick = async e => {
       e.stopPropagation();
       const s = r.items.find(x => x.id === Number(b.dataset.del));
       if (!confirm(`${s.customer_list} ${ymText(s.ym)} ${catText(s)} 정산(주문 ${won(s.summary.orders)}건)을 삭제할까요? 처리한 내용도 함께 지워지며 되돌릴 수 없습니다.${s.original ? ' 보관한 원본 파일은 남습니다.' : ''}`)) return;
       b.disabled = true;
       try { await api(`/partner-settlements/${s.id}`, { method: 'DELETE' }); toast('삭제했습니다.'); } catch (err) { fail(err); }
-      try { r = await api('/partner-settlements', { query: { ym } }); draw(); } catch (err) { fail(err); }
+      try { r = await api('/partner-settlements', { query: { ym } }); draw(); loadWait(); } catch (err) { fail(err); }
     }; });
     page.querySelectorAll('[data-id]').forEach(tr => {
       tr.onclick = () => { location.hash = `#/partner-settlements/${tr.dataset.id}`; };
@@ -178,7 +194,7 @@ async function list(page, actions) {
     });
   }
   if (listFind.q) await search();
-  draw(); loadBoard();
+  draw(); loadBoard(); loadWait();
 }
 /** 목록 한 칸: 업체마다 받는 금액과 손익. 마지막 단계는 다음에 줄 곳이 없어 지급액만 */
 const stageCell = list => !list.length ? '<td class="r"><span class="sub">—</span></td>' : `<td class="r">${list.map(x => `<span class="sub">${esc(x.name)}</span><div><b>${won(x.supply)}</b></div><span class="sub${x.gain < 0 ? ' o' : ''}">${x.gain == null ? (x.level ? '지급액' : '하불 없음') : `손익 ${won(x.gain)}${x.supply ? `<br>${(x.gain / x.supply * 100).toFixed(1)}%` : ''}`}</span>`).join('<br>')}</td>`;

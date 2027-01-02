@@ -31,6 +31,7 @@ $router->add('GET', "$s/bills", [BillSource::class, 'preview'], 'settle.edit');
 $router->add('POST', "$s/bills", [BillSource::class, 'store'], 'settle.edit');
 // 기타 정산을 파일 없이 적어서 만들기
 $router->add('GET', "$s/etc", [EtcEntry::class, 'show'], 'settle.edit');
+$router->add('GET', "$s/etc-waiting", [EtcEntry::class, 'waiting'], 'settle.view');
 $router->add('POST', "$s/etc", [EtcEntry::class, 'store'], 'settle.edit');
 // 입출고비 자료로 보관료 계산 (올릴 파일이 없음)
 $router->add('GET', "$s/stock-moves", [StockMoves::class, 'preview'], 'settle.edit');
@@ -111,7 +112,6 @@ $e = '/settlement-extras';
 $router->add('GET', $e, [ExtraController::class, 'index'], 'settle.view');
 $router->add('GET', "$e/meta", [ExtraController::class, 'meta'], 'settle.view');
 $router->add('POST', $e, [ExtraController::class, 'store'], 'settle.edit');
-$router->add('POST', "$e/apply", [ExtraController::class, 'apply'], 'settle.edit');
 $router->add('POST', "$e/fault/{id}", [ExtraController::class, 'fromFault'], 'settle.edit');
 $router->add('PUT', "$e/{id}", [ExtraController::class, 'update'], 'settle.edit');
 $router->add('DELETE', "$e/{id}", [ExtraController::class, 'destroy'], 'settle.edit');

@@ -20,7 +20,7 @@ export function fromCosts(costs, skipOut = false) {
   }
   return [...out.values()];
 }
-/** 넘긴 금액이 지금과 같은지: '' 청구할 것 없음 / wait 넘기기 전 / stale 넘긴 뒤 바뀜 / sent 정산서에 넣기 전 / done 모두 정산서에 넣음 */
+/** 넘긴 금액이 지금과 같은지: '' 청구할 것 없음 / wait 넘기기 전 / stale 넘긴 뒤 바뀜 / sent 정산 검증에서 처리 전 / done 모두 정산에 넣음 */
 export function sendState(won, sent) {
   if (!sent.n) return won ? 'wait' : '';
   return won !== sent.won ? 'stale' : sent.live === sent.n ? 'done' : 'sent';

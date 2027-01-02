@@ -56,7 +56,7 @@ export async function render(page, actions) {
   /* 파레트는 업체 아래에 보관료·출고비·입고/반품비로 나눠 보여 줌 (12-31 사용자). 위 업체 금액의 안쪽이라 합계에 다시 더하지 않음 */
   const feeRows = (x, i) => x.id ? Object.keys(FEE_NAME).filter(k => x.fees[k] || x.last_fees[k]).map(k => { const f = x.fees[k], was = x.last_fees[k]; return `<tr class="click" data-i="${i}" style="background:#FAFBFC"><td style="padding-left:34px"><span class="sub">└</span> ${FEE_NAME[k]}</td><td></td><td class="r"><span class="sub">${esc(f?.memo || '')}</span></td><td class="r">${f ? won(f.won) : '<span class="sub">—</span>'}</td><td></td>${r.can_sale ? '<td></td><td></td>' : ''}<td class="r">${was ? diff((f?.won || 0) - was.won) : '<span class="sub">지난달 없음</span>'}</td><td></td><td></td><td></td></tr>`; }).join('') : '';
   /* 매출과 손익 (1-2 사용자). 넘긴 상태는 할 일이 남았을 때만 적음 */
-  const SALE = { wait: '넘기기 전', sent: '정산서에 넣기 전' }, gainOf = v => `<span style="color:var(--${v < 0 ? 'orange' : 'green'})">${v < 0 ? '−' : ''}${won(Math.abs(v))}</span>`;
+  const SALE = { wait: '넘기기 전', sent: '처리 전' }, gainOf = v => `<span style="color:var(--${v < 0 ? 'orange' : 'green'})">${v < 0 ? '−' : ''}${won(Math.abs(v))}</span>`;
   const saleCells = x => !r.can_sale ? '' : x.sale?.won || x.sale?.state ? `<td class="r"><b>${won(x.sale.won)}</b>${SALE[x.sale.state] ? `<div class="sub o">${SALE[x.sale.state]}</div>` : ''}</td><td class="r">${gainOf(x.sale.won - x.supply)}</td>` : `<td class="r"><span class="sub">—</span></td><td class="r">${x.id ? gainOf(-x.supply) : ''}</td>`;
   function month() {
     const has = r.items.filter(x => x.id), sum = f => has.reduce((a, x) => a + f(x), 0), supply = sum(x => x.supply);

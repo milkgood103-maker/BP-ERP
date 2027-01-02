@@ -14,7 +14,7 @@ use App\Modules\Core\Names;
 /**
  * 고정비의 매출(고객사 청구)과 지급 주체 (1-2 사용자).
  *  - 매입은 업체 정산서(fixed_cost_lines), 매출은 그 비용을 고객사에 청구하는 줄(fixed_cost_sales). 파레트 출고의 전표비(FixedMoves)도 매출에 더해 보여 줌
- *  - 손익에는 여기 금액이 바로 들어가지 않음: 추가 정산으로 넘겨 정산서에 넣을 때 한 번만 매출이 됨 (매입은 확정한 고정비로 한 번)
+ *  - 손익에는 여기 금액이 바로 들어가지 않음: 추가 정산으로 넘긴 것을 정산 검증에서 기타 정산으로 처리하고 확정할 때 한 번만 매출이 됨 (매입은 확정한 고정비로 한 번)
  *  - 매출은 매입을 확정하거나 지급한 뒤에도 고칠 수 있음. 금액은 계약 조회 권한이 있는 직원만 봄
  */
 class FixedSales
@@ -117,9 +117,9 @@ class FixedSales
     /** 넘긴 줄 지우기. $sale 1 = 매출 표, 0 = 파레트 전표비. 정산서에 들어간 것이 있거나 그 고객사를 마감했으면 거절 */
     public static function clear(int $bill, int $sale): void
     {
-        $list = Db::all('SELECT e.ym, e.customer_name, l.id AS live FROM settlement_extras e LEFT JOIN settlement_doc_lines l ON l.id = e.line_id WHERE e.fixed_bill_id = ? AND e.fixed_sale = ?', [$bill, $sale]);
-        if (array_filter(array_column($list, 'live'))) {
-            throw new HttpException(409, '이미 고객사 정산서에 들어간 ' . ($sale ? '고정비 매출이' : '전표비가') . ' 있습니다. 추가 정산 관리에서 [정산서에서 빼기]를 먼저 눌러 주세요.');
+        $list = Db::all('SELECT id, ym, customer_name FROM settlement_extras WHERE fixed_bill_id = ? AND fixed_sale = ? FOR UPDATE', [$bill, $sale]);
+        if ($list && array_intersect_key(ExtraController::done(), array_column($list, null, 'id'))) {
+            throw new HttpException(409, '이미 고객사 정산에 들어간 ' . ($sale ? '고정비 매출이' : '전표비가') . ' 있습니다. 정산 검증의 기타 정산에서 빼거나, 예전에 정산서에 넣은 것이면 추가 정산 관리에서 [정산서에서 빼기]를 먼저 눌러 주세요.');
         }
         if ($list) {
             Closing::assertOpen($list[0]['ym'], ...array_values(array_unique(array_column($list, 'customer_name'))));
@@ -127,13 +127,14 @@ class FixedSales
         Db::query('DELETE FROM settlement_extras WHERE fixed_bill_id = ? AND fixed_sale = ?', [$bill, $sale]);
     }
 
-    /** @return array{n:int,won:int,live:int} 넘긴 줄 수, 금액, 그 가운데 정산서에 넣은 줄 수 */
+    /** @return array{n:int,won:int,live:int} 넘긴 줄 수, 금액, 그 가운데 정산에 넣은 줄 수 */
     public static function sent(int $bill, int $sale): array
     {
-        return array_map('intval', Db::one('SELECT COUNT(*) AS n, COALESCE(SUM(e.amount), 0) AS won, COUNT(l.id) AS live FROM settlement_extras e LEFT JOIN settlement_doc_lines l ON l.id = e.line_id WHERE e.fixed_bill_id = ? AND e.fixed_sale = ?', [$bill, $sale]));
+        $won = array_column(Db::all('SELECT id, amount FROM settlement_extras WHERE fixed_bill_id = ? AND fixed_sale = ?', [$bill, $sale]), 'amount', 'id');
+        return ['n' => count($won), 'won' => (int)array_sum($won), 'live' => $won ? count(array_intersect_key($won, ExtraController::done())) : 0];
     }
 
-    /** 고정비마다 매출 합계와 넘긴 상태 @return array<int, array{won:int, state:string}> state: '' 매출 없음 / wait 넘기기 전 / sent 정산서에 넣기 전 / done 정산서에 넣음 */
+    /** 고정비마다 매출 합계와 넘긴 상태 @return array<int, array{won:int, state:string}> state: '' 매출 없음 / wait 넘기기 전 / sent 정산 검증에서 처리 전 / done 정산에 넣음 */
     public static function totals(array $ids): array
     {
         if (!$ids || !Auth::can('contract.view')) {
@@ -148,8 +149,11 @@ class FixedSales
             $out[$id] += $won;
         }
         $sent = [];
-        foreach (Db::all("SELECT e.fixed_bill_id AS id, SUM(e.amount) AS won, COALESCE(SUM(IF(l.id IS NULL, 0, e.amount)), 0) AS live FROM settlement_extras e LEFT JOIN settlement_doc_lines l ON l.id = e.line_id WHERE e.fixed_bill_id IN ($in) GROUP BY e.fixed_bill_id") as $r) {
-            $sent[(int)$r['id']] = [(int)$r['won'], (int)$r['live']];
+        $done = ExtraController::done();
+        foreach (Db::all("SELECT id, fixed_bill_id, amount FROM settlement_extras WHERE fixed_bill_id IN ($in)") as $r) {
+            $x = &$sent[(int)$r['fixed_bill_id']];
+            $x = [($x[0] ?? 0) + (int)$r['amount'], ($x[1] ?? 0) + (isset($done[$r['id']]) ? (int)$r['amount'] : 0)];
+            unset($x);
         }
         return array_combine($ids, array_map(function ($id) use ($out, $sent) {
             [$won, [$got, $live]] = [$out[$id], $sent[$id] ?? [0, 0]];

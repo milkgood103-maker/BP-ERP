@@ -3,7 +3,7 @@
 import { esc, won } from './core.js';
 
 /** 출처 → [이름, 여는 메뉴] */
-const SRC = { supply: ['비품 구매', 'supplies'], trip: ['수송 정산', 'settlement'], bill: ['청구데이터', 'carrier-bills'], fault: ['귀책', 'faults'], extra: ['추가 정산', 'settlement-extras'] };
+const SRC = { supply: ['비품 구매', 'supplies'], trip: ['수송 정산', 'settlement'], bill: ['청구데이터', 'carrier-bills'], fault: ['귀책', 'settlement-extras/faults'], extra: ['추가 정산', 'settlement-extras'] };
 const TONE = { in: 'green', draft: 'navy', out: 'orange', check: 'orange', own: '' };
 const CAT = { parcel: '택배비', return: '반품비', transport: '운송비' };
 /** 아직 정산서에 안 들어갔거나 정해야 하는 것 */

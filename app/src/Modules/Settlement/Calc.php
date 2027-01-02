@@ -981,7 +981,7 @@ class Calc
             $out['region'] = $row['region'] ?? self::region($row['address'] ?? null);
         }
         if ($section === 'etc' && !empty($row['chain'])) { // 직접 적은 기타 정산: 건마다 정한 하불 구조와 단가 그대로, 계약은 보지 않음 (2027-01-02 사용자)
-            $out['levels'] = array_map(fn($l) => ['level' => (int)$l['level'], 'name' => $l['name'], 'amount' => (float)$l['amount'], 'known' => null, 'unit' => (float)$l['unit'], 'rate' => null], $row['chain']);
+            $out['levels'] = array_map(fn($l) => ['level' => (int)$l['level'], 'name' => $l['name'], 'amount' => (float)$l['amount'], 'known' => null, 'unit' => (float)$l['unit'], 'rate' => null] + ($l['unit'] ? [] : ['free' => 1]), $row['chain']);
             $out['expected'] = $out['levels'][0]['amount'];
             return $out;
         }

@@ -1160,6 +1160,8 @@ class SettlementController
                 $s['cod'] += (float)($r['data']->cod ?? 0);
                 if (isset($levels[$i + 1])) {
                     $s['gain'] = ($s['gain'] ?? 0) + $l['amount'] - $levels[$i + 1]['amount'];
+                } elseif ($i === 0 && !empty($r['data']->chain)) { // 협력사 없이 청구만 하는 기타 정산은 모두 계약사 손익
+                    $s['gain'] = ($s['gain'] ?? 0) + $l['amount'];
                 }
                 unset($s);
             }

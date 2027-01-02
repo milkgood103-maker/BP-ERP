@@ -155,7 +155,7 @@ class ProgressController
             }
         }
         foreach ($sum as $s) {
-            [$label, $to] = ['supply' => ['비품 구매', 'supplies'], 'trip' => ['수송 정산', 'settlement'], 'fault' => ['귀책', 'faults'], 'extra' => ['추가 정산', 'settlement-extras']][$s['x']['src']];
+            [$label, $to] = ['supply' => ['비품 구매', 'partner-settlements'], 'trip' => ['수송 정산', 'settlement'], 'fault' => ['귀책', 'settlement-extras/faults'], 'extra' => ['추가 정산', 'partner-settlements']][$s['x']['src']];
             $left[] = ['text' => "$label {$s['cnt']}건" . ($s['won'] ? ' ' . number_format($s['won']) . '원' : '') . ": {$s['x']['say']}", 'to' => $to];
         }
         if ($n = count(array_filter($c['docs'], fn($d) => $d['role'] === 'partner' && (!$d['mailed_at'] || $d['mail_changed'])))) {
