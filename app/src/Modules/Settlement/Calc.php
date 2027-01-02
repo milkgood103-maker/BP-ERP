@@ -967,6 +967,9 @@ class Calc
     {
         $raw = $section;
         $section = self::base($section);
+        if ($raw === 'labor') { // 계약의 기타 정산 기본 구조는 도급비에 쓰지 않음
+            unset($contract['chains']['etc']);
+        }
         $noClaim = self::noClaim($row);
         $out = ['v' => 2, 'claim' => $noClaim ? null : self::claim($row), 'expected' => null, 'diff' => null, 'levels' => [], 'issues' => [], 'notes' => [], 'peers' => [], 'blank' => [], 'grade' => null, 'region' => null, 'unit' => null, 'rate' => null, 'rate_name' => null, 'std' => null,
             'claim_unit' => $row['unit'] ?? null, 'claim_rate' => $row['rate'] ?? null, 'ref' => null, 'extras' => []];

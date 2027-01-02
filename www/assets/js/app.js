@@ -54,7 +54,7 @@ export const ROUTES = {
   dashboard: { page: dashboard, title: '대시보드', crumb: '홈' },
   faults: { redirect: 'settlement-extras/faults' }, // 귀책 관리는 추가 정산 관리로 합침 (2027-01-02 사용자)
   'fixed-costs': { page: fixedCosts, title: '고정비 관리', crumb: '정산운영', perm: 'fixed.view' },
-  'settlement-extras': { page: settlementExtras, title: '추가 정산 관리', crumb: '정산운영', when: u => u?.internal && (can('settle.view') || can('fault.view')) },
+  'settlement-extras': { page: settlementExtras, title: '추가 정산 관리', crumb: '정산운영', when: u => u?.internal && (can('settle.view') || can('extra.write') || can('fault.view')) },
   dispatch: { page: dispatch, title: '배차 관리', crumb: '수송관리', perm: 'transport.dispatch.view' },
   settlement: { page: settlement, title: '수송 정산', crumb: '정산관리', perm: 'transport.settlement.view' },
   analytics: { page: analytics, title: '손익 분석', crumb: '수송관리', perm: 'transport.settlement.view' },

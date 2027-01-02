@@ -11,6 +11,7 @@ import { api, bindPhone, esc, fail, formData, icon, lookups, mdhm, modal, nameOp
  */
 const PERM_MENUS = [
   [['settlement-extras'], [], '정산관리 > 정산 검증의 권한을 같이 씁니다'],
+  [['settlement-extras'], [['extra.write', '단가 없이 등록만 (본인 등록 건만 보이고 금액·협력사는 안 보임)']], '', '추가 정산 등록'],
   [['settlement-extras'], [['fault.view', '귀책 보기 (배상·청구 금액 포함)'], ['fault.edit', '귀책 등록·수정·삭제']], '', '추가 정산 관리의 귀책'],
   [['fixed-costs'], [['fixed.view', '고정비 관리 보기 (금액·정산서 포함)'], ['fixed.edit', '고정비 정산서·단가 입력, 확정, 지급 완료']]],
   [['dispatch'], [['transport.dispatch.view', '배차 조회'], ['transport.dispatch.edit', '배차 등록·수정'], ['transport.dispatch.delete', '배차 삭제'], ['transport.amount.sale', '매출 금액 보기 (켜면 수송 단가 메뉴도 보임)'], ['transport.amount.purchase', '매입 금액 보기'], ['transport.attachment.upload', '사진·인수증 업로드']]],

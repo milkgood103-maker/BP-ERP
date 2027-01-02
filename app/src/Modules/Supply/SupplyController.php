@@ -9,6 +9,7 @@ use App\Core\Db;
 use App\Core\HttpException;
 use App\Core\Input;
 use App\Core\Request;
+use App\Modules\Settlement\Charges;
 use App\Modules\Payroll\StaffPrivate;
 use App\Modules\Settlement\Calc;
 use App\Modules\Settlement\SettlementController;
@@ -81,7 +82,8 @@ class SupplyController
         $photos = Photos::of($ids);
         $buyPhotos = $money ? Photos::of($ids, 'buy') : [];
         $before = $this->before();
-        $items = array_map(fn($r) => $this->view($r, $money) + ['photos' => $photos[(int)$r['id']] ?? [], 'buy_photos' => $buyPhotos[(int)$r['id']] ?? []] + $this->cycle($r, $before), $rows);
+        $settled = Charges::supplyStates(array_map(fn($r) => ['own' => $r['customer_id'] === null && $r['bill_name'] === null] + $r, $rows));
+        $items = array_map(fn($r) => ['settled' => $settled[(int)$r['id']] ?? null] + $this->view($r, $money) + ['photos' => $photos[(int)$r['id']] ?? [], 'buy_photos' => $buyPhotos[(int)$r['id']] ?? []] + $this->cycle($r, $before), $rows);
         return ['items' => $items, 'tracker' => Tracking::status(), 'counts' => array_map('intval', $counts), 'today' => date('Y-m-d')];
     }
 

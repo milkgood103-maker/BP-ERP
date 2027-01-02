@@ -511,16 +511,22 @@ function detail(page, actions, c) {
   }
   const filled = r => Object.values(r.data).some(v => !empty(v)) || Object.values(r.subs || {}).flat().some(v => !empty(v));
 
+  /** 기타 정산의 기본 구조 (2027-01-02 사용자 "계약구조에서도 기타정산의 기본 계약구조를 만들었으면 해"). 단가는 건마다 달라 업체만 정함. 정하지 않으면 첫 항목의 구조로 채움 */
+  const etcRow = (etc, most) => !etc ? (edit ? `<tr><td><b>기타 정산</b></td><td colspan="${most + 2}"><span class="sub">정하지 않음. 첫 항목의 구조로 채웁니다.</span> <button type="button" class="btn sm" data-etc-on>기본 구조 정하기</button></td></tr>` : '')
+    : `<tr><td><b>기타 정산</b>${edit ? '<br><button type="button" class="ct-link" data-etc-off>정하지 않기</button>' : ''}</td><td>순차하불</td><td>${esc(c.contract_name)}</td>${Array.from({ length: most }, (_, i) => `<td>${edit ? `<input class="inp sm" list="ct-partners" data-known="carrier" data-was="${esc(was)}" data-e="${i}" value="${esc(etc.tiers[i] || '')}" maxlength="100" autocomplete="off" aria-label="기타 정산 ${i + 1}차 협력사" style="min-width:112px">` : esc(etc.tiers[i] || '')}</td>`).join('')}</tr>`;
   function drawChains() {
     const box = page.querySelector('[data-chains]'), copy = page.querySelector('[data-copy-box]');
     if (copy) copy.hidden = c.sections.length < 2;
     if (!c.sections.length) { box.innerHTML = '<div class="empty">위에서 계약 항목을 먼저 고르세요.</div>'; return; }
-    const most = edit ? TIERS : Math.max(0, ...c.sections.map(k => tiersOf(k).length));
+    const etc = c.chains.etc, most = edit ? TIERS : Math.max(0, ...[...c.sections, ...(etc ? ['etc'] : [])].map(k => tiersOf(k).length));
     box.innerHTML = `<table class="t ct-chain"><thead><tr><th>항목</th><th>정산구조</th><th>계약사</th>${Array.from({ length: most }, (_, i) => `<th>${i + 1}차 협력사</th>`).join('')}</tr></thead><tbody>
       ${c.sections.map(k => `<tr${edit && follows(k) ? ' class="follow"' : ''}><td><b>${esc(def(k).label)}</b>${edit && FOLLOW.includes(k) && c.sections.includes('install') ? `<br><button type="button" class="ct-link" data-follow="${k}">${follows(k) ? '설치비와 같음 · 따로 정하기' : '설치비에 맞추기'}</button>` : ''}</td>
         <td>${edit ? `<select class="inp sm" data-st="${k}" aria-label="${esc(def(k).label)} 정산구조" style="min-width:116px"${follows(k) ? ' disabled' : ''}>${Object.entries(c.structures).map(([v, l]) => `<option value="${v}"${c.chains[k].structure === v ? ' selected' : ''}>${l}</option>`).join('')}</select>` : esc(c.structures[c.chains[k].structure])}</td>
         <td>${esc(c.contract_name)}</td>
-        ${Array.from({ length: most }, (_, i) => `<td>${edit ? `<input class="inp sm" list="ct-partners" data-known="carrier" data-was="${esc(was)}" data-t="${k}" data-i="${i}" value="${esc(c.chains[k].tiers[i] || '')}" maxlength="100" autocomplete="off" aria-label="${esc(def(k).label)} ${i + 1}차 협력사" style="min-width:112px"${follows(k) ? ' readonly tabindex="-1"' : ''}>` : esc(c.chains[k].tiers[i] || '')}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+        ${Array.from({ length: most }, (_, i) => `<td>${edit ? `<input class="inp sm" list="ct-partners" data-known="carrier" data-was="${esc(was)}" data-t="${k}" data-i="${i}" value="${esc(c.chains[k].tiers[i] || '')}" maxlength="100" autocomplete="off" aria-label="${esc(def(k).label)} ${i + 1}차 협력사" style="min-width:112px"${follows(k) ? ' readonly tabindex="-1"' : ''}>` : esc(c.chains[k].tiers[i] || '')}</td>`).join('')}</tr>`).join('')}${etcRow(etc, most)}</tbody></table>${etc || edit ? '<div class="sub" style="padding:10px 16px">기타 정산은 정산할 때 처음 채우는 기본 구조입니다. 정산 검증에서 건마다 바꿀 수 있고, 거기서 바꿔도 이 계약은 그대로입니다.</div>' : ''}`;
+    box.querySelector('[data-etc-on]')?.addEventListener('click', () => { c.chains.etc = { structure: 'seq', tiers: [...tiersOf(c.sections[0])] }; touch(); drawChains(); });
+    box.querySelector('[data-etc-off]')?.addEventListener('click', () => { c.chains.etc = null; touch(); drawChains(); });
+    box.querySelectorAll('[data-e]').forEach(i => i.onchange = () => { c.chains.etc.tiers[i.dataset.e] = i.value.trim(); touch(); });
     box.querySelectorAll('[data-st]').forEach(s => s.onchange = () => { c.chains[s.dataset.st].structure = s.value; mirror(); touch(); drawPrices(); });
     box.querySelectorAll('[data-t]').forEach(i => i.onchange = () => { withRules(i.dataset.t, () => { c.chains[i.dataset.t].tiers[i.dataset.i] = i.value.trim(); }); mirror(); touch(); drawPrices(); });
     // 표를 다시 그리면 다음 칸으로 넘어가던 커서를 잃으므로 따라가는 줄의 값만 바꿈

@@ -2,6 +2,7 @@
 import { combo } from '../combo.js';
 import { api, can, esc, fail, formData, icon, md, modal, num, options, showErrors, state, today, toast, won } from '../core.js';
 import { isMobile } from '../mobile.js';
+import { SETTLED } from './settlement-extras.js';
 import { copyText } from '../share.js';
 import { bindSignature, signatureField } from '../signature.js';
 import { receiptModal } from '../supply-receipt.js';
@@ -19,8 +20,10 @@ const day = s => s ? md(`${s} 00:00:00`) : '';
 const names = (meta, kind) => meta.options.filter(o => o.kind === kind && o.active).map(o => o.name);
 const named = list => list.map(x => ({ id: x, name: x }));
 const month = (n = 0) => { const [y, m] = today().split('-').map(Number), x = new Date(Date.UTC(y, m - 1 + n, 1)), e = new Date(Date.UTC(y, m + n, 0)); return [x.toISOString().slice(0, 10), e.toISOString().slice(0, 10)]; };
+/** 고객사에 청구하는 건의 정산 상태 (2027-01-02 사용자). 당사 부담이거나 구매 전이면 없음 */
+const settledPill = x => x.settled ? `<span class="pill ${SETTLED[x.settled.state][1]}" title="${x.settled.line ? '정산서 출력에 비품구매 항목이 있는 달' : x.settled.ym ? `${esc(x.settled.ym)} 기타 정산` : '정산 검증에서 아직 처리하지 않음'}">${SETTLED[x.settled.state][0]}</span>` : '';
 const RANGES = { all: ['전체 기간', () => ['', '']], this: ['이번 달', () => month()], last: ['지난달', () => month(-1)], year: ['올해', () => [`${today().slice(0, 4)}-01-01`, `${today().slice(0, 4)}-12-31`]] };
-const f = { tab: '', from: '', to: '', center: '', bill: '', category: '', q: '' }; // 다른 화면에 다녀와도 조건을 그대로
+const f = { tab: '', from: '', to: '', center: '', bill: '', category: '', settled: '', q: '' }; // 다른 화면에 다녀와도 조건을 그대로
 
 export async function render(page, actions) {
   const manage = can('supply.manage'), login = can('supply.login');
@@ -41,6 +44,7 @@ export async function render(page, actions) {
       <div class="${isMobile() ? 'grid g2' : 'filters'}"><label class="field inline">센터<select class="inp sm" name="center"></select></label>
       <label class="field inline">청구처<select class="inp sm" name="bill"></select></label>
       <label class="field inline">카테고리<select class="inp sm" name="category">${options([...CATEGORIES, { id: 'none', name: '미분류' }], f.category, { empty: '전체' })}</select></label></div>
+      <label class="field inline">고객사 정산<select class="inp sm" name="settled">${options(Object.entries(SETTLED).map(([id, [name]]) => ({ id, name })), f.settled, { empty: '전체' })}</select></label>
       <label class="field inline">찾기<input type="search" class="inp sm" name="q" placeholder="품목, 비고, 신청자, 쇼핑몰, 운송장"></label>
     </div><div data-list></div>`;
   const box = page.querySelector('[data-list]');
@@ -62,7 +66,9 @@ export async function render(page, actions) {
     try {
       const got = await api('/supplies', { query: { status: f.tab, from: f.from, to: f.to, center: f.center, bill: f.bill, category: f.category, q: f.q } });
       if (mine !== seq) return; // 늦게 온 앞의 답은 버림
-      r = got; draw();
+      r = got;
+      if (f.settled) r.items = r.items.filter(x => x.settled?.state === f.settled);
+      draw();
     } catch (e) { fail(e); }
   }
   async function again(msg) { if (msg) toast(msg); meta = await api('/supplies/meta'); fillFilters(); await load(); window.dispatchEvent(new Event('bp:supplies')); }
@@ -140,7 +146,7 @@ export async function render(page, actions) {
     const cost = manage && bought;
     return `<div class="scroll-x"><table class="t sup-l"><thead><tr><th>상태</th><th>요청일</th><th>센터<br>청구처</th><th>품목</th><th class="r">요청</th>
       ${bought ? `<th>구매</th><th class="r">수량</th>${cost ? '<th class="r">금액</th><th class="r">배송비</th><th class="r">합계</th>' : ''}<th>구매 주기</th><th>배송</th><th>도착</th>` : f.tab === 'rejected' ? '<th>이유</th>' : '<th>구매 주기</th>'}<th></th></tr></thead><tbody>
-      ${r.items.map(x => `<tr class="click" data-row data-id="${x.id}"><td><div class="stack">${pill(x)}${age(x)}${mailed(x)}</div></td><td><div class="stack"><span>${day(x.asked_on)}</span><span class="sub">${esc(x.asked_by)}</span></div></td><td>${esc(x.center)}<br>${x.own_bill ? `<span class="sub">${OWN}</span>` : `<b style="color:var(--navy)">${esc(x.bill)}</b>`}</td>
+      ${r.items.map(x => `<tr class="click" data-row data-id="${x.id}"><td><div class="stack">${pill(x)}${age(x)}${mailed(x)}</div></td><td><div class="stack"><span>${day(x.asked_on)}</span><span class="sub">${esc(x.asked_by)}</span></div></td><td>${esc(x.center)}<br>${x.own_bill ? `<span class="sub">${OWN}</span>` : `<b style="color:var(--navy)">${esc(x.bill)}</b>${x.settled ? `<br>${settledPill(x)}` : ''}`}</td>
         <td class="wrap"><b>${esc(x.item)}</b>${link(x)}${x.note ? `<div class="sub">${esc(x.note)}</div>` : ''}${where(x)}</td><td class="r">${num(x.qty)}</td>
         ${bought ? `<td><div class="stack"><span>${day(x.bought_on)}</span><span class="sub">${x.status === 'wait' ? '' : esc(x.shop || '')}</span>${manage && x.price != null && (!x.own_bill || x.buy_photos.length) ? `<button type="button" class="btn sm link" data-do="receipt" data-id="${x.id}">영수증</button>` : ''}</div></td><td class="r">${num(x.buy_qty)}</td>
           ${cost ? `<td class="r">${x.price == null ? '' : won(x.price)}</td><td class="r">${x.price == null ? '' : won(x.shipping)}</td><td class="r"><b>${x.amount == null ? '' : won(x.amount)}</b>${x.unit ? `<div class="sub">개당 ${num(x.unit)}</div>` : ''}</td>` : ''}
@@ -152,7 +158,7 @@ export async function render(page, actions) {
   function card(x) {
     return `<div class="m-card" data-row data-id="${x.id}"><span class="m-row"><b class="m-cust">${esc(x.item)}${x.qty ? ` · ${num(x.qty)}개` : ''}</b>${age(x)}${pill(x)}</span>
       ${x.note || x.url ? `<span class="sub">${esc(x.note || '')}${link(x)}</span>` : ''}${where(x)}${mailed(x)}
-      <span class="sub">${day(x.asked_on)} · ${esc(x.center)} · ${esc(x.asked_by)}${x.own_bill ? '' : ` · 청구 ${esc(x.bill)}`}</span>
+      <span class="sub">${day(x.asked_on)} · ${esc(x.center)} · ${esc(x.asked_by)}${x.own_bill ? '' : ` · 청구 ${esc(x.bill)}`}</span>${x.settled ? `<span class="m-row">${settledPill(x)}</span>` : ''}
       ${x.bought_on || x.price != null ? `<span class="m-row sub"><span class="m-grow">${day(x.bought_on)} ${esc(x.shop || '')} ${x.buy_qty ? `${num(x.buy_qty)}개` : ''}${x.arrived_on ? ` · ${day(x.arrived_on)} 도착` : ''}</span></span>` : ''}${x.amount == null ? '' : `<span class="m-row"><span class="m-grow sub">금액 ${won(x.price)} + 배송비 ${won(x.shipping)}</span><span>합계 <b>${won(x.amount)}원</b></span></span>`}
       ${cycle(x) ? `<span class="sub">${x.bought_on && x.prev_on ? '구매 주기 ' : ''}${cycle(x, ' · ')}</span>` : ''}${x.carrier ? `<span class="m-row"><span class="m-grow">${trackLink(x, meta.carriers)}</span>${trackPill(x)}</span>` : ''}${short(x)}${shots(x)}
       ${x.status === 'rejected' && x.buy_note ? `<span class="sub o">이유: ${esc(x.buy_note)}</span>` : ''}${act(x) ? `<span class="m-row">${ask1(x)}${shipBtn(x)}${act(x)}</span>` : ''}</div>`;
@@ -311,7 +317,7 @@ export async function render(page, actions) {
     const editable = manage || (x.mine && x.status === 'wait');
     const b = (k, l, c = '') => `<button type="button" class="btn${c}" data-a="${k}">${l}</button>`;
     const m = modal(x.item, `<div class="m-kv" style="display:flex;flex-direction:column;gap:9px">
-      ${kv('상태', pill(x) + (x.wait_days != null ? ` ${age(x)}` : ''))}${kv('요청', `${day(x.asked_on)} ${esc(x.asked_by)}${x.qty ? ` · ${num(x.qty)}개` : ''}`)}${kv('센터', esc(x.center))}${kv('청구처', esc(x.own_bill ? `${OWN} (당사 부담)` : x.bill))}
+      ${kv('상태', pill(x) + (x.wait_days != null ? ` ${age(x)}` : ''))}${kv('요청', `${day(x.asked_on)} ${esc(x.asked_by)}${x.qty ? ` · ${num(x.qty)}개` : ''}`)}${kv('센터', esc(x.center))}${kv('청구처', esc(x.own_bill ? `${OWN} (당사 부담)` : x.bill))}${x.settled ? kv('고객사 정산', `${settledPill(x)}${x.settled.id && can('settle.view') ? ` <a href="#/partner-settlements/${x.settled.id}">그 정산 열기</a>` : x.settled.line ? ' <span class="sub">정산서 출력의 비품구매 항목 기준</span>' : ''}`) : ''}
       ${kv('카테고리', `${catName(x.item)}${x.status === 'rejected' ? '' : ` <span class="sub">${stocked(x) ? '재고 관리함' : '재고 관리 안 함'}</span>`}`)}${kv('비고', esc(x.note || ''))}${kv('상품', link(x))}
       ${kv(x.status === 'wait' ? '쇼핑몰' : '구매', [day(x.bought_on), esc(x.shop || ''), x.buy_qty && `${num(x.buy_qty)}개`].filter(Boolean).join(' · '))}
       ${x.amount == null ? '' : kv('금액', `${won(x.price)}원`) + kv('배송비', `${won(x.shipping)}원`) + kv('합계', `<b>${won(x.amount)}원</b>${x.unit ? ` <span class="sub">개당 ${num(x.unit)}원</span>` : ''}`)}
@@ -442,10 +448,10 @@ export async function render(page, actions) {
   function excel() {
     if (!r?.items.length) return toast('내려받을 줄이 없습니다.', true);
     const h = v => ({ v, s: 'head' }), c = v => ({ v, s: 'cell' }), n = v => ({ v, s: 'num' });
-    const rows = [['상태', '요청일', '센터', '신청자', '청구처', '품목', '카테고리', '재고 관리', '요청 수량', '비고', '구매일', '쇼핑몰', '구매 수량', '금액', '배송비', '합계', '개당 단가', '도착일', '구매 비고', '이전 구매일', '구매 주기(일)', '택배사', '운송장번호', '주문번호', '받은 수량', '도착 등록', '도착 비고'].map(h),
-      ...r.items.map(x => [c(STAGE[x.stage][0]), c(x.asked_on), c(x.center), c(x.asked_by), c(x.bill), c(x.item), c(catName(x.item)), c(x.status !== 'rejected' && stocked(x) ? '관리' : ''), n(x.qty), c(x.note), c(x.bought_on), c(x.shop), n(x.buy_qty), n(x.price), n(x.price == null ? null : x.shipping), n(x.amount), n(x.unit), c(x.arrived_on), c(x.buy_note), c(x.prev_on), n(x.cycle_days), c(meta.carriers.find(k => k.id === x.carrier)?.name), c(x.tracking_no), c(x.order_no), n(x.arrived_qty), c(x.arrived_by), c(x.arrive_note)])];
+    const rows = [['상태', '요청일', '센터', '신청자', '청구처', '고객사 정산', '품목', '카테고리', '재고 관리', '요청 수량', '비고', '구매일', '쇼핑몰', '구매 수량', '금액', '배송비', '합계', '개당 단가', '도착일', '구매 비고', '이전 구매일', '구매 주기(일)', '택배사', '운송장번호', '주문번호', '받은 수량', '도착 등록', '도착 비고'].map(h),
+      ...r.items.map(x => [c(STAGE[x.stage][0]), c(x.asked_on), c(x.center), c(x.asked_by), c(x.bill), c(x.settled ? SETTLED[x.settled.state][0] : ''), c(x.item), c(catName(x.item)), c(x.status !== 'rejected' && stocked(x) ? '관리' : ''), n(x.qty), c(x.note), c(x.bought_on), c(x.shop), n(x.buy_qty), n(x.price), n(x.price == null ? null : x.shipping), n(x.amount), n(x.unit), c(x.arrived_on), c(x.buy_note), c(x.prev_on), n(x.cycle_days), c(meta.carriers.find(k => k.id === x.carrier)?.name), c(x.tracking_no), c(x.order_no), n(x.arrived_qty), c(x.arrived_by), c(x.arrive_note)])];
     const tab = TABS.find(([k]) => k === f.tab)[1];
-    download(makeStyledXlsx(rows, { sheet: '비품 구매', widths: [11, 12, 12, 10, 16, 16, 11, 10, 9, 26, 12, 13, 9, 12, 10, 12, 10, 12, 20, 12, 10, 14, 16, 18, 9, 10, 20], landscape: true }), `비품구매_${tab.replace(/ /g, '')}_${today()}.xlsx`);
+    download(makeStyledXlsx(rows, { sheet: '비품 구매', widths: [11, 12, 12, 10, 16, 12, 16, 11, 10, 9, 26, 12, 13, 9, 12, 10, 12, 10, 12, 20, 12, 10, 14, 16, 18, 9, 10, 20], landscape: true }), `비품구매_${tab.replace(/ /g, '')}_${today()}.xlsx`);
   }
 
   await load(); // 위의 도우미(const)가 모두 준비된 뒤에 그림

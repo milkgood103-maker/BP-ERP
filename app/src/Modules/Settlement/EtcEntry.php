@@ -50,7 +50,7 @@ final class EtcEntry
             ExtraController::ready();
             foreach (ExtraController::pending() as $e) {
                 if ($e['ym'] === $ym) {
-                    $items[] = ['customer' => $e['customer'], 'src' => $e['src'], 'on' => $e['date'], 'text' => $e['item'], 'sub' => implode(' · ', array_filter([$e['recipient'], $e['goods'], $e['note'], $e['memo']])), 'by' => $e['by'],
+                    $items[] = ['customer' => $e['customer'], 'src' => $e['src'], 'on' => $e['date'], 'text' => $e['item'], 'sub' => implode(' · ', array_filter([$e['open'] ? '수량 ' . (float)$e['qty'] . ($e['sign'] === 'minus' ? ' (공제)' : '') : null, $e['recipient'], $e['goods'], $e['note'], $e['memo']])), 'by' => $e['by'],
                         'levels' => array_map(fn($l) => ['tier' => $l['tier'], 'name' => $l['party_name'], 'amount' => round($l['unit_price'] * $e['qty']) * ($e['sign'] === 'minus' ? -1 : 1)], array_values(array_filter($e['levels'], fn($l) => $l['unit_price'])))];
                 } elseif ($e['ym'] < $ym) {
                     $older[$e['ym']] = ($older[$e['ym']] ?? 0) + 1;
@@ -264,7 +264,7 @@ final class EtcEntry
                 $there[Calc::squash($r['item']) . '|' . (int)round((float)$r['amount'])] = true;
             }
         }
-        return array_values(array_unique(array_column(array_filter($items, fn($d) => empty($d['from_extras']) && array_filter($d['chain'], fn($l) => isset($there[Calc::squash($d['item']) . '|' . (int)$l['amount']]))), 'item')));
+        return array_values(array_unique(array_column(array_filter($items, fn($d) => empty($d['from_extras']) && (isset($there[Calc::squash($d['item']) . '|0']) || array_filter($d['chain'], fn($l) => isset($there[Calc::squash($d['item']) . '|' . (int)$l['amount']])))), 'item')));
     }
 
     private static function renew(int $id, string $ym, string $customer, array $rows): int

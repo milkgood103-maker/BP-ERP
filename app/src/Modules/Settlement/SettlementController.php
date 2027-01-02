@@ -67,7 +67,7 @@ class SettlementController
         foreach (Db::all("SELECT DISTINCT c.customer_name, s.section FROM contracts c JOIN contract_sections s ON s.contract_id = c.id
             WHERE c.start_date <= ? AND (c.end_date IS NULL OR c.end_date >= ? OR (c.status <> 'ended' AND NOT EXISTS (SELECT 1 FROM contracts n WHERE n.prev_contract_id = c.id))) ORDER BY c.customer_name",
             [date('Y-m-t', strtotime("$ym-01")), "$ym-01"]) as $r) {
-            if (isset(self::SECTIONS[$r['section']])) {
+            if (isset(self::SECTIONS[$r['section']]) && $r['section'] !== 'etc') { // 기타 정산은 기본 구조만 정해 둔 것이라 달마다 할 일이 아님
                 $out[$r['customer_name']][] = $r['section'];
             }
         }

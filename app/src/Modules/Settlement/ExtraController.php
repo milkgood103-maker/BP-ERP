@@ -39,11 +39,12 @@ class ExtraController
     {
         $rows = $wait = [];
         $used = array_filter(self::used(), fn($s) => $s['id'] !== $own);
+        $closed = [];
         foreach (Db::all('SELECT e.*, l.id AS live, u.name AS created_name FROM settlement_extras e LEFT JOIN settlement_doc_lines l ON l.id = e.line_id LEFT JOIN users u ON u.id = e.created_by
             WHERE e.ym = ? OR l.id IS NULL ORDER BY e.ym DESC, e.id DESC', [$ym]) as $r) {
-            $v = ['id' => (int)$r['id'], 'src' => $r['fault_id'] !== null ? 'fault' : (($r['fixed_bill_id'] ?? null) !== null ? 'fixed' : 'extra'), 'fault_id' => $r['fault_id'] === null ? null : (int)$r['fault_id'], 'applied' => $r['live'] !== null || isset($used[$r['id']]), 'settled' => $used[$r['id']] ?? null, 'removed' => $r['line_id'] !== null && $r['live'] === null && !isset($used[$r['id']]),
+            $v = ['id' => (int)$r['id'], 'src' => $r['fault_id'] !== null ? 'fault' : (($r['fixed_bill_id'] ?? null) !== null ? 'fixed' : 'extra'), 'fault_id' => $r['fault_id'] === null ? null : (int)$r['fault_id'], 'state' => self::stateOf($r, $used, $closed), 'applied' => $r['live'] !== null || isset($used[$r['id']]), 'settled' => $used[$r['id']] ?? null, 'removed' => $r['line_id'] !== null && $r['live'] === null && !isset($used[$r['id']]),
                 'qty' => $r['qty'] === null ? null : (float)$r['qty'], 'unit_price' => $r['unit_price'] === null ? null : (float)$r['unit_price'], 'memo' => $r['memo'], 'created_name' => $r['created_name'],
-                'chain_id' => $r['chain_id'] === null ? null : (int)$r['chain_id'], 'tier' => $r['tier'] === null ? null : (int)$r['tier']] + array_intersect_key($r, self::SHEET) + self::line($r);
+                'chain_id' => $r['chain_id'] === null ? null : (int)$r['chain_id'], 'tier' => $r['tier'] === null ? null : (int)$r['tier'], 'open' => self::isOpen($r), 'minus' => (bool)$r['minus']] + array_intersect_key($r, self::SHEET) + self::line($r);
             if (!$v['applied']) {
                 $wait[] = $v;
             }
@@ -57,6 +58,12 @@ class ExtraController
         return [$rows, $wait];
     }
 
+    /** 단가 없이 등록만 한 줄 (ExtraNotes). 담당자가 단가를 적어야 정산에 들어감 */
+    public static function isOpen(array $r): bool
+    {
+        return $r['unit_price'] === null && (float)$r['amount'] === 0.0 && $r['fault_id'] === null && $r['fixed_bill_id'] === null;
+    }
+
     /** 정산 검증의 기타 정산에 넣은 추가 정산 줄 => 그 정산 @return array<int,array{id:int,ym:string,status:string}> */
     public static function used(): array
     {
@@ -67,6 +74,16 @@ class ExtraController
             }
         }
         return $out;
+    }
+
+    /** 목록에 적는 정산 상태 (2027-01-02 사용자): none 정산미처리, draft 정산처리, confirmed 정산확정. 예전에 정산서에 바로 넣은 줄은 그 달 정산을 마감했으면 확정으로 봄 */
+    private static function stateOf(array $r, array $used, array &$closed): string
+    {
+        if ($r['live'] === null) {
+            return !isset($used[$r['id']]) ? 'none' : ($used[$r['id']]['status'] === 'confirmed' ? 'confirmed' : 'draft');
+        }
+        $closed[$r['ym']] ??= Closing::of($r['ym']);
+        return isset($closed[$r['ym']][Calc::plain($r['customer_name'])]) ? 'confirmed' : 'draft';
     }
 
     /** 정산에 들어간 줄의 상태 @return array<int,string> id => in 정산서에 넣었거나 확정한 정산 / draft 확정 전 */
@@ -92,17 +109,24 @@ class ExtraController
             $c = $contracts[$e['customer_name']] ?? null;
             $qty = $e['qty'] ?? 1.0;
             $sum = array_sum(array_column($list, 'amount'));
+            $ids = array_column($list, 'id');
             $levels = [0 => ['tier' => 0, 'party_name' => $c['contractor'] ?? '', 'unit_price' => null]]; // 고객사에 청구하지 않는 건은 계약사 단가가 비어 있음
+            if ($e['open']) { // 단가 없이 등록만 한 건: 계약에 정한 구조로 채우고 단가는 담당자가 적음
+                foreach (self::chainOf($c) as $i => $n) {
+                    $levels[$i] = ['tier' => $i, 'party_name' => $n, 'unit_price' => null];
+                }
+                $list = [];
+            }
             foreach ($list as $x) {
-                $tier = $x['tier'] ?? ($x['party_role'] === 'customer' ? 0 : self::tierOf($c['tiers'] ?? [], $x['party_name']));
+                $tier = $x['tier'] ?? ($x['party_role'] === 'customer' ? 0 : self::tierOf(($c['tiers'] ?? []) + (isset($c['etc']) ? ['etc' => $c['etc']['tiers']] : []), $x['party_name']));
                 while ($tier && isset($levels[$tier]) && $tier < \App\Modules\Contract\ContractController::TIERS) {
                     $tier++;
                 }
                 $levels[$tier] = ['tier' => $tier, 'party_name' => $x['party_name'], 'unit_price' => (int)abs($x['unit_price'] ?? $x['amount'])];
             }
             ksort($levels);
-            return ['ids' => array_column($list, 'id'), 'ym' => $e['ym'], 'customer' => $e['customer_name'], 'src' => $e['src'], 'item' => $e['item'], 'date' => $e['item_date'], 'recipient' => $e['recipient'], 'goods' => $e['goods'], 'remark' => $e['remark'], 'note' => $e['note'], 'memo' => $e['memo'], 'by' => $e['created_name'],
-                'qty' => $qty, 'sign' => $sum < 0 ? 'minus' : 'plus', 'levels' => array_values($levels)];
+            return ['ids' => $ids, 'open' => $e['open'], 'ym' => $e['ym'], 'customer' => $e['customer_name'], 'src' => $e['src'], 'item' => $e['item'], 'date' => $e['item_date'], 'recipient' => $e['recipient'], 'goods' => $e['goods'], 'remark' => $e['remark'], 'note' => $e['note'], 'memo' => $e['memo'], 'by' => $e['created_name'],
+                'qty' => $qty, 'sign' => $sum < 0 || $e['minus'] ? 'minus' : 'plus', 'levels' => array_values($levels)];
         }, $by));
     }
 
@@ -267,7 +291,7 @@ class ExtraController
     public static function ready(): void
     {
         try {
-            Db::value('SELECT chain_id FROM settlement_extras LIMIT 1'); // 198
+            Db::value('SELECT minus FROM settlement_extras LIMIT 1'); // 199
             Db::value('SELECT 1 FROM fault_cases LIMIT 1');
         } catch (\PDOException $e) {
             if (in_array($e->getCode(), ['42S02', '42S22'], true)) {
@@ -289,13 +313,41 @@ class ExtraController
         return ['amount' => (float)$r['amount']] + array_intersect_key($r, array_flip(['ym', 'customer_name', 'party_name', 'party_role', 'section', 'item', 'note']));
     }
 
-    /** 고객사 → 가장 최근 계약의 계약사와 협력사 */
+    /** 이 고객사의 기타 정산을 처음 채울 계약사와 1차부터의 협력사. 계약에 정한 기타 정산 기본 구조, 없으면 계약 첫 항목의 구조 @return array<int,string> 단계 => 업체 */
+    public static function usual(string $customer): array
+    {
+        return self::chainOf(self::contracts()[$customer] ?? null);
+    }
+
+    private static function chainOf(?array $c): array
+    {
+        if (!$c) {
+            return [];
+        }
+        $out = [];
+        foreach (isset($c['etc']) ? [$c['etc']['contractor'], ...$c['etc']['tiers']] : [$c['contractor'], ...(array_values($c['tiers'])[0] ?? [])] as $i => $n) {
+            if ($n !== null && $n !== '' && !in_array($n, $out, true)) { // 같은 업체가 두 단계면 위 단계만
+                $out[$i] = $n;
+            }
+        }
+        return $out;
+    }
+
+    /** 고객사 → 가장 최근 계약의 계약사와 협력사. etc = 기타 정산 기본 구조 (2027-01-02 사용자). 계약이 여러 건이면 그것을 정한 계약의 것, 시작한 계약 먼저 */
     private static function contracts(): array
     {
         $out = [];
-        foreach (Db::all('SELECT c.id, c.customer_name, c.contract_name, s.section, s.tier1_name, s.tier2_name, s.tier3_name, s.tier4_name, s.tier5_name FROM contracts c LEFT JOIN contract_sections s ON s.contract_id = c.id ORDER BY c.start_date DESC, c.id DESC, s.id') as $r) {
+        foreach (Db::all('SELECT c.id, c.customer_name, c.contract_name, c.start_date, c.status, s.section, s.tier1_name, s.tier2_name, s.tier3_name, s.tier4_name, s.tier5_name FROM contracts c LEFT JOIN contract_sections s ON s.contract_id = c.id ORDER BY c.start_date DESC, c.id DESC, s.id') as $r) {
             $o = &$out[$r['customer_name']];
             $o ??= ['id' => $r['id'], 'contractor' => $r['contract_name'], 'partners' => [], 'tiers' => []];
+            if ($r['section'] === 'etc') {
+                $wait = $r['start_date'] > date('Y-m-d');
+                if ($r['status'] !== 'ended' && (!isset($o['etc']) || ($o['etc']['wait'] && !$wait))) {
+                    $o['etc'] = ['contractor' => $r['contract_name'], 'wait' => $wait, 'tiers' => array_map(fn($i) => $r["tier{$i}_name"], range(1, \App\Modules\Contract\ContractController::TIERS))];
+                }
+                unset($o);
+                continue;
+            }
             if ($o['id'] === $r['id']) {
                 $tiers = array_map(fn($i) => $r["tier{$i}_name"], range(1, \App\Modules\Contract\ContractController::TIERS));
                 if ($r['section'] !== null) { // 처음에 채울 하불 구조. 계약은 항목마다 구조가 다를 수 있음
@@ -392,7 +444,7 @@ class ExtraController
     }
 
     /** @param array $old 바꾸기 전의 줄들 (이력) @return int 첫 줄 id */
-    private static function insert(array $rows, array $by, string $action, array $old = []): int
+    public static function insert(array $rows, array $by, string $action, array $old = []): int
     {
         Closing::assertOpen($rows[0]['ym'], $rows[0]['customer_name']);
         $first = null;
@@ -425,10 +477,7 @@ class ExtraController
         if ($old && $old['fault_id'] !== null) {
             return $data; // 금액은 귀책 건에서 정함
         }
-        $qty = str_replace([',', ' '], '', is_scalar($in['qty'] ?? null) ? (string)$in['qty'] : '');
-        if (!preg_match('/^\d{1,7}(\.\d{1,2})?$/', $qty) || (float)$qty <= 0) {
-            throw HttpException::validation(['qty' => '수량을 0보다 큰 숫자로 적어 주세요 (소수 둘째 자리까지).']);
-        }
+        $qty = self::qty($in);
         $price = self::whole($in, 'unit_price');
         if (!$price) {
             throw HttpException::validation(['unit_price' => '단가를 적어 주세요.']);
@@ -438,6 +487,15 @@ class ExtraController
             throw HttpException::validation(['unit_price' => '금액이 너무 작거나 큽니다. 수량과 단가를 확인해 주세요.']);
         }
         return $data + ['qty' => $qty, 'unit_price' => $price, 'amount' => ($in['sign'] ?? '') === 'minus' ? -$amount : $amount];
+    }
+
+    public static function qty(array $in): string
+    {
+        $qty = str_replace([',', ' '], '', is_scalar($in['qty'] ?? null) ? (string)$in['qty'] : '');
+        if (!preg_match('/^\d{1,7}(\.\d{1,2})?$/', $qty) || (float)$qty <= 0) {
+            throw HttpException::validation(['qty' => '수량을 0보다 큰 숫자로 적어 주세요 (소수 둘째 자리까지).']);
+        }
+        return $qty;
     }
 
     private function lock(int $id): array

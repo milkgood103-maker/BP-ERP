@@ -66,6 +66,8 @@ class ContractController
     private const TIER_KEYS = ['storage' => ['area']];
     /** 견적으로 만든 계약에 직접 추가한 줄의 표시 (contract_items.data 안). 견적 줄과 달리 품목·고객사 단가도 고치고 지울 수 있음 (12-22 사용자) */
     private const ADDED = '_added';
+    /** 기타 정산의 기본 구조 (2027-01-02 사용자). 계약 항목이 아니라 contract_sections 에만 있음. 정산할 때 처음 채우는 값이고 건마다 바꿈. 정하지 않으면 줄이 없음 */
+    private const ETC = 'etc';
     /** 사업 구분 (12-22 사용자) => 그 구분에 드는 계약 항목. 도급운영은 항목으로 알 수 없어 직접 고름 */
     private const BIZ = [
         '설치운영' => ['install', 'delivery', 'extra', 'as'], '택배운영' => ['parcel'], '보관운영' => ['handling', 'storage'], '수송운영' => ['transport'], '도급운영' => [],
@@ -318,7 +320,7 @@ class ContractController
             'sections' => $sections,
             'remarks' => (object)self::json($q['remarks']),
             'labels' => (object)Sections::labels(self::json($q['labels']), false),
-            'chains' => (object)array_intersect_key($chains, array_flip($sections)),
+            'chains' => (object)array_intersect_key($chains, array_flip([...$sections, self::ETC])),
             'items' => (object)$items,
             'replaceable' => array_map(self::brief(...), $live),
             'replace_id' => $same ? (int)$same['id'] : null,
@@ -508,6 +510,12 @@ class ContractController
             }
             if (isset($chains['install'], $before['install']['crew_rates']) && !array_key_exists('crew_rates', (array)($in['chains']['install'] ?? []))) {
                 $chains['install'] += ['crew_rates' => $before['install']['crew_rates']];
+            }
+            if (isset($before[self::ETC]) && !array_key_exists(self::ETC, (array)($in['chains'] ?? []))) { // 업데이트 전에 열어 둔 화면
+                $chains[self::ETC] = $before[self::ETC];
+            }
+            if (isset($before[self::ETC]) && !isset($chains[self::ETC])) {
+                $log['chains'][self::ETC] = [$before[self::ETC], null];
             }
             foreach ($chains as $section => $ch) {
                 if (($before[$section] ?? null) != $ch) {
@@ -732,8 +740,8 @@ class ContractController
     private static function chains(array $in, array $sections, array $was = []): array
     {
         $out = [];
-        foreach ($sections as $s) {
-            $label = Sections::SECTIONS[$s]['label'];
+        foreach (is_array($in['chains'][self::ETC] ?? null) ? [...$sections, self::ETC] : $sections as $s) {
+            $label = $s === self::ETC ? '기타 정산' : Sections::SECTIONS[$s]['label'];
             $row = is_array($in['chains'][$s] ?? null) ? $in['chains'][$s] : [];
             $structure = (string)($row['structure'] ?? 'seq');
             if (!isset(self::STRUCTURES[$structure])) {

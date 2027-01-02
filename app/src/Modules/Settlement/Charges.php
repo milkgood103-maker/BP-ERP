@@ -54,6 +54,36 @@ class Charges
         }
     }
 
+    /**
+     * 비품 구매 목록의 정산 상태 (2027-01-02 사용자 "고객사로 청구한 여부를 표시해줘 정산미처리 / 정산처리 / 정산확정"). 고객사에 청구하는, 구매한 건만
+     * @param array<array{id:mixed,status:string,bought_on:?string,bill:string,own:bool}> $rows @return array<int,array{state:string,id:?int,ym:?string,line:bool}> state = none|draft|confirmed, line = 예전처럼 정산서 출력에 비품구매 항목을 바로 적은 달
+     */
+    public static function supplyStates(array $rows): array
+    {
+        $rows = array_filter($rows, fn($r) => !$r['own'] && $r['bought_on'] !== null && in_array($r['status'], ['bought', 'arrived'], true));
+        if (!$rows) {
+            return [];
+        }
+        try {
+            $used = EtcEntry::usedSupplies();
+            $lines = $closed = [];
+            foreach (Db::all("SELECT DISTINCT ym, customer_name FROM settlement_doc_lines WHERE party_role = 'customer' AND item LIKE '%비품%'") as $l) {
+                $lines[$l['ym'] . '|' . Calc::plain($l['customer_name'])] = true;
+            }
+        } catch (\PDOException $e) {
+            return []; // 정산 표가 아직 없어도 비품 목록은 열리게
+        }
+        $out = [];
+        foreach ($rows as $r) {
+            $ym = substr($r['bought_on'], 0, 7);
+            $s = $used[(int)$r['id']] ?? null;
+            $line = !$s && isset($lines[$ym . '|' . Calc::plain($r['bill'])]);
+            $closed[$ym] ??= Closing::of($ym);
+            $out[(int)$r['id']] = ['state' => $s ? ($s['status'] === 'confirmed' ? 'confirmed' : 'draft') : ($line ? (isset($closed[$ym][Calc::plain($r['bill'])]) ? 'confirmed' : 'draft') : 'none'), 'id' => $s['id'] ?? null, 'ym' => $s['ym'] ?? ($line ? $ym : null), 'line' => $line];
+        }
+        return $out;
+    }
+
     /** 그 달에 산 비품 가운데 청구처가 고객사인 것 */
     public static function supplyRows(string $ym): array
     {
@@ -137,11 +167,11 @@ class Charges
                 continue;
             }
             [$state, $say] = match (true) {
-                !$e['applied'] => ['out', '정산 검증에서 처리 전'],
+                !$e['applied'] => ['out', empty($e['open']) ? '정산 검증에서 처리 전' : '단가 없음, 정산 검증에서 처리 전'],
                 $e['settled'] !== null => $e['settled']['status'] === 'confirmed' ? ['in', '정산에 넣고 확정함'] : ['draft', '정산에 넣고 확정 전'],
                 default => ['in', $e['src'] === 'doc' ? '정산서에 직접 적음' : '정산서에 들어감'],
             };
-            $add($e['customer_name'], ['src' => 'extra', 'on' => null, 'text' => (Documents::FORM[$e['section']][0] ?? $e['section']) . " · {$e['item']}", 'sub' => $e['note'], 'cnt' => 1, 'amount' => $pay ? null : (int)$e['amount'], 'parts' => (object)($pay ? ["협력사 지급 ({$e['party_name']})" => (int)$e['amount']] : []), 'state' => $state, 'say' => $say]);
+            $add($e['customer_name'], ['src' => 'extra', 'on' => null, 'text' => (Documents::FORM[$e['section']][0] ?? $e['section']) . " · {$e['item']}", 'sub' => $e['note'], 'cnt' => 1, 'amount' => $pay || !empty($e['open']) ? null : (int)$e['amount'], 'parts' => (object)($pay ? ["협력사 지급 ({$e['party_name']})" => (int)$e['amount']] : []), 'state' => $state, 'say' => $say]);
         }
     }
 
