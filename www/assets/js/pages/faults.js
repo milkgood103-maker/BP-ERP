@@ -1,5 +1,6 @@
 // 정산운영 > 귀책 관리 (12-24 사용자). 당사 귀책 배차는 자동으로 보이고, 그 밖의 사고(오출고·파손·재고 차이 등)는 직접 등록
 import { combo } from '../combo.js';
+import { settleMonth } from '../settle-import.js';
 import { api, can, esc, fail, formData, icon, md, modal, options, showErrors, today, toast, won } from '../core.js';
 import { download, makeStyledXlsx } from '../xlsx.js';
 
@@ -30,7 +31,7 @@ export function submit(m, fn, sel = '[data-ok]') {
 export async function render(page, actions) {
   const edit = can('fault.edit');
   let meta = await api('/faults/meta'), r, seq = 0;
-  f.ym ||= today().slice(0, 7);
+  f.ym ||= settleMonth();
   actions.innerHTML = `<button type="button" class="btn" data-excel>${icon.down}엑셀</button>${edit ? `<button type="button" class="btn primary" data-new>${icon.plus}귀책 등록</button>` : ''}`;
   actions.querySelector('[data-excel]').onclick = excel;
   actions.querySelector('[data-new]')?.addEventListener('click', () => form());

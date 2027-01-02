@@ -2,6 +2,7 @@
 use App\Modules\Settlement\BillSource;
 use App\Modules\Settlement\CarrierBillController;
 use App\Modules\Settlement\DocumentController;
+use App\Modules\Settlement\EtcEntry;
 use App\Modules\Settlement\ExtraController;
 use App\Modules\Settlement\FaultController;
 use App\Modules\Settlement\FixedController;
@@ -15,6 +16,7 @@ use App\Modules\Settlement\OriginalController;
 use App\Modules\Settlement\ProgressController;
 use App\Modules\Settlement\SettlementController;
 use App\Modules\Settlement\SheetSource;
+use App\Modules\Settlement\StockMoves;
 use App\Modules\Settlement\TripMatch;
 
 /** @var App\Core\Router $router */
@@ -27,6 +29,12 @@ $router->add('GET', $s, [SettlementController::class, 'index'], 'settle.view');
 $router->add('GET', "$s/search", [SettlementController::class, 'search'], 'settle.view');
 $router->add('GET', "$s/bills", [BillSource::class, 'preview'], 'settle.edit');
 $router->add('POST', "$s/bills", [BillSource::class, 'store'], 'settle.edit');
+// 기타 정산을 파일 없이 적어서 만들기
+$router->add('GET', "$s/etc", [EtcEntry::class, 'show'], 'settle.edit');
+$router->add('POST', "$s/etc", [EtcEntry::class, 'store'], 'settle.edit');
+// 입출고비 자료로 보관료 계산 (올릴 파일이 없음)
+$router->add('GET', "$s/stock-moves", [StockMoves::class, 'preview'], 'settle.edit');
+$router->add('POST', "$s/stock-moves", [StockMoves::class, 'store'], 'settle.edit');
 $router->add('GET', "$s/sheet", [SheetSource::class, 'preview'], 'settle.edit');
 $router->add('POST', "$s/sheet", [SheetSource::class, 'make'], 'settle.edit');
 $router->add('POST', "$s/sheet/key", [SheetSource::class, 'newKey'], 'settle.edit'); // 연결은 대표·수석 (컨트롤러에서 확인)

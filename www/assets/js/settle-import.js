@@ -225,7 +225,40 @@ function extractDaily(sheet, customer) {
   return { rows, bad, info };
 }
 
+/* ---------- 입출고비 시트의 입고·출고 (2027-01-02 사용자): 시트마다 입고·출고를 고르고, 섞인 시트는 가르는 열과 값을 고름 ---------- */
+export const MOVES = { in: '입고', out: '출고', both: '입고·출고 함께', none: '입고·출고 아님' };
+const wayOf = t => { const s = squash(t).replace(/입[·./,]?출고/g, ''), i = s.includes('입고'), o = s.includes('출고'); return i === o ? '' : i ? '입고' : '출고'; };
+/** 가르는 열에 적힌 값마다 줄 수 [[값, 줄 수], …] */
+export function moveValues(s) {
+  const n = {};
+  if (s.move_col != null) for (const r of s.rows.slice(s.header + 1)) { if (s.cols.qty != null && !cellText(r[s.cols.qty]) || r.some(c => TOTAL.test(squash(c)))) continue; const v = cellText(r[s.move_col]); n[v] = (n[v] || 0) + 1; }
+  return Object.entries(n).sort((a, b) => b[1] - a[1]);
+}
+/** 값 하나를 입고·출고 가운데 무엇으로 볼지: 고른 것이 먼저, 없으면 값에 적힌 말. 모르면 '' */
+export const moveWay = (s, v) => s.move_map?.[squash(v)] ?? wayOf(v);
+/** 시트 이름이 입고나 출고 하나면 그것, 아니면 입고·출고가 적힌 열이 있으면 함께, 모르면 빈칸(직원이 고름) */
+export function guessMove(s) {
+  delete s.move; delete s.move_col; delete s.move_map;
+  if (s.section !== 'handling') return s;
+  const w = wayOf(s.name);
+  if (w) { s.move = w === '입고' ? 'in' : 'out'; return s; }
+  const body = s.rows.slice(s.header + 1, s.header + 301), width = Math.max(0, ...body.map(r => r.length)), count = c => body.filter(r => wayOf(r[c])).length;
+  const best = [s.cols.kind, s.cols.type, ...Array.from({ length: width }, (_, i) => i)].filter(c => c != null).map(c => [c, count(c)]).reduce((a, b) => b[1] > a[1] ? b : a, [null, 0]);
+  if (best[0] != null) { s.move = 'both'; s.move_col = best[0]; }
+  return s;
+}
+/** 같은 입출고가 두 시트에 들어 있는지: 적은 쪽 줄의 80% 이상이 일자·품목·수량까지 같음 [[시트, 시트, 같은 줄 수], …] */
+export function sameMoves(parts) {
+  const list = parts.filter(p => p.s.section === 'handling' && p.rows.length).map(p => { const n = {}; for (const r of p.rows) { const k = [r.date, squash(r.item || r.item_code), r.qty, r.inout || '', squash(r.center), r.order_no || ''].join('|'); n[k] = (n[k] || 0) + 1; } return { name: p.s.name, size: p.rows.length, n }; }), out = [];
+  list.forEach((a, i) => list.slice(i + 1).forEach(b => { const same = Object.entries(a.n).reduce((t, [k, v]) => t + Math.min(v, b.n[k] || 0), 0); if (same >= Math.min(a.size, b.size) * .8) out.push([a.name, b.name, same]); }));
+  return out;
+}
+
 export function setSection(sheet, section) {
+  setBase(sheet, section);
+  return guessMove(sheet);
+}
+function setBase(sheet, section) {
   sheet.section = section; delete sheet.returns; delete sheet.daily;
   if (section === 'storage' && (sheet.daily = dailySheet(sheet.rows) || undefined)) { sheet.header = sheet.daily.header; sheet.cols = {}; return sheet; }
   if (section && section !== 'statement') {
@@ -246,13 +279,31 @@ export const guessBook = book => {
   return out;
 };
 
+/**
+ * 월말 재고 목록 (2027-01-02 사용자 "재고 확인증의 재고로 시작하면됨"): 재고확인증이나 일자별 재고 시트에서 품목마다 마지막 재고. 첫 전월재고로 씀
+ * 일자별 시트가 먼저 (적재량·하루 단가도 있음). 둘 다 없으면 null → { from 시트 이름, items: [{ item_code, item, stock, per_plt, factor, price }] }
+ */
+export function stockList(book) {
+  const day = guessBook(book).find(s => s.daily), rows = day ? extractDaily(day, '').rows : [];
+  if (rows.length) return { from: day.name, last: rows[0].daily.at(-1)[0], items: rows.map(r => ({ item_code: r.item_code || '', item: r.item, stock: r.stock, per_plt: r.per_plt, factor: r.factor, price: r.plt_fee ? r.plt_fee * (r.factor || 1) : undefined })) };
+  for (const s of book) for (let at = 0; at < Math.min(40, s.rows.length); at++) {
+    const h = s.rows[at].map(squash), find = f => { const i = h.findIndex(f); return i < 0 ? null : i; };
+    const code = find(x => x === '품목코드' || x === '상품코드'), item = find(x => ['품목명', '품목', '상품명'].includes(x)), stock = find(x => ['재고수량', '재고', '현재고', '월말재고', '당월재고', '당일재고', '전월재고', '기말재고', '수량'].includes(x));
+    if (stock == null || (item == null && code == null)) continue;
+    const per = find(x => x.includes('적재량')), factor = find(x => x.includes('배수')), price = find(x => x.includes('단가')), num = (r, c) => c == null ? undefined : cellNum(r[c]) || undefined;
+    const items = s.rows.slice(at + 1).filter(r => !r.some(c => TOTAL.test(squash(c)))).map(r => ({ item_code: code == null ? '' : cellText(r[code]), item: item == null ? '' : cellText(r[item]), stock: cellNum(r[stock]), per_plt: num(r, per), factor: num(r, factor), price: num(r, price) })).filter(x => (x.item || x.item_code) && x.stock != null);
+    if (items.length) return { from: s.name, items };
+  }
+  return null;
+}
+
 /* ---------- 양식 저장·적용: 열 번호가 아니라 머리글 글자로 기억 (열이 하나 늘어도 찾게). 같은 머리글이 여럿이면 #순서 ---------- */
 const headKeys = row => { const n = {}; return (row || []).map(h => { const s = squash(h); if (!s) return ''; n[s] = (n[s] || 0) + 1; return n[s] > 1 ? `${s}#${n[s]}` : s; }); };
 export function toConfig(sheets) {
   return { sheets: sheets.filter(s => s.section).map(s => {
     if (s.daily) return { name: s.name, section: s.section, cols: {}, daily: 1 };
     const heads = headKeys(s.rows[s.header]);
-    return { name: s.name, section: s.section, cols: Object.fromEntries(Object.entries(s.cols).filter(([, i]) => heads[i]).map(([k, i]) => [k, heads[i]])) };
+    return { name: s.name, section: s.section, cols: Object.fromEntries(Object.entries(s.cols).filter(([, i]) => heads[i]).map(([k, i]) => [k, heads[i]])), ...(s.move ? { move: s.move } : {}), ...(s.move === 'both' && heads[s.move_col] ? { move_col: heads[s.move_col], move_map: s.move_map || {} } : {}) };
   }) };
 }
 /** 저장한 양식이 이 파일에 맞으면 지정을 입힌 시트 목록, 아니면 null. 줄이 있는 시트가 하나라도 안 맞으면 맞지 않는 것으로 봄 */
@@ -279,6 +330,11 @@ export function applyConfig(book, config) {
     if (s.cols.team == null && guess.team != null && !Object.values(s.cols).includes(guess.team)) s.cols.team = guess.team; // 설치팀 칸이 생기기 전 양식 (12-31)
     for (const k of c.section === 'handling' ? ['center', 'type', 'plt', 'per_plt', 'ea', 'recipient'] : []) if (s.cols[k] == null && guess[k] != null && !Object.values(s.cols).includes(guess[k])) s.cols[k] = guess[k]; // 파레트 청구가 생기기 전 양식 (2027-01-02)
     if (s.cols.pay == null) setPay(s);
+    guessMove(s);
+    if (s.section === 'handling' && MOVES[c.move]) { // 양식에 고른 입고·출고 (2027-01-02 전의 양식은 시트 이름으로 짐작)
+      const col = c.move === 'both' ? heads.indexOf(c.move_col) : -1;
+      if (c.move !== 'both' || col >= 0) { s.move = c.move; if (col >= 0) { s.move_col = col; s.move_map = { ...c.move_map }; } else delete s.move_col; }
+    }
     hits += want.length;
   }
   return hits ? { sheets: out, hits } : null;
@@ -343,7 +399,10 @@ export function extract(sheet, customer = '') {
     if (sheet.section === 'storage' && !r.amount && !none) return;
     if (none && sheet.section === 'handling') {
       if (sheet.cols.qty != null && r.qty == null && r.plt == null) return; // 수량이 없는 줄은 정리하지 않은 원본 줄
-      if (!r.kind) { const k = /^(입고|출고)/.exec(squash(sheet.name))?.[1]; if (k) r.kind = k; }
+    }
+    if (sheet.section === 'handling') {
+      const way = { in: '입고', out: '출고', both: sheet.move_col == null ? '' : moveWay(sheet, cellText(cells[sheet.move_col])) }[sheet.move];
+      if (way) { r.inout = way; if (none && !r.kind) r.kind = way; }
     }
     if (none) r.no_amount = 1;
     for (const [label, raw] of wrong) bad.push(`${sheet.name} ${line}행 ${label}: ${raw}`);

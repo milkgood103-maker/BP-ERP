@@ -120,4 +120,19 @@ check('입고·출고 자료가 있으면 정리한 입출고비 시트는 읽�
 check('내역·센터·수량·PLT 수량·비고, 빠진 구분은 시트 이름으로', mx.map(r => [r.kind, r.center, r.type, r.qty, r.plt, r.note, r.ea, r.no_amount]), [['입고', '가', undefined, 100, 2, '오출고 회송건', '팩', 1], ['출고', '납품처', '가상-밀크런', 50, 1, undefined, '팩', 1]]);
 check('PLT 수량 열만 있으면 전처럼 수량', I.guessCols('handling', ['일자', 'PLT수량', '단가']), { date: 0, unit: 2, qty: 1 });
 check('입출고비: 고객명은 납품받는 곳, 고객사는 화주', I.guessCols('handling', ['등록일', '화주명', '품목명', '수량', '수화주명']), { date: 0, recipient: 4, item: 2, qty: 3, customer: 1, reg_date: 0 });
+{ // 입출고비 시트마다 입고·출고 (2027-01-02 사용자)
+  const h = ['일자', '품목명', '수량', '처리'], one = (n, rows) => I.guessBook([{ name: n, rows: [h, ...rows] }])[0], mixed = [['2026-11-02', '상자', 10, '입고'], ['2026-11-03', '상자', 4, '출고'], ['2026-11-04', '상자', 1, '회송']];
+  const a = one('입고내역', mixed.slice(0, 1)), b = one('입출고', mixed);
+  check('시트 이름으로 입고', [a.move, I.extract(a).rows.map(r => r.inout)], ['in', ['입고']]);
+  check('섞인 시트는 구분 열로, 모르는 값은 비워 둠', [b.move, b.move_col, I.extract(b).rows.map(r => r.inout || ''), I.moveValues(b).length], ['both', 3, ['입고', '출고', ''], 3]);
+  b.move_map = { 회송: '입고' };
+  const again = I.applyConfig([{ name: '입출고', rows: [h, ...mixed] }], I.toConfig([b])).sheets[0];
+  check('고른 구분은 양식에 저장', I.extract(again).rows.map(r => r.inout), ['입고', '출고', '입고']);
+  const c = one('입출고', mixed.map(r => r.slice(0, 3)));
+  check('모르면 고르게', c.move, undefined);
+  const parts = [one('입출고', mixed), one('출고정리', mixed.slice(1, 2))].map(s => ({ s, ...I.extract(s) }));
+  check('같은 입출고가 두 시트에', I.sameMoves(parts), [['입출고', '출고정리', 1]]);
+  check('재고확인증에서 월말 재고', I.stockList([{ name: '재고확인증', rows: [['재고 확인증'], ['합계', 30], ['순번', '품목코드', '품목명', '재고수량'], [1, 'A1', '상자', '30'], [2, 'A2', '봉투', 0], ['', '', '', '']] }]).items.map(x => [x.item_code, x.item, x.stock]), [['A1', '상자', 30], ['A2', '봉투', 0]]);
+}
+
 process.exit(bad ? 1 : 0);

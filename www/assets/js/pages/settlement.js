@@ -1,7 +1,8 @@
 // 수송 정산: 월별 고객사(청구처)·운영사(1차)·수송사(수송협력사) 정산, 당사 귀책 내역, 확정, 월 마감, 엑셀(CSV)
 import { api, can, esc, fail, icon, modal, num, toast, won } from '../core.js';
+import { settleMonth } from '../settle-import.js';
 
-let ym = new Date().toISOString().slice(0, 7);
+let ym = settleMonth(); // 1~10일은 전월 (2027-01-02 사용자)
 let tab = 'sales';
 
 function months() {

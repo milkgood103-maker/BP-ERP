@@ -24,7 +24,7 @@ use App\Modules\Quote\QuoteController;
 class SettlementController
 {
     public const SECTIONS = ['install' => '설치비', 'parcel' => '택배비', 'return' => '반품비', 'transport' => '운송비', 'storage' => '보관비', 'handling' => '입출고비', 'etc' => '기타 정산', 'labor' => '도급비'];
-    private const TEXT = ['date', 'reg_date', 'order_no', 'order_no2', 'recipient', 'address', 'addr', 'item_code', 'item', 'type', 'order_type', 'status', 'center', 'team', 'from', 'via', 'to', 'ton', 'kind', 'load', 'size', 'note', 'msg', 'memo', 'cod_text', 'set', 'ship', 'grade', 'sheet', 'pay', 'ea'];
+    private const TEXT = ['date', 'reg_date', 'order_no', 'order_no2', 'recipient', 'address', 'addr', 'item_code', 'item', 'type', 'order_type', 'status', 'center', 'team', 'from', 'via', 'to', 'ton', 'kind', 'load', 'size', 'note', 'msg', 'memo', 'cod_text', 'set', 'ship', 'grade', 'sheet', 'pay', 'ea', 'inout'];
     private const NUM = ['qty', 'rate', 'unit', 'amount', 'cod', 'days', 'ladder', 'lift', 'lower', 'toll', 'region_fee', 'bs', 'other', 'stock', 'per_plt', 'plt', 'no_amount'];
     private const RESOLVE = ['contract', 'real', 'manual', 'exclude'];
     private const MAX_ROWS = 5000;
@@ -145,7 +145,7 @@ class SettlementController
     }
 
     /** 이 고객사의 가장 최근 보관비 정산본이 센터 한 곳이면 그 센터, 아니면 '' */
-    private static function lastCenter(string $customer): string
+    public static function lastCenter(string $customer): string
     {
         $id = Db::value("SELECT s.id FROM partner_settlements s WHERE EXISTS (SELECT 1 FROM partner_settlement_rows r WHERE r.settlement_id = s.id AND r.section = 'storage' AND r.customer_name = ?) ORDER BY s.ym DESC, s.id DESC LIMIT 1", [$customer]);
         $names = $id ? array_unique(array_map(fn($r) => (string)(self::json($r['data'])['center'] ?? ''), Db::all("SELECT data FROM partner_settlement_rows WHERE settlement_id = ? AND section = 'storage' AND customer_name = ?", [$id, $customer]))) : [];
@@ -211,6 +211,9 @@ class SettlementController
                 $learn[$raw] = $name;
             }
             $data = self::clean($r, $i + 1);
+            if (isset($data['inout']) && ($section !== 'handling' || !in_array($data['inout'], ['입고', '출고'], true))) {
+                unset($data['inout']);
+            }
             if ($section === 'storage') {
                 $data = self::daily($r, $ym, $i + 1) + $data;
                 $data = self::center($data, $centers, $lastCenter[$name] ??= self::lastCenter($name));
@@ -298,7 +301,7 @@ class SettlementController
             'data' => (array)$x['data'], 'calc' => $x['calc'] + ['v' => 1], 'resolve_as' => $x['resolve']], $r['rows']), CarrierBillController::sides())['list'] as $c) {
             $compare[] = array_intersect_key($c, array_flip(['customer', 'party', 'kind', 'against', 'guess', 'no_claim', 'claim', 'amount', 'diff'])) + ['cnt' => count($c['rows'])] + Documents::causes($c['rows'], $c['diff']);
         }
-        $r += ['compare' => $compare, 'price_reasons' => Documents::PRICE];
+        $r += ['compare' => $compare, 'price_reasons' => Documents::PRICE, 'stock_gaps' => StockMoves::gaps($s['ym'], array_map(fn($x) => ['customer' => $x['customer'], 'data' => (array)$x['data']], $r['rows']))];
         $bills = array_filter(array_column($r['rows'], 'bill_row', 'id'));
         $changes = $bills ? BillSource::changes(array_map(fn($x) => [$x['bill_row'], $x['customer'], $x['section']], array_intersect_key(array_column($r['rows'], null, 'id'), $bills))) : [];
         // 확정한 뒤 수송 정산이 바뀌었는지. 확정한 금액은 그대로 두고 알려만 줌
@@ -885,6 +888,9 @@ class SettlementController
                 $calc['dup'] = $dup;
             }
             $calc['contract_id'] = $contract['id'] ?? null;
+            if (isset($data['daily']) && min(array_column($data['daily'], 4)) < 0) { // 음수 재고는 파레트 0으로 계산되므로 꼭 알림 (2027-01-02)
+                $calc['notes'][] = 'minus';
+            }
             if (isset($data['daily'])) { // 재고 오차: 이 달 첫 전일재고가 지난달 정산의 월말 재고와 다르면 알림 (2027-01-02, Claude)
                 $lastStock ??= self::lastStock($s['ym']);
                 $was = $lastStock[$customer . '|' . self::storageHash($data['item_code'] ?? null, $data['item'] ?? null, $data['center'] ?? null)] ?? null;
@@ -1333,7 +1339,7 @@ class SettlementController
      * plt_fee = 파일의 1파레트 하루 단가, file_factor = 파일에서 읽은 배수 (품목에 저장한 배수로 바뀌어도 남김). 계약 단가 줄을 찾고 두 배를 두 번 곱하지 않는 데 씀
      * @return array{daily?:array,stock?:float,factor?:float,plt_fee?:float,file_factor?:float}
      */
-    private static function daily(array $r, string $ym, int $no): array
+    public static function daily(array $r, string $ym, int $no): array
     {
         if (!isset($r['daily'])) {
             return [];

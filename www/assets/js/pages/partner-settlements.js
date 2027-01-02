@@ -11,6 +11,8 @@ import { billItem, chargePills } from '../settle-charges.js';
 import { editWords } from '../settle-words.js';
 import { bindSuggest, onePlace } from '../address.js';
 import { SHEET, settleSheetScript } from '../settle-sheet-script.js';
+import { stockCard } from './storage-moves.js';
+import { etcCard } from './etc-entry.js';
 
 /** 처리해야 확정할 수 있는 것 */
 const ISSUES = {
@@ -48,6 +50,7 @@ const NOTES = {
   pltgap: ['파레트 수 다름', '파일에 적힌 PLT 수량이 주문수량 ÷ 1파렛트 적재량(올림)과 다릅니다. 정산 금액은 적재량으로 계산한 파레트 수로 계산합니다'],
   nowork: ['작업비 단가 없음', '밀크런 출고인데 계약 입출고비에 작업비 줄이 없어 작업비가 빠졌습니다. 계약에서 작업비 대상에 밀크런을 적은 줄을 추가해 주세요'],
   freemove: ['오출고 0원', '오출고 회송건이라 0원으로 계산했습니다'],
+  minus: ['재고 음수', '전월재고에 입고를 더하고 출고를 빼면 재고가 0보다 작아지는 날이 있습니다. 그날은 0파렛트로 계산했습니다. 전월재고가 적게 적혔거나 입고 자료가 빠졌는지 확인해 주세요'],
   opening: ['전월 재고와 다름', '이 달 첫날의 전일재고가 지난달 정산의 월말 재고와 다릅니다. 재고 오차인지 확인해 주세요. 정산 금액은 이 파일의 재고로 계산합니다'],
   payterm: ['지불조건 확인', '신용인지 착불인지 정하지 않은 지불조건이라 청구율 100%로 계산했습니다'],
   ask: ['시트 단가 다름', '구글 시트에 적힌 청구단가가 계약의 고객사 단가와 다릅니다. 정산은 계약 단가로 합니다'],
@@ -193,6 +196,8 @@ async function upload(page, actions, [customer0, section0]) {
       <span class="sub">고객사와 카테고리마다 정산이 한 건씩 만들어집니다. 택배사가 여럿이면 파일마다 따로 올려 주세요. 먼저 만든 정산은 그대로 남고, 정산서 출력에서 합쳐집니다. 고객사 청구 금액과 1~5차 협력사 지급 금액은 등록한 계약으로 계산합니다.</span></div></section>
     <div data-sheet-card></div>
     <div data-bills></div>
+    <div data-stock></div>
+    <div data-etc></div>
     <section class="card"><div class="card-h"><h2>2. 정산서 등록</h2><span class="sub" data-or></span></div><div class="card-b"><label class="drop-box"><b>정산서 엑셀 파일을 여기에 끌어다 놓으세요</b><span class="sub">눌러서 골라도 됩니다 · .xlsx, .csv</span><input type="file" data-file accept=".xlsx,.csv" aria-label="정산서 엑셀 파일"></label><span class="sub">${KEEP_NOTE} 정산에 쓰는 표에는 전화번호와 상세 주소를 저장하지 않고, 권역을 정하는 데 필요한 주소 앞부분만 남깁니다. 배송메세지와 기사메모에 적힌 전화번호, 현관 비밀번호, 동·호수는 가려서 저장합니다.</span></div></section>
     <div data-body class="stack-cards"></div>`;
   const $ = q => page.querySelector(q), body = $('[data-body]');
@@ -201,6 +206,8 @@ async function upload(page, actions, [customer0, section0]) {
   /** 청구데이터에서 가져오기. 고객사와 카테고리를 정하면 가져올 것이 있는지 바로 보여 줌 */
   const FROM_BILL = ['parcel', 'return', 'transport'];
   let asked = 0, askedSheet = 0;
+  const stock = stockCard({ box: $('[data-stock]'), st, finish, note: t => { $('[data-or]').textContent = t; } });
+  const etc = etcCard({ box: $('[data-etc]'), st, finish }); // 파일 없이 보관료 계산, 기타 정산 적기 (2027-01-02 사용자)
   /** 구글 시트에서 가져오기 (12-31 사용자): 연결한 고객사의 택배비·반품비만 */
   async function sheet() {
     const box = $('[data-sheet-card]'), turn = ++askedSheet;
@@ -227,7 +234,7 @@ async function upload(page, actions, [customer0, section0]) {
   }
   async function bills() {
     const linked = sheet(), box = $('[data-bills]'), sections = FROM_BILL.filter(k => st.cats.has(k)), turn = ++asked;
-    box.innerHTML = ''; $('[data-or]').textContent = '';
+    box.innerHTML = ''; $('[data-or]').textContent = ''; stock(); etc();
     if (!sections.length || !st.customer || !st.ym || !can('transport.amount.sale') || !can('transport.amount.purchase')) return;
     // 택배비와 반품비는 따로 정산하므로, 하나만 골랐을 때 다른 쪽에 남은 건을 알려 줌
     const twin = sections.includes('parcel') === sections.includes('return') ? '' : sections.includes('parcel') ? 'return' : 'parcel';
@@ -265,7 +272,7 @@ async function upload(page, actions, [customer0, section0]) {
   combo($('[data-customer]'), { extra: full });
   combo($('[data-partner]'), { extra: full });
   partnerNote();
-  $('[data-partner]').onchange = e => { st.partner = e.target.value; partnerNote(); if (st.book && !st.touched) useBest(); draw(); };
+  $('[data-partner]').onchange = e => { st.partner = e.target.value; partnerNote(); stock.partner(); if (st.book && !st.touched) useBest(); draw(); };
   $('[data-customer]').onchange = e => { st.customer = e.target.value; if (st.book && !st.touched) useBest(); draw(); bills(); };
   page.querySelectorAll('[data-pick-cat]').forEach(b => { b.onclick = () => {
     const k = b.dataset.pickCat;
@@ -363,14 +370,20 @@ async function upload(page, actions, [customer0, section0]) {
         + (!offDay && n < lastDay ? `<div class="notice">일자별 재고가 ${n}일뿐입니다. ${Number(st.ym.slice(5))}월은 ${lastDay}일까지 있습니다. 빠진 날은 보관료에 들어가지 않습니다.</div>` : '')
         + (info.breaks.length ? `<div class="notice">재고가 이어지지 않는 곳이 ${info.breaks.length}곳 있습니다: ${esc(info.breaks.slice(0, 5).join(' / '))}${info.breaks.length > 5 ? ' …' : ''}</div>` : ''); }).join('')
       + (offDay ? `<div class="notice">일자별 재고에 ${esc(offDay)}이 있어 정산월 ${esc(st.ym)}과 맞지 않습니다. 위의 정산월을 확인해 주세요. 정산월이 맞다면 엑셀이 파일을 열 때 달을 오늘 날짜로 다시 계산한 것일 수 있습니다. 엑셀의 정산월 칸(정산서 시트)에 그 달의 날짜를 직접 적고 저장한 뒤 다시 올려 주세요.</div>` : '');
+    // 입출고비 시트마다 입고·출고 (2027-01-02 사용자)
+    const moving = st.sheets.some(s => s.section === 'handling'), unset = st.sheets.filter(s => s.section === 'handling' && !s.move).map(s => s.name), same = I.sameMoves(parts);
+    const vague = parts.filter(p => p.s.section === 'handling' && p.s.move === 'both').map(p => [p.s.name, p.rows.filter(r => !r.inout).length]).filter(x => x[1]);
     const openSheets = new Set([...body.querySelectorAll('details[open]')].map(d => d.dataset.sheet));
     body.innerHTML = `<section class="card"><div class="card-h"><h2>3. 시트와 열 확인</h2><span class="sub">${st.format ? `저장한 양식 "${esc(st.format.name)}"을 적용했습니다` : '머리글을 보고 짐작한 지정입니다. 다르면 고쳐 주세요'}</span>${st.format ? '<button type="button" class="btn sm" data-guess>양식 없이 다시 읽기</button>' : ''}</div>
-      <div class="scroll-x"><table class="t"><thead><tr><th>시트</th><th>정산 카테고리</th><th class="r">주문건수</th><th class="r">금액 합계</th><th></th></tr></thead><tbody>
-      ${parts.map((p, i) => `<tr><td><b>${esc(p.s.name)}</b>${p.s.hidden ? ' <span class="tag">숨긴 시트</span>' : ''}</td><td><select class="inp sm" data-sec="${i}" aria-label="${esc(p.s.name)} 정산 카테고리" style="width:auto"><option value="">읽지 않음</option>${[...CATS.filter(([k]) => st.cats.has(k)), ['statement', I.SECTIONS.statement]].map(([k, l]) => `<option value="${k}"${p.s.section === k ? ' selected' : ''}>${l}</option>`).join('')}</select></td>
+      <div class="scroll-x"><table class="t"><thead><tr><th>시트</th><th>정산 카테고리</th>${moving ? '<th>입고·출고</th>' : ''}<th class="r">주문건수</th><th class="r">금액 합계</th><th></th></tr></thead><tbody>
+      ${parts.map((p, i) => `<tr><td><b>${esc(p.s.name)}</b>${p.s.hidden ? ' <span class="tag">숨긴 시트</span>' : ''}</td><td><select class="inp sm" data-sec="${i}" aria-label="${esc(p.s.name)} 정산 카테고리" style="width:auto"><option value="">읽지 않음</option>${[...CATS.filter(([k]) => st.cats.has(k)), ['statement', I.SECTIONS.statement]].map(([k, l]) => `<option value="${k}"${p.s.section === k ? ' selected' : ''}>${l}</option>`).join('')}</select></td>${moving ? `<td>${p.s.section === 'handling' ? movePick(p.s, i) : ''}</td>` : ''}
         <td class="r">${I.FIELDS[p.s.section] ? `${won(countOrders(p.rows))}건` : '—'}</td><td class="r">${p.s.section === 'statement' ? (stated == null ? '<span class="sub">합계 줄 없음</span>' : won(stated)) : I.FIELDS[p.s.section] ? won(I.supplyOf(p.rows)) : '—'}</td>
         <td>${p.s.daily ? '<span class="sub">일자별 재고</span>' : I.FIELDS[p.s.section] ? `<button type="button" class="btn sm" data-toggle="${i}">열 지정</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
       ${st.sheets.map((s, i) => I.FIELDS[s.section] && !s.daily ? mapping(s, i, openSheets.has(String(i)) || missing.some(m => m.startsWith(s.name + ':'))) : '').join('')}</section>
       <section class="card"><div class="card-h"><h2>4. 확인하고 정산 만들기</h2></div><div class="card-b">
+        ${unset.length ? `<div class="notice">${esc(unset.join(', '))} 시트가 입고인지 출고인지 위 표에서 골라 주세요. 한 시트에 섞여 있으면 [입고·출고 함께]를 고릅니다.</div>` : ''}
+        ${vague.map(([n, c]) => `<div class="notice">${esc(n)} 시트에서 입고인지 출고인지 정해지지 않은 줄이 ${won(c)}건 있습니다. 위 표에서 가르는 열과 값을 골라 주세요. 그대로 올리면 입출고비는 계산하지만 보관료의 재고 계산에서는 빠집니다.</div>`).join('')}
+        ${same.map(([a, b, n]) => `<div class="notice">${esc(a)} 시트와 ${esc(b)} 시트에 같은 입출고가 ${won(n)}건 있습니다. 둘 다 올리면 두 번 청구되니 한 시트는 [읽지 않음]으로 바꿔 주세요.</div>`).join('')}
         ${lack.length ? `<div class="notice">${esc(lack.map(k => S.sections[k]).join(', '))} 시트를 찾지 못했습니다. 위 표에서 시트의 정산 카테고리를 골라 주세요.</div>` : ''}
         ${stated != null && rows.some(r => !r.no_amount) ? (Math.abs(stated - supply) <= 1 ? `<div class="notice navy">거래명세표 공급가 ${won(stated)}원과 읽은 주문의 합계가 같습니다.</div>` : `<div class="notice">거래명세표 공급가는 ${won(stated)}원, 읽은 주문의 합계는 ${won(supply)}원으로 ${won(stated - supply)}원 다릅니다. 다른 카테고리의 금액이 명세표에 들어 있으면 괜찮습니다. 아니면 빠진 시트나 열이 없는지 확인해 주세요.</div>`) : ''}
         ${missing.length ? `<div class="notice">열을 지정해 주세요: ${esc(missing.join(', '))}</div>` : ''}
@@ -386,11 +399,17 @@ async function upload(page, actions, [customer0, section0]) {
         ${lost.length ? `<div><b>파일의 고객사 이름을 ERP 고객사와 이어 주세요</b><div class="grid" style="margin-top:8px">${lost.map(c => `<label class="field">${esc(c || '(고객사 이름 없음)')}<select class="inp" data-map="${esc(c)}">${nameOptions(S.customers, '', '선택')}</select></label>`).join('')}</div></div>` : ''}
         ${need.length ? `<div class="notice">위에서 ${need.join('과 ')}을 적어야 정산을 만들 수 있습니다.</div>` : ''}
         <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap"><label class="field" style="flex:0 1 320px">양식 이름 (다음 달에 그대로 다시 씁니다)<input class="inp" data-name maxlength="100" value="${esc(st.name)}"></label>
-          <button type="button" class="btn primary" data-send${!rows.length || missing.length || lost.length || need.length || offDay ? ' disabled' : ''}>주문 ${won(countOrders(rows))}건으로 정산 만들기</button><span class="sub">${rows.length && rows.every(r => r.no_amount) ? '' : `원자료 금액 ${won(supply)}원`}</span></div>
+          <button type="button" class="btn primary" data-send${!rows.length || missing.length || lost.length || need.length || offDay || unset.length ? ' disabled' : ''}>주문 ${won(countOrders(rows))}건으로 정산 만들기</button><span class="sub">${rows.length && rows.every(r => r.no_amount) ? '' : `원자료 금액 ${won(supply)}원`}</span></div>
       </div></section>`;
     body.querySelector('[data-fresh]')?.addEventListener('click', () => { fresh.forEach(x => { x.s.cols[x.k] = x.i; }); draw(); });
     body.querySelectorAll('[data-memo-col]').forEach(el => { el.onchange = () => { const [i, k] = el.dataset.memoCol.split(':'), s = st.sheets[i]; if (el.value === '') delete s.cols[k]; else s.cols[k] = Number(el.value); st.touched = true; draw(); }; });
-    bind(rows, blank);
+    bind(rows, blank, same);
+  }
+  /** 입고·출고 고르기. 섞인 시트는 가르는 열과, 말로 알 수 없는 값의 입고·출고도 */
+  function movePick(s, i) {
+    const heads = s.rows[s.header] || [], values = s.move === 'both' ? I.moveValues(s) : [];
+    return `<select class="inp sm" data-move="${i}" aria-label="${esc(s.name)} 입고·출고" style="width:auto"><option value="">고르세요</option>${Object.entries(I.MOVES).map(([k, l]) => `<option value="${k}"${s.move === k ? ' selected' : ''}>${l}</option>`).join('')}</select>${s.move === 'both' ? `<div style="margin-top:6px"><label class="sub">가르는 열 <select class="inp sm" data-move-col="${i}" style="width:auto;display:inline-block"><option value="">고르세요</option>${heads.map((h, c) => String(h ?? '').trim() || c === s.move_col ? `<option value="${c}"${c === s.move_col ? ' selected' : ''}>${colName(c)}열 ${esc(String(h ?? '').trim().slice(0, 30))}</option>` : '').join('')}</select></label></div>
+      ${values.length > 20 ? '<div class="sub o">값이 20가지가 넘습니다. 입고·출고가 적힌 다른 열을 골라 주세요</div>' : values.map(([v, n], k) => `<div class="sub" style="margin-top:4px;display:flex;gap:6px;align-items:center"><span>${esc(v.slice(0, 20) || '(빈칸)')} ${won(n)}줄</span><select class="inp sm" data-move-val="${i}:${k}" aria-label="${esc(v || '빈칸')} 입고·출고" style="width:auto"><option value="">정하지 않음</option>${['입고', '출고'].map(w => `<option${I.moveWay(s, v) === w ? ' selected' : ''}>${w}</option>`).join('')}</select></div>`).join('')}` : ''}`;
   }
   function mapping(s, i, open) {
     const heads = s.rows[s.header] || [], width = Math.min(200, Math.max(...s.rows.slice(0, 30).map(r => r.length)));
@@ -399,11 +418,14 @@ async function upload(page, actions, [customer0, section0]) {
       <label class="field" style="width:140px;margin-bottom:12px">머리글이 있는 줄<input class="inp sm" type="number" min="1" max="${s.rows.length}" data-head="${i}" value="${s.header + 1}"></label>
       <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(170px,1fr))">${I.FIELDS[s.section].map(([k, l, , need]) => `<label class="field">${l}${need ? ' (필수)' : ''}<select class="inp sm" data-col="${i}:${k}">${opts(s.cols[k])}</select></label>`).join('')}</div></div></details>`;
   }
-  function bind(rows, blank) {
+  function bind(rows, blank, same) {
     const each = (q, f) => body.querySelectorAll(q).forEach(f), change = f => { st.touched = true; f(); draw(); };
     each('[data-sec]', el => { el.onchange = () => change(() => I.setSection(st.sheets[el.dataset.sec], el.value)); });
+    each('[data-move]', el => { el.onchange = () => change(() => { const s = st.sheets[el.dataset.move]; delete s.move_map; s.move = el.value; if (s.move === 'both') s.move_col ??= s.cols.kind; else delete s.move_col; }); });
+    each('[data-move-col]', el => { el.onchange = () => change(() => { const s = st.sheets[el.dataset.moveCol]; delete s.move_map; if (el.value === '') delete s.move_col; else s.move_col = Number(el.value); }); });
+    each('[data-move-val]', el => { el.onchange = () => change(() => { const [i, k] = el.dataset.moveVal.split(':'), s = st.sheets[i]; s.move_map = { ...s.move_map, [I.squash(I.moveValues(s)[k][0])]: el.value }; }); });
     each('[data-toggle]', el => { el.onclick = () => { const d = body.querySelector(`details[data-sheet="${el.dataset.toggle}"]`); d.open = !d.open; if (d.open) d.scrollIntoView({ block: 'nearest' }); }; });
-    each('[data-head]', el => { el.onchange = () => change(() => { const s = st.sheets[el.dataset.head]; s.header = Math.max(0, Math.min(s.rows.length, Number(el.value) || 1) - 1); s.cols = I.guessCols(s.section, s.rows[s.header]); I.setPay(s); }); });
+    each('[data-head]', el => { el.onchange = () => change(() => { const s = st.sheets[el.dataset.head]; s.header = Math.max(0, Math.min(s.rows.length, Number(el.value) || 1) - 1); s.cols = I.guessCols(s.section, s.rows[s.header]); I.setPay(s); I.guessMove(s); }); });
     each('[data-col]', el => { el.onchange = () => change(() => { const [i, k] = el.dataset.col.split(':'); if (el.value === '') delete st.sheets[i].cols[k]; else st.sheets[i].cols[k] = Number(el.value); }); });
     each('[data-map]', el => { el.onchange = () => { st.map[el.dataset.map] = el.value; draw(); }; });
     body.querySelector('[data-name]').oninput = e => { st.name = e.target.value; };
@@ -412,6 +434,7 @@ async function upload(page, actions, [customer0, section0]) {
     btn.onclick = async () => {
       if (!st.name.trim()) { toast('양식 이름을 적어 주세요.', true); return; }
       if (blank.length && !confirm(`${blank.map(s => s.name).join(', ')} 시트의 배송메세지와 기사메모 열을 고르지 않았습니다.\n이대로 올리면 단순배송 같은 구분을 정할 수 없어 확인할 주문이 많이 나옵니다.\n\n메모 없이 올릴까요? 열을 고르려면 [취소]를 누르세요.`)) { body.querySelector('[data-memo-card]')?.scrollIntoView({ block: 'center' }); return; }
+      if (same.length && !confirm(`${same.map(x => `${x[0]} 시트와 ${x[1]} 시트`).join(', ')}에 같은 입출고가 있어 두 번 청구될 수 있습니다.\n그래도 둘 다 올릴까요?`)) return;
       const send = { ym: st.ym, partner_name: st.partner, file_name: st.file, sheet_supply: rows.some(r => !r.no_amount) ? I.statementSupply(st.sheets) : null, rows, customer_map: Object.fromEntries([...new Set(rows.map(r => r.customer))].map(c => [c, erpName(c)])), format: { name: st.name.trim(), config: I.toConfig(st.sheets) } };
       btn.disabled = true;
       try {
@@ -512,7 +535,7 @@ async function detail(page, actions, id, from) {
     </section>
     ${stageCard()}
     ${['srcgone', 'srcchanged', 'tripchanged'].filter(withIssue).map(k => `<div class="notice">${NOTES[k][0]} ${won(withIssue(k))}건: ${NOTES[k][1]}. <button type="button" class="ct-link" data-src="${k}">주문 보기</button></div>`).join('')}
-    ${edit ? sheetBar() : ''}
+    ${edit ? sheetBar() : ''}${stockBar(edit)}${edit && s.rows.some(r => r.data.chain) ? `<div class="notice navy">직접 적어 만든 기타 정산입니다. 금액은 건마다 적은 하불 구조와 단가 그대로입니다. <a class="btn sm" href="#/partner-settlements/new/${encodeURIComponent(s.customer_list)}/etc" style="text-decoration:none">항목 추가·고치기</a></div>` : ''}
     ${done ? '' : guide(edit)}
     ${tabs()}
     ${tab === 'rows' ? rowsCard(edit) : tab === 'pallet' ? (palletRows().length || !moveRows().length ? palletCard(edit) : '') + moveCard(edit) : tab === 'extra' ? extraCard(edit) : matchCard(tab, edit)}`;
@@ -522,6 +545,12 @@ async function detail(page, actions, id, from) {
   /** 정산을 만든 뒤 구글 시트나 택배사 청구데이터가 달라졌을 때 */
   const fromSheet = () => s.rows.some(r => r.data.shop);
   const sheetGap = () => Object.entries({ new: '새 주문', changed: '바뀐 주문', gone: '시트에서 없어진 주문', bills: '택배사 청구데이터가 올라온 주문' }).filter(([k]) => s.sheet?.[k]).map(([k, l]) => `${l} ${won(s.sheet[k])}건`).join(', ');
+  /** 입출고 자료로 만든 보관료: 다시 계산하는 곳과, 만든 뒤 입출고비가 달라졌다는 알림 */
+  const stockBar = edit => {
+    if (!s.rows.some(r => r.data.moves)) return '';
+    const gaps = s.stock_gaps || [], link = edit ? ` <a class="btn sm" href="#/partner-settlements/new/${encodeURIComponent(s.customer_list)}/storage" data-restock style="text-decoration:none">전월재고·입출고 다시 계산</a>` : '';
+    return gaps.length ? `<div class="notice">정산을 만든 뒤 입출고비 자료가 달라져 재고가 맞지 않는 품목이 ${won(gaps.length)}개 있습니다: ${esc(gaps.slice(0, 5).join(', '))}${gaps.length > 5 ? ' …' : ''}.${edit ? link : ' 확정한 금액은 그대로입니다.'}</div>` : edit ? `<div class="notice navy">전월재고에 이 달 입출고비 자료의 입고를 더하고 출고를 빼서 만든 정산입니다.${link}</div>` : '';
+  };
   const sheetBar = () => sheetGap() ? `<div class="notice">정산을 만든 뒤 달라진 것이 있습니다. ${sheetGap()}. <button type="button" class="btn sm" data-sheet-sync>시트와 맞추기</button></div>` : '';
   /** 정산등급을 정하지 않은 품목의 추천: 시트의 고객사 이름과 청구단가로 */
   const suggestOf = g => s.suggest?.[g.r.src];

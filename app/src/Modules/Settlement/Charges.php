@@ -38,19 +38,27 @@ class Charges
         return [$out, $hidden];
     }
 
-    /** 청구처가 고객사인 비품. 구매한 달 기준(손익 관리와 같음). 비품은 정산서와 이어져 있지 않아, 정산서에 비품구매 항목이 있는지로 봄 */
+    /** 청구처가 고객사인 비품. 구매한 달 기준(손익 관리와 같음). 정산 검증의 기타 정산에 가져온 건은 그 정산의 상태로, 나머지는 정산서에 비품구매 항목이 있는지로 봄 */
     private static function supplies(string $ym, callable $add): void
     {
         $lines = [];
         foreach (Db::all("SELECT customer_name FROM settlement_doc_lines WHERE ym = ? AND party_role = 'customer' AND item LIKE '%비품%'", [$ym]) as $l) {
             $lines[Calc::plain($l['customer_name'])] = true;
         }
-        foreach (Db::all("SELECT r.id, r.bought_on, r.center, r.item, r.buy_qty, r.price, r.shipping, COALESCE(c.name, r.bill_name) AS customer FROM supply_requests r LEFT JOIN customers c ON c.id = r.customer_id
-            WHERE r.bought_on >= ? AND r.bought_on < ? AND r.status IN ('bought', 'arrived') AND COALESCE(c.name, r.bill_name) IS NOT NULL ORDER BY r.bought_on, r.id", self::range($ym)) as $r) {
+        $used = EtcEntry::usedSupplies();
+        foreach (self::supplyRows($ym) as $r) {
             $in = isset($lines[Calc::plain($r['customer'])]);
+            $own = ['confirmed' => ['in', '정산에 넣고 확정함'], 'draft' => ['draft', '정산에 넣고 확정 전']][$used[$r['id']]['status'] ?? ''] ?? null;
             $add($r['customer'], ['src' => 'supply', 'on' => $r['bought_on'], 'text' => $r['item'] . ($r['buy_qty'] === null ? '' : " {$r['buy_qty']}개"), 'sub' => $r['center'], 'cnt' => 1,
-                'amount' => $r['price'] === null ? null : (int)$r['price'] + (int)$r['shipping'], 'state' => $in ? 'in' : 'out', 'say' => $in ? '정산서에 비품구매 항목 있음' : '정산서에 비품구매 항목 없음']);
+                'amount' => $r['price'] === null ? null : (int)$r['price'] + (int)$r['shipping'], 'state' => $own[0] ?? ($in ? 'in' : 'out'), 'say' => $own[1] ?? ($in ? '정산서에 비품구매 항목 있음' : '정산서에 비품구매 항목 없음')]);
         }
+    }
+
+    /** 그 달에 산 비품 가운데 청구처가 고객사인 것 */
+    public static function supplyRows(string $ym): array
+    {
+        return Db::all("SELECT r.id, r.bought_on, r.center, r.item, r.buy_qty, r.price, r.shipping, COALESCE(c.name, r.bill_name) AS customer FROM supply_requests r LEFT JOIN customers c ON c.id = r.customer_id
+            WHERE r.bought_on >= ? AND r.bought_on < ? AND r.status IN ('bought', 'arrived') AND COALESCE(c.name, r.bill_name) IS NOT NULL ORDER BY r.bought_on, r.id", self::range($ym));
     }
 
     /** 고객사에 청구할 배차 (추가비 포함, 청구처를 고객사로 봄). 정산에 넣었는지에 따라 한 줄씩 */

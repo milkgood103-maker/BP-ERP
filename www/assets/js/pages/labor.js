@@ -2,6 +2,7 @@
 import { api, can, esc, fail, icon, modal, nameOptions, options, showPerson, toast, today, won } from '../core.js';
 import { comma, liveComma } from './quotes.js';
 import { once } from '../payslip.js';
+import { settleMonth } from '../settle-import.js';
 import { editPartner } from './partners.js';
 
 const TABS = [['weeks', '주급 지급'], ['month', '월 손익'], ['rules', '센터별 단가']];
@@ -18,11 +19,11 @@ const lostNote = x => x.length ? `<div class="notice">${icon.shield}<div><b>단�
 export async function render(page, actions, [tab = 'weeks', at]) {
   const set = await api('/labor/rules');
   if (!TABS.some(([k]) => k === tab)) tab = 'weeks';
-  const ym = /^\d{4}-\d\d/.test(at || '') ? at.slice(0, 7) : today().slice(0, 7);
+  const ym = /^\d{4}-\d\d/.test(at || '') ? at.slice(0, 7) : tab === 'rules' ? today().slice(0, 7) : settleMonth(); // 정산월은 1~10일이면 전월 (2027-01-02 사용자)
   const go = (t = tab, m = ym) => { const h = `#/labor/${t}/${m}`; if (location.hash === h) render(page, actions, [t, m]).catch(fail); else location.hash = h; };
   page.innerHTML = `<div class="filters"><div class="seg" role="group" aria-label="임시직 관리 메뉴">${TABS.map(([k, l]) => `<button type="button" data-tab="${k}" aria-pressed="${tab === k}">${l}</button>`).join('')}</div>
     ${tab === 'month' ? `<input class="inp sm" type="month" name="ym" value="${ym}" aria-label="정산월" style="width:160px">` : ''}</div><div data-body style="display:flex;flex-direction:column;gap:16px;min-width:0"></div>`;
-  page.querySelectorAll('[data-tab]').forEach(b => { b.onclick = () => go(b.dataset.tab); });
+  page.querySelectorAll('[data-tab]').forEach(b => { b.onclick = () => go(b.dataset.tab, !at && b.dataset.tab === 'rules' ? today().slice(0, 7) : ym); });
   page.querySelector('[name=ym]')?.addEventListener('change', e => e.target.value && go(tab, e.target.value));
   const box = page.querySelector('[data-body]');
   actions.innerHTML = '';

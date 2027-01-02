@@ -2,6 +2,7 @@
 import { api, bizNo, can, esc, fail, formData, icon, modal, nameOptions, options, phoneNo, showErrors, state, toast, today, won } from '../core.js';
 import { COLS, INPUT, RESULT, TAX, calc, cells, feeOf, fromLines, match, money, parse, sum, whyNot } from '../crew-calc.js';
 import { combo } from '../combo.js';
+import { settleMonth } from '../settle-import.js';
 import { STATE, contractBox, contractPill } from '../crew-contract.js';
 import { comma, liveComma } from './quotes.js';
 import { editPartner, newPartner } from './partners.js';
@@ -43,7 +44,8 @@ export async function render(page, actions, [tab = 'month', at] = []) {
   if (draftsOf !== state.user?.id) { drafts = {}; draftsOf = state.user?.id; }
   const tabs = tabsOf();
   if (!tabs.some(([k]) => k === tab)) tab = tabs[0][0];
-  const now = today(), ym = /^20\d\d-(0[1-9]|1[0-2])$/.test(at || '') ? at : /^20\d\d$/.test(at || '') && at !== now.slice(0, 4) ? `${at}-12` : now.slice(0, 7);
+  const now = today(), base = settleMonth(), year = /^20\d\d$/.test(at || '') ? at : ''; // 1~10일은 전월 (2027-01-02 사용자)
+  const ym = /^20\d\d-(0[1-9]|1[0-2])$/.test(at || '') ? at : !year || year === base.slice(0, 4) ? base : year === now.slice(0, 4) ? now.slice(0, 7) : `${year}-12`;
   const go = (t, v) => { const h = `#/crew/${t}/${v}`; if (location.hash === h) return render(page, actions, [t, v]).catch(fail); location.hash = h; };
   page.innerHTML = `<div class="filters"><div class="seg" role="group" aria-label="설치팀 정산 메뉴">${tabs.map(([k, l]) => `<button type="button" data-tab="${k}" aria-pressed="${tab === k}">${l}</button>`).join('')}</div>
     ${tab === 'month' ? `<input class="inp sm" type="month" data-ym value="${ym}" aria-label="정산월" style="width:160px">`

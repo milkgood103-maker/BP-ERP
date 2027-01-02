@@ -242,7 +242,7 @@ function etcSheet(sheet, list) {
   for (let r = 5; r <= last; r++) {
     const x = list[r - 5], k = names[r - 5], form = x && (x.form || x.item || '기타');
     // 파일로 올린 줄은 내용이 항목 이름과 다르면 품목명에 적음
-    sh.cells[r] = [, ...(x ? [r - 4, x.manual ? x.date : REG(x), form, x.recipient, x.manual ? x.goods : x.item !== form ? x.item : '', x.qty, x.remark, x.manual ? x.note : '', Number(x.amount)] : Array(9).fill('')).map((v, i) => box(v, '', [5, 8].includes(i) ? i === 8 ? NUM : '#,##0' : '', i === 1 ? { f: 'yyyy/mm/dd;@', date: 1 } : {}))];
+    sh.cells[r] = [, ...(x ? [r - 4, x.manual ? x.date : REG(x), form, x.recipient, x.manual || x.entry ? x.goods : x.item !== form ? x.item : '', x.qty, x.remark, x.manual || x.entry ? x.note : '', Number(x.amount)] : Array(9).fill('')).map((v, i) => box(v, '', [5, 8].includes(i) ? i === 8 ? NUM : '#,##0' : '', i === 1 ? { f: 'yyyy/mm/dd;@', date: 1 } : {}))];
     if (k) {
       sh.cells[r][11] = box(k, '', ''); sh.cells[r][12] = box('', '');
       calc(sh, `L${r}`, `SUMIF($C$5:$C$${last},$K${r},$I$5:$I$${last})`, list.reduce((n, y) => n + ((y.form || y.item || '기타') === k ? Number(y.amount) : 0), 0));

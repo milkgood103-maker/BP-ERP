@@ -1,5 +1,6 @@
 // 정산운영 > 추가 정산 관리 (12-24 사용자). 계약 단가에 없는 청구·지급·공제를 모아 정산서에 넣음
 import { combo } from '../combo.js';
+import { settleMonth } from '../settle-import.js';
 import { api, can, esc, fail, formData, icon, md, modal, num, options, toast, today, won } from '../core.js';
 import { download, makeStyledXlsx } from '../xlsx.js';
 import { commas, digits, money, monthOptions, named, submit, ymText } from './faults.js';
@@ -13,13 +14,43 @@ const group = list => {
   return [...by.values()].map(a => { a.sort((p, q) => p.tier - q.tier); const on = a.filter(x => x.applied).length; return { ...a[0], levels: a, applied: on === a.length, part: on > 0 && on < a.length, removed: a.some(x => x.removed) }; });
 };
 const LEVEL = x => x.tier ? `${x.tier}차 협력사` : x.tier === 0 ? '계약사' : ROLE[x.party_role][0];
+/**
+ * 하불 구조 표: 계약사와 1~5차의 업체·단가 (2027-01-02 사용자 "계약구조가 매번 바뀔수가 있으니 하불 구조를 선택할 수 있게"). 추가 정산과 정산 검증의 기타 정산이 같이 씀
+ * get() = { customer, section, amount(단가) → 공급가액 }, chain = [{name, price}] 계약사부터. 계약에 정한 구조로 처음 채우고 건마다 바꿈
+ */
+export function chainBox({ host, S, get, chain = [], touched = false, onChange = () => {} }) {
+  const MAX = 5, blank = () => ({ name: '', price: 0 }), contractors = [...new Set(Object.values(S.contracts).map(o => o.contractor))], withOld = (list, v) => v && !list.includes(v) ? [...list, v] : list;
+  /** 계약에 정한 구조. 기타 정산처럼 계약에 없는 항목이면 첫 항목의 것, 같은 업체가 두 단계면 위 단계만 */
+  const usual = () => { const c = S.contracts[get().customer], t = c?.tiers || {}, seen = new Set(), list = [c?.contractor, ...(t[get().section] || Object.values(t)[0] || [])].map(n => { if (!n || seen.has(n)) return ''; seen.add(n); return n; }); while (list.length > 2 && !list.at(-1)) list.pop(); return list.map(n => ({ name: n, price: 0 })); };
+  /** 금액과 위 단계와의 차이 */
+  const sum = () => chain.forEach((l, i) => {
+    const up = chain.slice(0, i).filter(u => u.name && u.price).at(-1), v = get().amount(l.price), gap = up && l.name && l.price ? get().amount(up.price) - v : null;
+    host.querySelector(`[data-won="${i}"]`).innerHTML = `<b>${l.price ? `${won(v)}원` : '—'}</b>${gap == null ? '' : ` <span class="sub${gap < 0 ? ' o' : ''}">위 단계와 차이 ${won(gap)}원</span>`}`;
+  });
+  function draw() {
+    const mine = S.contracts[get().customer], group2 = (l, a, cur) => a.length ? `<optgroup label="${l}">${options(named(a), cur)}</optgroup>` : '', edited = () => { touched = true; onChange(); sum(); };
+    host.innerHTML = `<table class="t ex-chain"><thead><tr><th>단계</th><th>업체</th><th class="r">단가 (원, 부가세 별도)</th><th class="r">공급가액</th></tr></thead><tbody>${chain.map((l, i) => {
+      const near = i ? mine?.partners || [] : mine ? [mine.contractor] : [], rest = withOld(i ? S.partners : contractors, l.name).filter(n => !near.includes(n));
+      return `<tr><td>${i ? `${i}차 협력사` : '계약사'}</td><td><select class="inp sm" data-party="${i}" aria-label="${i ? `${i}차 협력사` : '계약사'}"><option value="">없음</option>${group2('이 고객사의 계약', near, l.name)}${group2('그 밖', rest, l.name)}</select></td><td><input class="inp sm num" data-price="${i}" inputmode="numeric" value="${l.price ? won(l.price) : ''}" aria-label="${i ? `${i}차 협력사` : '계약사'} 단가"></td><td class="r" data-won="${i}"></td></tr>`;
+    }).join('')}</tbody></table>${chain.length <= MAX ? `<button type="button" class="btn sm" data-tier style="margin-top:8px">${icon.plus}${chain.length}차 협력사 추가</button>` : ''}`;
+    host.querySelectorAll('[data-party]').forEach(s => { s.value = chain[s.dataset.party].name; combo(s, { placeholder: '이름을 적어 찾기' }); s.addEventListener('change', () => { chain[s.dataset.party].name = s.value; edited(); }); });
+    host.querySelectorAll('[data-price]').forEach(i => commas(i, () => { chain[i.dataset.price].price = digits(i); edited(); }));
+    host.querySelector('[data-tier]')?.addEventListener('click', () => { chain.push(blank()); onChange(); draw(); });
+    sum();
+  }
+  /** 고객사를 바꾸면 그 계약의 구조로. 단가까지 적었으면 업체를 바꾸지 않음 */
+  const fill = () => { if (!touched || !chain.some(l => l.price)) { const c = usual(); chain = c.length > 1 ? c : [c[0] || blank(), blank()]; } draw(); };
+  if (!chain.length) chain = [blank(), blank()];
+  return { sum, draw, fill, get touched() { return touched; }, levels: () => chain.map((l, tier) => ({ tier, party_name: l.name, unit_price: l.price || '' })).filter(l => l.party_name || l.unit_price) };
+}
+
 const f = { ym: '', tab: 'wait', role: '', q: '' };
 
 export async function render(page, actions) {
   if (!can('contract.cost')) { page.innerHTML = '<section class="card"><div class="empty">추가 정산을 보려면 "계약 하불 단가·손익 보기" 권한도 있어야 합니다. 대표에게 요청하세요.</div></section>'; return; }
   const edit = can('settle.edit'), picked = new Set();
   let S = await api('/settlement-extras/meta'), r, seq = 0;
-  f.ym ||= today().slice(0, 7);
+  f.ym ||= settleMonth();
   actions.innerHTML = `<button type="button" class="btn" data-excel>${icon.down}엑셀</button>${edit ? `<button type="button" class="btn primary" data-new>${icon.plus}추가 정산 등록</button>` : ''}`;
   actions.querySelector('[data-excel]').onclick = excel;
   actions.querySelector('[data-new]')?.addEventListener('click', () => form());
@@ -101,15 +132,13 @@ export async function render(page, actions) {
 
   function form(x = {}) {
     let el;
-    const fault = x.src === 'fault', withOld = (list, v) => v && !list.includes(v) ? [...list, v] : list, MAX = 5;
+    const fault = x.src === 'fault', withOld = (list, v) => v && !list.includes(v) ? [...list, v] : list;
     let sign = x.amount < 0 ? 'minus' : 'plus', dirty = false;
     // 하불 구조: [계약사, 1차, …]. 계약에 정한 구조로 처음 채우고 건마다 바꿈 (2027-01-02 사용자 "계약구조가 매번 바뀔수가 있으니 하불 구조를 선택할 수 있게")
-    let chain = [], touched = Boolean(x.id);
+    let chain = [];
     const blank = () => ({ name: '', price: 0 });
     /** 고른 항목의 계약 구조. 기타 정산처럼 계약에 없는 항목이면 첫 항목의 것 */
     const tiersOf = name => { const t = S.contracts[name]?.tiers || {}; return t[el?.section.value] || Object.values(t)[0] || []; };
-    /** 계약에 정한 구조. 같은 업체가 두 단계면 위 단계만 */
-    const usual = name => { const c = S.contracts[name], seen = new Set(), list = [c?.contractor, ...tiersOf(name)].map(n => { if (!n || seen.has(n)) return ''; seen.add(n); return n; }); while (list.length > 2 && !list.at(-1)) list.pop(); return list.map(n => ({ name: n, price: 0 })); };
     if (x.id && !fault) {
       const one = x.levels.length === 1 && x.tier == null; // 단계를 정하지 않고 적은 예전 협력사 줄은 그 고객사 계약의 단계에 둠
       for (const l of x.levels) { const t = l.tier ?? (l.party_role === 'customer' ? 0 : Math.max(1, tiersOf(x.customer_name).indexOf(l.party_name) + 1)); while (chain.length <= t) chain.push(blank()); chain[t] = { name: l.party_name, price: Number(l.unit_price) || 0 }; }
@@ -117,7 +146,7 @@ export async function render(page, actions) {
     }
     const m = modal(x.id ? '추가 정산 고치기' : '추가 정산 등록', `<form style="display:contents">
       ${fault ? `<div class="notice navy">귀책 관리에서 넘어온 줄이라 금액(${won(x.amount)}원)은 귀책 관리에서만 바꿉니다. 바꾸려면 이 줄을 삭제하고 귀책 건을 고친 뒤 다시 넘겨 주세요.</div>` : ''}
-      <div class="grid g3"><label class="field">정산월<select class="inp" name="ym">${monthOptions(x.ym || (f.tab === 'wait' ? today().slice(0, 7) : f.ym))}</select></label>
+      <div class="grid g3"><label class="field">정산월<select class="inp" name="ym">${monthOptions(x.ym || (f.tab === 'wait' ? settleMonth() : f.ym))}</select></label>
         <label class="field">고객사<select class="inp" name="customer_name"${fault ? ' disabled' : ''}>${options(named(withOld(S.customers, x.customer_name)), x.customer_name, { empty: '선택' })}</select></label>
         ${fault ? `<label class="field">${ROLE[x.party_role][0]}<select class="inp" name="party_name"${x.party_role === 'partner' ? ' disabled' : ''}>${options(named(withOld(x.party_role === 'partner' ? S.partners : contractors(), x.party_name)), x.party_name, { empty: '선택' })}</select></label>` : `<label class="field">등록일<input class="inp" type="date" name="item_date" value="${esc(x.item_date || '')}"></label>`}
         <label class="field">항목<select class="inp" name="section">${Object.entries(S.sections).map(([k, s]) => `<option value="${k}"${k === (x.section || 'etc') ? ' selected' : ''}>${esc(s.label)}</option>`).join('')}</select></label>
@@ -136,40 +165,23 @@ export async function render(page, actions) {
     el = fm.elements;
     fm.addEventListener('input', () => { dirty = true; });
     const items = () => { $('#ex-items').innerHTML = (S.sections[el.section.value]?.items || []).map(n => `<option value="${esc(n)}">`).join(''); };
-    const qty = () => Number(el.qty.value.replace(/,/g, '')) || 0, amount = l => Math.round(qty() * l.price) * (sign === 'minus' ? -1 : 1);
-    /** 금액과 위 단계와의 차이 */
-    const sum = () => chain.forEach((l, i) => {
-      const up = chain.slice(0, i).filter(u => u.name && u.price).at(-1), v = amount(l), gap = up && l.name && l.price ? amount(up) - v : null;
-      $(`[data-won="${i}"]`).innerHTML = `<b>${l.price ? `${won(v)}원` : '—'}</b>${gap == null ? '' : ` <span class="sub${gap < 0 ? ' o' : ''}">위 단계와 차이 ${won(gap)}원</span>`}`;
-    });
-    function drawChain() {
-      const mine = S.contracts[el.customer_name.value], group2 = (l, a, cur) => a.length ? `<optgroup label="${l}">${options(named(a), cur)}</optgroup>` : '';
-      $('[data-chain]').innerHTML = `<table class="t ex-chain"><thead><tr><th>단계</th><th>업체</th><th class="r">단가 (원, 부가세 별도)</th><th class="r">공급가액</th></tr></thead><tbody>${chain.map((l, i) => {
-        const near = i ? mine?.partners || [] : mine ? [mine.contractor] : [], rest = withOld(i ? S.partners : contractors(), l.name).filter(n => !near.includes(n));
-        return `<tr><td>${i ? `${i}차 협력사` : '계약사'}</td><td><select class="inp sm" data-party="${i}" aria-label="${i ? `${i}차 협력사` : '계약사'}"><option value="">없음</option>${group2('이 고객사의 계약', near, l.name)}${group2('그 밖', rest, l.name)}</select></td><td><input class="inp sm num" data-price="${i}" inputmode="numeric" value="${l.price ? won(l.price) : ''}" aria-label="${i ? `${i}차 협력사` : '계약사'} 단가"></td><td class="r" data-won="${i}"></td></tr>`;
-      }).join('')}</tbody></table>${chain.length <= MAX ? `<button type="button" class="btn sm" data-tier style="margin-top:8px">${icon.plus}${chain.length}차 협력사 추가</button>` : ''}`;
-      m.el.querySelectorAll('[data-party]').forEach(s => { s.value = chain[s.dataset.party].name; combo(s, { placeholder: '이름을 적어 찾기' }); s.addEventListener('change', () => { chain[s.dataset.party].name = s.value; touched = dirty = true; sum(); }); });
-      m.el.querySelectorAll('[data-price]').forEach(i => commas(i, () => { chain[i.dataset.price].price = digits(i); touched = dirty = true; sum(); }));
-      $('[data-tier]')?.addEventListener('click', () => { chain.push(blank()); dirty = true; drawChain(); });
-      sum();
-    }
+    const qty = () => Number(el.qty.value.replace(/,/g, '')) || 0;
+    const amount = price => Math.round(qty() * price) * (sign === 'minus' ? -1 : 1);
+    const box = fault ? null : chainBox({ host: $('[data-chain]'), S, chain, touched: Boolean(x.id), onChange: () => { dirty = true; }, get: () => ({ customer: el.customer_name.value, section: el.section.value, amount }) });
     const press = () => m.el.querySelectorAll('[data-sign]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.sign === sign)));
-    const fill = () => { if (!touched || !chain.some(l => l.price)) { const c = usual(el.customer_name.value); chain = c.length > 1 ? c : [c[0] || blank(), blank()]; } drawChain(); };
     combo(el.customer_name, { placeholder: '고객사 이름을 적어 찾기' });
-    el.section.addEventListener('change', () => { items(); if (!fault && !touched && el.customer_name.value) fill(); });
+    el.section.addEventListener('change', () => { items(); if (!fault && !box.touched && el.customer_name.value) box.fill(); });
     if (fault) combo(el.party_name, { placeholder: '이름을 적어 찾기' });
     else {
-      if (!chain.length) chain = [blank(), blank()];
       // 단가까지 적었으면 업체를 바꾸지 않음
-      el.customer_name.addEventListener('change', fill);
-      el.qty.addEventListener('input', sum);
-      m.el.querySelectorAll('[data-sign]').forEach(b => { b.onclick = () => { sign = b.dataset.sign; dirty = true; press(); sum(); }; });
-      press(); drawChain();
+      el.customer_name.addEventListener('change', box.fill);
+      el.qty.addEventListener('input', box.sum);
+      m.el.querySelectorAll('[data-sign]').forEach(b => { b.onclick = () => { sign = b.dataset.sign; dirty = true; press(); box.sum(); }; });
+      press(); box.draw();
     }
     items();
     submit(m, async () => {
-      const levels = chain.map((l, tier) => ({ tier, party_name: l.name, unit_price: l.price || '' })).filter(l => l.party_name || l.unit_price);
-      await api(x.id ? `/settlement-extras/${x.id}` : '/settlement-extras', { method: x.id ? 'PUT' : 'POST', body: { ...formData(fm), customer_name: el.customer_name.value, ...(fault ? { party_name: el.party_name.value, party_role: x.party_role } : { sign, levels }) } });
+      await api(x.id ? `/settlement-extras/${x.id}` : '/settlement-extras', { method: x.id ? 'PUT' : 'POST', body: { ...formData(fm), customer_name: el.customer_name.value, ...(fault ? { party_name: el.party_name.value, party_role: x.party_role } : { sign, levels: box.levels() }) } });
       if (!x.id) f.tab = 'wait';
       m.close(); await again('저장했습니다.');
     });
