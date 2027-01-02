@@ -712,3 +712,5 @@ body.m [data-contract] .bh { flex-wrap: wrap; } body.m [data-contract] .bh > spa
 .fy-d { font-size: 12px; line-height: 16px; color: var(--muted); } .fy-d.up { color: #B42318; } .fy-d.down { color: var(--green); }
 /* 추가 정산: 하불 구조의 단계마다 한 줄 (2027-01-02) */
 .ex-lv { height: 32px; line-height: 32px; white-space: nowrap; } .ex-lv .pill { line-height: 1.5; } .t.ex-chain td { padding: 6px 8px; } .t.ex-chain [data-won] { white-space: nowrap; }
+/* 열 지정: 고른 칸만 눈에 띄게 (2027-01-02 사용자) */
+select.inp.picked { background-color: var(--navy-l); border-color: var(--navy); color: var(--navy); font-weight: 600; }

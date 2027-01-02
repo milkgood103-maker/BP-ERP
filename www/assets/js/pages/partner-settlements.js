@@ -441,10 +441,10 @@ async function upload(page, actions, [customer0, section0]) {
   }
   function mapping(s, i, open) {
     const heads = s.rows[s.header] || [], width = Math.min(200, Math.max(...s.rows.slice(0, 30).map(r => r.length)));
-    const opts = sel => `<option value="">없음</option>${Array.from({ length: width }, (_, c) => String(heads[c] ?? '').trim() || c === sel ? `<option value="${c}"${c === sel ? ' selected' : ''}>${colName(c)}열 ${esc(String(heads[c] ?? '').trim().slice(0, 30))}</option>` : '').join('')}`;
+    const opts = sel => `<option value=""></option>${Array.from({ length: width }, (_, c) => String(heads[c] ?? '').trim() || c === sel ? `<option value="${c}"${c === sel ? ' selected' : ''}>${colName(c)}열 ${esc(String(heads[c] ?? '').trim().slice(0, 30))}</option>` : '').join('')}`;
     return `<details data-sheet="${i}"${open ? ' open' : ''} style="border-top:1px solid var(--line)"><summary style="padding:12px 20px;cursor:pointer;font-weight:600">${esc(s.name)} 열 지정</summary><div style="padding:0 20px 18px">
       <label class="field" style="width:140px;margin-bottom:12px">머리글이 있는 줄<input class="inp sm" type="number" min="1" max="${s.rows.length}" data-head="${i}" value="${s.header + 1}"></label>
-      <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(170px,1fr))">${I.FIELDS[s.section].map(([k, l, , need]) => `<label class="field"${k === 'customer' ? ' title="한 파일에 여러 고객사가 섞여 있을 때만 고르세요. 줄마다 정산할 고객사를 나눕니다"' : ''}>${l}${need ? ' (필수)' : ''}<select class="inp sm" data-col="${i}:${k}">${opts(s.cols[k])}</select></label>`).join('')}</div></div></details>`;
+      <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(170px,1fr))">${I.FIELDS[s.section].map(([k, l, , need]) => `<label class="field"${k === 'customer' ? ' title="한 파일에 여러 고객사가 섞여 있을 때만 고르세요. 줄마다 정산할 고객사를 나눕니다"' : ''}>${l}${need ? ' (필수)' : ''}<select class="inp sm${s.cols[k] == null ? '' : ' picked'}" data-col="${i}:${k}">${opts(s.cols[k])}</select></label>`).join('')}</div></div></details>`;
   }
   function bind(rows, blank, same, warns) {
     const each = (q, f) => body.querySelectorAll(q).forEach(f), change = f => { st.touched = true; f(); draw(); };

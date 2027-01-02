@@ -392,7 +392,7 @@ export function stockStatus(book) {
 
 /* ---------- 양식 저장·적용: 열 번호가 아니라 머리글 글자로 기억 (열이 하나 늘어도 찾게). 같은 머리글이 여럿이면 #순서 ---------- */
 const headKeys = row => { const n = {}; return (row || []).map(h => { const s = squash(h); if (!s) return ''; n[s] = (n[s] || 0) + 1; return n[s] > 1 ? `${s}#${n[s]}` : s; }); };
-/** 머리글로 찾은 열인데 직원이 [없음]으로 둔 칸. 양식에 적어 두어야 다음에 저절로 채우지 않음 */
+/** 머리글로 찾은 열인데 직원이 빈칸으로 둔 칸. 양식에 적어 두어야 다음에 저절로 채우지 않음 */
 const offKeys = s => { const guess = guessCols(s.section, s.rows[s.header]); return { off: Object.keys(guess).filter(k => s.cols[k] == null && !Object.values(s.cols).includes(guess[k])) }; };
 export function toConfig(sheets) {
   return { sheets: sheets.filter(s => s.section).map(s => {
@@ -424,7 +424,7 @@ export function applyConfig(book, config) {
       if (k !== 'reg_date' && s.cols.note === guess[k]) delete s.cols.note; // 전에는 기사메모를 비고로 읽었음
     }
     if (s.cols.team == null && guess.team != null && !Object.values(s.cols).includes(guess.team)) s.cols.team = guess.team; // 설치팀 칸이 생기기 전 양식 (12-31)
-    // 양식에 없던 글자 칸은 머리글로 채움 (2027-01-02: 품목명 열이 없는 입고 파일의 양식이 출고 파일에 맞아 품목명이 빠졌음). 직원이 [없음]으로 둔 칸은 그대로
+    // 양식에 없던 글자 칸은 머리글로 채움 (2027-01-02: 품목명 열이 없는 입고 파일의 양식이 출고 파일에 맞아 품목명이 빠졌음). 직원이 빈칸으로 둔 칸은 그대로
     for (const k of c.section === 'handling' ? ['date', 'item', 'item_code', 'size', 'kind', 'note', 'order_no', 'center', 'type', 'qty', 'plt', 'per_plt', 'ea', 'recipient', 'fix_date', ...ORDER.map(f => f[0])] : ['item', 'item_code', 'order_no']) if (s.cols[k] == null && guess[k] != null && !(c.off || []).includes(k) && !Object.values(s.cols).includes(guess[k])) s.cols[k] = guess[k];
     findItem(s);
     if (s.cols.pay == null) setPay(s);
