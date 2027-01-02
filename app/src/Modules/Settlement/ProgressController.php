@@ -185,6 +185,7 @@ class ProgressController
         $n = Db::transaction(function () use ($ym, $in) {
             $c = self::one($ym, (string)Input::str($in, 'customer', 100));
             Closing::assertOpen($ym, $c['customer']);
+            NoneMark::assertNone($c['customer'], NoneMark::waitingOutput($ym, $c['customer']), '발송 확정');
             $n = 0;
             foreach ($c['docs'] as $d) {
                 if ($d['role'] === 'customer' && (!$d['mailed_at'] || $d['mail_changed'])) {

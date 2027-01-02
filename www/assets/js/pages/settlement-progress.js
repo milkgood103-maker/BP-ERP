@@ -1,6 +1,7 @@
 // 정산 진행 (12-29): 한 달 정산이 고객사마다 어디까지 왔는지와 고객사별 매출·매입·손익 (계산서·입금은 경리나라, 12-31 사용자)
 // 고객사마다 다른 메뉴의 청구건(귀책 포함)을 모아 보이고, 확정 → 정산서 발송 → 정산 마감으로 끝냄 (12-31 사용자)
 import { api, can, esc, fail, modal, pad, toast, won } from '../core.js';
+import { gate } from '../settle-gate.js';
 import { billItem, chargePills, chargeTable } from '../settle-charges.js';
 import { settleMonth } from '../settle-import.js';
 
@@ -122,7 +123,7 @@ export async function render(page, actions) {
       body.querySelectorAll('[data-leave]').forEach(a => a.addEventListener('click', () => m.close()));
       body.querySelector('[data-sent]')?.addEventListener('click', async e => {
         e.target.disabled = true;
-        try { await api('/settlement-progress/sent', { method: 'POST', body: { ym: at, customer } }); x = await api('/settlement-progress/check', { query: { ym: at, customer } }); toast('발송 확정했습니다.'); show(); load().catch(fail); } catch (err) { e.target.disabled = false; fail(err); }
+        try { if (!await gate(at, [customer], 'output')) { e.target.disabled = false; return; } await api('/settlement-progress/sent', { method: 'POST', body: { ym: at, customer } }); x = await api('/settlement-progress/check', { query: { ym: at, customer } }); toast('발송 확정했습니다.'); show(); load().catch(fail); } catch (err) { e.target.disabled = false; fail(err); }
       });
     };
     go.onclick = async () => {

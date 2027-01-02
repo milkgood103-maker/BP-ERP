@@ -4,6 +4,7 @@
 import { combo } from '../combo.js';
 import { api, can, esc, fail, icon, modal, nameOptions, options, pad, toast, won } from '../core.js';
 import { colName, makeStyledXlsx, readBook } from '../xlsx.js';
+import { gate, saveNone } from '../settle-gate.js';
 import { KEEP_NOTE, bindOriginal, keep, originalSlot, watchOriginal } from '../original-keep.js';
 import { spent } from '../photo-box.js';
 import * as I from '../settle-import.js';
@@ -217,13 +218,6 @@ async function list(page, actions) {
 }
 /** 목록 한 칸: 업체마다 받는 금액과 손익. 마지막 단계는 다음에 줄 곳이 없어 지급액만 */
 const stageCell = list => !list.length ? '<td class="r"><span class="sub">—</span></td>' : `<td class="r">${list.map(x => `<span class="sub">${esc(x.name)}</span><div><b>${won(x.supply)}</b></div><span class="sub${x.gain < 0 ? ' o' : ''}">${x.gain == null ? (x.level ? '지급액' : '하불 없음') : `손익 ${won(x.gain)}${x.supply ? `<br>${(x.gain / x.supply * 100).toFixed(1)}%` : ''}`}</span>`).join('<br>')}</td>`;
-
-/** 정산없음으로 처리하거나 되돌림. 올려 둔 청구데이터가 있으면 한 번 더 묻고, 그만두면 false */
-async function saveNone(body) {
-  const post = more => api('/partner-settlements/none', { method: 'POST', body: { ...body, ...more } });
-  try { await post(); } catch (x) { if (!x.fields?.has_data) throw x; if (!confirm(`${x.message}\n그래도 정산없음으로 할까요?`)) return false; await post({ force: 1 }); }
-  return true;
-}
 
 /* ---------- 정산 만들기: 카테고리를 먼저 정하고 원자료 올리기 (12-22 사용자) ---------- */
 async function upload(page, actions, [customer0, section0]) {
@@ -1143,8 +1137,9 @@ async function detail(page, actions, id, from) {
       if (!confirm('이 정산을 삭제할까요? 처리한 내용도 함께 지워지며 되돌릴 수 없습니다. 원자료 파일은 다시 올릴 수 있습니다.')) return;
       try { await api(`/partner-settlements/${id}`, { method: 'DELETE' }); toast('삭제했습니다.'); location.hash = '#/partner-settlements'; } catch (e) { fail(e); }
     });
-    for (const el of [actions.querySelector('[data-confirm]'), page.querySelector('[data-confirm]')]) el?.addEventListener('click', e => {
+    for (const el of [actions.querySelector('[data-confirm]'), page.querySelector('[data-confirm]')]) el?.addEventListener('click', async e => {
       const on = e.currentTarget.dataset.confirm === '1';
+      if (on) try { if (!await gate(s.ym, [...new Set(s.rows.map(r => r.customer))], 'confirm')) return; } catch (err) { fail(err); return; } // 시작 전 항목이 남으면 확정하지 않음 (2027-01-02 사용자)
       const text = on ? `고객사 청구 공급가 ${won(s.summary.settled_total.supply)}원으로 확정할까요?\n${s.summary.stages.filter(x => x.level).map(x => `${STAGES[x.level]} ${x.name} ${won(x.supply)}원`).join('\n')}\n확정하면 나중에 계약 단가가 바뀌어도 이 금액은 그대로입니다.` : '확정을 해제할까요? 지금 계약 단가로 다시 계산합니다.';
       // 0원 단가는 어느 품목의 어느 단계인지 보여 주고 따로 물음
       const free = on ? s.rows.filter(r => r.calc.notes.includes('zero')) : [], kinds = [...new Set(free.map(r => `${r.calc.grade || r.data.item || ''} (${(r.calc.free || []).join(', ')})`))];

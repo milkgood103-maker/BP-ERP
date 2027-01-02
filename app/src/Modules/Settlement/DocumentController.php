@@ -329,6 +329,7 @@ class DocumentController
         self::guard();
         $in = $req->input();
         [$ym, $customer, $party, $role] = self::target($in);
+        NoneMark::assertNone($customer, NoneMark::waitingOutput($ym, $customer), '정산서를 출력');
         $to = array_slice(array_values(array_filter(is_array($in['to'] ?? null) ? $in['to'] : [], fn($x) => is_string($x) && filter_var($x, FILTER_VALIDATE_EMAIL))), 0, 20);
         Db::insert('settlement_doc_logs', ['ym' => $ym, 'customer_name' => $customer, 'party_name' => $party, 'party_role' => $role, 'mail_to' => mb_substr(implode(', ', $to), 0, 1000),
             'files' => (string)Input::str($in, 'files', 100), 'supply' => round((float)Input::num($in, 'supply')), 'created_by' => Auth::id()]);

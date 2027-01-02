@@ -32,17 +32,60 @@ final class NoneMark
         return $out;
     }
 
-    /** 정산 만들기 화면에서 쓰는 그 달의 정산없음 ?ym */
+    /** 그 달의 정산없음 ?ym. customer 를 주면 그 고객사의 시작 전 항목도 (use = confirm|output) */
     public function index(Request $req): array
     {
         SettlementController::guard();
-        return ['items' => self::listed(SettlementController::ym($req->query('ym')))];
+        $ym = SettlementController::ym($req->query('ym'));
+        $customer = (string)$req->query('customer', '');
+        $left = $customer === '' ? [] : ($req->query('use') === 'output' ? self::waitingOutput($ym, $customer) : self::waiting($ym, $customer));
+        return ['items' => self::listed($ym), 'waiting' => array_map(fn($k, $l) => ['section' => $k, 'label' => $l], array_keys($left), $left)];
     }
 
     /** @return array<array{customer:string,section:string,by:?string,at:string}> */
     public static function listed(string $ym): array
     {
         return array_merge([], ...array_map(fn($l) => array_values(array_map(fn($n) => ['customer' => $n['customer_name'], 'section' => $n['section'], 'by' => $n['by_name'], 'at' => $n['created_at']], $l)), array_values(self::of($ym))));
+    }
+
+    /**
+     * 시작 전인 항목: 이 달 계약에 있는데 정산도, 정산서에 직접 적은 금액도, 정산없음 처리도 없는 것. 계약이 없는 고객사와 계약에 없는 항목은 상관없음.
+     * 마감한 달은 정산없음을 정할 수 없으므로 보지 않음. @return array<string,string> 항목 → 이름
+     */
+    public static function waiting(string $ym, string $customer): array
+    {
+        $key = Calc::plain($customer);
+        $left = [];
+        foreach (SettlementController::plan($ym) as $p) {
+            if (Calc::plain($p['customer']) === $key) {
+                $left += array_intersect_key(SettlementController::SECTIONS, array_flip($p['sections']));
+            }
+        }
+        if (!$left || isset(Closing::of($ym)[$key])) {
+            return [];
+        }
+        $left = array_diff_key($left, self::of($ym)[$key] ?? []);
+        foreach (Db::all('SELECT DISTINCT r.customer_name, r.section FROM partner_settlement_rows r JOIN partner_settlements s ON s.id = r.settlement_id WHERE s.ym = ?
+            UNION SELECT customer_name, section FROM settlement_doc_lines WHERE ym = ? AND amount <> 0', [$ym, $ym]) as $r) {
+            if (Calc::plain($r['customer_name']) === $key) {
+                unset($left[$r['section']]);
+            }
+        }
+        return $left;
+    }
+
+    /** 정산서 출력을 막을 항목. 지금 정산하는 달(1~10일은 전월)보다 앞선 달은 이미 끝낸 정산을 다시 내려받는 것이라 막지 않음 (Claude) */
+    public static function waitingOutput(string $ym, string $customer): array
+    {
+        return $ym < date('Y-m', strtotime(date('Y-m-01') . ((int)date('j') <= 10 ? ' -1 month' : ''))) ? [] : self::waiting($ym, $customer);
+    }
+
+    /** 시작 전 항목이 남았으면 막음 (2027-01-02 사용자 "정산없음 처리가 안되면 정산서 출력안되게도 해줘 확정도 안되고") */
+    public static function assertNone(string $customer, array $left, string $what): void
+    {
+        if ($left) {
+            throw new HttpException(409, "$customer " . implode(', ', $left) . " 시작 전입니다. 정산을 만들거나 정산없음으로 처리해야 {$what}할 수 있습니다.");
+        }
     }
 
     /** {ym, customer, section, none: true|false, force?} */

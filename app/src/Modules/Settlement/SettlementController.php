@@ -823,6 +823,9 @@ class SettlementController
                 if ($r['summary']['pending']) {
                     throw HttpException::validation(['rows' => "확인할 주문이 {$r['summary']['pending_orders']}건 있습니다. 모두 처리한 뒤 확정해 주세요."]);
                 }
+                foreach (array_unique(array_column($r['rows'], 'customer')) as $c) {
+                    NoneMark::assertNone($c, NoneMark::waiting($s['ym'], $c), '확정');
+                }
                 // 계약 단가 0원: 안 적은 것인지 무상인지 알고 확정하게 함 (12-27)
                 $free = count(array_filter($r['rows'], fn($row) => in_array('zero', $row['calc']['notes'], true)));
                 if ($free && !$req->get('zero_ok')) {

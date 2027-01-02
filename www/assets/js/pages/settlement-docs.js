@@ -5,6 +5,7 @@ import { download, makeFormBook } from '../xlsx.js';
 import { billSheet, detailSheets, forExcel, pages, settleSheet, splitColumns, stockSheet, withVat, wrapMemo } from '../settlement-sheets.js';
 import { loadReceipts, receiptPages, receiptSheet, receiptsModal, receiptTitle } from '../receipts.js';
 import { bindSignature, signatureField } from '../signature.js';
+import { gate } from '../settle-gate.js';
 import { settleMonth } from '../settle-import.js';
 import { eml } from './quotes.js';
 
@@ -253,7 +254,7 @@ async function detail(page, actions, key) {
     page.querySelectorAll('[data-rc]').forEach(b => { const x = d.receipts[b.dataset.rc]; b.onclick = () => receiptsModal({ name: x.item, box: x.box, target: x.row ? { row: x.row } : { extra: x.extra }, done: y => { if (y.count !== x.files.length || y.box !== x.box) { got = '-'; load().catch(fail); } } }); });
     page.querySelector('[data-date]').onchange = e => { if (e.target.value) { date = e.target.value; draw(); } };
     const run = async (b, f) => { if (b.disabled) return; b.disabled = true; try { guardDocs(); await pull(); await f(); } catch (e) { fail(e); } finally { b.disabled = false; } };
-    const on = (q, f) => { const b = actions.querySelector(q); b.onclick = () => run(b, f); };
+    const on = (q, f) => { const b = actions.querySelector(q); b.onclick = () => run(b, async () => { if (await gate(d.ym, [d.customer], 'output')) await f(); }); }; // 시작 전 항목이 남으면 막음 (2027-01-02 사용자)
     on('[data-xlsx]', async () => { download(await xlsxBlob(), `${base()}.xlsx`); for (const f of docFiles()) download(f.blob, f.name); });
     on('[data-print]', print);
     on('[data-mail]', mail);
