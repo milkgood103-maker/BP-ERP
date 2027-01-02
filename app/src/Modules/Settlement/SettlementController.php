@@ -1375,6 +1375,12 @@ class SettlementController
         return self::openOrder($d);
     }
 
+    /** 입출고비 한 줄을 올릴 때와 똑같이 정리 (원본에서 다시 읽기) */
+    public static function cleanMove(array $r, int $no): array
+    {
+        return self::clean(['section' => 'handling'] + $r, $no);
+    }
+
     /** 정산본 한 줄 정리: 아는 칸만. 주소는 권역 확인에 필요한 앞부분만 남김 */
     private static function clean(array $r, int $no): array
     {

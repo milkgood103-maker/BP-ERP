@@ -43,6 +43,7 @@ $router->add('POST', "$s/{id}/stock-way", [StockMoves::class, 'setWay'], 'settle
 $router->add('POST', "$s/{id}/private", [SettlementController::class, 'reveal'], 'settle.edit'); // 주문의 연락처·전체 주소. 본 기록이 남음
 $router->add('GET', "$s/{id}/blanks", [BlankFill::class, 'show'], 'settle.edit'); // 일자·내역이 빈 줄 채우기
 $router->add('POST', "$s/{id}/blanks", [BlankFill::class, 'save'], 'settle.edit');
+$router->add('POST', "$s/{id}/reread", [BlankFill::class, 'reread'], 'settle.edit'); // 열을 지정하지 않고 올린 칸을 원본에서 다시 읽기
 $router->add('GET', "$s/sheet", [SheetSource::class, 'preview'], 'settle.edit');
 $router->add('POST', "$s/sheet", [SheetSource::class, 'make'], 'settle.edit');
 $router->add('POST', "$s/sheet/key", [SheetSource::class, 'newKey'], 'settle.edit'); // 연결은 대표·수석 (컨트롤러에서 확인)

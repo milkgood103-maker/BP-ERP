@@ -62,7 +62,7 @@ final class BlankFill
         $rows = self::rows((int)$s['id']);
         $blank = array_map(fn($b) => ['fill' => (object)array_diff_key((array)$b['fill'], ['priv' => 1, 'addr' => 1])] + $b, self::find(array_map(fn($r) => ['data' => StockMoves::named('handling', (string)$r['customer_name'], $r['data'])] + $r, $rows)));
         return ['rows' => $blank, 'status' => $s['status'], 'version' => (int)$s['version'], 'original' => (int)$s['original_id'], 'file' => $s['file_name'],
-            'order' => array_map(fn($r) => [$r['data']['sheet'] ?? '', $r['data']['item_code'] ?? '', $r['data']['item'] ?? '', $r['data']['qty'] ?? null, (int)$r['id']], $rows), 'keys' => self::KEYS];
+            'order' => array_map(fn($r) => [$r['data']['sheet'] ?? '', $r['data']['item_code'] ?? '', $r['data']['item'] ?? '', $r['data']['qty'] ?? null, (int)$r['id']], $rows), 'keys' => self::KEYS + ['note' => '비고'], 'undated' => count(array_filter($rows, fn($r) => ($r['data']['date'] ?? '') === ''))];
     }
 
     /** {rows: [{id, date?}], all: 0 일자만 | 1 내역까지, apply, version}. apply 가 없으면 금액이 얼마나 바뀌는지만 보여 줌 */
@@ -86,7 +86,41 @@ final class BlankFill
         return empty($in['apply']) ? Db::dry($run) : Db::transaction($run);
     }
 
-    private static function fill(int $id, array $want, bool $all, ?int $version): array
+    /**
+     * 열을 지정하지 않고 올린 칸을 원본에서 다시 읽어 채우기 (2027-01-02). {rows: [{id, qty, 칸…}], all: 0 일자만 | 1 모두, apply, version}
+     * 비어 있는 칸만 채우고 적혀 있는 값, 품목, 수량, 금액은 건드리지 않음. 수량이 다른 줄은 다른 파일로 보고 막음
+     */
+    public function reread(Request $req): array
+    {
+        SettlementController::guard();
+        $in = $req->input();
+        $values = [];
+        foreach (array_slice(is_array($in['rows'] ?? null) ? $in['rows'] : [], 0, 20000) as $i => $x) {
+            if (is_array($x)) {
+                $values[(int)($x['id'] ?? 0)] = ['qty' => $x['qty'] ?? null] + SettlementController::cleanMove($x, $i + 1);
+            }
+        }
+        if (!$values) {
+            throw HttpException::validation(['rows' => '원본에서 읽은 줄이 없습니다.']);
+        }
+        $run = fn() => self::fill($req->id(), $values, !empty($in['all']), isset($in['version']) ? (int)$in['version'] : null, true);
+        return empty($in['apply']) ? Db::dry($run) : Db::transaction($run);
+    }
+
+    /** 저장된 줄에서 비어 있는 칸에 넣을 원본의 값 */
+    private static function missing(array $d, array $new, bool $all): array
+    {
+        $set = array_filter(array_intersect_key($new, $all ? self::KEYS + ['note' => 1, 'cont' => 1] : array_flip(self::DATES)), fn($v, $k) => ($d[$k] ?? '') === '' && $v !== '', ARRAY_FILTER_USE_BOTH);
+        if (isset($d['priv'])) { // 연락처와 주소는 한 암호문이라 이미 있으면 그대로
+            unset($set['phone'], $set['priv']);
+        }
+        if (isset($set['order_no2']) && $set['order_no2'] === ($d['order_no'] ?? null)) { // 오더번호가 주문번호 칸에 들어간 정산: 제 칸으로 옮김
+            $set['order_no'] = $new['order_no'] ?? '';
+        }
+        return $set;
+    }
+
+    private static function fill(int $id, array $want, bool $all, ?int $version, bool $reread = false): array
     {
         $s = $all ? SettlementController::find($id, true) : (Db::one('SELECT * FROM partner_settlements WHERE id = ? FOR UPDATE', [$id]) ?? throw new HttpException(404, '정산본을 찾을 수 없습니다.')); // 일자만이면 마감한 달도 됨
         if ($version !== null && $version !== (int)$s['version']) {
@@ -100,8 +134,25 @@ final class BlankFill
         $before = $all ? ($done ? SettlementController::frozen($s) : SettlementController::evaluate($s)['rows']) : [];
         $rows = self::rows($id, true);
         $byId = array_column($rows, null, 'id');
-        $ids = [];
-        foreach (self::find($rows) as $b) {
+        $ids = $filled = [];
+        foreach ($reread ? $rows : [] as $r) {
+            if (!$new = $want[(int)$r['id']] ?? null) {
+                continue;
+            }
+            if (abs((float)($r['data']['qty'] ?? 0) - (float)$new['qty']) > 0.001) {
+                throw HttpException::validation(['rows' => ((int)$r['sort'] + 1) . '번 줄의 수량이 원본과 다릅니다. 이 정산을 올린 파일이 맞는지 확인해 주세요.']);
+            }
+            if (!$set = self::missing($r['data'], $new, $all)) {
+                continue;
+            }
+            foreach (array_diff_key(array_filter($set, 'strlen'), ['priv' => 1, 'addr' => 1, 'cont' => 1]) as $k => $_) {
+                $filled[$k] = ($filled[$k] ?? 0) + 1;
+            }
+            $d = array_filter($set + $r['data'], fn($v) => $v !== '');
+            Db::query('UPDATE partner_settlement_rows SET data = ? WHERE id = ?', [json_encode((object)$d, JSON_UNESCAPED_UNICODE), $r['id']]);
+            $ids[] = (int)$r['id'];
+        }
+        foreach ($reread ? [] : self::find($rows) as $b) {
             if (!isset($want[$b['id']])) {
                 continue;
             }
@@ -121,7 +172,7 @@ final class BlankFill
             $ids[] = $b['id'];
         }
         if (!$ids) {
-            throw HttpException::validation(['rows' => '채울 값이 있는 줄이 없습니다. 위 줄도 비어 있으면 일자를 직접 적어 주세요.']);
+            throw HttpException::validation(['rows' => $reread ? '원본에서 새로 채울 값이 없습니다. 비어 있는 칸의 열을 골라 주세요.' : '채울 값이 있는 줄이 없습니다. 위 줄도 비어 있으면 일자를 직접 적어 주세요.']);
         }
         $change = [];
         if ($all) {
@@ -131,8 +182,8 @@ final class BlankFill
                 SettlementController::touch($s);
             }
         }
-        Audit::log('settlement', 'partner_settlement', $id, 'fill_blank', ['rows' => $ids, 'all' => $all, 'change' => $change]);
-        return ['count' => count($ids), 'change' => $change];
+        Audit::log('settlement', 'partner_settlement', $id, $reread ? 'reread' : 'fill_blank', ['rows' => $ids, 'filled' => $filled, 'all' => $all, 'change' => $change]);
+        return ['count' => count($ids), 'filled' => (object)$filled, 'change' => $change];
     }
 
     /** 단계마다의 금액 합계 @return list<array{level:int,name:string,before:float,after:float}> */

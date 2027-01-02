@@ -861,7 +861,7 @@ class Calc
     /** 이 줄의 내역·비고에 작업 대상이 적혀 있는 작업비 줄들. 대상은 쉼표로 여럿 @return array<int,array> */
     public static function works(array $row, array $items): array
     {
-        $text = self::squash(implode('|', array_map(fn($k) => $row[$k] ?? '', ['type', 'note', 'memo', 'msg', 'kind', 'load', 'size'])));
+        $text = self::squash(implode('|', array_map(fn($k) => $row[$k] ?? '', ['type', 'note', 'memo', 'msg', 'kind', 'load', 'size', 'mall']))); // 쇼핑몰: 11월 파일은 "쿠팡-밀크런"을 구매처에 적음
         return array_values(array_filter($items, fn($it) => self::isWork($it['data'])
             && array_filter(preg_split('/[,\/]+/u', self::squash($it['data']['work'])), fn($w) => $w !== '' && str_contains($text, $w))));
     }

@@ -156,6 +156,28 @@ export function findItem(s) {
   }
 }
 
+/** 일자로 쓸 열의 순서. 출고는 실제로 나간 날, 입고는 들어온 날에 가까운 것부터 */
+const DAYS = ['입고일자', '입고일', '출고일', '출고일자', '배송일', '배송일자', '배송완료일', '일자', '날짜', '배송확정일', '확정일', '확정일자', '출고확정일', '지정일', '출고예정일', '배송예정일', '입고예정일', '입고예정일자', '등록일', '접수일', '주문수집일', '주문수집일자'];
+/** 날짜가 적힌 열. 머리글이 날짜를 뜻하고 적힌 값의 80% 이상이 날짜인 열만 */
+export function dayCols(s) {
+  const body = s.rows.slice(s.header + 1), rank = h => { const i = DAYS.indexOf(h); return i < 0 ? 99 : i; };
+  return (s.rows[s.header] || []).map((h, i) => ({ i, h: squash(h) })).filter(({ i, h }) => {
+    if (!/(일|일자|일시|날짜|date)$/.test(h) || /생일|제조|유통|소비|만료/.test(h)) return false;
+    const all = body.map(r => cellText(r[i])).filter(Boolean);
+    return all.length > 0 && all.filter(v => cellDate(v)).length >= all.length * .8;
+  }).sort((a, b) => rank(a.h) - rank(b.h)).map(x => x.i);
+}
+export const dated = s => s.cols.date != null && s.rows.slice(s.header + 1).some(r => cellDate(cellText(r[s.cols.date])));
+/** 입출고비의 일자 열이 비지 않게 (2027-01-02: 출고 122건이 일자 없이 올라감). 지정한 열에 날짜가 하나도 없거나 지정하지 않았으면 날짜가 적힌 다른 열로 읽고 s.day 에 남겨 알림 */
+export function findDate(s) {
+  delete s.day;
+  if (s.section !== 'handling' || dated(s)) return;
+  const at = dayCols(s)[0], name = i => String(s.rows[s.header][i] ?? '').trim();
+  if (at == null) return;
+  s.day = { at, was: s.cols.date == null ? '' : name(s.cols.date), name: name(at) };
+  s.cols.date = at;
+}
+
 /** 머리글 줄 짐작: 앞 30줄 가운데 아는 머리글이 가장 많은 줄 */
 export function guessHeader(section, rows) {
   let best = 0, most = 0;
@@ -335,7 +357,7 @@ function setBase(sheet, section) {
   if (section && section !== 'statement') {
     sheet.header = guessHeader(section, sheet.rows);
     sheet.cols = guessCols(section, sheet.rows[sheet.header]);
-    findItem(sheet);
+    findItem(sheet); findDate(sheet);
     setPay(sheet);
   } else { sheet.header = 0; sheet.cols = {}; }
   return sheet;
@@ -392,8 +414,10 @@ export function stockStatus(book) {
 
 /* ---------- 양식 저장·적용: 열 번호가 아니라 머리글 글자로 기억 (열이 하나 늘어도 찾게). 같은 머리글이 여럿이면 #순서 ---------- */
 const headKeys = row => { const n = {}; return (row || []).map(h => { const s = squash(h); if (!s) return ''; n[s] = (n[s] || 0) + 1; return n[s] > 1 ? `${s}#${n[s]}` : s; }); };
+/** 비워 둔 것을 기억하지 않는 칸. 없으면 재고와 금액을 계산할 수 없음 */
+const NEED = ['date', 'qty'];
 /** 머리글로 찾은 열인데 직원이 빈칸으로 둔 칸. 양식에 적어 두어야 다음에 저절로 채우지 않음 */
-const offKeys = s => { const guess = guessCols(s.section, s.rows[s.header]); return { off: Object.keys(guess).filter(k => s.cols[k] == null && !Object.values(s.cols).includes(guess[k])) }; };
+const offKeys = s => { const guess = guessCols(s.section, s.rows[s.header]); return { off: Object.keys(guess).filter(k => s.cols[k] == null && !NEED.includes(k) && !Object.values(s.cols).includes(guess[k])) }; };
 export function toConfig(sheets) {
   return { sheets: sheets.filter(s => s.section).map(s => {
     if (s.daily) return { name: s.name, section: s.section, cols: {}, daily: 1 };
@@ -426,8 +450,8 @@ export function applyConfig(book, config) {
     }
     if (s.cols.team == null && guess.team != null && !Object.values(s.cols).includes(guess.team)) s.cols.team = guess.team; // 설치팀 칸이 생기기 전 양식 (12-31)
     // 양식에 없던 글자 칸은 머리글로 채움 (2027-01-02: 품목명 열이 없는 입고 파일의 양식이 출고 파일에 맞아 품목명이 빠졌음). 직원이 빈칸으로 둔 칸은 그대로
-    for (const k of c.section === 'handling' ? ['date', 'item', 'item_code', 'size', 'kind', 'note', 'order_no', 'order_no2', 'reg_kind', 'ship_kind', 'center', 'type', 'qty', 'plt', 'per_plt', 'ea', 'recipient', 'fix_date', ...ORDER.map(f => f[0])] : ['item', 'item_code', 'order_no']) if (s.cols[k] == null && guess[k] != null && !(c.off || []).includes(k) && !Object.values(s.cols).includes(guess[k])) s.cols[k] = guess[k];
-    findItem(s);
+    for (const k of c.section === 'handling' ? ['date', 'item', 'item_code', 'size', 'kind', 'note', 'order_no', 'order_no2', 'reg_kind', 'ship_kind', 'center', 'type', 'qty', 'plt', 'per_plt', 'ea', 'recipient', 'fix_date', ...ORDER.map(f => f[0])] : ['item', 'item_code', 'order_no']) if (s.cols[k] == null && guess[k] != null && (NEED.includes(k) || !(c.off || []).includes(k)) && !Object.values(s.cols).includes(guess[k])) s.cols[k] = guess[k];
+    findItem(s); findDate(s);
     if (s.cols.pay == null) setPay(s);
     guessMove(s);
     if (s.section === 'handling' && MOVES[c.move]) { // 양식에 고른 입고·출고 (2027-01-02 전의 양식은 시트 이름으로 짐작)
@@ -438,6 +462,8 @@ export function applyConfig(book, config) {
   }
   return hits ? { sheets: out, hits } : null;
 }
+/** 입고만 또는 출고만 읽는 양식이면 in·out. 둘 다이거나 모르면 '' */
+export const formatWay = config => { const w = new Set((config.sheets || []).filter(c => c.section === 'handling').map(c => c.move)); return w.size === 1 && (w.has('in') || w.has('out')) ? [...w][0] : ''; };
 /** 이 파일에 맞는 저장 양식. 같은 협력사 것이 먼저, 그다음 맞는 열이 많은 것 */
 export function findFormat(book, formats, partner) {
   return formats.map(f => ({ f, r: applyConfig(book, f.config) })).filter(x => x.r)

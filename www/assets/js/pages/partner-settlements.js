@@ -331,7 +331,8 @@ async function upload(page, actions, [customer0, section0]) {
   };
   /** 저장한 양식이 맞으면 그대로, 없으면 머리글로 짐작. 고른 카테고리가 아닌 시트는 읽지 않음 */
   function useBest() {
-    const mine = S.formats.filter(f => (f.config.sheets || []).some(c => st.cats.has(c.section))), hit = st.cats.size ? I.findFormat(st.book, mine, st.partner) : null;
+    const fileWay = { 입고: 'in', 출고: 'out' }[I.wayOf(st.file)] || '', other = f => { const w = I.formatWay(f.config); return fileWay && w && w !== fileWay; }; // 입고 파일의 양식을 출고 파일에 쓰지 않음 (2027-01-02)
+    const mine = S.formats.filter(f => (f.config.sheets || []).some(c => st.cats.has(c.section)) && !other(f)), hit = st.cats.size ? I.findFormat(st.book, mine, st.partner) : null;
     st.format = hit?.f || null;
     const guess = I.guessBook(st.book), sheets = hit ? hit.r.sheets : guess;
     if (hit) sheets.forEach((x, i) => { if (!x.section && st.cats.has(guess[i].section) && !sheets.some(y => y.section === guess[i].section)) sheets[i] = guess[i]; }); // 양식에 없던 카테고리를 더 고르면 그 시트는 머리글로 짐작
@@ -396,6 +397,11 @@ async function upload(page, actions, [customer0, section0]) {
     // 말없이 빠지는 줄이 없게 (2027-01-02)
     const lines = list => `${list.slice(0, 12).join(', ')}${list.length > 12 ? ' …' : ''}행`, skips = parts.flatMap(p => Object.keys(I.SKIPS).map(why => ({ name: p.s.name, why, list: (p.skipped || []).filter(x => x.why === why).map(x => x.line) }))).filter(x => x.list.length);
     const noItem = parts.filter(p => p.s.section === 'handling' && p.rows.length && (!I.filled(p.s, 'item') || !I.filled(p.s, 'item_code'))).map(p => ({ name: p.s.name, both: !I.filled(p.s, 'item') && !I.filled(p.s, 'item_code'), what: [!I.filled(p.s, 'item') && '품목명', !I.filled(p.s, 'item_code') && '품목코드'].filter(Boolean).join('과 ') }));
+    // 일자·수량이 모두 비면 재고와 금액을 계산할 수 없어 막음. 파일에 날짜가 아예 없으면 알리기만 함 (2027-01-02)
+    const moves = parts.filter(p => p.s.section === 'handling'), noDay = moves.filter(p => p.rows.length && !p.rows.some(r => r.date)), dayless = noDay.filter(p => !I.dayCols(p.s).length), stopDay = noDay.filter(p => !dayless.includes(p));
+    const stopQty = moves.filter(p => I.noAmount(p.s) && p.s.rows.length > p.s.header + 1 && !p.rows.some(r => r.qty || r.plt));
+    const noWork = moves.filter(p => p.rows.length && p.s.move !== 'in' && !['type', 'msg', 'memo', 'note', 'mall'].some(k => I.filled(p.s, k)));
+    const dayCard = ({ s }) => `<div class="notice" style="display:block"><b>${esc(s.name)} 시트의 [일자] 칸에 ${s.cols.date == null ? '열을 골라 주세요' : '고른 열에 날짜가 없습니다'}.</b> 일자가 없으면 재고와 보관료를 계산할 수 없어 정산을 만들 수 없습니다. 날짜가 적힌 열:<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">${I.dayCols(s).map(c => `<button type="button" class="btn sm" data-day="${st.sheets.indexOf(s)}:${c}">${colName(c)}열 ${esc(String(s.rows[s.header][c]).trim().slice(0, 30))}</button>`).join('')}</div></div>`;
     const openSheets = new Set([...body.querySelectorAll('details[open]')].map(d => d.dataset.sheet));
     body.innerHTML = `<section class="card"><div class="card-h"><h2>3. 시트와 열 확인</h2><span class="sub">${st.format ? `저장한 양식 "${esc(st.format.name)}"을 적용했습니다` : '머리글을 보고 짐작한 지정입니다. 다르면 고쳐 주세요'}</span>${st.format ? '<button type="button" class="btn sm" data-guess>양식 없이 다시 읽기</button>' : ''}</div>
       <div class="scroll-x"><table class="t"><thead><tr><th>시트</th><th>정산 카테고리</th>${moving ? '<th>입고·출고</th>' : ''}<th class="r">주문건수</th><th class="r">금액 합계</th><th></th></tr></thead><tbody>
@@ -408,7 +414,12 @@ async function upload(page, actions, [customer0, section0]) {
         ${vague.map(([n, c]) => `<div class="notice">${esc(n)} 시트에서 입고인지 출고인지 정해지지 않은 줄이 ${won(c)}건 있습니다. 위 표에서 가르는 열과 값을 골라 주세요. 그대로 올리면 입출고비는 계산하지만 보관료의 재고 계산에서는 빠집니다.</div>`).join('')}
         ${parts.filter(p => p.merged).map(p => `<div class="notice navy">${esc(p.s.name)} 시트에서 엑셀에 합쳐진 칸을 줄마다 채워 읽었습니다(${won(p.merged)}건). 수량과 금액 칸은 채우지 않습니다.</div>`).join('')}
         ${parts.filter(p => p.follow?.length).map(p => `<div class="notice navy">${esc(p.s.name)} 시트에서 위 주문에 이어진 줄 ${won(p.follow.length)}건은 일자·고객명·주문번호 같은 주문 정보를 위 줄 값으로 채웠습니다(${p.follow.slice(0, 8).join(', ')}${p.follow.length > 8 ? ' …' : ''}행). 품목·수량·금액·비고는 채우지 않습니다.</div>`).join('')}
-        ${parts.filter(p => p.lack?.length).map(p => `<div class="notice">${esc(p.s.name)} 시트에 일자가 빈 줄이 ${won(p.lack.length)}건 있습니다(${p.lack.slice(0, 8).join(', ')}${p.lack.length > 8 ? ' …' : ''}행). 합쳐진 칸이 아니라 짐작해 채우지 않았습니다. 파일에 일자와 내역을 적어 다시 고르거나, 정산을 만든 뒤 [빈칸 채우기]에서 위 줄의 값으로 채워 주세요.</div>`).join('')}
+        ${stopDay.map(dayCard).join('')}
+        ${dayless.map(p => `<div class="notice">${esc(p.s.name)} 시트에서 날짜가 적힌 열을 찾지 못했습니다. 있으면 [열 지정]의 일자 칸에서 골라 주세요. 일자가 없으면 이 줄은 보관료의 재고 계산에 들어가지 않습니다.</div>`).join('')}
+        ${stopQty.map(p => `<div class="notice"><b>${esc(p.s.name)} 시트의 [수량] 칸을 골라 주세요.</b> 수량을 읽지 못해 정산을 만들 수 없습니다.</div>`).join('')}
+        ${moves.filter(p => p.s.day && p.s.cols.date === p.s.day.at && p.rows.length).map(({ s }) => `<div class="notice">${esc(s.name)} 시트는 ${s.day.was ? `${esc(s.day.was)} 열에 날짜가 없어 ` : ''}<b>${esc(s.day.name)}</b> 열을 일자로 읽었습니다. 다르면 [열 지정]에서 바꿔 주세요.</div>`).join('')}
+        ${noWork.map(p => `<div class="notice">${esc(p.s.name)} 시트에 내역, 요구사항, 비고, 쇼핑몰이 모두 비어 있습니다. 밀크런처럼 따로 청구하는 작업비가 있으면 빠질 수 있으니 [열 지정]에서 골라 주세요.</div>`).join('')}
+        ${parts.filter(p => p.lack?.length && !noDay.includes(p)).map(p => `<div class="notice">${esc(p.s.name)} 시트에 일자가 빈 줄이 ${won(p.lack.length)}건 있습니다(${p.lack.slice(0, 8).join(', ')}${p.lack.length > 8 ? ' …' : ''}행). 합쳐진 칸이 아니라 짐작해 채우지 않았습니다. 파일에 일자와 내역을 적어 다시 고르거나, 정산을 만든 뒤 [빈칸 채우기]에서 위 줄의 값으로 채워 주세요.</div>`).join('')}
         ${noItem.map(x => `<div class="notice">${esc(x.name)} 시트에 ${x.what} 열이 지정되지 않았거나 비어 있습니다. 파일에 있으면 위의 [열 지정]에서 골라 주세요.${x.both ? ' 품목을 모르면 파레트 수와 재고를 계산할 수 없습니다.' : ''}</div>`).join('')}
         ${skips.map(x => `<div class="notice${x.why === 'total' ? ' navy' : ''}">${esc(x.name)} 시트에서 읽지 않은 줄: ${I.SKIPS[x.why]} ${won(x.list.length)}건 (${lines(x.list)})${x.why === 'total' ? '' : '. 청구할 주문이면 파일이나 열 지정을 고쳐 주세요'}</div>`).join('')}
         ${same.map(([a, b, n]) => `<div class="notice">${esc(a)} 시트와 ${esc(b)} 시트에 같은 입출고가 ${won(n)}건 있습니다. 둘 다 올리면 두 번 청구되니 한 시트는 [읽지 않음]으로 바꿔 주세요.</div>`).join('')}
@@ -427,11 +438,12 @@ async function upload(page, actions, [customer0, section0]) {
         ${lost.length ? `<div><b>파일의 고객사 이름을 ERP 고객사와 이어 주세요</b><div class="grid" style="margin-top:8px">${lost.map(c => `<label class="field">${esc(c || '(고객사 이름 없음)')}<select class="inp" data-map="${esc(c)}">${nameOptions(S.customers, '', '선택')}</select></label>`).join('')}</div></div>` : ''}
         ${need.length ? `<div class="notice">위에서 ${need.join('과 ')}을 적어야 정산을 만들 수 있습니다.</div>` : ''}
         <div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap"><label class="field" style="flex:0 1 320px">양식 이름 (다음 달에 그대로 다시 씁니다)<input class="inp" data-name maxlength="100" value="${esc(st.name)}"></label>
-          <button type="button" class="btn primary" data-send${!rows.length || missing.length || lost.length || need.length || offDay || unset.length ? ' disabled' : ''}>주문 ${won(countOrders(rows))}건으로 정산 만들기</button><span class="sub">${rows.length && rows.every(r => r.no_amount) ? '' : `원자료 금액 ${won(supply)}원`}</span></div>
+          <button type="button" class="btn primary" data-send${!rows.length || missing.length || lost.length || need.length || offDay || unset.length || stopDay.length || stopQty.length ? ' disabled' : ''}>주문 ${won(countOrders(rows))}건으로 정산 만들기</button><span class="sub">${rows.length && rows.every(r => r.no_amount) ? '' : `원자료 금액 ${won(supply)}원`}</span></div>
       </div></section>`;
     body.querySelector('[data-fresh]')?.addEventListener('click', () => { fresh.forEach(x => { x.s.cols[x.k] = x.i; }); draw(); });
+    body.querySelectorAll('[data-day]').forEach(el => { el.onclick = () => { const [i, c] = el.dataset.day.split(':'); st.sheets[i].cols.date = Number(c); st.touched = true; draw(); }; });
     body.querySelectorAll('[data-memo-col]').forEach(el => { el.onchange = () => { const [i, k] = el.dataset.memoCol.split(':'), s = st.sheets[i]; if (el.value === '') delete s.cols[k]; else s.cols[k] = Number(el.value); st.touched = true; draw(); }; });
-    bind(rows, blank, same, [...noItem.filter(x => x.both || x.what === '품목명').map(x => `${x.name} 시트에 ${x.what} 열이 지정되지 않았거나 비어 있습니다.`), ...skips.filter(x => x.why !== 'total').map(x => `${x.name} 시트의 ${I.SKIPS[x.why]} ${won(x.list.length)}건은 정산에 들어가지 않습니다 (${lines(x.list)}).`)]);
+    bind(rows, blank, same, [...dayless.map(p => `${p.s.name} 시트에 일자가 없어 보관료의 재고 계산에 들어가지 않습니다.`), ...noItem.filter(x => x.both || x.what === '품목명').map(x => `${x.name} 시트에 ${x.what} 열이 지정되지 않았거나 비어 있습니다.`), ...skips.filter(x => x.why !== 'total').map(x => `${x.name} 시트의 ${I.SKIPS[x.why]} ${won(x.list.length)}건은 정산에 들어가지 않습니다 (${lines(x.list)}).`)]);
   }
   /** 입고·출고 고르기. 섞인 시트는 가르는 열과, 말로 알 수 없는 값의 입고·출고도 */
   function movePick(s, i) {
@@ -453,7 +465,7 @@ async function upload(page, actions, [customer0, section0]) {
     each('[data-move-col]', el => { el.onchange = () => change(() => { const s = st.sheets[el.dataset.moveCol]; delete s.move_map; if (el.value === '') delete s.move_col; else s.move_col = Number(el.value); }); });
     each('[data-move-val]', el => { el.onchange = () => change(() => { const [i, k] = el.dataset.moveVal.split(':'), s = st.sheets[i]; s.move_map = { ...s.move_map, [I.squash(I.moveValues(s)[k][0])]: el.value }; }); });
     each('[data-toggle]', el => { el.onclick = () => { const d = body.querySelector(`details[data-sheet="${el.dataset.toggle}"]`); d.open = !d.open; if (d.open) d.scrollIntoView({ block: 'nearest' }); }; });
-    each('[data-head]', el => { el.onchange = () => change(() => { const s = st.sheets[el.dataset.head]; s.header = Math.max(0, Math.min(s.rows.length, Number(el.value) || 1) - 1); s.cols = I.guessCols(s.section, s.rows[s.header]); I.findItem(s); I.setPay(s); I.guessMove(s); }); });
+    each('[data-head]', el => { el.onchange = () => change(() => { const s = st.sheets[el.dataset.head]; s.header = Math.max(0, Math.min(s.rows.length, Number(el.value) || 1) - 1); s.cols = I.guessCols(s.section, s.rows[s.header]); I.findItem(s); I.findDate(s); I.setPay(s); I.guessMove(s); }); });
     each('[data-col]', el => { el.onchange = () => change(() => { const [i, k] = el.dataset.col.split(':'); if (el.value === '') delete st.sheets[i].cols[k]; else st.sheets[i].cols[k] = Number(el.value); }); });
     each('[data-map]', el => { el.onchange = () => { st.map[el.dataset.map] = el.value; draw(); }; });
     body.querySelector('[data-name]').oninput = e => { st.name = e.target.value; };
@@ -464,7 +476,9 @@ async function upload(page, actions, [customer0, section0]) {
       if (warns.length && !confirm(`${warns.join('\n')}\n\n이대로 정산을 만들까요?`)) return;
       if (blank.length && !confirm(`${blank.map(s => s.name).join(', ')} 시트의 배송메세지와 기사메모 열을 고르지 않았습니다.\n이대로 올리면 단순배송 같은 구분을 정할 수 없어 확인할 주문이 많이 나옵니다.\n\n메모 없이 올릴까요? 열을 고르려면 [취소]를 누르세요.`)) { body.querySelector('[data-memo-card]')?.scrollIntoView({ block: 'center' }); return; }
       if (same.length && !confirm(`${same.map(x => `${x[0]} 시트와 ${x[1]} 시트`).join(', ')}에 같은 입출고가 있어 두 번 청구될 수 있습니다.\n그래도 둘 다 올릴까요?`)) return;
-      const send = { ym: st.ym, partner_name: st.partner, file_name: st.file, sheet_supply: rows.some(r => !r.no_amount) ? I.statementSupply(st.sheets) : null, rows, customer_map: Object.fromEntries([...new Set(rows.map(r => r.customer))].map(c => [c, erpName(c)])), format: { name: st.name.trim(), config: I.toConfig(st.sheets) } };
+      const config = I.toConfig(st.sheets), way = I.formatWay(config), twin = S.formats.find(f => I.plain(f.partner_name) === I.plain(st.partner) && I.plain(f.name) === I.plain(st.name));
+      if (way && twin && I.formatWay(twin.config) && I.formatWay(twin.config) !== way) st.name = `${st.name.trim().slice(0, 90)} (${way === 'in' ? '입고' : '출고'})`; // 입고 양식과 출고 양식이 서로 덮어쓰지 않게 (2027-01-02)
+      const send = { ym: st.ym, partner_name: st.partner, file_name: st.file, sheet_supply: rows.some(r => !r.no_amount) ? I.statementSupply(st.sheets) : null, rows, customer_map: Object.fromEntries([...new Set(rows.map(r => r.customer))].map(c => [c, erpName(c)])), format: { name: st.name.trim(), config } };
       btn.disabled = true;
       try {
         let r;
@@ -603,6 +617,7 @@ async function detail(page, actions, id, from) {
   const nextRows = () => { const top = {}, who = d => ['order_no', 'order_no2', 'recipient', 'phone', 'address'].some(k => d[k]); return s.rows.filter(r => { if (r.section !== 'handling' || !r.data.date) return false; const k = `${r.data.sheet || ''}|${r.data.inout || ''}`, t = top[k]; if (t && !r.data.date_from && t.data.date === r.data.date && !who(r.data) && who(t.data)) return true; if (!r.data.date_from) top[k] = r; return false; }); };
   const halfRows = () => s.rows.filter(r => r.section === 'handling' && r.data.date && r.data.date_from && !r.data.type);
   const blankBar = () => {
+    if (can('settle.edit') && blankRows().length && !s.rows.some(r => r.section === 'handling' && r.data.date)) return '<div class="notice">일자가 적힌 줄이 하나도 없습니다. 올릴 때 일자 열이 지정되지 않은 것으로 보입니다. 지우고 다시 올리지 않아도 원본 엑셀에서 읽어 올 수 있습니다. <button type="button" class="btn sm" data-blanks>원본에서 읽어 오기</button></div>';
     const n = blankRows().length, half = n ? 0 : halfRows().length;
     const next = n || half ? [] : nextRows();
     if (can('settle.edit') && next.length) return `<div class="notice">${jumpTo('주문 정보가 빈 줄', `고객명·주문번호가 비어 있어 위 주문에 이어진 것으로 보이는 줄이 ${won(next.length)}건 있습니다.`)} <button type="button" class="btn sm" data-blanks>빈칸 채우기</button></div>`;
