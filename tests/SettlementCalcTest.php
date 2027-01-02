@@ -405,6 +405,11 @@ check('작업비를 수량으로 청구', $ma($mr(['type' => '밀크런'], $box)
 $old = $mv; unset($old['items']['handling'][0]['data']['per'], $old['items']['handling'][1]);
 check('청구단위를 비우면 전처럼 수량 × 단가, 저절로 잇지 않음', $mr(['kind' => '입고'], $old)['issues'] === ['item'] && $ma($mr(['size' => 'PLT'], $old)) == [30300, 28280]);
 check('청구단위를 비운 계약은 오출고라고 적혀 있어도 그대로, 직접 누르면 0원', [$ma($mr(['size' => 'PLT', 'note' => '오출고'], $old)), $ma($mr(['size' => 'PLT', 'free' => ['by' => '가']], $old))] == [[30300, 28280], [0, 0]]);
+$od = $mv; $od['items']['handling'][0]['data']['per'] = '주문 건'; $od['items']['handling'][1]['data']['per'] = '주문 건';
+check('주문 건: 첫 줄에 1건, 이어진 줄은 0원', [$ma($r = $mr([], $od)), $r['qty'], $r['qty_unit'], $ma($mr(['order_done' => true], $od)), $r['issues']] == [[300, 280], 1, '주문 건', [0, 0], []]);
+check('주문 건 작업비도 주문에 한 번', [$ma($mr(['type' => '밀크런', 'order_done' => true], $od)), $ma($mr(['type' => '밀크런', 'order_done' => true, 'work_done' => true], $od))] == [[100, 90], [0, 0]]);
+$mo = fn(array $ds) => array_map(fn($x) => [preg_replace('/^.*\|/', '', $x[0]), $x[1]], array_values(App\Modules\Settlement\SettlementController::moveOrders(array_map(fn($d, $i) => ['id' => $i + 1, 'section' => 'handling', 'customer_name' => '가', 'data' => $d + ['sheet' => 'S']], $ds, array_keys($ds)))));
+check('한 주문 묶기: 주문번호 → 이어진 줄 → 줄마다', $mo([['order_no' => 'T1'], ['order_no' => 'T1', 'cont' => '1'], ['order_no' => 'T2'], ['order_no' => 'T1'], ['recipient' => '나'], ['cont' => '1'], []]) == [['t1', true], ['t1', true], ['t2', true], ['t1', true], ['#5', true], ['#5', true], ['#7', false]]);
 $hp = [\App\Modules\Settlement\SettlementController::class, 'handlingPallet'];
 $sv = fn($center, $per, $code = 'C1') => ['center_name' => $center, 'item_code' => $code, 'item_name' => '상자', 'per_plt' => $per, 'area' => null];
 check('보관 적재량 쓰기: 이름으로, 센터가 다르면 같은 값일 때만', [$hp(['item' => '상자', 'center' => '납품처'], [$sv('가', 50), $sv('나', 50)])['per_plt'] ?? 0, $hp(['item' => '상자', 'center' => '납품처'], [$sv('가', 50), $sv('나', 60)])['per_plt'] ?? 0,

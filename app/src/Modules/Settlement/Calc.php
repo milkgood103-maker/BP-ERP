@@ -625,7 +625,7 @@ class Calc
                 $words = array_filter([$row['load'] ?? '', $row['size'] ?? '', $row['kind'] ?? ''], fn($x) => trim((string)$x) !== '');
                 $in = fn($v) => (bool)array_filter($words, fn($w) => $eq($w, $v));
                 $rank = $in($d['load'] ?? '') && $in($d['basis'] ?? '') ? 0 : ($in($d['basis'] ?? '') ? 1 : null);
-                if ($rank === null && self::perPallet($d)) { // 파레트 단가 줄: 구분(입고·출고)이 같은 줄, 그다음은 크기·수작업여부를 적지 않은 줄의 하나뿐인 파레트 단가
+                if ($rank === null && self::moveUnit($d) !== '수량') { // 파레트 단가 줄: 구분(입고·출고)이 같은 줄, 그다음은 크기·수작업여부를 적지 않은 줄의 하나뿐인 파레트 단가
                     $rank = $in($d['load'] ?? '') ? 2 : (self::squash(($row['load'] ?? '') . ($row['size'] ?? '')) === '' ? 3 : null);
                 }
             } elseif ($section === 'parcel') {
@@ -830,6 +830,20 @@ class Calc
     public static function perPallet(array $item): bool
     {
         return self::squash($item['per'] ?? '') === self::PER_PLT;
+    }
+
+    /** 주문 건마다 한 번 청구 (2027-01-02 사용자 "주문 정산도 있어"). 한 주문의 품목이 여러 줄이면 첫 줄에 1건, 나머지는 0건 */
+    public const PER_ORDER = '주문 건';
+
+    public static function perOrder(array $item): bool
+    {
+        return self::squash($item['per'] ?? '') === self::squash(self::PER_ORDER);
+    }
+
+    /** 입출고비 줄의 청구단위 */
+    private static function moveUnit(array $item): string
+    {
+        return self::perPallet($item) ? self::PER_PLT : (self::perOrder($item) ? self::PER_ORDER : '수량');
     }
 
     /** 입출고비에 따로 더하는 작업비 줄인지: 작업 대상(밀크런 등)을 적은 줄 (2027-01-02 사용자 "밀크런은 작업비를 별도 청구") */
@@ -1066,7 +1080,7 @@ class Calc
             $works = $moves = [];
             if ($section === 'handling' && $it) {
                 $works = self::works($row, $items);
-                $moves = ['수량' => (float)($row['qty'] ?? 1), self::PER_PLT => null];
+                $moves = ['수량' => (float)($row['qty'] ?? 1), self::PER_PLT => null, self::PER_ORDER => empty($row['order_done']) ? 1.0 : 0.0];
                 if (self::perPallet($it['data']) || array_filter($works, fn($w) => self::perPallet($w['data']))) {
                     $moves[self::PER_PLT] = $plt = self::movePlt($row);
                     $out['pallet'] = ['plt' => $plt, 'per_plt' => $row['per_plt'] ?? null, 'area' => $row['area'] ?? null, 'auto' => !empty($row['per_plt']), 'center' => $row['per_center'] ?? null, 'code' => $row['per_code'] ?? null];
@@ -1076,15 +1090,16 @@ class Calc
                         $out['notes'][] = 'pltgap';
                     }
                 }
-                if (self::perPallet($it['data'])) {
-                    $out['qty'] = $row['qty'] = $moves[self::PER_PLT];
-                    $out['qty_unit'] = self::PER_PLT;
+                if (self::moveUnit($it['data']) !== '수량') {
+                    $out['qty'] = $row['qty'] = $moves[self::moveUnit($it['data'])];
+                    $out['qty_unit'] = self::moveUnit($it['data']);
                     $lost = $row['qty'] === null;
                     if (!$works && str_contains(self::squash(($row['type'] ?? '') . ($row['note'] ?? '') . ($row['memo'] ?? '')), '밀크런')) {
                         $out['notes'][] = 'nowork';
                     }
                 }
-                $out['works'] = array_map(fn($w) => ['label' => self::label($section, $w['data']), 'qty' => $moves[self::perPallet($w['data']) ? self::PER_PLT : '수량'], 'unit' => $w['data']['price'] ?? null], $works);
+                $workQty = [self::PER_ORDER => empty($row['work_done']) ? 1.0 : 0.0] + $moves; // 작업비가 붙는 첫 줄은 입출고비의 첫 줄과 다를 수 있음
+                $out['works'] = array_map(fn($w) => ['label' => self::label($section, $w['data']), 'qty' => $workQty[self::moveUnit($w['data'])], 'unit' => $w['data']['price'] ?? null] + (self::perOrder($w['data']) ? ['order' => 1] : []), $works);
                 if ($out['free_move'] = !empty($row['free']) || (self::perPallet($it['data']) && self::freeMove($row))) { // 비고만 보고 0원으로 하는 것은 청구단위가 파레트인 계약에서만. 그 밖의 계약은 금액이 저절로 바뀌지 않게
                     $out['notes'][] = 'freemove';
                 }
@@ -1109,7 +1124,7 @@ class Calc
                 }
                 foreach ($works as $w) { // 작업비: 입출고비와 나눠 적음
                     $wp = self::price($w, $keys, $k);
-                    $n = $moves[self::perPallet($w['data']) ? self::PER_PLT : '수량'];
+                    $n = $workQty[self::moveUnit($w['data'])];
                     $parts[$k] ??= ['price' => $base[$k], 'work' => 0.0, 'work_units' => []];
                     $parts[$k]['work_units'][] = is_float($wp) ? $wp : null;
                     if (!is_float($wp)) { // 비어 있거나 실비인 작업비는 0원으로 넘기지 않음

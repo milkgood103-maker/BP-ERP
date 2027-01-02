@@ -50,6 +50,8 @@ const NOTES = {
   tripchanged: ['수송 정산 바뀜', '확정한 뒤 배차의 금액이나 협력사, 고객사가 바뀌었습니다. 확정한 금액은 그대로입니다. 고치려면 확정을 해제하세요'],
   pltgap: ['파레트 수 다름', '파일에 적힌 PLT 수량이 주문수량 ÷ 1파렛트 적재량(올림)과 다릅니다. 정산 금액은 적재량으로 계산한 파레트 수로 계산합니다'],
   nowork: ['작업비 단가 없음', '밀크런 출고인데 계약 입출고비에 작업비 줄이 없어 작업비가 빠졌습니다. 계약에서 작업비 대상에 밀크런을 적은 줄을 추가해 주세요'],
+  noorder: ['주문번호 없음', '주문 건으로 청구하는 계약인데 주문번호나 수취인이 없어 이 줄을 한 건으로 셌습니다. 한 주문의 품목이 여러 줄이면 파일에 주문번호 열을 지정해 다시 올려 주세요'],
+  ordermix: ['건당 단가 다름', '한 주문 안에서 품목마다 건당 단가가 다릅니다. 주문의 첫 줄 단가로 한 번만 청구합니다. 맞지 않으면 금액을 직접 적어 주세요'],
   freemove: ['오출고 0원', '오출고 회송건이라 0원으로 계산했습니다'],
   minus: ['재고 음수', '전월재고에 입고를 더하고 출고를 빼면 재고가 0보다 작아지는 날이 있습니다. 그날은 0파렛트로 계산했습니다. 전월재고가 적게 적혔거나 입고 자료가 빠졌는지 확인해 주세요'],
   opening: ['전월 재고와 다름', '이 달 첫날의 전일재고가 지난달 정산의 월말 재고와 다릅니다. 재고 오차인지 확인해 주세요. 정산 금액은 이 파일의 재고로 계산합니다'],
@@ -918,7 +920,7 @@ async function detail(page, actions, id, from) {
     // 품목명 칸: 설치·택배는 품목, 운송은 구간, 나머지는 품목·구분과 규격 (12-22 사용자: 고객명·품목명·수량·주문번호를 나눔)
     const name = trip ? [d.from, d.via, d.to].filter(Boolean).join(' → ') : ['install', 'parcel', 'return'].includes(r.section) ? d.item || d.type : [d.item, d.kind].filter(Boolean).join(' · ') || s.sections[r.section];
     const more = (trip ? [d.ton, d.carrier, d.note] : ['install', 'parcel', 'return'].includes(r.section) ? [d.shop, d.carrier, d.shop && (d.ask != null ? `시트 단가 ${won(d.ask)}` : d.ask_text && `시트 단가 ${d.ask_text}`), d.shop && d.note] : [d.type, d.load, d.size, d.note]).filter(Boolean).join(' · ');
-    const qty = d.stock != null ? `<span class="stack"><span>${won(d.stock)}</span><span class="sub">재고${c.pallet?.plt != null && c.qty_unit !== '개' ? ` · ${c.pallet.daily ? `${d.daily.length}일 합계 ` : ''}${dec(c.pallet.plt)}파렛트` : ''}</span></span>` : r.section === 'handling' && c.pallet ? `<span class="stack"><span>${d.qty == null ? '—' : won(d.qty)}</span><span class="sub">${c.pallet.plt == null ? '적재량 미입력' : `${dec(c.pallet.plt)}파렛트`}</span></span>` : d.qty != null ? won(d.qty) : ['install', 'parcel', 'return', 'handling'].includes(r.section) ? '1' : '—';
+    const qty = d.stock != null ? `<span class="stack"><span>${won(d.stock)}</span><span class="sub">재고${c.pallet?.plt != null && c.qty_unit !== '개' ? ` · ${c.pallet.daily ? `${d.daily.length}일 합계 ` : ''}${dec(c.pallet.plt)}파렛트` : ''}</span></span>` : r.section === 'handling' && c.pallet ? `<span class="stack"><span>${d.qty == null ? '—' : won(d.qty)}</span><span class="sub">${c.pallet.plt == null ? '적재량 미입력' : `${dec(c.pallet.plt)}파렛트`}</span></span>` : c.qty_unit === '주문 건' ? `<span class="stack"><span>${d.qty == null ? '—' : won(d.qty)}</span><span class="sub">${c.qty ? '주문 1건' : '위 주문에 포함'}</span></span>` : d.qty != null ? won(d.qty) : ['install', 'parcel', 'return', 'handling'].includes(r.section) ? '1' : '—';
     const linkBtn = (kind, src, sec) => edit && src && (s.choices[`${r.customer}|${sec}`] || []).length ? ` <button type="button" class="ct-link" data-relink="${r.id}" data-kind="${kind}">매칭</button>` : '';
     const amount = l => {
       const x = c.levels.find(y => y.level === l);

@@ -113,6 +113,9 @@ final class BlankFill
             if (!$set) {
                 continue;
             }
+            if ($all && array_diff_key($set, array_flip(self::DATES))) {
+                $d['cont'] = '1'; // 위 주문에 이어진 줄. 주문 건으로 청구하는 계약에서 한 건으로 셈
+            }
             $d = $set + $d + ['date_from' => $b['from'] ?? 0]; // 채운 줄 표시. 다음 번에 위 줄로 쓰지 않음
             Db::query('UPDATE partner_settlement_rows SET data = ? WHERE id = ?', [json_encode((object)$d, JSON_UNESCAPED_UNICODE), $b['id']]);
             $ids[] = $b['id'];

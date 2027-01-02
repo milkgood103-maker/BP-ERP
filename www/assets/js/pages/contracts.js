@@ -631,8 +631,8 @@ function detail(page, actions, c) {
     /** 보관비의 정산방식 (2027-01-02 사용자): 월말재고는 비워 둔 것과 같음 */
     /** 입출고비 청구단위 (2027-01-02 사용자): 파레트면 주문수량 ÷ 1파렛트 적재량 */
     const perCell = (r, x, y, type) => {
-      const on = r.data.per === '파레트', hint = on ? '<div class="sub">주문수량 ÷ 적재량</div>' : '';
-      return (type ? `<select class="inp sm" data-x="${x}" aria-label="${y + 1}번째 행 청구단위" style="min-width:96px"><option value="">수량</option><option value="파레트"${on ? ' selected' : ''}>파레트</option></select>` : on ? '파레트' : '수량') + hint;
+      const now = ['파레트', '주문 건'].find(v => v === r.data.per) || '', hint = now ? `<div class="sub">${now === '파레트' ? '주문수량 ÷ 적재량' : '한 주문에 한 번'}</div>` : '';
+      return (type ? `<select class="inp sm" data-x="${x}" aria-label="${y + 1}번째 행 청구단위" style="min-width:96px"><option value="">수량</option>${['파레트', '주문 건'].map(v => `<option value="${v}"${now === v ? ' selected' : ''}>${v}</option>`).join('')}</select>` : now || '수량') + hint;
     };
     const methodCell = (r, x, y, type) => {
       const on = r.data.method === DAILY, hint = on ? '<div class="sub">단가 = 1파렛트 하루</div>' : '';

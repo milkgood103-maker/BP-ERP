@@ -838,6 +838,8 @@ class SettlementController
             }
         }
         $centers = array_flip(CenterController::labels(true));
+        $orders = self::moveOrders($rows);
+        $billed = []; // 주문 건으로 청구한 주문: [주문] => {base, work, unit}
         $out = $choices = [];
         $kinds = $seen = [];
         $memo = []; // 배송메세지나 기사메모가 하나라도 저장된 카테고리
@@ -887,7 +889,8 @@ class SettlementController
                     }
                 }
             }
-            $calc = Calc::row($raw, $data + ['no_memo' => !$memo[$raw]] + ($once[$r['id']] ?? []), $data['carrier'] ?? $sender, $contract, $target);
+            [$order, $known] = $orders[$r['id']] ?? [null, true];
+            $calc = Calc::row($raw, $data + array_filter(['order_done' => isset($billed[$order]['base']), 'work_done' => isset($billed[$order]['work'])]) + ['no_memo' => !$memo[$raw]] + ($once[$r['id']] ?? []), $data['carrier'] ?? $sender, $contract, $target);
             if (($dup = $dups[$r['id']] ?? null) && ($data['dup_ok']['of'] ?? null) !== self::dupScope($dup)) { // [중복 아님]으로 정한 주문은 다시 묻지 않음
                 $calc['issues'][] = 'dup';
                 $calc['dup'] = $dup;
@@ -933,6 +936,22 @@ class SettlementController
             }
             if ($trip && isset($calc['trip'])) {
                 $calc['trip']['billed_by'] = $trip['claim']['carrier'] ?? null; // 정산서 출력의 오차 비교에서 어느 업체의 청구인지
+            }
+            if ($order !== null && ($calc['qty_unit'] ?? null) === Calc::PER_ORDER) {
+                $calc['order'] = $order;
+                if (!$known) {
+                    $calc['notes'][] = 'noorder';
+                } elseif (isset($billed[$order]['unit']) && abs($billed[$order]['unit'] - (float)($calc['unit'] ?? 0)) >= 0.01) { // 한 주문의 품목마다 건당 단가가 다르면 첫 줄 단가로만 계산되므로 알림
+                    $calc['notes'][] = 'ordermix';
+                }
+            }
+            if ($order !== null && $r['resolve_as'] !== 'exclude' && empty($calc['free_move'])) { // 제외하거나 오출고로 0원인 줄은 그 주문의 한 건으로 세지 않고 다음 줄로
+                if (($calc['qty_unit'] ?? null) === Calc::PER_ORDER) {
+                    $billed[$order] = ($billed[$order] ?? []) + ['base' => true, 'unit' => (float)($calc['unit'] ?? 0)];
+                }
+                if (array_filter($calc['works'] ?? [], fn($w) => isset($w['order']))) {
+                    $billed[$order]['work'] = true;
+                }
             }
             $calc = Calc::settle($calc, $r['resolve_as'], $data);
             foreach ($usable as $c) {
@@ -1451,6 +1470,29 @@ class SettlementController
         return $no !== '' && !self::isPhone($no) && !(isset($d['recipient']) && preg_match('/^' . preg_quote($d['recipient'], '/') . ' \d{4}$/u', $no));
     }
 
+    /**
+     * 입출고비에서 한 주문인 줄들 (2027-01-02 사용자 "주문 정산도 있어"): 주문번호가 같은 줄, 주문번호가 없으면 위 주문에 이어진 줄(cont). 입고와 출고는 따로.
+     * 둘 다 없으면 줄마다 한 건으로 세고 알림 @return array<int,array{0:string,1:bool}> 줄 id => [주문, 주문을 알아봤는지]
+     */
+    public static function moveOrders(array $rows): array
+    {
+        $out = $last = [];
+        foreach ($rows as $r) {
+            if ($r['section'] !== 'handling') {
+                continue;
+            }
+            $d = is_array($r['data']) ? $r['data'] : self::json($r['data']);
+            $at = implode('|', [$r['customer_name'], $d['sheet'] ?? '', $d['inout'] ?? '']);
+            $who = self::realNo($d) ? [$r['customer_name'] . '|' . ($d['inout'] ?? '') . '|' . Calc::squash($d['order_no']), true]
+                : (!empty($d['cont']) && isset($last[$at]) ? $last[$at] : [$r['customer_name'] . '|#' . $r['id'], isset($d['recipient']) || isset($d['order_no'])]);
+            $out[(int)$r['id']] = $last[$at] = $who;
+            if (!empty($d['cont'])) { // 이어진 줄이 있으면 그 파일은 주문마다 첫 줄에만 적는 양식
+                $out[(int)$r['id']][1] = true;
+            }
+        }
+        return $out;
+    }
+
     /** 한 주문을 묶는 열쇠. 주문번호가 없거나 전화번호면 고객명·주소·배송일로. [중복 아님]으로 정한 것은 다른 주문. null = 알 수 없음 */
     public static function orderKey(array $r, array $d): ?string
     {
@@ -1560,7 +1602,7 @@ class SettlementController
                 $type['need'] = false;
             }
         }
-        return ['id' => (int)$r['id'], 'no' => (int)$r['sort'] + 1, 'order' => self::orderKey($r, $data), 'section' => $r['section'], 'customer' => $r['customer_name'], 'data' => (object)$data,
+        return ['id' => (int)$r['id'], 'no' => (int)$r['sort'] + 1, 'order' => $calc['order'] ?? self::orderKey($r, $data), 'section' => $r['section'], 'customer' => $r['customer_name'], 'data' => (object)$data,
             'src' => Calc::source($r['section'], $data + ['by_type' => $byType]), 'delivery_src' => Calc::deliverySource($data),
             'ptype' => $type,
             'bill_row' => $r['bill_row_id'] === null ? null : (int)$r['bill_row_id'], 'dispatch' => $r['dispatch_id'] === null ? null : (int)$r['dispatch_id'], 'resolve' => $r['resolve_as'], 'note' => $r['note'], 'calc' => $calc];

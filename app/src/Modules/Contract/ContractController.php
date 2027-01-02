@@ -40,7 +40,7 @@ class ContractController
         'extra' => [['settle', '정산등급', 'text', 'print']],
         // 상차지마다 운송 단가가 다르면 줄을 나눠 적음. 비우면 모든 상차지 (12-27)
         'transport' => [['from', '상차지명', 'text', 'print'], ['via', '경유지명', 'text', 'print']],
-        // 청구단위 = 비우면 파일의 수량 그대로, 파레트면 주문수량 ÷ 1파렛트 적재량(올림). 작업 대상을 적은 줄은 내역에 그 말이 있는 출고에만 입출고비와 따로 더하는 작업비 (2027-01-02 사용자)
+        // 청구단위 = 비우면 파일의 수량 그대로, 파레트면 주문수량 ÷ 1파렛트 적재량(올림), 주문 건이면 한 주문에 한 번. 작업 대상을 적은 줄은 내역에 그 말이 있는 출고에만 입출고비와 따로 더하는 작업비 (2027-01-02 사용자)
         'handling' => [['per', '청구단위', 'text', 'print'], ['work', '작업비 대상', 'text', 'print']],
         // 센터마다 보관 단가가 다르면 줄을 나눠 적음. 비우면 모든 센터 (12-22 사용자)
         // 반영평수 = 파렛트 1개를 몇 평으로 청구할지 (12-24 사용자, 엑셀 계약단가 "반영평수"). 보관비 정산이 씀
@@ -935,9 +935,11 @@ class ContractController
                 throw HttpException::validation(['items' => '보관비의 정산방식은 ' . Calc::MONTHLY . '와 ' . Calc::DAILY . ' 가운데 골라 주세요.']);
             }
         }
-        if ($section === 'handling' && isset($data['per']) && !Calc::perPallet($data)) {
+        if ($section === 'handling' && isset($data['per']) && Calc::perOrder($data)) {
+            $data['per'] = Calc::PER_ORDER;
+        } elseif ($section === 'handling' && isset($data['per']) && !Calc::perPallet($data)) {
             if (!in_array($key($data['per']), ['', '수량'], true)) {
-                throw HttpException::validation(['items' => '입출고비의 청구단위는 수량과 ' . Calc::PER_PLT . ' 가운데 골라 주세요.']);
+                throw HttpException::validation(['items' => '입출고비의 청구단위는 수량, ' . Calc::PER_PLT . ', ' . Calc::PER_ORDER . ' 가운데 골라 주세요.']);
             }
             unset($data['per']);
         }
