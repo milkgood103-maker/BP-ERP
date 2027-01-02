@@ -367,7 +367,8 @@ class ExtraController
         foreach ($out as $n => $c) {
             $plain[Calc::plain((string)$n)] ??= $c;
         }
-        foreach (SettlementController::customers() as $n) {
+        foreach (array_column(Db::all("SELECT COALESCE(NULLIF(short_name, ''), name) AS n FROM partners WHERE is_customer = 1 UNION SELECT customer_name FROM settlement_extras UNION SELECT DISTINCT customer_name FROM partner_settlement_rows"), 'n') as $n) {
+            $n = (string)$n;
             if (!isset($out[$n]) && isset($plain[Calc::plain($n)])) {
                 $out[$n] = $plain[Calc::plain($n)];
             }
