@@ -32,16 +32,7 @@ class FixedMoves
         $moves = array_map(fn($m) => ['kind' => $m['kind'], 'day' => (int)$m['day'], 'from' => (string)$m['from_name'], 'fromCode' => (string)$m['from_code'], 'to' => (string)$m['to_name'], 'toCode' => (string)$m['to_code'], 'note' => (string)$m['note'], 'qty' => (object)json_decode($m['qty'], true), 'customer' => (string)$m['customer_name']],
             Db::all('SELECT * FROM fixed_cost_moves WHERE bill_id = ? ORDER BY sort, id', [$b['id']]));
         $customers = self::customers();
-        $parties = [];
-        foreach (Db::all("SELECT customer_name, party_name FROM settlement_extras WHERE party_role = 'customer' AND fixed_bill_id IS NOT NULL ORDER BY id") as $r) {
-            $parties[$r['customer_name']] = $r['party_name'];
-        }
-        foreach (Db::all("SELECT customer_name, contract_name FROM quotes WHERE status IN ('won', 'sent') ORDER BY quote_date, id") as $r) { // 계약 전이면 견적의 계약사
-            $parties[$r['customer_name']] = $r['contract_name'];
-        }
-        foreach (Db::all('SELECT customer_name, contract_name FROM contracts ORDER BY start_date, id') as $r) {
-            $parties[$r['customer_name']] = $r['contract_name'];
-        }
+        $parties = FixedSales::parties();
         $stmt = json_decode((string)$b['pallet'], true)['stmt']['days'] ?? null;
         return ['id' => (int)$b['id'], 'partner_id' => (int)$b['partner_id'], 'version' => (int)$b['version'], 'ym' => $b['ym'], 'name' => $b['partner_name'], 'supply' => (int)$b['supply'],
             'days' => $stmt ? (object)array_map(fn($d) => array_intersect_key($d, ['in' => 1, 'out' => 1, 'ret' => 1]), $stmt) : null,
@@ -127,7 +118,7 @@ class FixedMoves
             if ((int)($req->input()['version'] ?? 0) !== (int)$b['version']) {
                 throw new HttpException(409, '다른 직원이 먼저 고쳤습니다. 닫았다가 다시 열어 확인해 주세요.');
             }
-            self::clear((int)$b['id']);
+            FixedSales::clear((int)$b['id'], 0);
             $charge = json_decode((string)$b['charge'], true) ?: [];
             $sum = [];
             foreach (Db::all("SELECT customer_name, qty FROM fixed_cost_moves WHERE bill_id = ? AND kind = 'out' AND customer_name IS NOT NULL AND customer_name <> ?", [$b['id'], self::OWN]) as $m) {
@@ -166,21 +157,11 @@ class FixedMoves
         });
     }
 
-    /** 넘긴 줄 지우기 (고정비를 지울 때도 씀). 정산서에 들어간 것이 있으면 거절 */
-    public static function clear(int $bill): void
-    {
-        if (Db::value('SELECT 1 FROM settlement_extras e JOIN settlement_doc_lines l ON l.id = e.line_id WHERE e.fixed_bill_id = ? LIMIT 1', [$bill])) {
-            throw new HttpException(409, '이미 고객사 정산서에 들어간 전표비가 있습니다. 추가 정산 관리에서 [정산서에서 빼기]를 먼저 눌러 주세요.');
-        }
-        Db::query('DELETE FROM settlement_extras WHERE fixed_bill_id = ?', [$bill]);
-    }
-
     // ───────── 도우미 ─────────
 
     private static function sent(int $bill): array
     {
-        $r = Db::one('SELECT COUNT(*) AS n, COALESCE(SUM(e.amount), 0) AS won, COUNT(l.id) AS live FROM settlement_extras e LEFT JOIN settlement_doc_lines l ON l.id = e.line_id WHERE e.fixed_bill_id = ?', [$bill]);
-        return array_map('intval', $r);
+        return FixedSales::sent($bill, 0);
     }
 
     /** 고객사 약칭과, 비고에서 알아볼 정식 상호 */
@@ -305,9 +286,10 @@ class FixedMoves
         if (!Auth::isInternal()) {
             throw new HttpException(403, '권한이 없습니다.');
         }
-        try { // 업로드 뒤 setup.php(173·175) 전
+        try { // 업로드 뒤 setup.php(173·175·195) 전
             Db::value('SELECT charge FROM fixed_cost_bills LIMIT 1');
             Db::value('SELECT to_code FROM fixed_cost_moves LIMIT 1');
+            Db::value('SELECT fixed_sale FROM settlement_extras LIMIT 1');
         } catch (\PDOException $e) {
             throw in_array($e->getCode(), ['42S02', '42S22'], true) ? new HttpException(409, '프로그램 업데이트(setup.php)를 마친 뒤 쓸 수 있습니다.') : $e;
         }

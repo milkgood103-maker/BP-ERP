@@ -9,6 +9,7 @@ use App\Modules\Settlement\FixedMeals;
 use App\Modules\Settlement\FixedMoves;
 use App\Modules\Settlement\FixedPlaces;
 use App\Modules\Settlement\FixedQuotes;
+use App\Modules\Settlement\FixedSales;
 use App\Modules\Settlement\MapController;
 use App\Modules\Settlement\OriginalController;
 use App\Modules\Settlement\ProgressController;
@@ -123,6 +124,8 @@ $router->add('DELETE', "$x/{id}", [FixedController::class, 'destroy'], 'fixed.ed
 $router->add('GET', "$x/{id}/moves", [FixedMoves::class, 'show'], 'fixed.view');
 $router->add('PUT', "$x/{id}/moves", [FixedMoves::class, 'save'], 'fixed.edit');
 $router->add('POST', "$x/{id}/moves/send", [FixedMoves::class, 'send'], 'settle.edit');
+$router->add('PUT', "$x/{id}/sales", [FixedSales::class, 'save'], 'fixed.edit'); // 매출·지급 주체
+$router->add('POST', "$x/{id}/sales/send", [FixedSales::class, 'send'], 'settle.edit');
 $router->add('GET', '/fixed-cost-places/{id}', [FixedPlaces::class, 'show'], 'fixed.view'); // {id} = 거래처
 $router->add('PUT', '/fixed-cost-places/{id}', [FixedPlaces::class, 'save'], 'fixed.edit');
 $router->add('POST', "$x/{id}/confirm", [FixedController::class, 'confirm'], 'fixed.edit');

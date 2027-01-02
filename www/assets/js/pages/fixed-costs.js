@@ -12,6 +12,7 @@ import { ymText } from './faults.js';
 import { palletBox } from './fixed-pallet-box.js';
 import { mealsBox } from './fixed-meals-box.js';
 import { openMoves } from './fixed-moves-box.js';
+import { salesBox } from './fixed-sales-box.js';
 import { editPartner, newPartner } from './partners.js';
 import { comma, liveComma } from './quotes.js';
 
@@ -53,20 +54,24 @@ export async function render(page, actions) {
     return list.map(([c, n]) => { const d = Math.round((n - (x.last_qty?.[c] || 0)) * 100) / 100; return `<div>${many ? `<span class="sub">${esc(c)}</span> ` : ''}<b>${comma(n)}</b>${stock(c)}${x.last == null || !d ? '' : `<div class="sub">지난달보다 ${d > 0 ? '+' : '−'}${comma(Math.abs(d))}</div>`}</div>`; }).join('');
   };
   /* 파레트는 업체 아래에 보관료·출고비·입고/반품비로 나눠 보여 줌 (12-31 사용자). 위 업체 금액의 안쪽이라 합계에 다시 더하지 않음 */
-  const feeRows = (x, i) => x.id ? Object.keys(FEE_NAME).filter(k => x.fees[k] || x.last_fees[k]).map(k => { const f = x.fees[k], was = x.last_fees[k]; return `<tr class="click" data-i="${i}" style="background:#FAFBFC"><td style="padding-left:34px"><span class="sub">└</span> ${FEE_NAME[k]}</td><td></td><td class="r"><span class="sub">${esc(f?.memo || '')}</span></td><td class="r">${f ? won(f.won) : '<span class="sub">—</span>'}</td><td></td><td></td><td class="r">${was ? diff((f?.won || 0) - was.won) : '<span class="sub">지난달 없음</span>'}</td><td></td><td></td></tr>`; }).join('') : '';
+  const feeRows = (x, i) => x.id ? Object.keys(FEE_NAME).filter(k => x.fees[k] || x.last_fees[k]).map(k => { const f = x.fees[k], was = x.last_fees[k]; return `<tr class="click" data-i="${i}" style="background:#FAFBFC"><td style="padding-left:34px"><span class="sub">└</span> ${FEE_NAME[k]}</td><td></td><td class="r"><span class="sub">${esc(f?.memo || '')}</span></td><td class="r">${f ? won(f.won) : '<span class="sub">—</span>'}</td><td></td>${r.can_sale ? '<td></td><td></td>' : ''}<td class="r">${was ? diff((f?.won || 0) - was.won) : '<span class="sub">지난달 없음</span>'}</td><td></td><td></td><td></td></tr>`; }).join('') : '';
+  /* 매출과 손익 (1-2 사용자). 넘긴 상태는 할 일이 남았을 때만 적음 */
+  const SALE = { wait: '넘기기 전', sent: '정산서에 넣기 전' }, gainOf = v => `<span style="color:var(--${v < 0 ? 'orange' : 'green'})">${v < 0 ? '−' : ''}${won(Math.abs(v))}</span>`;
+  const saleCells = x => !r.can_sale ? '' : x.sale?.won || x.sale?.state ? `<td class="r"><b>${won(x.sale.won)}</b>${SALE[x.sale.state] ? `<div class="sub o">${SALE[x.sale.state]}</div>` : ''}</td><td class="r">${gainOf(x.sale.won - x.supply)}</td>` : `<td class="r"><span class="sub">—</span></td><td class="r">${x.id ? gainOf(-x.supply) : ''}</td>`;
   function month() {
     const has = r.items.filter(x => x.id), sum = f => has.reduce((a, x) => a + f(x), 0), supply = sum(x => x.supply);
-    const fixed = has.filter(x => x.status !== 'open'), unpaid = has.filter(x => x.status === 'done');
-    page.innerHTML = `<section class="kpis"><div class="kpi dark"><span class="l">${ymText(ym)} 고정비</span><span class="v">${won(supply)}<small> 원</small></span><span class="sub">공급가 · 부가세 포함 ${won(supply + sum(x => x.vat))}원</span></div>
-      <div class="kpi"><span class="l">지난달 고정비</span><span class="v">${won(r.last_total)}<small> 원</small></span><span class="sub">${has.length === r.items.length && r.last_total ? `이번 달이 ${supply === r.last_total ? '같음' : `${won(Math.abs(supply - r.last_total))}원 ${supply > r.last_total ? '많음' : '적음'}`}` : '공급가'}</span></div>
+    const fixed = has.filter(x => x.status !== 'open'), unpaid = has.filter(x => x.status === 'done'), sale = sum(x => x.sale?.won || 0);
+    const due = [...unpaid.reduce((a, x) => a.set(x.payer || '지급 주체 없음', (a.get(x.payer || '지급 주체 없음') || 0) + x.supply + x.vat), new Map())];
+    page.innerHTML = `<section class="kpis"><div class="kpi dark"><span class="l">${ymText(ym)} 매입</span><span class="v">${won(supply)}<small> 원</small></span><span class="sub">공급가 · 지난달 ${won(r.last_total)}원</span></div>
+      ${r.can_sale ? `<div class="kpi"><span class="l">매출 · 고객사 청구</span><span class="v">${won(sale)}<small> 원</small></span><span class="sub">손익 ${sale < supply ? '−' : ''}${won(Math.abs(sale - supply))}원 · 지난달 매출 ${won(r.last_sale)}원</span></div>` : `<div class="kpi"><span class="l">지난달 매입</span><span class="v">${won(r.last_total)}<small> 원</small></span><span class="sub">공급가</span></div>`}
       <div class="kpi${fixed.length < r.items.length ? ' warn' : ''}"><span class="l">확정</span><span class="v">${fixed.length}<small> / ${r.items.length}곳</small></span><span class="sub">확정한 것만 손익에 들어감</span></div>
-      <div class="kpi"><span class="l">지급할 금액</span><span class="v">${won(unpaid.reduce((a, x) => a + x.supply + x.vat, 0))}<small> 원</small></span><span class="sub">확정했지만 지급 전 ${unpaid.length}곳 · 부가세 포함</span></div></section>
+      <div class="kpi"><span class="l">지급할 금액</span><span class="v">${won(unpaid.reduce((a, x) => a + x.supply + x.vat, 0))}<small> 원</small></span><span class="sub">${due.length ? due.map(([n, v]) => `${esc(n)} ${won(v)}`).join(' · ') : '지급 전인 곳 없음'} · 부가세 포함</span></div></section>
       <section class="card"><div class="card-h">${seg()}<div class="spacer"></div><span class="sub">업체를 누르면 정산서를 붙이고 단가를 적습니다</span></div>
-      ${r.items.length ? `<div class="scroll-x"><table class="t"><thead><tr><th>업체</th><th>구분</th><th class="r">운영 수량</th><th class="r">공급가</th><th class="r">부가세</th><th class="r">합계</th><th class="r">지난달과 차이</th><th>정산서</th><th>상태</th></tr></thead><tbody>
+      ${r.items.length ? `<div class="scroll-x"><table class="t"><thead><tr><th>업체</th><th>구분</th><th class="r">운영 수량</th><th class="r">매입 (공급가)</th><th class="r">부가세 포함</th>${r.can_sale ? '<th class="r">매출</th><th class="r">손익</th>' : ''}<th class="r">지난달과 차이</th><th>지급 주체</th><th>정산서</th><th>상태</th></tr></thead><tbody>
         ${r.items.map((x, i) => `<tr class="click" data-i="${i}" tabindex="0"><td><b>${esc(x.name)}</b>${x.memo ? `<div class="sub">${esc(x.memo)}</div>` : ''}</td><td class="wrap" style="min-width:120px">${x.categories.map(c => `<span class="tag" style="margin:1px 0">${esc(c)}</span>`).join(' ') || '<span class="sub">—</span>'}</td>
           <td class="r">${qtyCell(x)}</td>
-          ${x.id ? `<td class="r"><b>${won(x.supply)}</b>${x.blanks ? '<div class="sub o">단가 빈 행 있음</div>' : ''}</td><td class="r">${won(x.vat)}</td><td class="r">${won(x.supply + x.vat)}</td><td class="r">${x.last == null ? '<span class="sub">지난달 없음</span>' : diff(x.supply - x.last)}</td><td>${x.files ? `${x.files}개` : '<span class="sub o">없음</span>'}</td>`
-          : `<td class="r"><span class="sub">—</span></td><td></td><td></td><td class="r">${x.last == null ? '' : `<span class="sub">지난달 ${won(x.last)}</span>`}</td><td><span class="sub">—</span></td>`}<td>${pill(x.status)}${x.paid_on ? `<div class="sub">${esc(x.paid_on)}</div>` : ''}</td></tr>${feeRows(x, i)}`).join('')}</tbody></table></div>`
+          ${x.id ? `<td class="r"><b>${won(x.supply)}</b>${x.blanks ? '<div class="sub o">단가 빈 행 있음</div>' : ''}</td><td class="r">${won(x.supply + x.vat)}</td>${saleCells(x)}<td class="r">${x.last == null ? '<span class="sub">지난달 없음</span>' : diff(x.supply - x.last)}</td><td>${x.payer ? esc(x.payer) : '<span class="sub o">없음</span>'}</td><td>${x.files ? `${x.files}개` : '<span class="sub o">없음</span>'}</td>`
+          : `<td class="r"><span class="sub">—</span></td><td></td>${r.can_sale ? '<td></td><td></td>' : ''}<td class="r">${x.last == null ? '' : `<span class="sub">지난달 ${won(x.last)}</span>`}</td><td></td><td><span class="sub">—</span></td>`}<td>${pill(x.status)}${x.paid_on ? `<div class="sub">${esc(x.paid_on)}</div>` : ''}</td></tr>${feeRows(x, i)}`).join('')}</tbody></table></div>`
       : `<div class="empty">고정비 거래처가 없습니다. ${can('master.edit') ? '[고정비 거래처 등록]을 누르거나, 이미 있는 거래처면 거래처 관리에서 협력사 종류의 "물류기기"나 "기타고정비"(식대·복합기 등)를 체크하세요.' : '거래처 관리에서 협력사 종류를 "물류기기"나 "기타고정비"로 등록하면 여기에 나옵니다.'}</div>`}</section>`;
     tabs();
     page.querySelectorAll('[data-i]').forEach(tr => { const go = () => open(r.items[tr.dataset.i].partner_id); tr.onclick = go; tr.onkeydown = e => { if (e.key === 'Enter') go(); }; });
@@ -100,11 +105,19 @@ export async function render(page, actions) {
         return (list.length > 1 ? row(`<td><b>${esc(c)}</b></td><td><b>합계</b></td>`, all, true) : '') + list.map(f => row(`<td>${list.length > 1 ? '' : `<b>${esc(c)}</b>`}</td><td>${esc(f.name)}</td>`, f.m)).join('');
       }).join('')}</tbody></table></div>`;
     };
+    /* 매입·매출 (1-2 사용자). 정산서가 없는 달은 비움 */
+    const trade = () => {
+      const cost = {}; r.partners.forEach(x => { cost[x.ym] = (cost[x.ym] || 0) + x.won; });
+      const row = (name, f, show = won) => { const v = ms.map(m => m in cost ? f(m) : null), all = v.reduce((a, x) => a + (x || 0), 0); return `<tr><td><b>${name}</b></td>${v.map(x => `<td class="r">${x == null ? '<span class="sub">—</span>' : show(x)}</td>`).join('')}<td class="r"><b>${show(all)}</b></td></tr>`; };
+      return `<div class="scroll-x"><table class="t tight fy">${cols([190])}<thead><tr><th></th>${ms.map(m => `<th class="r">${Number(m.slice(5))}월</th>`).join('')}<th class="r">합계</th></tr></thead><tbody>${row('매입', m => cost[m])}${row('매출', m => r.sales[m] || 0)}${row('손익', m => (r.sales[m] || 0) - cost[m], gainOf)}</tbody></table></div>`;
+    };
     /* 순서 (12-31 사용자): 운영 수량 → 구분별(전월 대비) → 업체별 */
     const parts = [
       r.qty.length && ['운영 수량', '정산서 품목의 수량 합계 · 정산서를 맞춰 본 파레트는 월말 재고 · 월평균은 정산서를 적은 달만', counts()],
       r.partners.length && ['구분별 금액', '공급가 기준 · 금액 아래는 전월 대비 · 두 달의 업체와 구분이 같을 때만 비교', table('구분', r.categories, r.fees, diff)],
       r.partners.length && ['업체별 금액', '공급가 기준', table('업체', r.partners, r.firm_fees)],
+      r.partners.length && r.sales && ['매입·매출·손익', '공급가 기준 · 매출은 고객사에 청구한 고정비', trade()],
+      r.partners.length && ['지급 주체별 매입', '공급가 기준', table('지급 주체', r.payers)],
     ].filter(Boolean);
     page.innerHTML = `<section class="card"><div class="card-h"${parts.length ? ' style="border-bottom:0"' : ''}>${seg()}<div class="spacer"></div><span class="sub">주황색은 확정 전</span></div>${parts.length ? '' : `<div class="empty">${esc(year)}년에 적은 고정비가 없습니다.</div>`}</section>
       ${parts.map(([h, note, body]) => `<section class="card"><div class="card-h"><h2>${h}</h2><div class="spacer"></div><span class="sub">${note}</span></div>${body}</section>`).join('')}`;
@@ -147,20 +160,23 @@ function bill(b, quotes, reload, reopen) {
   const fromLast = b.status === 'none' && b.lines.length;
   let pending = [], dirty = false, busy = false, changed = false, typed = false, manual = !!b.vat_manual;
   const dl = (id, list) => `<datalist id="${id}">${list.map(x => `<option value="${esc(x)}">`).join('')}</datalist>`;
+  /* 지급 주체는 지난달 것을 먼저 채움 (1-2 사용자) */
+  const payer0 = b.payer || b.payer_last || '', shut = b.can_edit && !edit;
   const btn = (k, l, c = '') => `<button type="button" class="btn ${c}" data-do="${k}">${l}</button>`;
   const m = modal(`${b.name} · ${ymText(b.ym)} 고정비`, `
     ${fromLast ? `<div class="notice navy"><div>${ymText(b.prev.ym)}의 품목과 단가를 가져왔습니다. 받은 정산서와 수량·단가를 맞춰 본 뒤 저장하세요.</div></div>` : ''}
     <div><div class="card-h" style="padding:0 0 8px;border:0"><h2>정산서</h2><span class="sub">PDF, 엑셀, 워드, 한글, 사진 · 끌어다 놓아도 됩니다</span><div class="spacer"></div>${files0 ? '<label class="btn sm">파일 붙이기<input type="file" multiple data-file hidden accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.xlsx,.xls,.xlsb,.xlsm,.docx,.doc,.hwp,.hwpx"></label>' : ''}</div><div data-files style="display:flex;flex-direction:column;gap:6px"></div></div>
     ${isPallet ? '<div class="notice navy"><div style="flex:1">일자별 상차지 → 하차지와 유형별 수량을 보고, 고객사에 별도 청구할 출고를 고릅니다.</div><button type="button" class="btn sm" data-moves>출고 내역·고객사 청구</button></div><div data-pallet></div>' : '<div data-meals></div>'}
     ${quotes ? '<div><div class="card-h" style="padding:0 0 8px;border:0"><h2>견적서 품목</h2><span class="sub" data-qfrom></span><div class="spacer"></div><a class="btn sm" href="#/vendor-quotes/new" target="_blank" rel="noopener" style="text-decoration:none">협력사 견적 등록</a></div><div class="scroll-x" data-qlist style="max-height:34vh;overflow:auto"></div></div>' : ''}
-    <div class="card-h" style="padding:0;border:0"><h2>정산서 품목</h2>${b.can_edit ? '<span class="sub">머리글을 이 업체의 정산서 양식에 맞출 수 있습니다</span><div class="spacer"></div>' + (edit ? '<button type="button" class="btn sm" data-pull>지난 정산서 불러오기</button>' : '') + '<button type="button" class="btn sm" data-layout>머리글 맞추기</button>' : ''}</div>
+    <div class="card-h" style="padding:0;border:0"><h2>매입 · 정산서 품목</h2>${b.can_edit ? '<span class="sub">머리글을 이 업체의 정산서 양식에 맞출 수 있습니다</span><div class="spacer"></div>' + (edit ? '<button type="button" class="btn sm" data-pull>지난 정산서 불러오기</button>' : '') + '<button type="button" class="btn sm" data-layout>머리글 맞추기</button>' : ''}</div>
     <div class="scroll-x"><table class="t q-grid fx"><thead></thead><tbody></tbody></table></div>
     ${quotes ? '<div data-vs hidden></div>' : ''}
-    <div style="display:flex;flex-wrap:wrap;gap:12px 20px;align-items:flex-start">${edit ? '<button type="button" class="btn sm" data-row>+ 행 추가</button><button type="button" class="btn sm" data-split hidden title="수량을 묶어 적은 줄을 한 대에 한 줄씩 나눕니다. 금액 합계는 그대로입니다">대마다 나누기</button>' : ''}<label class="field" style="flex:1 1 260px">이 달 메모<input class="inp" data-memo maxlength="500" value="${esc(b.memo || '')}" ${dis}></label>
+    <div style="display:flex;flex-wrap:wrap;gap:12px 20px;align-items:flex-start">${edit ? '<button type="button" class="btn sm" data-row>+ 행 추가</button><button type="button" class="btn sm" data-split hidden title="수량을 묶어 적은 줄을 한 대에 한 줄씩 나눕니다. 금액 합계는 그대로입니다">대마다 나누기</button>' : ''}<label class="field" style="flex:0 1 220px">지급 주체<input class="inp" data-payer list="fx-payer" data-known="carrier" data-was="${esc(b.payer || '')}" maxlength="100" autocomplete="off" placeholder="돈을 주는 회사" value="${esc(payer0)}" ${b.can_edit ? '' : 'disabled'}></label><label class="field" style="flex:1 1 260px">이 달 메모<input class="inp" data-memo maxlength="500" value="${esc(b.memo || '')}" ${dis}></label>
       <div style="display:grid;grid-template-columns:auto 150px;gap:6px 14px;align-items:center;margin-left:auto;font-variant-numeric:tabular-nums"><span class="sub">공급가</span><b data-supply style="text-align:right"></b><span class="sub">부가세</span><input class="inp sm num" data-vat inputmode="numeric" aria-label="부가세" title="정산서와 원 단위가 다르면 고쳐 적으세요. 비우면 다시 자동으로 계산합니다" ${dis}><span class="sub">합계</span><b data-total style="text-align:right;font-size:17px"></b></div></div>
-    ${dl('fx-cat', b.categories)}${dl('fx-item', b.items)}`, {
+    ${b.can_sale ? '<div data-sales></div>' : ''}${dl('fx-cat', b.categories)}${dl('fx-item', b.items)}${dl('fx-payer', b.payers)}`, {
     footer: `${edit && b.id ? '<button type="button" class="btn" data-do="del" style="margin-right:auto">삭제</button>' : ''}<button type="button" class="btn" data-close>닫기</button>
       ${edit ? btn('save', '저장') + btn('confirm', '저장하고 확정', 'primary') : ''}
+      ${shut ? btn('trade', '매출·지급 주체 저장') : ''}
       ${b.can_edit && b.status === 'done' ? btn('release', '확정 풀기') + `<input type="date" class="inp" data-paid value="${today()}" aria-label="지급한 날" style="width:150px">` + btn('paid', '지급 완료', 'primary') : ''}${b.can_edit && b.status === 'paid' ? `<span class="sub" style="align-self:center">${esc(b.paid_on)} 지급</span>` + btn('unpaid', '지급 완료 취소') : ''}`,
     canClose: () => busy ? false : !(dirty || pending.length) || confirm('저장하지 않은 내용이 있습니다. 닫을까요?'),
     onClose: () => { if (changed) reload().catch(fail); },
@@ -268,6 +284,7 @@ function bill(b, quotes, reload, reopen) {
     const v = manual ? Number(vat.value.replace(/,/g, '')) || 0 : t.vat;
     $('[data-supply]').textContent = `${won(t.supply)}원`;
     $('[data-total]').textContent = `${won(t.supply + v)}원`;
+    sales?.sum();
   }
   function draw() {
     cols = visible(layout, rows);
@@ -287,7 +304,7 @@ function bill(b, quotes, reload, reopen) {
     sums();
   }
   if (manual) vat.value = comma(b.vat);
-  let pallet = null;
+  let pallet = null, sales = null;
   /** 정산서 금액을 품목에 넣음. 지난달에서 가져온 줄이거나 전에 넣은 줄이면 바로, 직접 적은 줄이 있으면 물어봄 */
   function fillPallet(stmt, asked) {
     const own = rows.filter(l => !isPalletLine(l) && (l.item || String(l.price ?? '') !== '')), auto = !own.length || (b.status === 'none' && !typed);
@@ -310,6 +327,9 @@ function bill(b, quotes, reload, reopen) {
   const meals = isPallet ? null : mealsBox($('[data-meals]'), { ym: b.ym, data: b.meals, rule: b.meal_rule, on: /식대|식당|식사|급식|도시락/.test(b.name) || [...kinds, layout.category].some(c => /식대/.test(c || '')), edit, changed: () => { dirty = true; }, fill: fillMeals,
     sources: () => [...b.files.map(x => ({ name: x.name, blob: async () => (await api(`/fixed-cost-files/${x.id}`, { raw: true })).blob() })), ...pending.map(x => ({ name: x.name, blob: async () => x }))] });
   draw();
+  if (b.can_sale) sales = salesBox($('[data-sales]'), { b, edit: b.can_edit, auto: b.status === 'none' && !isPallet, costs: () => rows.map(l => ({ ...l })), supply: () => total(nums()).supply, changed: () => { dirty = true; },
+    send: async () => { if (!b.id || dirty || pending.length) { toast('먼저 저장해 주세요. 저장한 뒤 다시 열어 누르면 됩니다.', true); return; } try { b.sale_sent = await api(`/fixed-costs/${b.id}/sales/send`, { method: 'POST', body: { version: b.version } }); changed = true; toast('추가 정산으로 넘겼습니다.'); } catch (e) { toast(words(e), true); } } });
+  $('[data-payer]').addEventListener('input', () => { dirty = true; });
   const onEdit = e => { const k = e.target.dataset.k; if (!k) return; if (['qty', 'price'].includes(k)) liveComma(e.target); const row = rows[e.target.closest('tr').rowIndex - 1]; if (isExtra(k)) row.extra[k] = e.target.value; else row[k] = e.target.value; if (['item', 'category'].includes(k)) row.fee = null; dirty = typed = true; sums(); };
   tbody.oninput = onEdit;
   tbody.onclick = e => { const pk = e.target.closest('[data-pick]'); if (pk) { if (b.can_edit) pickQuote(rows[pk.dataset.pick]); return; } const x = e.target.closest('[data-rm]'); if (!x) return; rows.splice(Number(x.dataset.rm), 1); if (!rows.length) rows.push({ qty: 1, tax: 'add', category: layout.category, extra: {} }); dirty = true; draw(); };
@@ -376,8 +396,9 @@ function bill(b, quotes, reload, reopen) {
   };
 
   const post = (path, body) => api(`/fixed-costs/${b.id}/${path}`, { method: 'POST', body });
+  const trade = () => ({ payer: $('[data-payer]').value.trim(), ...(sales ? { sales: sales.rows() } : {}) });
   async function save(confirmIt) {
-    const body = { ym: b.ym, partner_id: b.partner_id, version: b.version, lines: rows, vat_manual: manual ? 1 : 0, vat: vat.value, memo: $('[data-memo]').value, pallet: pallet?.data() ?? null, meals: meals?.data() ?? null };
+    const body = { ym: b.ym, partner_id: b.partner_id, version: b.version, lines: rows, vat_manual: manual ? 1 : 0, vat: vat.value, memo: $('[data-memo]').value, pallet: pallet?.data() ?? null, meals: meals?.data() ?? null, ...trade() };
     // 정산서를 먼저 올린 뒤 확정: 파일이 안 올라갔는데 확정되는 일이 없게
     const now = confirmIt && !pending.length;
     const got = await api('/fixed-costs/bill', { method: 'PUT', body: { ...body, confirm: now ? 1 : 0 } });
@@ -390,6 +411,7 @@ function bill(b, quotes, reload, reopen) {
   const acts = {
     save: [() => save(false), '저장했습니다.'],
     confirm: [() => save(true), '확정했습니다. 손익 관리에 들어갑니다.'],
+    trade: [async () => { b.version = (await api(`/fixed-costs/${b.id}/sales`, { method: 'PUT', body: { version: b.version, ...trade() } })).version; }, '저장했습니다.', true],
     release: [() => post('confirm', { on: 0 }), '확정을 풀었습니다.', true],
     paid: [() => { const v = $('[data-paid]').value; if (!v) throw new Error('지급한 날을 골라 주세요.'); return post('paid', { paid_on: v }); }, '지급 완료로 표시했습니다.'],
     unpaid: [() => post('paid', { paid_on: null }), '지급 완료를 취소했습니다.', true],
@@ -399,6 +421,7 @@ function bill(b, quotes, reload, reopen) {
     t.onclick = async () => {
       if (busy) return;
       const [fn, msg, again] = acts[t.dataset.do];
+      if (shut && dirty && t.dataset.do !== 'trade') { toast('고친 매출·지급 주체를 먼저 저장해 주세요.', true); return; }
       if (t.dataset.do === 'confirm' && !b.files.length && !pending.length && !confirm('붙인 정산서가 없습니다. 그래도 확정할까요?')) return;
       if (t.dataset.do === 'save' && b.id && b.lines.length && !rows.some(l => l.item || String(l.price ?? '') !== '') && !confirm('적어 둔 내역을 모두 지우고 저장할까요?')) return;
       if (t.dataset.do === 'confirm' && pallet?.result()) {

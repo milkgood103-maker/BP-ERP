@@ -322,11 +322,11 @@ class ExtraController
         return Db::one('SELECT * FROM settlement_extras WHERE id = ? FOR UPDATE', [$id]) ?? throw new HttpException(404, '이미 삭제한 줄입니다. 새로 고쳐 주세요.');
     }
 
-    /** 고정비에서 넘어온 전표비는 고정비 관리에서만 고침 */
+    /** 고정비에서 넘어온 줄(전표비·매출)은 고정비 관리에서만 고침 */
     private static function own(array $r): array
     {
         if (($r['fixed_bill_id'] ?? null) !== null) {
-            throw new HttpException(409, '고정비 관리에서 넘어온 전표비입니다. 고정비 관리의 [출고 내역·고객사 청구]에서 고친 뒤 다시 넘겨 주세요.');
+            throw new HttpException(409, '고정비 관리에서 넘어온 줄입니다. 고정비 관리에서 고친 뒤 다시 넘겨 주세요.');
         }
         return $r;
     }

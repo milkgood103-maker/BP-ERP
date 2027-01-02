@@ -65,6 +65,7 @@ class FixedController
             WHERE b.ym IN (?, ?) AND l.fee IS NOT NULL GROUP BY b.ym, b.partner_id, l.fee', [$ym, $before]) as $f) {
             $fees[$f['ym']][(int)$f['partner_id']][$f['fee']] = ['won' => (int)$f['won'], 'memo' => $f['memo']];
         }
+        $sales = FixedSales::totals(array_map(fn($b) => (int)$b['id'], [...array_values($bills), ...array_values($last)]));
         $rows = [];
         $ids = array_keys($bills) ?: [0];
         $in = implode(',', $ids);
@@ -79,9 +80,9 @@ class FixedController
             $b = $bills[$id] ?? null;
             $l = $last[$id] ?? null;
             $rows[] = ['partner_id' => $id, 'name' => $name, 'qty' => (object)($qty[$ym][$id] ?? []), 'stock' => ($b['stock_close'] ?? null) !== null, 'last_qty' => (object)($qty[$before][$id] ?? []), 'last' => $l ? (int)$l['supply'] : null, 'fees' => (object)($fees[$ym][$id] ?? []), 'last_fees' => (object)($fees[$before][$id] ?? []), 'categories' => self::names(($b ?? $l)['categories'] ?? '')]
-                + ($b ? self::head($b) + ['files' => (int)$b['files'], 'blanks' => (int)$b['blanks']] : ['id' => null, 'status' => 'none']);
+                + ($b ? self::head($b) + ['payer' => $b['payer'], 'sale' => $sales[(int)$b['id']] ?? null, 'files' => (int)$b['files'], 'blanks' => (int)$b['blanks']] : ['id' => null, 'status' => 'none']);
         }
-        return ['ym' => $ym, 'items' => $rows, 'last_total' => array_sum(array_map(fn($b) => (int)$b['supply'], $last)), 'can_edit' => Auth::can('fixed.edit')];
+        return ['ym' => $ym, 'items' => $rows, 'last_total' => array_sum(array_map(fn($b) => (int)$b['supply'], $last)), 'last_sale' => array_sum(array_map(fn($b) => $sales[(int)$b['id']]['won'] ?? 0, $last)), 'can_sale' => Auth::can('contract.view'), 'can_edit' => Auth::can('fixed.edit')];
     }
 
     /** 한 해: 업체 × 달, 구분 × 달 (공급가) */
@@ -103,7 +104,18 @@ class FixedController
         $qty = fn(array $range) => array_map(fn($r) => ['n' => (float)$r['n'], 'won' => (int)$r['won'], 'open' => (int)$r['open']] + $r, Db::all('SELECT l.category, b.partner_id AS k, MAX(COALESCE(' . self::NAME . ', b.partner_name)) AS firm, b.ym, IF(l.category = \'파레트\' AND MAX(b.stock_close) IS NOT NULL, MAX(b.stock_close), SUM(l.qty)) AS n, SUM(l.supply) AS won, MAX(b.confirmed_at IS NULL) AS open
                 FROM fixed_cost_lines l JOIN fixed_cost_bills b ON b.id = l.bill_id LEFT JOIN partners p ON p.id = b.partner_id
                 WHERE b.ym BETWEEN ? AND ? AND COALESCE(l.price, 0) >= 0 GROUP BY l.category, b.partner_id, b.ym ORDER BY l.category, firm, b.partner_id', $range));
-        return ['year' => $year,
+        $bills = Db::all('SELECT id, ym, payer, supply, confirmed_at IS NULL AS open FROM fixed_cost_bills WHERE ym BETWEEN ? AND ? ORDER BY payer IS NULL, payer', $between);
+        $sales = $payers = [];
+        $won = FixedSales::totals(array_map(fn($b) => (int)$b['id'], $bills));
+        foreach ($bills as $b) { // 매출과 지급 주체 (1-2 사용자)
+            $sales[$b['ym']] = ($sales[$b['ym']] ?? 0) + ($won[(int)$b['id']]['won'] ?? 0);
+            $p = &$payers[$b['payer'] . '|' . $b['ym']];
+            $p ??= ['k' => (string)$b['payer'], 'name' => $b['payer'] ?? '정하지 않음', 'ym' => $b['ym'], 'won' => 0, 'open' => 0];
+            $p['won'] += (int)$b['supply'];
+            $p['open'] |= (int)$b['open'];
+            unset($p);
+        }
+        return ['year' => $year, 'sales' => Auth::can('contract.view') ? (object)$sales : null, 'payers' => array_values($payers),
             'partners' => $num(Db::all('SELECT b.partner_id AS k, COALESCE(' . self::NAME . ', b.partner_name) AS name, b.ym, b.supply AS won, b.confirmed_at IS NULL AS open
                 FROM fixed_cost_bills b LEFT JOIN partners p ON p.id = b.partner_id WHERE b.ym BETWEEN ? AND ? ORDER BY name, b.partner_id', $between)),
             'categories' => $categories($between),
@@ -125,7 +137,7 @@ class FixedController
         $prev = Db::one('SELECT id, ym FROM fixed_cost_bills b WHERE partner_id = ? AND ym < ? AND EXISTS (SELECT 1 FROM fixed_cost_lines l WHERE l.bill_id = b.id) ORDER BY ym DESC LIMIT 1', [$pid, $ym]);
         $old = $prev ? self::lines((int)$prev['id']) : [];
         $used = fn(string $col) => array_column(Db::all("SELECT DISTINCT $col AS x FROM fixed_cost_lines WHERE $col IS NOT NULL ORDER BY 1 LIMIT 300"), 'x');
-        return ['ym' => $ym, 'partner_id' => $pid, 'name' => $name, 'layout' => json_decode((string)Db::value('SELECT layout FROM fixed_cost_layouts WHERE partner_id = ?', [$pid]), true), 'prev' => $prev ? ['ym' => $prev['ym'], 'lines' => $old] : null,
+        return FixedSales::show($b, $pid, $ym) + ['ym' => $ym, 'partner_id' => $pid, 'name' => $name, 'layout' => json_decode((string)Db::value('SELECT layout FROM fixed_cost_layouts WHERE partner_id = ?', [$pid]), true), 'prev' => $prev ? ['ym' => $prev['ym'], 'lines' => $old] : null,
             'months' => self::months($pid, $ym), 'pallet_prev' => self::palletPrev($pid, $ym), 'pallet' => $b ? json_decode((string)$b['pallet'], true) : null, 'meals' => $b ? json_decode((string)$b['meals'], true) : null, 'meal_rule' => FixedMeals::lastRule($pid, $ym), 'can_edit' => Auth::can('fixed.edit'), 'centers' => ProfitController::centers(), 'items' => $used('item'),
             'categories' => array_values(array_unique([...self::CATEGORIES, ...$used('category')]))]
             + ($b ? self::head($b) + ['lines' => self::lines((int)$b['id']), 'files' => self::files((int)$b['id'])] : ['id' => null, 'status' => 'none', 'version' => 0, 'vat_manual' => 0, 'vat' => 0, 'memo' => null, 'lines' => $old, 'files' => []]);
@@ -164,7 +176,11 @@ class FixedController
             if ($b && $b['confirmed_at']) {
                 throw new HttpException(409, '확정한 고정비입니다. 확정을 풀고 고쳐 주세요.');
             }
-            $data = ['partner_name' => $p['name'] ?? $b['partner_name'], 'vat_manual' => $manual, 'memo' => Input::str($in, 'memo', 500)] + self::pallet($in['pallet'] ?? null, $ym) + (array_key_exists('meals', $in) ? ['meals' => FixedMeals::clean($in['meals'], $ym)] : []) + $sum
+            $payer = FixedSales::payer($in, $b);
+            if ($confirm) {
+                self::hasPayer($payer['payer']);
+            }
+            $data = $payer + ['partner_name' => $p['name'] ?? $b['partner_name'], 'vat_manual' => $manual, 'memo' => Input::str($in, 'memo', 500)] + self::pallet($in['pallet'] ?? null, $ym) + (array_key_exists('meals', $in) ? ['meals' => FixedMeals::clean($in['meals'], $ym)] : []) + $sum
                 + ($confirm ? ['confirmed_at' => date('Y-m-d H:i:s'), 'confirmed_by' => Auth::id()] : []);
             $before = [];
             if ($b) {
@@ -178,7 +194,7 @@ class FixedController
             foreach ($lines as $i => $l) {
                 Db::insert('fixed_cost_lines', ['bill_id' => $id, 'sort' => $i, 'supply' => FixedMath::line($l['price'], $l['qty'], $l['tax'])[0]] + $l);
             }
-            Audit::log('settlement', 'fixed_cost', $id, $b ? 'update' : 'create', ['ym' => $ym, 'partner' => $data['partner_name'], 'supply' => [(int)($b['supply'] ?? 0), $sum['supply']], 'vat' => $sum['vat'], 'confirm' => $confirm] + ($before ? ['lines_before' => $before] : []));
+            Audit::log('settlement', 'fixed_cost', $id, $b ? 'update' : 'create', FixedSales::store($id, $in) + ['ym' => $ym, 'partner' => $data['partner_name'], 'payer' => $data['payer'], 'supply' => [(int)($b['supply'] ?? 0), $sum['supply']], 'vat' => $sum['vat'], 'confirm' => $confirm] + ($before ? ['lines_before' => $before] : []));
             return $id;
         });
         return ['id' => $id, 'version' => (int)Db::value('SELECT version FROM fixed_cost_bills WHERE id = ?', [$id])];
@@ -224,6 +240,7 @@ class FixedController
             }
             if ($on) {
                 self::ready(self::lines((int)$b['id']));
+                self::hasPayer($b['payer']);
             } elseif ($b['paid_on']) {
                 throw new HttpException(409, '지급 완료한 달입니다. 지급 완료를 먼저 취소해 주세요.');
             }
@@ -242,6 +259,9 @@ class FixedController
             if (!$b['confirmed_at']) {
                 throw new HttpException(409, '확정한 뒤에 지급 완료로 표시할 수 있습니다.');
             }
+            if ($on) {
+                self::hasPayer($b['payer']);
+            }
             self::touch($b, ['paid_on' => $on ? substr($on, 0, 10) : null], 'paid');
         });
         return ['ok' => true];
@@ -257,7 +277,8 @@ class FixedController
             }
             $names = array_column(Db::all('SELECT stored_name FROM fixed_cost_files WHERE bill_id = ?', [$b['id']]), 'stored_name');
             Audit::log('settlement', 'fixed_cost', (int)$b['id'], 'delete', ['ym' => $b['ym'], 'partner' => $b['partner_name'], 'supply' => (int)$b['supply'], 'lines' => self::lines((int)$b['id']), 'files' => count($names)]);
-            FixedMoves::clear((int)$b['id']);
+            FixedSales::clear((int)$b['id'], 0);
+            FixedSales::clear((int)$b['id'], 1);
             Db::query('DELETE FROM fixed_cost_bills WHERE id = ?', [$b['id']]);
             return $names;
         });
@@ -406,6 +427,14 @@ class FixedController
         return null;
     }
 
+    /** 지급 주체를 정해야 확정·지급 완료 (1-2 사용자) */
+    private static function hasPayer(?string $payer): void
+    {
+        if ($payer === null || $payer === '') {
+            throw HttpException::validation(['payer' => '지급 주체(이 업체에 돈을 주는 회사)를 적고 저장해 주세요.']);
+        }
+    }
+
     private static function ready(array $lines): void
     {
         if (!$lines) {
@@ -533,9 +562,11 @@ class FixedController
         if (!Auth::isInternal()) {
             throw new HttpException(403, '권한이 없습니다.');
         }
-        try { // 업로드 뒤 setup.php(174·185) 전
+        try { // 업로드 뒤 setup.php(174·185·195) 전
             Db::value('SELECT fee FROM fixed_cost_lines LIMIT 1');
-            Db::value('SELECT meals FROM fixed_cost_bills LIMIT 1');
+            Db::value('SELECT payer FROM fixed_cost_bills LIMIT 1');
+            Db::value('SELECT fixed_sale FROM settlement_extras LIMIT 1');
+            Db::value('SELECT 1 FROM fixed_cost_sales LIMIT 1');
         } catch (\PDOException $e) {
             throw in_array($e->getCode(), ['42S02', '42S22'], true) ? new HttpException(409, '프로그램 업데이트(setup.php)를 마친 뒤 쓸 수 있습니다.') : $e;
         }

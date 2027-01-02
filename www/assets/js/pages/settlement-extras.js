@@ -5,7 +5,7 @@ import { download, makeStyledXlsx } from '../xlsx.js';
 import { commas, digits, money, monthOptions, named, submit, ymText } from './faults.js';
 
 const ROLE = { customer: ['고객사 청구', 'navy'], partner: ['협력사 지급', 'teal'] };
-const SRC = { extra: '', fault: '귀책 관리에서 넘어옴', fixed: '고정비 관리의 파레트 출고에서 넘어옴', doc: '정산서 출력에서 직접 추가' };
+const SRC = { extra: '', fault: '귀책 관리에서 넘어옴', fixed: '고정비 관리에서 넘어옴', doc: '정산서 출력에서 직접 추가' };
 const f = { ym: '', tab: 'wait', role: '', q: '' };
 
 export async function render(page, actions) {
