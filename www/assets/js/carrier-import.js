@@ -156,7 +156,10 @@ export function extract(sheets, kind) {
           moved++;
           get = k => c[k] == null ? '' : cellText(cells[c[k] >= c.ref_no ? c[k] + shift : c[k]]);
         }
-      } else if (!get('date') && !get('from_place') && !get('to_place') && !get('customer')) return;
+      } else if (!get('date') && !get('from_place') && !get('to_place') && !get('customer')) {
+        if (cellNum(get('amount'))) bad.push(`${s.name} ${line}행 일자·상하차지·고객사가 없어 읽지 않음`);
+        return;
+      }
       const p = s.part, r = { is_return: kind === 'parcel' && (p.mode === 'return' || (p.mode === 'col' && p.vals.includes(squash(cells[p.col + (p.col >= c.ref_no ? shift : 0)])))) ? 1 : 0 };
       for (const [k, label] of FIELDS[kind]) {
         const v = get(k);

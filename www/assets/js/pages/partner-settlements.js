@@ -334,6 +334,8 @@ async function upload(page, actions, [customer0, section0]) {
     const guess = I.guessBook(st.book), sheets = hit ? hit.r.sheets : guess;
     if (hit) sheets.forEach((x, i) => { if (!x.section && st.cats.has(guess[i].section) && !sheets.some(y => y.section === guess[i].section)) sheets[i] = guess[i]; }); // 양식에 없던 카테고리를 더 고르면 그 시트는 머리글로 짐작
     st.sheets = pickCats(sheets);
+    const way = I.wayOf(st.file); // 시트 이름으로 모르면 파일 이름으로. 입고 파일의 양식이 출고 파일에 맞아도 출고로 (2027-01-02)
+    if (way) for (const s of st.sheets) if (s.section === 'handling' && s.move !== 'both' && s.move !== 'none' && !I.wayOf(s.name)) s.move = way === '입고' ? 'in' : 'out';
     st.name = hit && I.plain(hit.f.partner_name) === I.plain(st.partner) ? hit.f.name : autoName();
   }
   function pickCats(sheets) {
@@ -389,6 +391,9 @@ async function upload(page, actions, [customer0, section0]) {
     // 입출고비 시트마다 입고·출고 (2027-01-02 사용자)
     const moving = st.sheets.some(s => s.section === 'handling'), unset = st.sheets.filter(s => s.section === 'handling' && !s.move).map(s => s.name), same = I.sameMoves(parts);
     const vague = parts.filter(p => p.s.section === 'handling' && p.s.move === 'both').map(p => [p.s.name, p.rows.filter(r => !r.inout).length]).filter(x => x[1]);
+    // 말없이 빠지는 줄이 없게 (2027-01-02)
+    const lines = list => `${list.slice(0, 12).join(', ')}${list.length > 12 ? ' …' : ''}행`, skips = parts.flatMap(p => Object.keys(I.SKIPS).map(why => ({ name: p.s.name, why, list: (p.skipped || []).filter(x => x.why === why).map(x => x.line) }))).filter(x => x.list.length);
+    const noItem = parts.filter(p => p.s.section === 'handling' && p.rows.length && (p.s.cols.item == null || p.s.cols.item_code == null)).map(p => ({ name: p.s.name, both: p.s.cols.item == null && p.s.cols.item_code == null, what: [p.s.cols.item == null && '품목명', p.s.cols.item_code == null && '품목코드'].filter(Boolean).join('과 ') }));
     const openSheets = new Set([...body.querySelectorAll('details[open]')].map(d => d.dataset.sheet));
     body.innerHTML = `<section class="card"><div class="card-h"><h2>3. 시트와 열 확인</h2><span class="sub">${st.format ? `저장한 양식 "${esc(st.format.name)}"을 적용했습니다` : '머리글을 보고 짐작한 지정입니다. 다르면 고쳐 주세요'}</span>${st.format ? '<button type="button" class="btn sm" data-guess>양식 없이 다시 읽기</button>' : ''}</div>
       <div class="scroll-x"><table class="t"><thead><tr><th>시트</th><th>정산 카테고리</th>${moving ? '<th>입고·출고</th>' : ''}<th class="r">주문건수</th><th class="r">금액 합계</th><th></th></tr></thead><tbody>
@@ -401,6 +406,8 @@ async function upload(page, actions, [customer0, section0]) {
         ${vague.map(([n, c]) => `<div class="notice">${esc(n)} 시트에서 입고인지 출고인지 정해지지 않은 줄이 ${won(c)}건 있습니다. 위 표에서 가르는 열과 값을 골라 주세요. 그대로 올리면 입출고비는 계산하지만 보관료의 재고 계산에서는 빠집니다.</div>`).join('')}
         ${parts.filter(p => p.merged).map(p => `<div class="notice navy">${esc(p.s.name)} 시트에서 엑셀에 합쳐진 칸을 줄마다 채워 읽었습니다(${won(p.merged)}건). 수량과 금액 칸은 채우지 않습니다.</div>`).join('')}
         ${parts.filter(p => p.lack?.length).map(p => `<div class="notice">${esc(p.s.name)} 시트에 일자가 빈 줄이 ${won(p.lack.length)}건 있습니다(${p.lack.slice(0, 8).join(', ')}${p.lack.length > 8 ? ' …' : ''}행). 합쳐진 칸이 아니라 짐작해 채우지 않았습니다. 파일에 일자와 내역을 적어 다시 고르거나, 정산을 만든 뒤 [빈칸 채우기]에서 위 줄의 값으로 채워 주세요.</div>`).join('')}
+        ${noItem.map(x => `<div class="notice">${esc(x.name)} 시트에 ${x.what} 열이 지정되지 않았습니다. 파일에 있으면 위의 [열 지정]에서 골라 주세요.${x.both ? ' 품목을 모르면 파레트 수와 재고를 계산할 수 없습니다.' : ''}</div>`).join('')}
+        ${skips.map(x => `<div class="notice${x.why === 'total' ? ' navy' : ''}">${esc(x.name)} 시트에서 읽지 않은 줄: ${I.SKIPS[x.why]} ${won(x.list.length)}건 (${lines(x.list)})${x.why === 'total' ? '' : '. 청구할 주문이면 파일이나 열 지정을 고쳐 주세요'}</div>`).join('')}
         ${same.map(([a, b, n]) => `<div class="notice">${esc(a)} 시트와 ${esc(b)} 시트에 같은 입출고가 ${won(n)}건 있습니다. 둘 다 올리면 두 번 청구되니 한 시트는 [읽지 않음]으로 바꿔 주세요.</div>`).join('')}
         ${lack.length ? `<div class="notice">${esc(lack.map(k => S.sections[k]).join(', '))} 시트를 찾지 못했습니다. 위 표에서 시트의 정산 카테고리를 골라 주세요.</div>` : ''}
         ${stated != null && rows.some(r => !r.no_amount) ? (Math.abs(stated - supply) <= 1 ? `<div class="notice navy">거래명세표 공급가 ${won(stated)}원과 읽은 주문의 합계가 같습니다.</div>` : `<div class="notice">거래명세표 공급가는 ${won(stated)}원, 읽은 주문의 합계는 ${won(supply)}원으로 ${won(stated - supply)}원 다릅니다. 다른 카테고리의 금액이 명세표에 들어 있으면 괜찮습니다. 아니면 빠진 시트나 열이 없는지 확인해 주세요.</div>`) : ''}
@@ -421,7 +428,7 @@ async function upload(page, actions, [customer0, section0]) {
       </div></section>`;
     body.querySelector('[data-fresh]')?.addEventListener('click', () => { fresh.forEach(x => { x.s.cols[x.k] = x.i; }); draw(); });
     body.querySelectorAll('[data-memo-col]').forEach(el => { el.onchange = () => { const [i, k] = el.dataset.memoCol.split(':'), s = st.sheets[i]; if (el.value === '') delete s.cols[k]; else s.cols[k] = Number(el.value); st.touched = true; draw(); }; });
-    bind(rows, blank, same);
+    bind(rows, blank, same, [...noItem.filter(x => x.both || x.what === '품목명').map(x => `${x.name} 시트에 ${x.what} 열이 지정되지 않았습니다.`), ...skips.filter(x => x.why !== 'total').map(x => `${x.name} 시트의 ${I.SKIPS[x.why]} ${won(x.list.length)}건은 정산에 들어가지 않습니다 (${lines(x.list)}).`)]);
   }
   /** 입고·출고 고르기. 섞인 시트는 가르는 열과, 말로 알 수 없는 값의 입고·출고도 */
   function movePick(s, i) {
@@ -436,7 +443,7 @@ async function upload(page, actions, [customer0, section0]) {
       <label class="field" style="width:140px;margin-bottom:12px">머리글이 있는 줄<input class="inp sm" type="number" min="1" max="${s.rows.length}" data-head="${i}" value="${s.header + 1}"></label>
       <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(170px,1fr))">${I.FIELDS[s.section].map(([k, l, , need]) => `<label class="field"${k === 'customer' ? ' title="한 파일에 여러 고객사가 섞여 있을 때만 고르세요. 줄마다 정산할 고객사를 나눕니다"' : ''}>${l}${need ? ' (필수)' : ''}<select class="inp sm" data-col="${i}:${k}">${opts(s.cols[k])}</select></label>`).join('')}</div></div></details>`;
   }
-  function bind(rows, blank, same) {
+  function bind(rows, blank, same, warns) {
     const each = (q, f) => body.querySelectorAll(q).forEach(f), change = f => { st.touched = true; f(); draw(); };
     each('[data-sec]', el => { el.onchange = () => change(() => I.setSection(st.sheets[el.dataset.sec], el.value)); });
     each('[data-move]', el => { el.onchange = () => change(() => { const s = st.sheets[el.dataset.move]; delete s.move_map; s.move = el.value; if (s.move === 'both') s.move_col ??= s.cols.kind; else delete s.move_col; }); });
@@ -451,6 +458,7 @@ async function upload(page, actions, [customer0, section0]) {
     const btn = body.querySelector('[data-send]');
     btn.onclick = async () => {
       if (!st.name.trim()) { toast('양식 이름을 적어 주세요.', true); return; }
+      if (warns.length && !confirm(`${warns.join('\n')}\n\n이대로 정산을 만들까요?`)) return;
       if (blank.length && !confirm(`${blank.map(s => s.name).join(', ')} 시트의 배송메세지와 기사메모 열을 고르지 않았습니다.\n이대로 올리면 단순배송 같은 구분을 정할 수 없어 확인할 주문이 많이 나옵니다.\n\n메모 없이 올릴까요? 열을 고르려면 [취소]를 누르세요.`)) { body.querySelector('[data-memo-card]')?.scrollIntoView({ block: 'center' }); return; }
       if (same.length && !confirm(`${same.map(x => `${x[0]} 시트와 ${x[1]} 시트`).join(', ')}에 같은 입출고가 있어 두 번 청구될 수 있습니다.\n그래도 둘 다 올릴까요?`)) return;
       const send = { ym: st.ym, partner_name: st.partner, file_name: st.file, sheet_supply: rows.some(r => !r.no_amount) ? I.statementSupply(st.sheets) : null, rows, customer_map: Object.fromEntries([...new Set(rows.map(r => r.customer))].map(c => [c, erpName(c)])), format: { name: st.name.trim(), config: I.toConfig(st.sheets) } };

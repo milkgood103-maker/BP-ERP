@@ -137,6 +137,21 @@ check('입출고비: 고객명은 납품받는 곳, 고객사는 화주', I.gues
   const parts = [one('입출고', mixed), one('출고정리', mixed.slice(1, 2))].map(s => ({ s, ...I.extract(s) }));
   check('같은 입출고가 두 시트에', I.sameMoves(parts), [['입출고', '출고정리', 1]]);
   check('재고확인증에서 월말 재고', I.stockList([{ name: '재고확인증', rows: [['재고 확인증'], ['합계', 30], ['순번', '품목코드', '품목명', '재고수량'], [1, 'A1', '상자', '30'], [2, 'A2', '봉투', 0], ['', '', '', '']] }]).items.map(x => [x.item_code, x.item, x.stock]), [['A1', '상자', 30], ['A2', '봉투', 0]]);
+  // 말없이 빠지는 줄이 없게 (2027-01-02)
+  const sh = ['일자', '품목코드', '품목명', '수량', '처리', '비고'], f = (rows, head = sh) => [{ name: 'Sheet1', rows: [head, ...rows] }], rows = [['2026-12-01', 'A1', '상자', 10, '', ''], ['', 'A2', '봉투', 4, '', ''], ['', '', '', 3, '', ''], ['', '', '', '', '', ''], ['합계', '', '', 17, '', ''], ['2026-12-02', 'A1', '상자', '', '', '']];
+  const t = I.setSection(f(rows)[0], 'handling'); delete t.cols.item;
+  const y = I.extract(t);
+  check('품목명 열이 없어도 품목코드와 수량이 있으면 남김', [y.rows.map(r => [r.item_code, r.qty]), y.lack], [[['A1', 10], ['A2', 4]], [3]]);
+  check('읽지 않은 줄은 행 번호와 까닭', y.skipped, [{ line: 4, why: 'name' }, { line: 6, why: 'total' }, { line: 7, why: 'qty' }]);
+  const inHead = ['일자', '품목코드', '수량', '비고'], saved = I.toConfig([I.setSection(f([['2026-12-01', 'A1', 1, '']], inHead)[0], 'handling')]);
+  check('품목명 없는 파일의 양식이 맞아도 품목명을 찾아 채움', I.applyConfig(f(rows), saved).sheets[0].cols.item, 2);
+  check('직원이 [없음]으로 둔 칸은 양식에서도 비워 둠', I.applyConfig(f(rows), I.toConfig([t])).sheets[0].cols.item ?? null, null);
+  const old = I.toConfig([t]); delete old.sheets[0].off;
+  check('전에 저장한 양식은 품목명을 채움', I.applyConfig(f(rows), old).sheets[0].cols.item, 2);
+  const u = I.extract(I.setSection(f([['2026-12-01', '상자', 10, 500], ['2026-12-01', '봉투', 4, '']], ['일자', '품목명', '수량', '금액'])[0], 'handling'));
+  check('금액만 빈 입출고는 남기고 계약 단가로', u.rows.map(r => [r.qty, r.amount, r.no_amount]), [[10, 500, undefined], [4, undefined, 1]]);
+  const e = I.extract(I.setSection({ name: '운송', rows: [['일자', '상차지', '하차지', '금액'], ['2026-12-01', '가', '나', 100], ['', '', '', 200], ['2026-12-02', '가', '나', '']] }, 'transport'));
+  check('운송비도 읽지 않은 줄을 알림', [e.rows.length, e.skipped], [1, [{ line: 3, why: 'name' }, { line: 4, why: 'money' }]]);
 }
 
 process.exit(bad ? 1 : 0);
