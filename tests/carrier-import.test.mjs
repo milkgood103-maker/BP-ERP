@@ -119,4 +119,5 @@ const mg = I.guessBook(mb), mx = mg.flatMap(s => I.extract(s, '가상').rows);
 check('입고·출고 자료가 있으면 정리한 입출고비 시트는 읽지 않음', mg.map(s => s.section), ['', 'handling', 'handling']);
 check('내역·센터·수량·PLT 수량·비고, 빠진 구분은 시트 이름으로', mx.map(r => [r.kind, r.center, r.type, r.qty, r.plt, r.note, r.ea, r.no_amount]), [['입고', '가', undefined, 100, 2, '오출고 회송건', '팩', 1], ['출고', '납품처', '가상-밀크런', 50, 1, undefined, '팩', 1]]);
 check('PLT 수량 열만 있으면 전처럼 수량', I.guessCols('handling', ['일자', 'PLT수량', '단가']), { date: 0, unit: 2, qty: 1 });
+check('입출고비: 고객명은 납품받는 곳, 고객사는 화주', I.guessCols('handling', ['등록일', '화주명', '품목명', '수량', '수화주명']), { date: 0, recipient: 4, item: 2, qty: 3, customer: 1, reg_date: 0 });
 process.exit(bad ? 1 : 0);

@@ -1077,7 +1077,7 @@ class Calc
                     }
                 }
                 $out['works'] = array_map(fn($w) => ['label' => self::label($section, $w['data']), 'qty' => $moves[self::perPallet($w['data']) ? self::PER_PLT : '수량'], 'unit' => $w['data']['price'] ?? null], $works);
-                if ($out['free_move'] = self::freeMove($row)) {
+                if ($out['free_move'] = !empty($row['free']) || (self::perPallet($it['data']) && self::freeMove($row))) { // 비고만 보고 0원으로 하는 것은 청구단위가 파레트인 계약에서만. 그 밖의 계약은 금액이 저절로 바뀌지 않게
                     $out['notes'][] = 'freemove';
                 }
             }

@@ -404,6 +404,7 @@ $box = $mv; unset($box['items']['handling'][1]['data']['per']);
 check('작업비를 수량으로 청구', $ma($mr(['type' => '밀크런'], $box)) == [900 + 10100, 840 + 9090]);
 $old = $mv; unset($old['items']['handling'][0]['data']['per'], $old['items']['handling'][1]);
 check('청구단위를 비우면 전처럼 수량 × 단가, 저절로 잇지 않음', $mr(['kind' => '입고'], $old)['issues'] === ['item'] && $ma($mr(['size' => 'PLT'], $old)) == [30300, 28280]);
+check('청구단위를 비운 계약은 오출고라고 적혀 있어도 그대로, 직접 누르면 0원', [$ma($mr(['size' => 'PLT', 'note' => '오출고'], $old)), $ma($mr(['size' => 'PLT', 'free' => ['by' => '가']], $old))] == [[30300, 28280], [0, 0]]);
 $hp = [\App\Modules\Settlement\SettlementController::class, 'handlingPallet'];
 $sv = fn($center, $per, $code = 'C1') => ['center_name' => $center, 'item_code' => $code, 'item_name' => '상자', 'per_plt' => $per, 'area' => null];
 check('보관 적재량 쓰기: 이름으로, 센터가 다르면 같은 값일 때만', [$hp(['item' => '상자', 'center' => '납품처'], [$sv('가', 50), $sv('나', 50)])['per_plt'] ?? 0, $hp(['item' => '상자', 'center' => '납품처'], [$sv('가', 50), $sv('나', 60)])['per_plt'] ?? 0,
