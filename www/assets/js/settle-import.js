@@ -312,6 +312,27 @@ export function stockList(book) {
   return null;
 }
 
+/**
+ * 창고 시스템의 일별재고현황 (2027-01-02 사용자 "이파일을 기준으로 검증"): 한 날의 품목별 재고. 머리글이 두 줄(당일재고 아래 양품·불량·합계)이거나 한 줄
+ * 없으면 null → { from, rows: [{ customer, center, item_code, item, prev, in, back, out, adjust, move, bad 불량, stock 당일재고 합계 }] }
+ */
+export function stockStatus(book) {
+  for (const s of book) for (let at = 0; at < Math.min(30, s.rows.length); at++) {
+    const h = s.rows[at].map(squash), code = h.findIndex(x => x === '품목코드' || x === '상품코드'), item = h.findIndex(x => ['품목명', '상품명', '품목'].includes(x));
+    if ((code < 0 && item < 0) || !h.includes('당일재고')) continue;
+    const next = s.rows[at + 1] || [], two = !cellText(next[code < 0 ? item : code]) && next.some(c => ['양품', '불량', '합계', '정상'].includes(squash(c)));
+    const width = Math.max(h.length, two ? next.length : 0), top = [];
+    for (let i = 0; i < width; i++) top[i] = h[i] || (two && squash(next[i]) ? top[i - 1] : '') || '';
+    const cols = (w, sub) => top.flatMap((x, i) => x === w && (!sub || squash(next[i]) === sub) ? [i] : []), one = w => top.indexOf(w);
+    /** 합계 칸이 있으면 그 값, 없으면 양품·불량을 더함. 숫자가 하나도 없으면 null */
+    const sum = (r, w) => { const all = two && cols(w, '합계').length ? cols(w, '합계') : cols(w), v = all.map(i => cellNum(r[i])).filter(x => x != null); return v.length ? v.reduce((a, b) => a + b, 0) : null; };
+    const text = (r, i) => i < 0 ? '' : cellText(r[i]), who = h.findIndex(x => ['업체명', '고객사명', '고객사', '화주', '화주명'].includes(x)), where = h.findIndex(x => ['센터명', '센터', '창고명'].includes(x)), bad = two ? cols('당일재고', '불량')[0] : undefined;
+    const rows = s.rows.slice(at + (two ? 2 : 1)).filter(r => !r.some(c => TOTAL.test(squash(c)))).map(r => ({ customer: text(r, who), center: text(r, where), item_code: text(r, code), item: text(r, item), prev: sum(r, '전일재고'), in: sum(r, '입고') || 0, back: sum(r, '반품') || 0, out: sum(r, '출고') || 0, adjust: one('조정') < 0 ? 0 : sum(r, '조정') || 0, move: one('이동') < 0 ? 0 : sum(r, '이동') || 0, bad: bad == null ? 0 : cellNum(r[bad]) || 0, stock: sum(r, '당일재고') })).filter(x => (x.item_code || x.item) && x.stock != null);
+    if (rows.length) return { from: s.name, rows };
+  }
+  return null;
+}
+
 /* ---------- 양식 저장·적용: 열 번호가 아니라 머리글 글자로 기억 (열이 하나 늘어도 찾게). 같은 머리글이 여럿이면 #순서 ---------- */
 const headKeys = row => { const n = {}; return (row || []).map(h => { const s = squash(h); if (!s) return ''; n[s] = (n[s] || 0) + 1; return n[s] > 1 ? `${s}#${n[s]}` : s; }); };
 /** 머리글로 찾은 열인데 직원이 [없음]으로 둔 칸. 양식에 적어 두어야 다음에 저절로 채우지 않음 */

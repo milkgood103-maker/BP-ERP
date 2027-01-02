@@ -1,3 +1,4 @@
+import { compareStock } from '../www/assets/js/stock-check.js';
 import * as I from '../www/assets/js/settle-import.js';
 // 실행: node tests/carrier-import.test.mjs  (업체·금액·운송장번호는 모두 지어낸 값)
 import * as C from '../www/assets/js/carrier-import.js';
@@ -152,6 +153,13 @@ check('입출고비: 고객명은 납품받는 곳, 고객사는 화주', I.gues
   check('금액만 빈 입출고는 남기고 계약 단가로', u.rows.map(r => [r.qty, r.amount, r.no_amount]), [[10, 500, undefined], [4, undefined, 1]]);
   const e = I.extract(I.setSection({ name: '운송', rows: [['일자', '상차지', '하차지', '금액'], ['2026-12-01', '가', '나', 100], ['', '', '', 200], ['2026-12-02', '가', '나', '']] }, 'transport'));
   check('운송비도 읽지 않은 줄을 알림', [e.rows.length, e.skipped], [1, [{ line: 3, why: 'name' }, { line: 4, why: 'money' }]]);
+  // 일별재고현황으로 검증 (2027-01-02 사용자)
+  const sb = I.stockStatus([{ name: '일별재고현황', rows: [['순번', '업체명', '센터명', '품목코드', '품목명', '전일재고', '', '입고', '반품', '', '출고', '조정', '이동', '당일재고', '', ''], ['', '', '', '', '', '양품', '불량', '', '정상', '불량', '', '', '', '양품', '불량', '합계'],
+    [1, '가상', '가', 'A1', '상자', 10, 0, 5, 0, 0, 3, 0, 0, 12, 0, 12], [2, '가상', '가', 'A2', '봉투', 4, 1, 0, 2, 0, 0, '-1', 0, 5, 1, 6], [3, '가상', '가', 'A9', '컵', 0, 0, 0, 0, 0, 0, 0, 0, 7, 0, 7], ['합계', '', '', '', '', 14, 1, 5, 2, 0, 3, -1, 0, 24, 1, 25]] }]);
+  check('일별재고현황: 두 줄 머리글, 합계 칸, 합계 줄은 뺌', sb.rows.map(r => [r.item_code, r.prev, r.in, r.back, r.out, r.adjust, r.bad, r.stock]), [['A1', 10, 5, 0, 3, 0, 0, 12], ['A2', 5, 0, 2, 0, -1, 1, 6], ['A9', 0, 0, 0, 0, 0, 0, 7]]);
+  const c2 = compareStock([{ item_code: 'A1', item: '상자', open: 10, by: { '2026-12-02': [5, 3] } }, { item_code: 'A2', item: '', open: 5, by: {} }, { item_code: 'A3', item: '끈', open: 2, by: {} }, { item_code: 'A4', item: '없음', open: 0, by: {} }], sb.rows, '2026-12', 2);
+  check('계산한 재고와 파일 재고: 다른 품목이 먼저', c2.map(x => [x.item_code, x.calc, x.file, x.ok]), [['A2', 5, 6, false], ['A3', 2, null, false], ['A9', 0, 7, false], ['A1', 12, 12, true]]);
+  check('다른 까닭: 반품·조정·불량', [c2[0].item, c2[0].why], ['봉투', ['전일재고까지는 같고 이 날 달라짐', '이 날 반품 +2', '이 날 조정 -1', '파일 재고에 불량 1개 포함']]);
 }
 
 process.exit(bad ? 1 : 0);

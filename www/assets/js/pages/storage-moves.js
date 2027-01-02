@@ -3,11 +3,10 @@
 import { combo } from '../combo.js';
 import { api, can, esc, nameOptions, toast, won } from '../core.js';
 import { readBook } from '../xlsx.js';
-import { squash, stockList } from '../settle-import.js';
+import { plain, squash, stockList, stockStatus } from '../settle-import.js';
+import { compareStock, dec, num } from '../stock-check.js';
 import { fillBlanks } from './blank-fill.js';
 
-const num = v => { const t = String(v ?? '').replace(/[,\s]/g, ''); return t === '' || !Number.isFinite(Number(t)) ? null : Number(t); };
-const dec = v => v == null ? '—' : Number(v).toLocaleString('ko-KR', { maximumFractionDigits: 2 });
 const errText = e => Object.values(e.fields || {}).join(' ') || e.message;
 const plt = (stock, per) => stock > 0 ? Math.ceil(Math.round(stock / per * 1e6) / 1e6) : 0;
 
@@ -25,7 +24,7 @@ export function month(x, ym, days) {
 }
 
 export function stockCard({ box, st, finish, note }) {
-  let asked = 0, r = null, rows = [], center = '', from = '';
+  let asked = 0, r = null, rows = [], center = '', from = '', check = null; // check = 맞춰 볼 일별재고현황 { key, file, from, rows, day }
   async function load() {
     const turn = ++asked;
     box.innerHTML = '';
@@ -35,6 +34,7 @@ export function stockCard({ box, st, finish, note }) {
     if (turn !== asked) return;
     r = x; center = r.center; from = ''; rows = r.items.map(i => ({ ...i }));
     if (r.method !== 'daily' && !r.sources.length && !r.made) return; // 월말 재고 파일을 올리는 고객사
+    if (check && check.key !== `${st.ym}|${st.customer}`) check = null;
     note('입출고 자료로 계산하지 않고 재고 파일을 올릴 때');
     draw();
   }
@@ -68,6 +68,9 @@ export function stockCard({ box, st, finish, note }) {
         <td${multi() ? '' : ' class="r"'}>${multi() ? `<select class="inp sm" data-f="price" aria-label="${esc(x.item)} 계약 단가"><option value="">고르세요</option>${r.lines.map(l => `<option value="${l.price}"${Number(x.price) === l.price ? ' selected' : ''}>${won(l.price)}원${l.name ? ` · ${esc(l.name)}` : ''}</option>`).join('')}</select>` : inp('factor', x.factor, `${x.item} 청구 배수`, 1)}</td><td class="r" data-o="plt"></td></tr>`).join('')}
       <tr><td colspan="2"><b>합계</b></td>${['open', 'into', 'out', 'stock'].map(k => `<td class="r"><b data-sum="${k}"></b></td>`).join('')}<td></td><td></td><td class="r"><b data-sum="plt"></b></td></tr></tbody></table></div>
       <div><button type="button" class="btn sm" data-add-row>재고만 있는 품목 추가</button></div>
+      <div class="notice navy" style="display:block"><b>일별재고현황으로 검증</b> 전월재고 + 입고 − 출고로 계산한 재고가 창고 시스템의 재고와 맞는지 봅니다. 재고와 금액은 바뀌지 않습니다.
+        <div style="margin-top:8px"><label class="btn sm">일별재고현황 엑셀 고르기<input type="file" accept=".xlsx,.csv" data-check-file hidden></label></div></div>
+      <div data-stock-check></div>
       <div data-stock-warn></div>
       <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><button type="button" class="btn primary" data-stock-go></button><span class="sub" data-stock-need></span></div>`);
     bind(); count();
@@ -89,13 +92,55 @@ export function stockCard({ box, st, finish, note }) {
       noLine.length && `<b>계약 단가를 고르지 않은 품목 ${noLine.length}개</b>: ${list(noLine)}. 계약에 하루 단가가 ${r.lines.length}가지라 골라야 금액이 나옵니다.`,
       moved.length && `<b>${prevNo()} 정산의 월말 재고와 다른 품목 ${moved.length}개</b>: ${list(moved, i => `${name(i)} (${prevNo()} ${dec(rows[i].last)})`)}`,
     ].filter(Boolean).map(t => `<div class="notice" style="display:block;margin-bottom:8px">${t}</div>`).join('');
+    drawCheck();
     const need = [st.customer ? '' : '고객사명', st.partner || r.made ? '' : '청구 협력사명', center || !r.centers.length ? '' : '센터'].filter(Boolean), go = box.querySelector('[data-stock-go]');
     go.textContent = r.made ? '다시 계산' : `품목 ${won(rows.length)}개로 보관비 정산 만들기`;
     go.disabled = !can('settle.edit') || !!r.bad.way || !!r.bad.blank || !rows.length || blank.length > 0 || need.length > 0;
     box.querySelector('[data-stock-need]').textContent = r.bad.way ? `입고인지 출고인지 모르는 줄 ${won(r.bad.way)}건을 먼저 정해 주세요` : r.bad.blank ? `일자가 빈 줄 ${won(r.bad.blank)}건을 먼저 채워 주세요` : need.length ? `위에서 적어 주세요: ${need.join(', ')}` : blank.length ? `전월재고를 적지 않은 품목이 ${blank.length}개 있습니다. 재고가 없었으면 0을 적습니다` : '정산 금액은 계약 단가로 계산합니다';
     go.onclick = () => send(minus, lack, noLine);
   }
+  /** 파일에서 이 고객사·센터의 줄. 업체나 센터가 여럿일 때만 가름 */
+  function checkRows() {
+    const has = (a, b) => { const x = plain(a), y = plain(b); return x !== '' && y !== '' && (x.includes(y) || y.includes(x)); }, many = k => new Set(check.rows.map(x => plain(x[k])).filter(Boolean)).size > 1;
+    let list = check.rows; const say = [];
+    if (many('customer')) { list = list.filter(x => has(x.customer, st.customer)); if (!list.length) say.push(`파일에서 ${st.customer}의 줄을 찾지 못했습니다.`); }
+    else if (list[0].customer && !has(list[0].customer, st.customer)) say.push(`파일의 업체명은 ${list[0].customer}입니다. ${st.customer} 파일이 맞는지 확인해 주세요.`);
+    if (many('center')) { const mine = list.filter(x => has(x.center, center)); if (mine.length) list = mine; else if (list.length) say.push('파일에 센터가 여럿인데 고른 센터의 줄이 없어 모든 센터를 더했습니다.'); }
+    return { list, say };
+  }
+  const checked = () => check ? compareStock(rows, checkRows().list, st.ym, check.day) : [];
+  function drawCheck() {
+    const el = box.querySelector('[data-stock-check]');
+    if (!check) { el.innerHTML = ''; return; }
+    const { list, say } = checkRows(), at = day => compareStock(rows, list, st.ym, day), all = at(check.day), good = l => l.filter(x => x.ok).length, off = all.length - good(all), sum = f => all.reduce((a, x) => a + (x[f] || 0), 0);
+    // 파일에 날짜가 없어 다른 날의 파일일 수 있음
+    const best = off ? Array.from({ length: r.days }, (_, i) => i + 1).map(d => [d, good(at(d))]).reduce((a, b) => b[1] > a[1] ? b : a, [check.day, good(all)]) : null;
+    el.innerHTML = `<div style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;margin-bottom:10px"><label class="field" style="width:170px">파일의 기준일<select class="inp" data-check-day>${Array.from({ length: r.days }, (_, i) => `<option value="${i + 1}"${i + 1 === check.day ? ' selected' : ''}>${Number(st.ym.slice(5))}월 ${i + 1}일</option>`).join('')}</select></label>
+        <div><b${off ? ' style="color:var(--orange)"' : ''}>${off ? `품목 ${all.length}개 가운데 ${off}개가 다릅니다` : `품목 ${all.length}개가 모두 일치합니다`}</b><div class="sub">${esc(check.file)} · ${check.day === r.month_days ? '월말 재고로 비교했습니다. 다른 날의 파일이면 기준일을 바꿔 주세요' : '고른 기준일의 재고로 비교했습니다'} <button type="button" class="ct-link" data-check-off>검증 지우기</button></div></div></div>
+      ${say.map(t => `<div class="notice">${esc(t)}</div>`).join('')}
+      ${best && best[0] !== check.day ? `<div class="notice">${Number(st.ym.slice(5))}월 ${best[0]}일 재고로 보면 일치하는 품목이 ${good(all)}개에서 ${best[1]}개로 늘어납니다. 파일을 받은 날짜를 확인해 주세요. <button type="button" class="btn sm" data-check-best="${best[0]}">${best[0]}일로 보기</button></div>` : ''}
+      <div class="scroll-x"><table class="t ps"><thead><tr><th>품목코드</th><th>품목명</th><th class="r">계산한 재고</th><th class="r">파일 재고</th><th class="r">차이</th><th>일치 여부</th><th>확인할 것</th></tr></thead><tbody>
+      ${all.map(x => `<tr><td>${esc(x.item_code || '—')}</td><td class="wrap" style="min-width:180px">${esc(x.item || '—')}</td><td class="r">${dec(x.calc)}</td><td class="r">${dec(x.file)}</td><td class="r">${x.calc == null ? '—' : x.ok ? '0' : `<b>${x.calc - (x.file || 0) > 0 ? '+' : ''}${dec(x.calc - (x.file || 0))}</b>`}</td><td><span class="pill ${x.ok ? 'green' : 'orange'}">${x.ok ? '일치' : '불일치'}</span></td><td class="wrap sub">${esc(x.why.join(' · '))}</td></tr>`).join('')}
+      <tr><td colspan="2"><b>합계</b></td><td class="r"><b>${dec(sum('calc'))}</b></td><td class="r"><b>${dec(sum('file'))}</b></td><td class="r"><b>${dec(sum('calc') - sum('file'))}</b></td><td></td><td></td></tr></tbody></table></div>
+      <span class="sub">차이 = 계산한 재고 − 파일 재고. 파일 재고는 양품과 불량을 더한 합계입니다. 파일은 하루치라 그 앞 날의 반품·조정·이동은 보이지 않습니다.</span>`;
+    el.querySelector('[data-check-day]').onchange = e => { check.day = Number(e.target.value); count(); };
+    el.querySelector('[data-check-best]')?.addEventListener('click', e => { check.day = Number(e.target.dataset.checkBest); count(); });
+    el.querySelector('[data-check-off]').onclick = () => { check = null; count(); };
+  }
   function bind() {
+    box.querySelector('[data-check-file]').onchange = async e => {
+      const f = e.target.files[0];
+      if (!f) return;
+      try {
+        if (!/\.(xlsx|csv)$/i.test(f.name)) throw new Error('엑셀 통합 문서(.xlsx)만 읽을 수 있습니다. 엑셀에서 [다른 이름으로 저장] 후 다시 골라 주세요.');
+        const got = stockStatus(await readBook(f));
+        if (!got) throw new Error('이 파일에서 품목코드와 당일재고가 적힌 표를 찾지 못했습니다.');
+        const m = new RegExp(`${st.ym.slice(0, 4)}[-._ ]?${st.ym.slice(5)}[-._ ]?(\\d\\d)(?!\\d)`).exec(f.name), day = m ? Number(m[1]) : 0; // 파일 이름에 날짜가 있으면 그 날, 없으면 계산한 마지막 날
+        check = { key: `${st.ym}|${st.customer}`, file: f.name, ...got, day: day >= 1 && day <= r.days ? day : r.days };
+        count();
+      } catch (err) { toast(errText(err), true); }
+      e.target.value = '';
+    };
     /** 입출고비 자료를 고친 뒤 다시 읽음. 적던 전월재고·적재량은 그대로 */
     const again = async () => {
       const typed = new Map(rows.map(x => [keyOf(x), x])), added = rows.filter(x => x.added || !r.items.some(i => keyOf(i) === keyOf(x))), was = { center, from };
@@ -150,6 +195,8 @@ export function stockCard({ box, st, finish, note }) {
     const none = ['in', 'out'].filter(k => !r.sources.some(x => x[k])).map(k => `${k === 'in' ? '입고' : '출고'} 자료가 한 건도 없음`);
     if (none.length && !confirm(`${none.join(', ')}. 빠진 자료가 있으면 재고와 보관료가 틀립니다.\n이대로 계산할까요?`)) return;
     const warn = [minus.length && `재고가 음수가 되는 품목 ${minus.length}개`, lack.length && `적재량이 없는 품목 ${lack.length}개`, noLine.length && `계약 단가를 고르지 않은 품목 ${noLine.length}개`].filter(Boolean);
+    const off = checked().filter(x => !x.ok).length;
+    if (off) warn.push(`일별재고현황과 재고가 다른 품목 ${off}개`);
     if (warn.length && !confirm(`${warn.join(', ')}가 있습니다.\n이대로 ${r.made ? '다시 계산할' : '정산을 만들'}까요? 만든 뒤에도 고칠 수 있습니다.`)) return;
     const body = { ym: st.ym, customer: st.customer, partner_name: st.partner, center, ...(r.made ? { replace: r.made.id } : {}), items: rows.map(x => ({ item_code: x.item_code, item: x.item, open: x.open, per_plt: x.per_plt, ...(multi() ? { price: x.price } : { factor: x.factor }) })) };
     const go = box.querySelector('[data-stock-go]'), post = more => api('/partner-settlements/stock-moves', { method: 'POST', body: { ...body, ...more } });
