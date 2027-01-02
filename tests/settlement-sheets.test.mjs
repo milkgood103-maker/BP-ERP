@@ -107,6 +107,12 @@ check('입고비·출고비: 고른 구분대로 이름과 항목 합계', [mw.s
   check('늘 3행 뒤', many.images.slice(1).every((g, i) => g.row - 1 === ends[i] + 3), true);
   check('쪽에서 잘리지 않음', many.images.every((g, i) => { const p = cuts.findIndex(c => c >= g.row - 1); return ends[i] <= cuts[p] && ends[i] - cuts[p - 1] <= 41; }), true);
 }
+// 거래명세서 작성일: 정산월 1일 ~ 말일
+{
+  const { billSheet } = await import('../www/assets/js/settlement-sheets.js');
+  const at = ym => billSheet({ from: {}, to: '', ym, supply: 0, vat: 0, total: 0, rows: [] }).cells[11][6].v;
+  check('작성일', ['2026-12', '2027-02', '2028-02'].map(at), ['2026-12-1 ~ 2026-12-31', '2027-2-1 ~ 2027-2-28', '2028-2-1 ~ 2028-2-29']);
+}
 // 도장 (204): 등록한 업체만, 첫 쪽에만
 {
   const a = { from: { name: '가상물류(주)', ceo_name: '이가상' }, ym: '2026-12', items: Array.from({ length: 80 }, (_, i) => ({ code: `${i}`, name: '가상 품목', qty: i })) };

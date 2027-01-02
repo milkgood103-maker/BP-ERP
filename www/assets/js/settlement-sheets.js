@@ -19,12 +19,13 @@ const calc = (sh, a, fx, v, style) => { put(sh, a, v, style); const [r, c] = ref
 export const withVat = v => Math.sign(v) * Math.round(Math.abs(v) * 11 / 10);
 
 /** 거래명세서. rows = [구분, 공급가액, 합계, 비고] 7줄. linked = 같은 파일에 정산서 시트가 있으면 금액을 그 시트에서 가져옴 (양식과 같음) */
-export function billSheet({ from, to, ym, date, supply, vat, total, rows, linked }) {
+export function billSheet({ from, to, ym, supply, vat, total, rows, linked }) {
   const sh = start('거래명세서');
   put(sh, 'B5', from.name, { fit: 1 });
   for (const [a, k] of [['F5', 'name'], ['H5', 'ceo_name'], ['F6', 'address'], ['H6', 'biz_no'], ['F7', 'biz_type'], ['H7', 'biz_item']]) put(sh, a, from[k]);
   calc(sh, 'C9', '$F$27', supply); calc(sh, 'C10', 'ROUND($C$9*0.1,0)', vat); calc(sh, 'C11', '$C$9+$C$10', total);
-  put(sh, 'F9', to); put(sh, 'F10', `${ym}-01`, { date: 1 }); put(sh, 'F11', date, { date: 1 });
+  const [y, m] = ym.split('-').map(Number);
+  put(sh, 'F9', to); put(sh, 'F10', `${ym}-01`, { date: 1 }); put(sh, 'F11', `${y}-${m}-1 ~ ${y}-${m}-${new Date(y, m, 0).getDate()}`, { fit: 1 }); // 작성일은 늘 정산월 1일부터 말일까지 (2027-01-02 사용자)
   rows.forEach(([label, v, sum, note], i) => {
     const r = 16 + i, others = rows.map((_, k) => `G${16 + k}`).filter((_, k) => k !== i).join('+');
     put(sh, `B${r}`, label); put(sh, `E${r}`, 1); put(sh, `H${r}`, note, { fit: 1 });
