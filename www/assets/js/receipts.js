@@ -2,16 +2,16 @@
 // 영수증은 건마다 묶음(box) 하나. 첫 파일을 올릴 때 묶음을 만듦. 정산서 출력이 그 묶음의 사진은 정산서 뒤 쪽과 엑셀 시트로, PDF 등은 메일 첨부로 내보냄
 import { api, esc, fail, modal } from './core.js';
 import { photoBox } from './photo-box.js';
-import { photoUrl } from './supply-parts.js';
+import { photoUrl, zoom } from './supply-parts.js';
 import { receiptModal } from './supply-receipt.js';
 import { colName, unzipRaw } from './xlsx.js';
 
 /**
  * 영수증 칸. target = {extra} 추가 정산 건 | {row} 기타 정산 줄 | {} 저장 전(onBox 로 받은 번호를 저장할 때 box 로 보냄)
  */
-export function receiptBox(host, { name, box, target = {}, onBox = () => {}, lock = () => {} }) {
+export function receiptBox(host, { name, box, target = {}, onBox = () => {}, lock = () => {}, view = null, onList = null }) {
   host.classList.add('ct-files');
-  return photoBox(host, { name, at: box ? `/settlement-receipts/${box}` : null, one: '/receipt-files', title: '영수증', tip: !box && !target.extra && !target.row ? '이 건을 저장해야 영수증도 이 건에 남습니다.' : '',
+  return photoBox(host, { view, onList, name, at: box ? `/settlement-receipts/${box}` : null, one: '/receipt-files', title: '영수증', tip: !box && !target.extra && !target.row ? '이 건을 저장해야 영수증도 이 건에 남습니다.' : '',
     begin: async () => { const { id } = await api('/settlement-receipts', { method: 'POST', body: target }); onBox(id); return `/settlement-receipts/${id}`; } }, lock);
 }
 
@@ -27,12 +27,48 @@ export function receiptsModal({ name, box, target, attach = null, supply = null,
   return m;
 }
 
-async function fromSupply(host, id, shots) {
+/**
+ * 기타 정산 창 안의 영수증 검수 칸 (2027-01-02 사용자 "영수증도 검수 할 수 있게"): 적은 내용 옆에서 사진과 PDF 를 크게 보고, 붙이고, 정산서와 함께 보낼지 고름.
+ * 비품 구매 건은 붙이기 전에도 구매 사진을 볼 수 있음. state() = {box, count, attach}, count 가 null 이면 아직 못 읽음
+ */
+export function receiptPane(host, { name, box, target, attach, supply = null, lock }) {
+  let now = box, turn = 0, seen = null, bought = [];
+  host.innerHTML = `<div class="rv" data-rv></div>${supply ? '<div data-supply style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"></div>' : ''}<label class="ck"><input type="checkbox" data-attach${attach ? ' checked' : ''}> 이 영수증을 고객사 정산서와 함께 내보내기</label><div data-box></div>`;
+  const rv = host.querySelector('[data-rv]'), none = () => { turn++; seen = null; rv.innerHTML = '<span class="sub">붙인 영수증이 없습니다. 아래에서 등록하면 여기에 크게 보입니다.</span>'; };
+  const see = async (key, title, url, pdf = false) => {
+    const mine = ++turn;
+    seen = key; rv.innerHTML = '<span class="sub">불러오는 중</span>';
+    try {
+      const u = await url();
+      if (mine !== turn) return;
+      rv.innerHTML = `<span class="sub">${esc(title)}${pdf ? ` · <a href="${u}" target="_blank" rel="noopener">새 창에서 크게 보기</a>` : ' · 누르면 더 크게 보입니다'}</span>${pdf ? `<iframe src="${u}" title="${esc(title)}"></iframe>` : `<button type="button"><img src="${u}" alt="${esc(title)}"></button>`}`;
+      const b = rv.querySelector('button'); if (b) b.onclick = () => zoom(u);
+    } catch (e) { if (mine === turn) { seen = null; rv.innerHTML = `<span class="sub o">${esc(e.message)}</span>`; } }
+  };
+  const open = (p, url, list = []) => see(`r${p.id}`, p.name || `영수증 사진 ${list.filter(x => !x.name).indexOf(p) + 1}`, url, !!p.name);
+  const purchase = i => see(`b${i}`, `구매 사진 ${i + 1} (정산서에 붙이기 전)`, () => photoUrl(bought[i].id));
+  let all = [];
+  none();
+  const shots = receiptBox(host.querySelector('[data-box]'), { name, box, target, onBox: id => { now = id; }, lock, view: (p, url) => open(p, url, all),
+    onList: (list, src) => {
+      all = list;
+      if (seen && (seen[0] === 'b' ? !list.length : list.some(p => `r${p.id}` === seen))) return;
+      const p = list.find(x => !x.name) || list.find(x => /\.pdf$/i.test(x.name));
+      if (p) open(p, () => src(p.id), list); else if (bought.length) purchase(0); else none();
+    } });
+  if (supply) fromSupply(host.querySelector('[data-supply]'), supply, shots, { got: pics => { bought = pics; if (!seen && pics.length) purchase(0); }, see: purchase });
+  return { shots, stop: shots.stop, state: () => ({ box: now, count: shots.ready() ? shots.count() : null, attach: host.querySelector('[data-attach]').checked }) };
+}
+
+async function fromSupply(host, id, shots, look = null) {
   let d;
   try { d = await api(`/supplies/${id}/receipt`); } catch (e) { host.innerHTML = `<span class="sub">비품 구매의 영수증을 가져오지 못했습니다: ${esc(e.message)}</span>`; return; }
   const x = d.items.find(i => i.id === id), pics = x?.buy_photos || [];
-  host.innerHTML = `<button type="button" class="btn sm" data-pics${pics.length ? '' : ' disabled'}>구매 사진 ${pics.length}장 가져오기</button><button type="button" class="btn sm" data-simple${x?.price == null ? ' disabled' : ''}>간이 영수증 만들어 넣기</button>
+  if (!host.isConnected) return;
+  host.innerHTML = `${look ? pics.map((p, i) => `<button type="button" class="btn sm" data-look="${i}">구매 사진 ${i + 1} 보기</button>`).join('') : ''}<button type="button" class="btn sm" data-pics${pics.length ? '' : ' disabled'}>구매 사진 ${pics.length}장 가져오기</button><button type="button" class="btn sm" data-simple${x?.price == null ? ' disabled' : ''}>간이 영수증 만들어 넣기</button>
     <span class="sub">${x?.price == null ? '구매 금액이 없어 간이 영수증을 만들 수 없습니다.' : '구매 사진과 간이 영수증에는 실제 구매 금액이 보입니다. 정산 금액과 다르면 확인하고 넣어 주세요.'}</span>`;
+  host.querySelectorAll('[data-look]').forEach(b => { b.onclick = () => look.see(Number(b.dataset.look)); });
+  look?.got(pics);
   host.querySelector('[data-pics]').onclick = async e => {
     e.target.disabled = true;
     try { await shots.add(await Promise.all(pics.map(async (p, i) => { const b = await (await fetch(await photoUrl(p.id))).blob(); return new File([b], `구매사진${i + 1}.${{ 'image/png': 'png', 'image/webp': 'webp' }[b.type] || 'jpg'}`, { type: b.type }); }))); } catch (err) { fail(err); }

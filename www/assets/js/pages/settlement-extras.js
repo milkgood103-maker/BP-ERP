@@ -43,7 +43,8 @@ export function chainBox({ host, S, get, chain = [], touched = false, onChange =
   /** 고객사를 바꾸면 그 계약의 구조로. 단가까지 적었으면 업체를 바꾸지 않음 */
   const fill = () => { if (!touched || !chain.some(l => l.price)) { const c = usual(); chain = c.length > 1 ? c : [c[0] || blank(), blank()]; } draw(); };
   if (!chain.length) chain = [blank(), blank()];
-  return { sum, draw, fill, get touched() { return touched; }, levels: () => chain.map((l, tier) => ({ tier, party_name: l.name, unit_price: l.price || '' })).filter(l => l.party_name || l.unit_price) };
+  const price = (tier, v) => { chain[tier].price = v; touched = true; onChange(); draw(); };
+  return { sum, draw, fill, price, get touched() { return touched; }, levels: () => chain.map((l, tier) => ({ tier, party_name: l.name, unit_price: l.price || '' })).filter(l => l.party_name || l.unit_price) };
 }
 
 /** 영수증 단추의 글 */

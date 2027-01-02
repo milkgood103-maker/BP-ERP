@@ -39,15 +39,20 @@ async function toJpg(file, max, quality) {
  * 사진과 파일 (설치팀 12-30, 직원·거래처 12-31 사용자). 사진 10장은 줄여서 작은 그림으로, 파일 10개는 원본 그대로 이름으로 보임. 고르면 바로 저장.
  * at 이 없으면 아직 등록 전(12-31 사용자): 고른 것을 창에 들고 있다가 저장한 뒤 flush(주소)로 올림.
  * begin 이 있으면(정산 영수증) 처음 올릴 때 주소를 만들어 받고 바로 저장함. add = 밖에서 파일 넣기, count = 지금 개수
+ * view 가 있으면(기타 정산 창의 영수증 검수, 2027-01-02 사용자) 사진과 PDF 를 눌렀을 때 겹쳐 띄우지 않고 view(줄, 주소 받기)로 넘김. onList = 목록이 바뀔 때마다 부름
  * at = 목록·올리기 주소, one = 사진 하나의 주소. 올리고 지울 수 있는지(edits)는 서버가 알려 줌. 창 오른쪽에서 등록·크게 보기·전체/선택 내려받기. 사진 원본과 파일은 눌렀을 때만 받음
  */
-export function photoBox(box, { name: owner, at: path, one, tip = '', title = '사진·파일', begin = null }, lock) {
-  const me = { changed: false, busy: false, waiting: () => path ? 0 : items.length, count: () => items?.length || 0, add: files => send(files), flush, stop: () => { live = false; document.removeEventListener('paste', paste); Object.values(big).forEach(x => URL.revokeObjectURL(x)); } };
+export function photoBox(box, { name: owner, at: path, one, tip = '', title = '사진·파일', begin = null, view = null, onList = null }, lock) {
+  const me = { changed: false, busy: false, waiting: () => path ? 0 : items.length, count: () => items?.length || 0, ready: () => !!items, add: files => send(files), flush, stop: () => { live = false; document.removeEventListener('paste', paste); Object.values(big).forEach(x => URL.revokeObjectURL(x)); } };
   let live = true, items = path ? null : [], hidden = 0, edits = !path, note = '', seq = 0;
   const photos = () => items.filter(p => !p.name), docs = () => items.filter(p => p.name), put = r => { items = r.items; hidden = r.hidden; edits = r.edits; };
   const big = {};
   const picked = new Set();
-  const src = async id => big[id] ||= URL.createObjectURL(items.find(p => p.id === id)?.file || await (await api(`${one}/${id}`, { raw: true })).blob());
+  const src = async id => {
+    if (big[id]) return big[id];
+    const p = items.find(x => x.id === id), b = p?.file || await (await api(`${one}/${id}`, { raw: true })).blob();
+    return big[id] ||= URL.createObjectURL(p?.name && ext(p) === 'pdf' ? new Blob([b], { type: 'application/pdf' }) : b); // 서버는 파일을 형식 없이 줌
+  };
   /** 크게 보기. 옆 사진은 넘길 때 하나씩 받음 */
   const show = async id => {
     const b = document.createElement('div'), list = photos(), many = list.length > 1;
@@ -103,8 +108,8 @@ export function photoBox(box, { name: owner, at: path, one, tip = '', title = '�
       ${items && !n ? `<div class="cp-none">${title === '사진·파일' ? '등록한 사진이나 파일이' : `첨부한 ${title}${(title.charCodeAt(title.length - 1) - 0xAC00) % 28 ? '이' : '가'}`} 없습니다</div>` : ''}
       <span class="sub" role="status">${esc(note || (!items ? '불러오는 중' : edits ? `끌어다 놓거나 캡처한 화면을 Ctrl+V로 붙여 넣어도 됩니다. ${path || begin ? '등록하면 바로 저장됩니다.' : '저장할 때 함께 올라갑니다.'} 파일은 PDF·엑셀·워드·한글·파워포인트, 하나에 ${MAX_MB}MB까지입니다.${tip ? ` ${tip}` : ''}` : hidden ? '파일은 등록·수정 권한이 있어야 열 수 있습니다.' : ''))}</span>`;
     if (top) box.querySelector('.cf-list')?.scrollTo(0, top);
-    box.querySelectorAll('[data-doc]').forEach(x => { x.onclick = () => get([Number(x.dataset.doc)], x); });
-    box.querySelectorAll('[data-see]').forEach(x => { x.onclick = () => show(Number(x.dataset.see)); });
+    box.querySelectorAll('[data-doc]').forEach(x => { const p = items.find(i => i.id === Number(x.dataset.doc)), see = view && ext(p) === 'pdf'; if (see) x.title = `${p.name} 보기`; x.onclick = () => see ? view(p, () => src(p.id)) : get([p.id], x); });
+    box.querySelectorAll('[data-see]').forEach(x => { const id = Number(x.dataset.see); x.onclick = () => view ? view(items.find(p => p.id === id), () => src(id)) : show(id); });
     box.querySelectorAll('[data-del]').forEach(x => { x.onclick = async () => {
       const p = items.find(i => i.id === Number(x.dataset.del));
       if (!path) { items = items.filter(i => i !== p); draw(); return; }
@@ -113,6 +118,7 @@ export function photoBox(box, { name: owner, at: path, one, tip = '', title = '�
     }; });
     const input = box.querySelector('input[type=file]');
     if (input) input.onchange = () => { const files = [...input.files]; input.value = ''; send(files); };
+    if (items) onList?.(items, src);
     if (!n || !path) return;
     const some = box.querySelector('[data-get]'), all = box.querySelector('[data-all]'), whole = box.querySelector('[data-get-all]');
     const sync = () => { some.disabled = !picked.size || me.busy; some.innerHTML = `${icon.down}선택 다운로드${picked.size ? ` (${picked.size})` : ''}`; all.checked = picked.size === n; all.indeterminate = picked.size > 0 && picked.size < n; };

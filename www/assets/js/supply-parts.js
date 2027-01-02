@@ -40,7 +40,7 @@ export async function photoUrl(id) {
   if (!cache.has(id)) cache.set(id, URL.createObjectURL(await (await api(`/supplies/photos/${id}`, { raw: true })).blob()));
   return cache.get(id);
 }
-function zoom(src) {
+export function zoom(src) {
   const box = document.createElement('div');
   box.className = 'lightbox'; box.innerHTML = `<img src="${src}" alt="사진 크게 보기">`;
   box.onclick = () => box.remove();

@@ -681,6 +681,11 @@ body.m .crew-cols, body.m .crew-cars { grid-template-columns: minmax(0, 1fr); } 
 /* 큰 창(거래처 등록, 설치팀 정보): PC 에서 스크롤 없이 한눈에, 넘쳐도 [저장]은 늘 보임 (12-30 사용자) */
 /* 센터 등록: 왼쪽 정보, 오른쪽 사진 (12-31 사용자) */
 .modal.center-pop { max-width: min(1120px, calc(100vw - 32px)); } .center-pop .cp-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.modal.etc-pop { max-width: min(1240px, calc(100vw - 32px)); } .etc-pop .mf { position: sticky; bottom: 0; z-index: 3; background: #fff; border-top: 1px solid var(--line); }
+.etc-two { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 20px; align-items: start; } .etc-form { display: flex; flex-direction: column; gap: 14px; min-width: 0; } .etc-rc, .etc-rc > [data-rc] { display: grid; gap: 10px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.etc-from { border: 1px solid var(--line); border-radius: 10px; background: #F8FAFC; padding: 10px 14px; font-size: 13px; line-height: 1.6; }
+.rv { border: 1px solid var(--line); border-radius: 10px; background: #F8FAFC; padding: 10px; display: grid; gap: 8px; min-height: 120px; align-content: center; justify-items: center; text-align: center; } .rv iframe { width: 100%; height: 46vh; border: 0; background: #fff; } .rv button { padding: 0; border: 0; background: none; cursor: zoom-in; max-width: 100%; } .rv img { max-width: 100%; max-height: 46vh; display: block; }
+@media (max-width: 900px) { .etc-two { grid-template-columns: minmax(0, 1fr); } }
 .modal.big-pop { max-width: min(1480px, calc(100vw - 32px)); } .modal.big-pop .mf { position: sticky; bottom: 0; z-index: 3; background: #fff; border-top: 1px solid var(--line); padding: 12px 20px; }
 .big-pop #partner-form { display: flex; flex-direction: column; gap: 14px; } .big-pop textarea.inp { height: auto; min-height: 40px; padding-top: 9px; }
 .grid.g4 { grid-template-columns: repeat(4, minmax(0, 1fr)); align-items: start; } .g4 > .s2 { grid-column: span 2; } .g4 > .s4 { grid-column: 1 / -1; }

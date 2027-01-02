@@ -96,7 +96,7 @@ final class EtcEntry
 
     /**
      * 비품 구매에서 이 고객사에 청구할 건 (2027-01-02 사용자 "비품구매도 가져올수 있게 해줘"). 구매한 달 기준이고 금액 = 물건값 + 배송비. 다른 정산에 넣은 건은 used 로 알림. 비품 금액을 볼 수 없으면 null
-     * @return array<array{id:int,on:string,text:string,center:?string,amount:?int,used:?array}>|null
+     * @return array<array{id:int,on:string,text:string,name:string,qty:?int,center:?string,price:?int,shipping:int,amount:?int,used:?array}>|null
      */
     private static function supplies(string $ym, string $customer, int $own): ?array
     {
@@ -108,7 +108,7 @@ final class EtcEntry
         foreach (Charges::supplyRows($ym) as $r) {
             if (Calc::plain($r['customer']) === Calc::plain($customer)) {
                 $u = $used[$r['id']] ?? null;
-                $out[] = ['id' => (int)$r['id'], 'on' => $r['bought_on'], 'text' => $r['item'] . ($r['buy_qty'] === null ? '' : " {$r['buy_qty']}개"), 'center' => $r['center'], 'amount' => $r['price'] === null ? null : (int)$r['price'] + (int)$r['shipping'],
+                $out[] = ['id' => (int)$r['id'], 'on' => $r['bought_on'], 'text' => $r['item'] . ($r['buy_qty'] === null ? '' : " {$r['buy_qty']}개"), 'name' => $r['item'], 'qty' => $r['buy_qty'] === null ? null : (int)$r['buy_qty'], 'center' => $r['center'], 'price' => $r['price'] === null ? null : (int)$r['price'], 'shipping' => (int)$r['shipping'], 'amount' => $r['price'] === null ? null : (int)$r['price'] + (int)$r['shipping'],
                     'used' => $u && $u['id'] !== $own ? $u : null];
             }
         }
