@@ -1,5 +1,6 @@
 // 정산관리 > 매칭 관리 (12-23 사용자: 품목매칭·등록구분·배송구분이 매칭된 것을 확인하고 싶다)
 // 고객사 전체의 연결을 한 화면에서 보고 고침. 확정한 정산의 금액은 바뀌지 않음
+import { choiceText } from '../choice-text.js';
 import { editWords } from '../settle-words.js';
 import { api, can, esc, fail, modal, options, toast, won } from '../core.js';
 
@@ -106,7 +107,7 @@ export async function render(page) {
     const rate = x.kind === 'delivery', names = choicesOf(x), n = {}, now = x.state === 'saved' ? x.target : '';
     names.forEach(k => { n[shortName(k, x.customer)] = (n[shortName(k, x.customer)] || 0) + 1; });
     const m = modal(rate ? '청구율 매칭' : x.pallet ? '보관비 매칭' : '품목 단가 매칭', `<div class="grid" style="grid-template-columns:1fr"><div class="sub">${esc(x.customer)}${rate ? '' : ` · ${esc(r.sections[x.section])}`}</div>
-      <label class="field">${esc(x.src)}<select class="inp" data-k>${options(names.map(k => ({ id: k, name: n[shortName(k, x.customer)] > 1 ? k : shortName(k, x.customer) })), now, { empty: '자동으로 찾기' })}</select></label>
+      <label class="field">${esc(x.src)}<select class="inp" data-k>${options(names.map(k => ({ id: k, name: choiceText(n[shortName(k, x.customer)] > 1 ? k : shortName(k, x.customer), r.choice_info?.[`${x.customer}|${x.section}`]?.[k]) })), now, { empty: '자동으로 찾기' })}</select></label>
       ${palletKeys(x).map(k => `<label class="field">${PALLET[k][0]} (${PALLET[k][1]})${palletInput(x, k, 'data-p')}</label>`).join('')}
       <span class="sub">같은 표기의 모든 주문과 다음 달 정산에 적용됩니다. ${x.drafts ? `확인 중인 정산 ${won(x.drafts)}건은 바로 다시 계산되고, ` : ''}확정한 정산의 금액은 바뀌지 않습니다.</span></div>`, { footer: '<button type="button" class="btn" data-close>취소</button><button type="button" class="btn primary" data-ok>저장</button>' });
     const ok = m.el.querySelector('[data-ok]');

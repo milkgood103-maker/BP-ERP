@@ -325,7 +325,7 @@ class SettlementController
         }
         unset($x);
         $r = self::hideSides($r);
-        $short = $rates = $extras = $extraShort = [];
+        $short = $rates = $extraShort = [];
         foreach ($contracts = self::contracts(array_values(array_unique(array_column($r['rows'], 'customer')))) as $list) {
             foreach (['install', 'parcel'] as $sec) {
                 foreach (array_merge(...array_map(fn($c) => $c['items'][$sec] ?? [], $list)) as $it) {
@@ -344,17 +344,13 @@ class SettlementController
                 $rates[$customer][Calc::label('delivery', $it['data'])] ??= Calc::prices('delivery', $it)[0][1];
             }
         }
-        foreach ($contracts as $customer => $list) { // 추가비 매칭에서 고를 항목의 고객사 금액. 숫자가 아니면 실비
+        foreach ($contracts as $list) {
             foreach (array_merge(...array_map(fn($c) => $c['items']['extra'] ?? [], $list)) as $it) {
-                $extras[$customer][Calc::label('extra', $it['data'])] ??= Calc::extraPrice($it);
                 $extraShort[Calc::label('extra', $it['data'])] = Calc::short('extra', $it['data']);
-            }
-            foreach (array_merge(...array_map(fn($c) => $c['items']['fee'] ?? [], $list)) as $it) {
-                $extras[$customer][Calc::feeName($it['data'])] ??= Calc::prices('parcel', $it)[0][1];
             }
         }
         $storage = in_array('storage', array_column($r['rows'], 'section'), true);
-        return self::head($s) + $r + ['short' => (object)$short, 'rates' => (object)$rates, 'extra_prices' => (object)$extras, 'extra_short' => (object)$extraShort, 'extra_kinds' => array_filter(array_map(fn($x) => Calc::base($x['section']), $r['rows']), fn($x) => $x === 'parcel') ? Calc::cats('parcel') : Calc::EXTRA_CATS, 'centers' => $storage ? CenterController::options() : [], 'sections' => self::SECTIONS, 'regions' => Calc::REGIONS];
+        return self::head($s) + $r + ['short' => (object)$short, 'rates' => (object)$rates, 'extra_short' => (object)$extraShort, 'extra_kinds' => array_filter(array_map(fn($x) => Calc::base($x['section']), $r['rows']), fn($x) => $x === 'parcel') ? Calc::cats('parcel') : Calc::EXTRA_CATS, 'centers' => $storage ? CenterController::options() : [], 'sections' => self::SECTIONS, 'regions' => Calc::REGIONS];
     }
 
     /**
@@ -1000,7 +996,17 @@ class SettlementController
             foreach ($usable as $c) {
                 foreach ([$section, 'delivery', 'extra'] as $sec) {
                     if ($sec !== 'delivery' || $section === 'install') {
-                        $choices["$customer|" . ($sec === $section ? $raw : $sec)][$c['id']] ??= array_merge($sec === 'extra' && $section === 'parcel' ? array_map(fn($it) => Calc::feeName($it['data']), $c['items']['fee'] ?? []) : [], array_map(fn($it) => Calc::baseLabel($sec, $it['data']), array_filter($c['items'][$sec] ?? [], fn($it) => $sec !== 'handling' || !Calc::isWork($it['data']))));
+                        if (!isset($choices[$at = "$customer|" . ($sec === $section ? $raw : $sec)][$c['id']])) {
+                            foreach ($sec === 'extra' && $section === 'parcel' ? $c['items']['fee'] ?? [] : [] as $it) {
+                                $facts[$at][Calc::feeName($it['data'])][] = $it + ['fee' => true];
+                            }
+                            foreach ($c['items'][$sec] ?? [] as $it) {
+                                if ($sec !== 'handling' || !Calc::isWork($it['data'])) {
+                                    $facts[$at][Calc::baseLabel($sec, $it['data'])][] = $it;
+                                }
+                            }
+                        }
+                        $choices[$at][$c['id']] ??= array_merge($sec === 'extra' && $section === 'parcel' ? array_map(fn($it) => Calc::feeName($it['data']), $c['items']['fee'] ?? []) : [], array_map(fn($it) => Calc::baseLabel($sec, $it['data']), array_filter($c['items'][$sec] ?? [], fn($it) => $sec !== 'handling' || !Calc::isWork($it['data']))));
                     }
                 }
             }
@@ -1027,7 +1033,21 @@ class SettlementController
         foreach ($unmapped ?? [] as $src => $list) { // 구글 시트로 만든 정산: 정산등급을 정하지 않은 품목의 추천
             $suggest[$src] = SheetSource::suggest($list, $lines[$src]);
         }
-        return ['rows' => $out, 'suggest' => $suggest, 'summary' => self::summary($out), 'vat' => ['on' => $vat, 'can' => $vatInfo['can']], 'by_type' => array_keys($byType ?? []), 'kinds' => (object)$kinds, 'choices' => array_map(fn($by) => array_values(array_unique(array_filter(array_merge(...array_values($by)), 'strlen'))), $choices)];
+        return ['rows' => $out, 'suggest' => $suggest, 'summary' => self::summary($out), 'vat' => ['on' => $vat, 'can' => $vatInfo['can']], 'by_type' => array_keys($byType ?? []), 'kinds' => (object)$kinds, 'choice_info' => self::choiceInfo($facts ?? []), 'choices' => array_map(fn($by) => array_values(array_unique(array_filter(array_merge(...array_values($by)), 'strlen'))), $choices)];
+    }
+
+    /** 고르는 목록에 이름과 함께 보일 단가·비고. 단가는 매출 금액을 보는 직원에게만 @param array<string,array<string,array>> $facts [고객사|구분][항목 이름] => 계약 줄들 */
+    public static function choiceInfo(array $facts): object
+    {
+        $price = in_array('sell', CarrierBillController::sides(), true);
+        foreach ($facts as $at => $list) {
+            $section = Calc::base(substr($at, strrpos($at, '|') + 1));
+            foreach ($list as $label => $items) {
+                $list[$label] = Calc::choiceInfo($section, $items, $price);
+            }
+            $facts[$at] = (object)$list;
+        }
+        return (object)$facts;
     }
 
     /** 계약 단가가 나오지 않는 까닭과 고칠 계약 (12-22 사용자 "계약단가도 안나오고"). 단가가 나왔으면 null @return array{0:string,1:?int}|null */

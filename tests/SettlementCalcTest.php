@@ -419,5 +419,12 @@ $sv = fn($center, $per, $code = 'C1') => ['center_name' => $center, 'item_code' 
 check('보관 적재량 쓰기: 이름으로, 센터가 다르면 같은 값일 때만', [$hp(['item' => '상자', 'center' => '납품처'], [$sv('가', 50), $sv('나', 50)])['per_plt'] ?? 0, $hp(['item' => '상자', 'center' => '납품처'], [$sv('가', 50), $sv('나', 60)])['per_plt'] ?? 0,
     $hp(['item' => '상자', 'center' => '나'], [$sv('가', 50), $sv('나', 60)])['per_plt'] ?? 0, $hp(['item' => '상자', 'item_code' => 'C2'], [$sv('가', 50)])['per_plt'] ?? 0] == [50, 0, 60, 0]);
 
+$ci = fn(string $sec, array $ds, bool $price = true) => array_values(Calc::choiceInfo($sec, array_map(fn($d) => ['data' => $d], $ds), $price));
+check('고르기 목록의 단가와 비고', [$ci('storage', [['apply' => '일별기준', 'price' => 280, 'note' => '2단 적재 불가']]), $ci('storage', [['price' => 140], ['price' => 280]]), $ci('handling', [['per' => '파레트', 'price' => 3000]]), $ci('handling', [['price' => 12.5]]), $ci('transport', [['price' => '실비']]),
+    $ci('delivery', [['pct' => 50]]), $ci('install', [['metro' => 30000, 'local' => 40000], ['metro' => 35000]]), $ci('parcel', [['fee' => 2164, 'work' => 300]]), $ci('extra', [['price' => 5000]]), $ci('storage', [['price' => null]])]
+    == [['280원', '2단 적재 불가'], ['140원 / 280원', ''], ['3,000원/파레트', ''], ['12.5원', ''], ['실비', ''], ['50%', ''], ['수도권 30,000원 / 35,000원 · 지방권 40,000원', ''], ['2,464원', ''], ['5,000원', ''], ['', '']]);
+check('단가 권한이 없으면 단가와 금액을 적은 비고를 뺌, 이름에 있는 비고는 되풀이 안 함', [$ci('storage', [['price' => 280, 'note' => '2단 적재 불가']], false), $ci('storage', [['price' => 280, 'note' => '협의 300원']], false), $ci('storage', [['apply' => '일별 기준 2단 적재 불가', 'price' => 280, 'note' => '2단적재불가']])]
+    == [['', '2단 적재 불가'], ['', ''], ['280원', '']]);
+
 echo $fail ? "실패 $fail\n" : "모두 통과\n";
 exit($fail ? 1 : 0);

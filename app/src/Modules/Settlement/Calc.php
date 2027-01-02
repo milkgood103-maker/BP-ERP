@@ -795,6 +795,38 @@ class Calc
         return [['', self::price($item, $section === 'delivery' ? ['pct'] : self::UNIT[$section], 0)]];
     }
 
+    /**
+     * 계약 단가 항목을 고르는 목록에서 이름 옆에 보일 단가와 비고 (2027-01-02 사용자 "이렇게 나오면 어떤 건지 모르겠는데"). 이름이 같은 계약 줄이 여럿이면 함께 적음
+     * @param array<int,array> $items 이름이 같은 계약 줄들. 택배비의 기타비용 줄은 fee 를 붙임
+     * @param bool $price 고객사 단가를 볼 수 있는 직원인지. 없으면 단가와, 금액을 적은 비고를 뺌
+     * @return array{price:string,note:string}
+     */
+    public static function choiceInfo(string $section, array $items, bool $price): array
+    {
+        $by = $notes = [];
+        foreach ($items as $it) {
+            $d = $it['data'];
+            $unit = $section === 'delivery' ? '%' : '원' . ($section === 'handling' && self::moveUnit($d) !== '수량' ? '/' . self::moveUnit($d) : '');
+            foreach ($section === 'extra' && empty($it['fee']) ? [['', self::extraPrice($it)]] : self::prices($section === 'extra' ? 'parcel' : $section, $it) as [$name, $v]) {
+                if ($v !== null) {
+                    $by[$name][$v === 'real' ? '실비' : rtrim(rtrim(number_format((float)$v, 2), '0'), '.') . $unit] = $v === 'real' ? INF : (float)$v;
+                }
+            }
+            $note = trim((string)preg_replace('/\s+/u', ' ', (string)($d['note'] ?? '')));
+            if ($note !== '' && !str_contains(self::squash(self::baseLabel($section, $d)), self::squash($note)) && ($price || !preg_match('/\d\s*(원|%)|\d,\d{3}/u', $note))) {
+                $notes[$note] = true;
+            }
+        }
+        $out = [];
+        foreach ($price ? $by : [] as $name => $list) {
+            asort($list);
+            $list = array_keys($list);
+            $out[] = trim("$name " . (count($list) > 3 ? "$list[0] ~ " . end($list) : implode(' / ', $list)));
+        }
+        $note = implode(', ', array_keys($notes));
+        return ['price' => implode(' · ', $out), 'note' => mb_strlen($note) > 40 ? mb_substr($note, 0, 40) . '…' : $note];
+    }
+
     /** 품목 단가를 찾아야 하는 줄인지. 추가비만 적힌 줄은 아님 */
     public static function priced(array $row): bool
     {

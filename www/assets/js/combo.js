@@ -32,7 +32,7 @@ const made = new WeakMap();
 const live = new WeakMap(); // 적는 칸 → { settle, sel }
 let told = 0;
 const tell = (name, where = '') => { if (Date.now() - told < 600) return; told = Date.now(); toast(`${where ? where + ': ' : ''}"${name}"은(는) 등록된 ${/고객사/.test(where) ? '고객사가' : '이름이'} 아닙니다. 목록에서 고르거나 칸을 비워 주세요.`, true); };
-const plain = s => String(s ?? '').replace(/\(주\)|㈜|주식회사|\s+/g, '').toLowerCase();
+const plain = s => String(s ?? '').replace(/\(주\)|㈜|주식회사|\s+/g, '').replace(/(\d),(?=\d{3})/g, '$1').toLowerCase(); // 1,564 는 1564 로 적어도 찾음
 
 /* ---------- 맞지 않는 이름 표시와 [거래처 등록] ---------- */
 let register = null;
@@ -185,7 +185,7 @@ export function combo(sel, opt = {}) {
   const words = el => { const w = el.value ? [o.extra(el)].flat().map(x => String(x ?? '')) : ['']; return { more: w[0], hay: w.join('|') }; };
   const clean = () => clear(text);
   const current = () => sel.options[sel.selectedIndex];
-  const show = () => { clean(); const c = current(); text.value = c && c.value ? c.textContent.trim() : ''; const e = c && !c.value ? c.textContent.trim() : ''; text.placeholder = e && (sel.disabled || !/^(선택|고르기|골라 주세요|고르세요)$/.test(e)) ? e : sel.disabled ? '' : o.placeholder; };
+  const show = () => { clean(); const c = current(); text.value = text.title = c && c.value ? c.textContent.trim() : ''; const e = c && !c.value ? c.textContent.trim() : ''; text.placeholder = e && (sel.disabled || !/^(선택|고르기|골라 주세요|고르세요)$/.test(e)) ? e : sel.disabled ? '' : o.placeholder; };
   const sync = () => { text.disabled = sel.disabled; if (document.activeElement !== text && !text.dataset.miss) show(); };
 
   // 코드에서 sel.value = ... 로 바꿔도 칸 글자가 따라오게

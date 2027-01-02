@@ -49,11 +49,12 @@ class MapController
             $section = $f['kind'] === 'delivery' ? 'delivery' : Calc::base($f['section']);
             $usable = SettlementController::usable($contracts[$f['customer']] ?? [], $f['kind'] === 'delivery' ? 'install' : $section, $f['date']);
             foreach ($usable as $c) {
-                foreach ($c['items'][$section] ?? [] as $it) {
+                foreach ($c['items'][$section] ?? [] as $n => $it) {
                     $data = Calc::splits($section) ? array_diff_key($it['data'], Calc::SPLITS) : $it['data'];
                     $label = $f['kind'] === 'delivery' ? Calc::label($section, $data) : Calc::baseLabel($section, $data);
                     if ($label !== '') {
-                        $choices["{$f['customer']}|{$f['section']}"][$label] = true;
+                        $choices[$at = "{$f['customer']}|{$f['section']}"][$label] = true;
+                        $facts[$at][$label]["{$c['id']}-$n"] = $it;
                         $short[$label] = Calc::splits($section) ? $label : Calc::short($section, $data);
                     }
                 }
@@ -64,7 +65,7 @@ class MapController
             $items[] = self::resolve($f, $section, $usable, $saved[$f['map']] ?? $saved[$f['old'] ?? ''] ?? null, $pallets[$f['customer']] ?? []);
         }
         usort($items, fn($a, $b) => [$a['customer'], $a['section'], $a['src'], $a['data']->item_code ?? ''] <=> [$b['customer'], $b['section'], $b['src'], $b['data']->item_code ?? '']);
-        return ['items' => $items, 'choices' => (object)array_map('array_keys', $choices), 'short' => (object)$short, 'names' => (object)($names ?? []), 'sections' => SettlementController::SECTIONS, 'since' => $since];
+        return ['items' => $items, 'choices' => (object)array_map('array_keys', $choices), 'choice_info' => SettlementController::choiceInfo($facts ?? []), 'short' => (object)$short, 'names' => (object)($names ?? []), 'sections' => SettlementController::SECTIONS, 'since' => $since];
     }
 
     /** 이어 주기·바꾸기. target 이 빈칸이면 이어 둔 것을 지우고 자동으로 찾음 {kind, customer, section, src, target} */
