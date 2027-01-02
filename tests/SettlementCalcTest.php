@@ -372,5 +372,17 @@ check('월말재고 계약은 일자별 파일이어도 월말 재고로', array
 $sides = fn(array $n, array $o) => array_values(\App\Modules\Profit\ProfitController::sides($n, array_flip($o)));
 check('하불 구조의 매출·매입 단계', [$sides(['가', '나', '다'], []), $sides(['가', '나', '다'], ['나']), $sides(['나', '라', '다'], ['나', '라']), $sides(['가', '나'], ['나'])] === [[0, 1], [1, 2], [0, 2], [1, null]]);
 
+// 2단 적재 불가처럼 단가가 이미 두 배인 계약 줄에는 파일의 2배를 또 곱하지 않음 (2027-01-02)
+$two = ['id' => 1, 'contract_name' => '계약물류', 'chains' => ['storage' => ['structure' => 'seq', 'tiers' => ['일차물류']]], 'items' => ['storage' => [
+    ['data' => ['method' => '일별 파레트', 'basis' => 'PLT', 'price' => 140], 'subs' => ['price' => [130]]],
+    ['data' => ['method' => '일별 파레트', 'basis' => 'PLT', 'apply' => '2단 적재 불가', 'price' => 280], 'subs' => ['price' => [130]]]]]];
+$row2 = ['item' => '나', 'center' => '가상센터', 'stock' => 0.0, 'per_plt' => 50, 'daily' => $days, 'no_amount' => 1.0];
+$won2 = fn(array $more, ?string $to = null) => array_column(($to === null ? Calc::row('storage', $row2 + $more, null, $two, $none) : Calc::row('storage', $row2 + $more, null, $two, fn() => $to))['levels'], 'amount');
+check('파일이 두 배로 청구한 품목은 280원 줄, 배수는 한 번만', $won2(['factor' => 2.0, 'file_factor' => 2.0, 'plt_fee' => 140.0]) == [1120, 520]);
+check('파일이 한 배로 청구한 품목은 140원 줄', $won2(['plt_fee' => 140.0]) == [560, 520]);
+$lab = array_map(fn($i) => Calc::label('storage', $two['items']['storage'][$i]['data']), [0, 1]);
+check('직접 이은 줄: 280원이면 배수를 빼고, 140원이면 배수를 곱함 (파일 단가가 없어도)', [$won2(['factor' => 2.0], $lab[1]), $won2(['factor' => 2.0], $lab[0])] == [[1120, 520], [1120, 1040]]);
+check('배수 4, 단가 두 배면 2배만', Calc::dailyTimes(['factor' => 4.0, 'plt_fee' => 140.0], ['price' => 280], []) === 2.0 && Calc::dailyTimes(['factor' => 2.0, 'plt_fee' => 140.0], ['price' => 150], []) === 2.0);
+
 echo $fail ? "실패 $fail\n" : "모두 통과\n";
 exit($fail ? 1 : 0);

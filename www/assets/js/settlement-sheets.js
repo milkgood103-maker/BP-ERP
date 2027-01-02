@@ -148,11 +148,13 @@ export function splitParts(key, list) {
  * 재고가 여러 센터면 보관비는 센터마다 한 장. 직접 추가한 항목은 마지막 장에 넣음.
  * 원래 시트 이름과 센터(source)는 협력사 이름이 들어 있을 수 있어 화면에만 보이고 문서에는 넣지 않음
  */
+const times = (v, u) => { const n = (Number(v) || 0) / u; return n === Math.round(n) ? n : Number(v) === u || !Number(v) && !u ? 1 : 0; };
 function sheetsOf(key, label, list) {
   const parts = splitParts(key, list);
   const centers = key === 'storage' && new Set(list.map(x => x.center || '')).size > 1;
   // 일별 파레트로 정산한 보관비는 양식이 다르고, 단가 칸이 시트에 하나라 단가마다 따로 (2027-01-02 사용자)
-  const daily = key === 'storage' && list.some(x => x.daily), kind = x => x.daily ? `d${x.unit}` : '';
+  const daily = key === 'storage' && list.some(x => x.daily), units = [...new Set(list.filter(x => x.daily).map(x => Number(x.unit) || 0))].sort((a, b) => a - b);
+  const kind = x => x.daily ? `d${units.find(u => times(x.unit, u))}` : ''; // 두 배 단가(2단 적재 불가)는 양식처럼 같은 시트에서 식 뒤에 2를 곱함
   const sheets = (daily ? parts.flatMap(p => groupBy(p.rows, kind).map(([, rows]) => ({ ...p, rows }))) : parts).flatMap(({ rows, carrier, source }) => (centers ? groupBy(rows, x => x.center || '') : [['', rows]])
     .map(([c, some]) => ({ rows: some, source: [parts.length > 1 && !(carrier && !source) ? source || '시트 이름 없음' : '', centers ? c || '센터 없음' : ''].filter(Boolean).join(' · ') })));
   return sheets.map((x, i) => ({ name: sheets.length > 1 ? `${label}${i + 1}` : label, ...x }));
@@ -205,7 +207,23 @@ function detail(key, sheet, list) {
     sh.heights[first + i] = 20.1;
   });
   for (const k of sums) calc(sh, `${k}2`, `SUM(${k}${first}:${k}${first + Math.max(list.length, 1) - 1})`, total[k] || 0, { fit: 1 });
-  return Object.assign(sh, { landscape: true, head: first - 1 });
+  Object.assign(sh, { landscape: true, head: first - 1 });
+  return key !== 'storage' && list.some(x => x.item_code) ? codeColumn(sh, first, list) : sh; // 보관비는 양식에 품목코드 칸이 있음
+}
+/** 품목명 앞에 품목코드 칸을 끼움 (2027-01-02 사용자). 뒤 칸을 가리키는 합친 칸과 수식도 한 칸씩 밈 */
+function codeColumn(sh, first, list) {
+  const at = sh.cells.slice(0, first).flatMap(r => r ? [r.findIndex(c => c?.v === '품목명')] : []).find(c => c > 0);
+  if (!at) return sh;
+  const move = t => t.replace(/([A-Z]+)(?=\$?\d)/g, a => { const c = ref(`${a}1`)[1]; return c >= at ? colName(c) : a; }); // colName 은 0부터라 한 칸 뒤 이름이 됨
+  sh.widths = [...sh.widths.slice(0, at - 1), 12, ...sh.widths.slice(at - 1)];
+  sh.merges = sh.merges.map(m => { const [r1, c1, r2, c2] = range(m), n = c => colName(c - 1); return `${n(c1 >= at ? c1 + 1 : c1)}${r1}:${n(c2 >= at ? c2 + 1 : c2)}${r2}`; });
+  sh.cells.forEach((row, r) => {
+    if (!row) return;
+    row.forEach(c => { if (c?.fx) c.fx = move(c.fx); });
+    const was = row[at], x = r >= first ? list[r - first]?.item_code : was?.v === '품목명' ? '품목코드' : '';
+    if (row.length > at) row.splice(at, 0, was && { v: x || '', s: { ...was.s } });
+  });
+  return sh;
 }
 
 const NUM = '_-* #,##0_-;\\-* #,##0_-;_-* \\-_-;_-@_-', FILL = { gray: 'D0CECE', yellow: 'FFF2CC', green: 'E2EFDA', light: 'F2F2F2' };
@@ -242,15 +260,15 @@ function etcSheet(sheet, list) {
 const LEAD = 3, BLOCK = 7, PER_PAGE = 3;
 function dailySheet(sheet, list) {
   const sh = { sheet, widths: [9.75, 9.63, .87], heights: [0, 20.1, 20.1, 5.1, 20.1, 5.1, 20.1, ...Array(31).fill(20.1)], merges: [], cells: Array.from({ length: 38 }, () => []), landscape: true, lead: LEAD, block: BLOCK, perPage: PER_PAGE };
-  const unit = Number(list[0].unit) || 0, ym = list[0].daily[0][0].slice(0, 7), days = new Date(Number(ym.slice(0, 4)), Number(ym.slice(5)), 0).getDate(), at = (r, c, x) => { sh.cells[r][c] = x; }, D = { f: 'm/d/yyyy', date: 1 };
+  const unit = Math.min(...list.map(x => Number(x.unit) || 0)), ym = list[0].daily[0][0].slice(0, 7), days = new Date(Number(ym.slice(0, 4)), Number(ym.slice(5)), 0).getDate(), at = (r, c, x) => { sh.cells[r][c] = x; }, D = { f: 'm/d/yyyy', date: 1 };
   at(1, 1, box('PLT임대료', 'gray')); at(1, 2, box('')); at(2, 1, box('보관료', 'gray')); at(2, 2, box(unit)); at(4, 1, box('청구합계', 'gray')); at(4, 2, box('')); at(6, 1, box('일자', 'light')); at(6, 2, box('청구합계', 'light'));
   const sum = Array(32).fill(0), heads = [], fixed = [];
   list.forEach((x, i) => {
-    const c = LEAD + 1 + i * BLOCK, L = k => colName(c + k - 1), per = Number(x.per_plt) || 0, factor = Number(x.factor) || 1, tail = factor === 1 ? '' : `*${factor}`, by = new Map(x.daily.map(d => [d[0], d]));
-    sh.widths.push(8.63, 8.63, 8.63, 8.63, 8.63, 9.25, .87);
-    [['순번', i + 1], ['품목명', x.item || x.item_code || ''], , , , ['적재량/1P당', per || '']].forEach((t, k) => { at(1, c + k, box(t[0], 'yellow')); at(2, c + k, box(t[1])); });
-    for (const k of [2, 3, 4]) { at(1, c + k, box('', 'yellow')); at(2, c + k, box('')); }
-    sh.merges.push(`${L(1)}1:${L(4)}1`, `${L(1)}2:${L(4)}2`, `${L(4)}4:${L(5)}4`);
+    const c = LEAD + 1 + i * BLOCK, L = k => colName(c + k - 1), per = Number(x.per_plt) || 0, factor = (Number(x.factor) || 1) * (times(x.unit, unit) || 1), tail = factor === 1 ? '' : `*${factor}`, by = new Map(x.daily.map(d => [d[0], d]));
+    sh.widths.push(8.63, 12.5, 8.63, 8.63, 8.63, 9.25, .87); // 둘째 칸은 품목코드가 보이게 양식보다 넓음
+    [['순번', i + 1], ['품목코드', x.item_code || ''], ['품목명', x.item || ''], , , ['적재량/1P당', per || '']].forEach((t, k) => { at(1, c + k, box(t[0], 'yellow')); at(2, c + k, box(t[1])); });
+    for (const k of [3, 4]) { at(1, c + k, box('', 'yellow')); at(2, c + k, box('')); }
+    sh.merges.push(`${L(2)}1:${L(4)}1`, `${L(2)}2:${L(4)}2`, `${L(4)}4:${L(5)}4`);
     ['합계', '', '', '청구합계', '', ''].forEach((t, k) => at(4, c + k, box(t, 'gray')));
     ['전일재고', '입고', '출고', '당일재고', 'PLT수량', '청구합계'].forEach((t, k) => at(6, c + k, box(t, 'light')));
     let total = 0, was = null;

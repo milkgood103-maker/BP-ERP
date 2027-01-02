@@ -76,5 +76,12 @@ check('단가가 다르면 시트를 나눔', detailSheets('storage', '보관비
 const et = detailSheets('etc', '기타정산', [{ manual: 1, form: '패널티', date: '2026-11-03', recipient: '홍가상', goods: '상자', qty: 2, remark: '파손', note: '비고', amount: 100, items: {} }, { manual: 1, form: '야간비', amount: -30, items: {} }, { form: '기타', item: '검수', date: '2026-11-04', qty: 1, amount: 5, items: {} }])[0];
 check('기타정산: 칸 순서', et.cells[6].slice(1, 10).map(x => x.v), [2, '2026-11-03', '패널티', '홍가상', '상자', 2, '파손', '비고', 100]);
 check('기타정산: 왼쪽 합계 = 항목별 합계, 양식에 없는 항목은 줄을 더함', [et.cells[2][9].v, et.cells[2][12].v, et.cells[14][11].v, et.cells[14][12].v, et.cells[12][12].v, et.cells[5][5].v], [75, 75, '야간비', -30, 5, '검수']);
+// 품목코드 칸 (2027-01-02 사용자)
+const code = detailSheets('install', '설치비', [{ item: '의자', item_code: 'A-1', qty: 2, rate: 1, unit: 100, extra: 30, amount: 230, items: {} }, { item: '책상', qty: 1, rate: 1, unit: 50, amount: 50, items: {} }])[0], plain = detailSheets('install', '설치비', [{ item: '의자', qty: 2, rate: 1, unit: 100, amount: 200, items: {} }])[0];
+check('설치비: 품목명 앞에 품목코드, 없는 자료는 양식 그대로', [code.cells[4].slice(15, 17).map(c => c.v), code.cells[5].slice(15, 17).map(c => c.v), code.cells[6][15].v, plain.cells[4][15].v, code.widths.length - plain.widths.length], [['품목코드', '품목명'], ['A-1', '의자'], '', '품목명', 1]);
+check('설치비: 밀린 칸의 수식', [code.cells[5][24].fx, code.cells[2][24].fx, code.cells[2][24].v, plain.cells[5][23].fx], ['U5*V5*W5+S5', 'SUM(X5:X6)', 280, 'T5*U5*V5+R5']);
+check('입출고비: 합친 칸도 밀림', detailSheets('handling', '입출고비', [{ item: '상자', item_code: 'B', qty: 1, unit: 5, amount: 5, items: {} }])[0].merges, ['B2:F2', 'B4:G4', 'H4:L4', 'M4:Q4']);
+const both = detailSheets('storage', '보관비', [dd('가', { item_code: 'C-1' }), dd('나', { unit: 280, amount: 1120 })]);
+check('일별: 품목코드 칸, 두 배 단가는 같은 시트에서 2를 곱함', [both.length, both[0].cells[1].slice(4, 7).map(c => c.v), both[0].cells[2].slice(4, 7).map(c => c.v), both[0].cells[7][16].fx, both[0].cells[4][15].v], [1, ['순번', '품목코드', '품목명'], [1, 'C-1', '가'], 'O7*($B$1+$B$2)*2', 1120]);
 console.log(bad ? `실패 ${bad}` : '모두 통과');
 process.exit(bad ? 1 : 0);

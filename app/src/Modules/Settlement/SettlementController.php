@@ -1290,7 +1290,8 @@ class SettlementController
     /**
      * 일별 파레트로 정산하는 보관비의 일자별 재고 (2027-01-02 사용자). daily = [[일자, 전일재고, 입고, 출고, 당일재고], …] 일자순.
      * 월말 재고(stock)는 마지막 날의 당일재고. factor = 파일의 청구합계가 파레트 수 × 단가의 몇 배인지 (1이면 없음)
-     * @return array{daily?:array,stock?:float,factor?:float}
+     * plt_fee = 파일의 1파레트 하루 단가, file_factor = 파일에서 읽은 배수 (품목에 저장한 배수로 바뀌어도 남김). 계약 단가 줄을 찾고 두 배를 두 번 곱하지 않는 데 씀
+     * @return array{daily?:array,stock?:float,factor?:float,plt_fee?:float,file_factor?:float}
      */
     private static function daily(array $r, string $ym, int $no): array
     {
@@ -1322,7 +1323,8 @@ class SettlementController
         ksort($out);
         $out = array_values($out);
         $factor = is_numeric($r['factor'] ?? null) ? round((float)$r['factor'], 3) : 1.0;
-        return ['daily' => $out, 'stock' => end($out)[4], 'no_amount' => 1.0] + ($factor > 0 && $factor <= 1000 && $factor != 1.0 ? ['factor' => $factor] : []);
+        return ['daily' => $out, 'stock' => end($out)[4], 'no_amount' => 1.0] + ($factor > 0 && $factor <= 1000 && $factor != 1.0 ? ['factor' => $factor, 'file_factor' => $factor] : [])
+            + (is_numeric($r['plt_fee'] ?? null) && $r['plt_fee'] > 0 && $r['plt_fee'] < 1e7 ? ['plt_fee' => round((float)$r['plt_fee'], 2)] : []);
     }
 
     private static function isPhone(string $v): bool

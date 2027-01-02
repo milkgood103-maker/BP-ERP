@@ -58,7 +58,7 @@ export async function render(page) {
   function draw() {
     const all = mine(), base = all.filter(inFilter), rows = base.filter(x => inState(x, find.state)), pallet = rows.some(x => x.pallet);
     const customers = [...new Set(all.map(x => x.customer))].sort((a, b) => a.localeCompare(b, 'ko')), sections = Object.keys(r.sections).filter(k => all.some(x => x.section === k));
-    const head = tab === 'item' ? ['고객사', '카테고리', '원자료의 품목', '계약의 단가 항목', '고객사 단가'] : ['고객사', '원자료의 주문유형', '등록구분', '원자료의 주문상태', '배송구분', '계약의 청구율 항목', '고객사 청구율'];
+    const head = tab === 'item' ? ['고객사', '카테고리', '원자료의 품목명', '계약의 단가 항목', '고객사 단가'] : ['고객사', '원자료의 주문유형', '등록구분', '원자료의 주문상태', '배송구분', '계약의 청구율 항목', '고객사 청구율'];
     page.innerHTML = `<div class="seg" role="group" aria-label="매칭 종류" style="align-self:flex-start">${Object.entries(TABS).map(([k, l]) => { const list = r.items.filter(x => x.kind === k), n = list.filter(todo).length, p = list.filter(x => x.pallet?.missing).length; return `<button type="button" data-tab="${k}" aria-pressed="${tab === k}">${l}${n ? ` <span class="tag o">매칭 필요 ${won(n)}</span>` : ''}${p ? ` <span class="tag o">적재량 필요 ${won(p)}</span>` : ''}</button>`; }).join('')}</div>
       <section class="card"><div class="card-h"><h2>${TABS[tab]}</h2><span class="sub">${tab === 'item' ? '원자료의 품목이 계약의 어느 단가로 계산되는지 보여 줍니다.' : '원자료의 주문유형은 등록구분으로, 주문상태는 배송구분으로 바꾼 뒤 계약의 청구율을 찾습니다.'} ${ymText(r.since)}부터의 정산 기준</span></div>
         <form class="ps-find" data-find role="search">

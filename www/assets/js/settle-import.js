@@ -27,10 +27,10 @@ export const FIELDS = {
   ],
   transport: [['date', '일자', ['상차일', ...DATE]], ['customer', '고객사', CUSTOMER], ['ton', '톤수', ['톤급', '톤수', '차량톤수', '차종', '차량']], ['from', '상차지', ['상차지', '출발지']], ['via', '경유지', ['경유지', '경유', '경유1', '경유지1']], ['to', '하차지', ['하차지', '도착지']], ['qty', '대수', ['대수', '회전수']], ['unit', '단가', ['단가']],
     ['amount', '금액', ['운송임', '운송비', '운임', '합계금액', '금액', '합계']], ['other', '추가비', ['추가비', '경유비', '기타비용']], ['note', '비고', NOTE]],
-  handling: [['date', '일자', ['입고일자', '입고일', '출고일', ...DATE]], REG, ['customer', '고객사', CUSTOMER], ['item', '품목', ['품목명', '품목', '상품명']], ['kind', '구분', ['구분']], ['size', '크기', ['CONT/용차크기', '용차크기', '크기', '규격', '사용기준']], ['load', '벌크·팔레트', ['벌크/팔레트', '수작업여부', '벌크', '적재기준']],
+  handling: [['date', '일자', ['입고일자', '입고일', '출고일', ...DATE]], REG, ['customer', '고객사', CUSTOMER], ['item_code', '품목코드', ['품목코드', '상품코드']], ['item', '품목명', ['품목명', '품목', '상품명']], ['kind', '구분', ['구분']], ['size', '기타', ['CONT/용차크기', '용차크기', '크기', '규격', '사용기준']], ['load', '수작업여부', ['벌크/팔레트', '수작업여부', '벌크', '적재기준']],
     ['qty', '수량', ['수량']], ['unit', '단가', ['상하차비단가', '단가']], ['amount', '금액', ['합계금액', '금액', '상하차비합계', '합계', '상하차비']], MSG, MEMO, REST],
   storage: [['center', '센터', ['센터', '센터명', '보관센터', '창고명', '물류센터']], ['date', '입고일', ['입고일', '시작일', ...DATE]], ['customer', '고객사', CUSTOMER], ['days', '추가 사용일', ['추가사용일', '사용일수', '일수']], ['qty', '평수·파렛트 수', ['사용평수', '평수', 'PLT수량', 'PLT']], ['stock', '재고 수량', ['실사수량', '재고수량', '당월재고', '양품', '수량']], ['per_plt', '1파렛트 적재량', ['적재량']], ['unit', '단가', ['창고비단가', '보관비단가', '보관단가', '단가', '임대료']], ['amount', '금액', ['창고비합계', '보관비합계', '합계금액', '금액', '합계', '창고비', '보관비']], ['item_code', '품목코드', ['품목코드', '상품코드', '코드']], ['item', '구분·품목명', ['구분', '품목명', '품목', '센터', '코드명']], ['note', '비고', NOTE]],
-  parcel: [['date', '일자', ['집하일', '발송일', ...DATE]], REG, ['customer', '고객사', CUSTOMER], ['order_no', '운송장번호', ['운송장번호', '송장번호', '주문번호']], ['recipient', '받는 분', ['수하인명', '고객명', '수취인', '받는분']], ['address', '주소', ['주소', '수하인주소']], ['item', '품목명', ['품목명', '상품명', '품목']], ['size', '세변합·운임타입', ['세변합', 'BCR합계', '운임타입']],
+  parcel: [['date', '일자', ['집하일', '발송일', ...DATE]], REG, ['customer', '고객사', CUSTOMER], ['order_no', '운송장번호', ['운송장번호', '송장번호', '주문번호']], ['recipient', '받는 분', ['수하인명', '고객명', '수취인', '받는분']], ['address', '주소', ['주소', '수하인주소']], ['item_code', '품목코드', ['품목코드', '상품코드']], ['item', '품목명', ['품목명', '상품명', '품목']], ['size', '세변합·운임타입', ['세변합', 'BCR합계', '운임타입']],
     ['qty', '수량', ['박스수량', '수량']], ['rate', '청구율', ['청구율']], ['unit', '단가', ['택배단가', '기본운임', '단가']], ['amount', '금액', ['택배비합계', '운임합계', '운임료', '합계금액', '금액', '합계', '운임']], ['other', '기타비용 (금액에 든 제주·도서 추가 운임)', ['기타운임계', '기타운임']], ['levy', '기타비용에서 뺄 사회적합의금', ['사회적합의금']], ['pay', '지불조건 (신용·착불)', ['지불조건', '운임지불조건', '지불방법', '지급조건', '결제조건', '결제구분', '운임구분', '신용구분', '선착불', '선착불구분']], MSG, MEMO, REST, ...SPLIT],
   etc: [['date', '일자', DATE], REG, ['customer', '고객사', CUSTOMER], ['item', '내용', ['품목', '항목', '내용', '적요', '구분'], true], ['qty', '수량', ['수량']], ['unit', '단가', ['단가']], ['amount', '금액', ['합계금액', '공급가', '금액', '합계'], true], ['note', '비고', NOTE]],
 };
@@ -215,7 +215,7 @@ function extractDaily(sheet, customer) {
     if (!daily.some(d => d.slice(1).some(Boolean))) continue; // 안 쓰는 칸, 이 달에 재고가 없던 품목
     if (!name && !b.code) { bad.push(`${sheet.name} ${colName(b.open)}열 품목명 없음`); continue; }
     const ratio = fee && plt ? Math.round(billed / (plt * fee) * 1000) / 1000 : 1;
-    rows.push({ section: 'storage', item: name, ...(b.code || sheet.codes?.[squash(name)] ? { item_code: b.code || sheet.codes[squash(name)] } : {}), ...(b.per ? { per_plt: b.per } : {}), stock: daily.at(-1)[4], daily, ...(ratio > 0 && Math.abs(ratio - 1) > .005 ? { factor: ratio } : {}), no_amount: 1, customer, sheet: sheet.name });
+    rows.push({ section: 'storage', item: name, ...(b.code || sheet.codes?.[squash(name)] ? { item_code: b.code || sheet.codes[squash(name)] } : {}), ...(b.per ? { per_plt: b.per } : {}), stock: daily.at(-1)[4], daily, ...(ratio > 0 && Math.abs(ratio - 1) > .005 ? { factor: ratio } : {}), ...(fee ? { plt_fee: fee } : {}), no_amount: 1, customer, sheet: sheet.name });
     info.billed += billed;
     for (const [d] of daily) { if (!info.first || d < info.first) info.first = d; if (d > info.last) info.last = d; }
   }

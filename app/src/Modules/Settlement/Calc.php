@@ -585,6 +585,9 @@ class Calc
         if ($section === 'transport') {
             return self::matchTrip($row, $items, $target, $eq, $exact);
         }
+        if ($section === 'storage' && ($it = self::matchDaily($row, $items, $target, $eq))) {
+            return $it;
+        }
         if ($target !== null) {
             foreach ($items as $it) {
                 if (self::baseLabel($section, $it['data']) === $target) {
@@ -635,6 +638,41 @@ class Calc
         $names = $best ? array_unique(array_map(fn($it) => self::baseLabel($section, $it['data']), self::splits($section) ? $best : [])) : [];
         $exact = $best && count($best) === 1;
         return $best && (count($best) === 1 || count($names) === 1) ? $best[0] : null; // 여러 줄이 맞으면 사람이 고름
+    }
+
+    /**
+     * 일별 파레트 보관비의 단가 줄이 둘 이상일 때(예: 2단 적재 불가 품목은 두 배 단가): 파일에서 1파레트 하루로 청구한 금액과 단가가 같은 줄 하나.
+     * 이어 둔 줄이 있으면 그 이름의 줄 가운데서만 고름. 하나로 정해지지 않으면 null (사람이 고름)
+     */
+    private static function matchDaily(array $row, array $items, ?string $target, callable $eq): ?array
+    {
+        $fee = (float)($row['plt_fee'] ?? 0) * ((float)($row['file_factor'] ?? 0) ?: 1);
+        if (empty($row['daily']) || $fee <= 0) {
+            return null;
+        }
+        $items = $target !== null ? array_filter($items, fn($it) => self::label('storage', $it['data']) === $target) : $items;
+        $mine = array_filter($items, fn($it) => $eq($it['data']['center'] ?? '', $row['center'] ?? ''));
+        $hits = array_filter($mine ?: array_filter($items, fn($it) => $target !== null || self::squash($it['data']['center'] ?? '') === ''),
+            fn($it) => self::isDaily($it['data']) && abs((float)($it['data']['price'] ?? 0) - $fee) < $fee * 0.005);
+        return count($hits) === 1 ? reset($hits) : null;
+    }
+
+    /**
+     * 일별 파레트에서 실제로 곱할 배수. 계약 단가가 이미 두 배인 줄(2단 적재 불가 280원)에 파일의 2배를 또 곱하지 않게 (2027-01-02).
+     * 기준 단가(파일의 1파레트 하루 단가, 계약의 다른 일별 단가)의 몇 배인 단가면 그만큼을 배수에서 뺌
+     */
+    public static function dailyTimes(array $row, array $item, array $items): float
+    {
+        $factor = (float)($row['factor'] ?? 0) ?: 1.0;
+        $price = (float)($item['price'] ?? 0);
+        $bases = [(float)($row['plt_fee'] ?? 0), ...array_map(fn($it) => self::isDaily($it['data']) ? (float)($it['data']['price'] ?? 0) : 0.0, array_values($items))];
+        foreach ($factor > 1 && $price > 0 ? $bases : [] as $base) {
+            $in = $base > 0 ? $price / $base : 0;
+            if ($in > 1.005 && $factor / $in > 0.995 && abs($factor / $in - round($factor / $in)) < 0.005) {
+                return round($factor / $in);
+            }
+        }
+        return $factor;
     }
 
     /**
@@ -815,7 +853,7 @@ class Calc
     {
         if (self::isDaily($item)) {
             $plt = self::dailyPlt($row['daily'] ?? [], $row['per_plt'] ?? 0);
-            return ['qty' => $plt === null ? null : round($plt * ((float)($row['factor'] ?? 0) ?: 1), 3), 'unit' => '파레트', 'plt' => $plt, 'auto' => $plt !== null];
+            return ['qty' => $plt === null ? null : round($plt * ((float)($row['times'] ?? $row['factor'] ?? 0) ?: 1), 3), 'unit' => '파레트', 'plt' => $plt, 'auto' => $plt !== null];
         }
         $text = self::squash(($item['basis'] ?? '') . ($item['apply'] ?? ''));
         $area = str_contains($text, '평');
@@ -963,11 +1001,12 @@ class Calc
                 $out['rate'] = $rates[0];
             }
             if ($it && $noClaim && $section === 'storage') {
-                $q = self::storageQty($row, $it['data']);
+                $times = self::isDaily($it['data']) ? self::dailyTimes($row, $it['data'], $items) : null;
+                $q = self::storageQty(['times' => $times] + $row, $it['data']);
                 $out['qty'] = $row['qty'] = $q['qty'];
                 $out['qty_unit'] = $q['unit'];
                 $out['pallet'] = ['plt' => $q['plt'], 'per_plt' => $row['per_plt'] ?? null, 'area' => $row['area'] ?? null, 'contract_area' => $it['data']['area'] ?? null, 'auto' => $q['auto']]
-                    + (self::isDaily($it['data']) ? ['daily' => true, 'factor' => $row['factor'] ?? null] : []);
+                    + (self::isDaily($it['data']) ? ['daily' => true, 'factor' => $row['factor'] ?? null, 'times' => $times] : []);
                 if (self::isDaily($it['data']) && empty($row['daily'])) { // 월말 재고만 있는 파일로는 일별로 계산할 수 없음
                     $out['issues'][] = 'daily';
                 } elseif ($row['qty'] === null || (isset($row['stock']) && !$q['auto'])) { // 재고가 있는데 적재 기준이 없으면 적힌 수량이 있어도 확인
