@@ -32,8 +32,8 @@ export const FIELDS = {
   ],
   transport: [['date', '일자', ['상차일', ...DATE]], ['customer', '고객사명', CUSTOMER], ['ton', '톤수', ['톤급', '톤수', '차량톤수', '차종', '차량']], ['from', '상차지', ['상차지', '출발지']], ['via', '경유지', ['경유지', '경유', '경유1', '경유지1']], ['to', '하차지', ['하차지', '도착지']], ['qty', '대수', ['대수', '회전수']], ['unit', '단가', ['단가']],
     ['amount', '금액', ['운송임', '운송비', '운임', '합계금액', '금액', '합계']], ['other', '추가비', ['추가비', '경유비', '기타비용']], ['note', '비고', NOTE]],
-  handling: [['date', '일자', ['입고일자', '입고일', '출고일', ...DATE, '입고예정일', '입고예정일자']], ['reg_date', '등록일·주문수집일', ['주문수집일', '주문수집일자', ...REG[2]]], ['fix_date', '확정일', ['확정일', '확정일자', '출고확정일']], ['order_no', '주문번호·오더번호', ['오더번호', '주문번호', '고객사주문번호', '출고번호']],
-    ['recipient', '고객명', ['고객명', '수화주명', '수하인명', '수취인', '받는분']], ['item_code', '품목코드', ['품목코드', '상품코드']], ['item', '품목명', ['품목명', '품목', '상품명', '제품명', '품명', '자재명']], ['kind', '구분', ['구분']], ['size', '기타', ['CONT/용차크기', '용차크기', '크기', '규격', '사용기준']], ['load', '수작업여부', ['벌크/팔레트', '수작업여부', '벌크', '적재기준']],
+  handling: [['date', '일자', ['입고일자', '입고일', '출고일', ...DATE, '입고예정일', '입고예정일자']], ['reg_date', '등록일·주문수집일', ['주문수집일', '주문수집일자', ...REG[2]]], ['fix_date', '확정일', ['확정일', '확정일자', '출고확정일']], ['order_no', '주문번호', ['주문번호', '고객사주문번호', '출고번호']], ['order_no2', '오더번호', ['오더번호', 'AL오더']],
+    ['recipient', '고객명', ['고객명', '수화주명', '수하인명', '수취인', '받는분']], ['item_code', '품목코드', ['품목코드', '상품코드']], ['item', '품목명', ['품목명', '품목', '상품명', '제품명', '품명', '자재명']], ['kind', '구분', ['구분']], ['reg_kind', '등록구분', ['등록구분']], ['ship_kind', '배송구분', ['배송구분']], ['size', '기타', ['CONT/용차크기', '용차크기', '크기', '규격', '사용기준']], ['load', '수작업여부', ['벌크/팔레트', '수작업여부', '벌크', '적재기준']],
     ['center', '센터·납품처', ['센터명', '센터', '납품처', '물류센터', '지점', '지점명', '입고점']], ['type', '내역 (쿠팡-밀크런 등)', ['내역', '출고내역', '출고처구분']], ['qty', '수량', ['수량', '주문수량']], ['plt', 'PLT 수량', ['PLT수량', '파렛트수량', '파레트수량', '팔레트수량']], ['per_plt', '1파렛트 적재량', ['적재량']], ['ea', '단위', ['단위']],
     ['unit', '단가', ['상하차비단가', '단가']], ['amount', '금액', ['합계금액', '금액', '상하차비합계', '합계', '상하차비']], ['msg', '배송메세지·요구사항', ['요구사항', '고객요구사항', ...MSG[2]]], MEMO, REST,
     ...ORDER,
@@ -273,7 +273,7 @@ export function fillMerged(s) {
 }
 
 /** 주문을 가르는 칸과, 이어진 줄에 위 줄 값을 채울 칸. 수량·금액·품목·비고는 채우지 않음 */
-const WHO = ['date', 'reg_date', 'fix_date', 'order_no', 'recipient', 'phone', 'address', 'center'], FILL = [...WHO, 'kind', 'type', 'mall', 'status', 'ship_by', 'driver', 'msg', 'memo'];
+const WHO = ['date', 'reg_date', 'fix_date', 'order_no', 'order_no2', 'recipient', 'phone', 'address', 'center'], FILL = [...WHO, 'kind', 'reg_kind', 'ship_kind', 'type', 'mall', 'status', 'ship_by', 'driver', 'msg', 'memo'];
 /**
  * 한 주문에 품목이 여러 줄이면 둘째 줄부터 주문 칸이 비어 있음 (2027-01-02 사용자). 일자·주문번호·수취인·연락처·주소·센터처럼 주문을 가르는 칸이 모두 비고
  * 품목과 수량만 있으면 바로 위 주문에 이어진 줄로 보고 빈칸을 채움. 그중 하나라도 적혀 있으면 새 주문이라 요구사항 등이 비어 있어도 그대로 둠.
@@ -320,7 +320,7 @@ export function guessMove(s) {
 }
 /** 같은 입출고가 두 시트에 들어 있는지: 적은 쪽 줄의 80% 이상이 일자·품목·수량까지 같음 [[시트, 시트, 같은 줄 수], …] */
 export function sameMoves(parts) {
-  const list = parts.filter(p => p.s.section === 'handling' && p.rows.length).map(p => { const n = {}; for (const r of p.rows) { const k = [r.date, squash(r.item || r.item_code), r.qty, r.inout || '', squash(r.center), r.order_no || ''].join('|'); n[k] = (n[k] || 0) + 1; } return { name: p.s.name, size: p.rows.length, n }; }), out = [];
+  const list = parts.filter(p => p.s.section === 'handling' && p.rows.length).map(p => { const n = {}; for (const r of p.rows) { const k = [r.date, squash(r.item || r.item_code), r.qty, r.inout || '', squash(r.center), r.order_no || '', r.order_no2 || ''].join('|'); n[k] = (n[k] || 0) + 1; } return { name: p.s.name, size: p.rows.length, n }; }), out = [];
   list.forEach((a, i) => list.slice(i + 1).forEach(b => { const same = Object.entries(a.n).reduce((t, [k, v]) => t + Math.min(v, b.n[k] || 0), 0); if (same >= Math.min(a.size, b.size) * .8) out.push([a.name, b.name, same]); }));
   return out;
 }
@@ -398,7 +398,7 @@ export function toConfig(sheets) {
   return { sheets: sheets.filter(s => s.section).map(s => {
     if (s.daily) return { name: s.name, section: s.section, cols: {}, daily: 1 };
     const heads = headKeys(s.rows[s.header]);
-    return { name: s.name, section: s.section, cols: Object.fromEntries(Object.entries(s.cols).filter(([, i]) => heads[i]).map(([k, i]) => [k, heads[i]])), ...offKeys(s), ...(s.move ? { move: s.move } : {}), ...(s.move === 'both' && heads[s.move_col] ? { move_col: heads[s.move_col], move_map: s.move_map || {} } : {}) };
+    return { name: s.name, section: s.section, cols: Object.fromEntries(Object.entries(s.cols).filter(([, i]) => heads[i]).map(([k, i]) => [k, heads[i]])), ...offKeys(s), ...(s.section === 'handling' ? { two_no: 1 } : {}), ...(s.move ? { move: s.move } : {}), ...(s.move === 'both' && heads[s.move_col] ? { move_col: heads[s.move_col], move_map: s.move_map || {} } : {}) };
   }) };
 }
 /** 저장한 양식이 이 파일에 맞으면 지정을 입힌 시트 목록, 아니면 null. 줄이 있는 시트가 하나라도 안 맞으면 맞지 않는 것으로 봄 */
@@ -418,6 +418,7 @@ export function applyConfig(book, config) {
     const heads = headKeys(s.rows[at]);
     s.header = at;
     s.cols = Object.fromEntries(want.map(([k, t]) => [k, heads.indexOf(t)]));
+    if (c.section === 'handling' && !c.two_no && s.cols.order_no2 == null && /오더/.test(heads[s.cols.order_no] || '')) { s.cols.order_no2 = s.cols.order_no; delete s.cols.order_no; } // 주문번호와 오더번호가 한 칸이던 양식 (2027-01-02 사용자가 나눔)
     const guess = guessCols(c.section, s.rows[at]); // 등록일·배송메세지·기사메모 칸이 생기기 전에 저장한 양식
     for (const k of ['reg_date', 'msg', 'memo']) if (s.cols[k] == null && guess[k] != null && (k === 'reg_date' || !Object.entries(s.cols).some(([x, i]) => i === guess[k] && x !== 'note'))) {
       s.cols[k] = guess[k];
@@ -425,7 +426,7 @@ export function applyConfig(book, config) {
     }
     if (s.cols.team == null && guess.team != null && !Object.values(s.cols).includes(guess.team)) s.cols.team = guess.team; // 설치팀 칸이 생기기 전 양식 (12-31)
     // 양식에 없던 글자 칸은 머리글로 채움 (2027-01-02: 품목명 열이 없는 입고 파일의 양식이 출고 파일에 맞아 품목명이 빠졌음). 직원이 빈칸으로 둔 칸은 그대로
-    for (const k of c.section === 'handling' ? ['date', 'item', 'item_code', 'size', 'kind', 'note', 'order_no', 'center', 'type', 'qty', 'plt', 'per_plt', 'ea', 'recipient', 'fix_date', ...ORDER.map(f => f[0])] : ['item', 'item_code', 'order_no']) if (s.cols[k] == null && guess[k] != null && !(c.off || []).includes(k) && !Object.values(s.cols).includes(guess[k])) s.cols[k] = guess[k];
+    for (const k of c.section === 'handling' ? ['date', 'item', 'item_code', 'size', 'kind', 'note', 'order_no', 'order_no2', 'reg_kind', 'ship_kind', 'center', 'type', 'qty', 'plt', 'per_plt', 'ea', 'recipient', 'fix_date', ...ORDER.map(f => f[0])] : ['item', 'item_code', 'order_no']) if (s.cols[k] == null && guess[k] != null && !(c.off || []).includes(k) && !Object.values(s.cols).includes(guess[k])) s.cols[k] = guess[k];
     findItem(s);
     if (s.cols.pay == null) setPay(s);
     guessMove(s);
@@ -488,7 +489,8 @@ export function extract(sheet, customer = '') {
       if (key === 'address') r.addr = street(raw);
       if (key === 'address' && sheet.section === 'handling') r.full = raw.replace(/\s+/g, ' ');
     }
-    if (r.order_no && ['install', 'handling'].includes(sheet.section)) r.order_no = orderNo(r);
+    if (r.order_no && sheet.section === 'install') r.order_no = orderNo(r);
+    if (sheet.section === 'handling') for (const [k, o] of [['order_no', 'order_no2'], ['order_no2', 'order_no']]) if (r[k] && isPhone(r[k])) { if (r[o] && !isPhone(r[o])) delete r[k]; else r[k] = `${r.recipient || ''} ${r[k].slice(-4)}`.trim(); }
     if (r.order_no && FIELDS[sheet.section] === FIELDS.parcel && /^(?!050)\d{4}([- ])\d{4}\1\d{4}$/.test(r.order_no)) r.order_no = r.order_no.replace(/\D/g, ''); // 롯데택배 운송장번호 (Calc::waybill 과 같음)
     if (r.rate > 10) r.rate /= 100; // 100 = 100%
     if (FIELDS[sheet.section] === FIELDS.parcel && r.other != null) { // 금액에는 추가 운임이 들어 있으므로 나눔. 롯데의 사회적합의금은 모든 줄에 있어 정산단가에 둠
@@ -498,7 +500,7 @@ export function extract(sheet, customer = '') {
     }
     delete r.levy;
     const money = ['amount', 'unit', 'cod', ...EXTRA_KEYS].some(k => r[k]);
-    const named = { install: r.order_no || r.item || r.item_code || r.recipient, transport: r.date || r.from || r.to || r.ton, handling: r.date || r.item || r.item_code || r.kind || r.unit || r.center || r.type || r.recipient || r.order_no, storage: r.date || r.unit || r.days || ((none || r.amount) && (r.item || r.item_code) && (r.stock ?? r.qty) != null), parcel: r.order_no || r.item || r.item_code || r.recipient, etc: r.item || r.date }[{ return: 'parcel', labor: 'etc' }[sheet.section] || sheet.section];
+    const named = { install: r.order_no || r.item || r.item_code || r.recipient, transport: r.date || r.from || r.to || r.ton, handling: r.date || r.item || r.item_code || r.kind || r.unit || r.center || r.type || r.recipient || r.order_no || r.order_no2, storage: r.date || r.unit || r.days || ((none || r.amount) && (r.item || r.item_code) && (r.stock ?? r.qty) != null), parcel: r.order_no || r.item || r.item_code || r.recipient, etc: r.item || r.date }[{ return: 'parcel', labor: 'etc' }[sheet.section] || sheet.section];
     const count = r.qty || r.plt || r.stock, lone = sheet.section === 'handling' && !none && !money && count; // 금액 열은 있는데 이 줄만 금액이 빈 입출고는 계약 단가로 계산
     if (!named) return money || count ? skip('name') : undefined;
     if (!money && !none && !lone && !['install', 'parcel', 'return'].includes(sheet.section)) return skip('money');

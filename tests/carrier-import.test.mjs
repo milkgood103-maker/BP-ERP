@@ -142,9 +142,18 @@ check('입출고비: 고객명은 납품받는 곳, 고객사는 화주', I.gues
   const oh = ['구분', '주문수집일', '확정일', '배송일', '쇼핑몰', '상태', '수취인', '연락처', '주소', '배송사', '요구사항', '기사메모', '배송기사', '물류센터', '오더번호', '품목코드', '품목명', '수량', '비고'];
   const order = (no, who, ask) => ['택배', '2026-12-01', '2026-12-02', '2026-12-03', '가상몰', '완료', who, '010-0000-1234', '가상시 가상구 가상로 1 101호', '가상택배', ask, '', '가상기사', '가상센터', no], line = (o, c, n, note = '') => [...o, c, `품목${c}`, n, note], none = Array(15).fill('');
   const big = I.setSection({ name: '출고', rows: [oh, line(order('T-1', '가상매장', '밀크런'), 'A', 1, '첫 줄'), line(none, 'B', 2), line(order('T-2', '둘째매장', ''), 'C', 3), line(none, 'D', 4), Array(19).fill(''), line(none, 'E', 5)] }, 'handling');
-  check('주문 정보 칸을 모두 알아봄', Object.fromEntries(Object.entries(big.cols).sort((a, b) => a[1] - b[1]).map(([k, i]) => [oh[i], k])), { 구분: 'kind', 주문수집일: 'reg_date', 확정일: 'fix_date', 배송일: 'date', 쇼핑몰: 'mall', 상태: 'status', 수취인: 'recipient', 연락처: 'phone', 주소: 'address', 배송사: 'ship_by', 요구사항: 'msg', 기사메모: 'memo', 배송기사: 'driver', 물류센터: 'center', 오더번호: 'order_no', 품목코드: 'item_code', 품목명: 'item', 수량: 'qty', 비고: 'note' });
+  check('주문 정보 칸을 모두 알아봄', Object.fromEntries(Object.entries(big.cols).sort((a, b) => a[1] - b[1]).map(([k, i]) => [oh[i], k])), { 구분: 'kind', 주문수집일: 'reg_date', 확정일: 'fix_date', 배송일: 'date', 쇼핑몰: 'mall', 상태: 'status', 수취인: 'recipient', 연락처: 'phone', 주소: 'address', 배송사: 'ship_by', 요구사항: 'msg', 기사메모: 'memo', 배송기사: 'driver', 물류센터: 'center', 오더번호: 'order_no2', 품목코드: 'item_code', 품목명: 'item', 수량: 'qty', 비고: 'note' });
   const bx = I.extract(big);
-  check('이어진 줄만 위 주문으로 채우고, 새 주문의 빈 요구사항과 비고는 그대로', bx.rows.map(r => [r.order_no || '', r.recipient || '', r.date || '', r.msg || '', r.note || '', r.cont || '']), [['T-1', '가상매장', '2026-12-03', '밀크런', '첫 줄', ''], ['T-1', '가상매장', '2026-12-03', '밀크런', '', '1'], ['T-2', '둘째매장', '2026-12-03', '', '', ''], ['T-2', '둘째매장', '2026-12-03', '', '', '1'], ['', '', '', '', '', '']]);
+  check('이어진 줄만 위 주문으로 채우고, 새 주문의 빈 요구사항과 비고는 그대로', bx.rows.map(r => [r.order_no2 || '', r.recipient || '', r.date || '', r.msg || '', r.note || '', r.cont || '']), [['T-1', '가상매장', '2026-12-03', '밀크런', '첫 줄', ''], ['T-1', '가상매장', '2026-12-03', '밀크런', '', '1'], ['T-2', '둘째매장', '2026-12-03', '', '', ''], ['T-2', '둘째매장', '2026-12-03', '', '', '1'], ['', '', '', '', '', '']]);
+  // 주문번호와 오더번호를 나눔, 등록구분·배송구분 (2027-01-02 사용자)
+  const th = ['구분', '등록구분', '배송구분', '배송일', '주문번호', '오더번호', '수취인', '품목명', '수량'], tb = [{ name: '출고', rows: [th, ['출고', '정상', '새벽', '2026-12-01', 'N-1', 'O-1', '가', '상자', 1], ['', '', '', '', '', '', '', '끈', 2], ['출고', '정상', '', '2026-12-01', '010-0000-1234', 'O-2', '나', '상자', 1]] }];
+  const ts = I.setSection({ ...tb[0] }, 'handling'), pick = c => [c.kind, c.reg_kind, c.ship_kind, c.order_no, c.order_no2];
+  check('번호와 구분 칸을 따로 알아봄', pick(ts.cols), [0, 1, 2, 4, 5]);
+  check('따로 읽고 채움, 전화번호는 저장하지 않음', I.extract(ts).rows.map(r => [r.order_no || '', r.order_no2, r.kind, r.reg_kind, r.ship_kind || '']), [['N-1', 'O-1', '출고', '정상', '새벽'], ['N-1', 'O-1', '출고', '정상', '새벽'], ['', 'O-2', '출고', '정상', '']]);
+  const was = I.toConfig([ts]); delete was.sheets[0].two_no; was.sheets[0].cols = { date: '배송일', order_no: '오더번호', item: '품목명', qty: '수량' };
+  check('한 칸이던 양식은 오더번호 칸으로 옮김', pick(I.applyConfig(tb, was).sheets[0].cols), [0, 1, 2, 4, 5]);
+  const mine = { ...ts, cols: { ...ts.cols, order_no: 5 } }; delete mine.cols.order_no2;
+  check('나눈 뒤 직원이 고른 것은 그대로', I.applyConfig(tb, I.toConfig([mine])).sheets[0].cols.order_no, 5);
   check('채운 줄과 못 채운 줄을 행 번호로', [bx.follow, bx.lack, bx.merged], [[3, 5], [7], 0]);
   const inn = I.setSection({ name: '입고', rows: [['입고예정일', '지점', '품목코드', '품목명', '수량'], ['2026-12-01', '가상지점', 'A', '상자', 1], ['', '', 'B', '봉투', 2], ['2026-12-01', '', 'C', '끈', 3]] }, 'handling');
   check('입고 파일: 지점과 입고예정일', I.extract(inn).rows.map(r => [r.date, r.center || '', r.inout]), [['2026-12-01', '가상지점', '입고'], ['2026-12-01', '가상지점', '입고'], ['2026-12-01', '', '입고']]);

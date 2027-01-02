@@ -15,7 +15,7 @@ use App\Core\HttpException;
 final class DocColumns
 {
     /** 칸 => 머리글. 시트에는 이 순서로 나감 */
-    public const ALL = ['reg_date' => '주문수집일', 'fix_date' => '확정일', 'date' => '배송일', 'order_no' => '오더번호', 'mall' => '쇼핑몰', 'status' => '상태', 'recipient' => '수취인', 'phone' => '연락처', 'address' => '주소', 'ship_by' => '배송사', 'driver' => '배송기사', 'msg' => '요구사항', 'memo' => '기사메모'];
+    public const ALL = ['reg_date' => '주문수집일', 'fix_date' => '확정일', 'date' => '배송일', 'order_no' => '주문번호', 'order_no2' => '오더번호', 'reg_kind' => '등록구분', 'ship_kind' => '배송구분', 'mall' => '쇼핑몰', 'status' => '상태', 'recipient' => '수취인', 'phone' => '연락처', 'address' => '주소', 'ship_by' => '배송사', 'driver' => '배송기사', 'msg' => '요구사항', 'memo' => '기사메모'];
 
     /** @return string[] 고른 칸 */
     public static function of(string $customer, string $role): array

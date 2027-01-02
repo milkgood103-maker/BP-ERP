@@ -19,9 +19,9 @@ final class BlankFill
 {
     private const DATES = ['date', 'reg_date'];
     private const KEYS = ['date' => '일자', 'reg_date' => '등록일', 'type' => '내역', 'kind' => '구분', 'center' => '센터·납품처', 'size' => '기타', 'load' => '수작업여부', 'msg' => '배송메세지·요구사항',
-        'fix_date' => '확정일', 'order_no' => '주문번호', 'recipient' => '고객명', 'phone' => '연락처', 'address' => '주소', 'addr' => '주소', 'priv' => '연락처·주소', 'mall' => '쇼핑몰', 'status' => '주문상태', 'ship_by' => '배송사', 'driver' => '배송기사', 'memo' => '기사메모'];
+        'fix_date' => '확정일', 'order_no' => '주문번호', 'order_no2' => '오더번호', 'reg_kind' => '등록구분', 'ship_kind' => '배송구분', 'recipient' => '고객명', 'phone' => '연락처', 'address' => '주소', 'addr' => '주소', 'priv' => '연락처·주소', 'mall' => '쇼핑몰', 'status' => '주문상태', 'ship_by' => '배송사', 'driver' => '배송기사', 'memo' => '기사메모'];
     /** 주문을 가르는 칸. 일자가 위 줄과 같고 이 칸이 모두 비었는데 위 줄에는 있으면 위 주문에 이어진 줄 (2027-01-02 사용자). 하나라도 적혀 있으면 다른 주문 */
-    private const WHO = ['order_no', 'recipient', 'phone', 'address'];
+    private const WHO = ['order_no', 'order_no2', 'recipient', 'phone', 'address'];
 
     /** 비어 있는 줄과 채울 값. 위 줄 = 같은 시트에서 바로 위의 일자가 적힌 줄 @param array $rows [{id, sort, data(배열)}] 순서대로 */
     public static function find(array $rows): array

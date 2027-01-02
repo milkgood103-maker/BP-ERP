@@ -354,6 +354,9 @@ class DocumentController
             if (isset($data['order_no'])) {
                 $r['order_no'] = $data['order_no'] = Calc::waybill($r['section'], (string)$data['order_no']);
             }
+            if ($r['section'] === 'handling') {
+                $r['order_no'] = SettlementController::shownNo('handling', $data);
+            }
             if ($trip = $calc['trip'] ?? null) { // 수송 정산에서 불러온 줄: 확정한 때 청구한 업체. 청구가 없었으면 배차의 운송사
                 $data['carrier'] = $trip['billed_by'] ?? $trip['haul_carrier'] ?? $trip['carrier'];
             }

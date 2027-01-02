@@ -25,7 +25,9 @@ use App\Modules\Quote\QuoteController;
 class SettlementController
 {
     public const SECTIONS = ['install' => '설치비', 'parcel' => '택배비', 'return' => '반품비', 'transport' => '운송비', 'storage' => '보관비', 'handling' => '입출고비', 'etc' => '기타 정산', 'labor' => '도급비'];
-    private const TEXT = ['date', 'reg_date', 'order_no', 'order_no2', 'recipient', 'address', 'addr', 'item_code', 'item', 'type', 'order_type', 'status', 'center', 'team', 'from', 'via', 'to', 'ton', 'kind', 'load', 'size', 'note', 'msg', 'memo', 'cod_text', 'set', 'ship', 'grade', 'sheet', 'pay', 'ea', 'inout', 'mix', 'fix_date', 'mall', 'ship_by', 'driver', 'cont'];
+    private const TEXT = ['date', 'reg_date', 'order_no', 'order_no2', 'recipient', 'address', 'addr', 'item_code', 'item', 'type', 'order_type', 'status', 'center', 'team', 'from', 'via', 'to', 'ton', 'kind', 'load', 'size', 'note', 'msg', 'memo', 'cod_text', 'set', 'ship', 'grade', 'sheet', 'pay', 'ea', 'inout', 'mix', 'fix_date', 'mall', 'ship_by', 'driver', 'cont', 'reg_kind', 'ship_kind'];
+    /** 입출고비에서 한 주문을 가르는 번호. 둘 다 있으면 앞의 것이 먼저 (2027-01-02 주문번호와 오더번호를 나눔). 순서를 바꾸면 주문 건수와 주문 건 청구의 기준이 바뀜 */
+    private const ORDER_BY = ['order_no', 'order_no2'];
     /** 입출고비 주문의 연락처·전체 주소를 묶은 암호문의 열쇠 말 (2027-01-02) */
     private const SEAL = 'settlement_order';
     private const NUM = ['qty', 'rate', 'unit', 'amount', 'cod', 'days', 'ladder', 'lift', 'lower', 'toll', 'region_fee', 'bs', 'other', 'stock', 'per_plt', 'plt', 'no_amount'];
@@ -105,7 +107,7 @@ class SettlementController
                 }
                 $route = implode(' → ', array_filter([$d['from'] ?? '', $d['via'] ?? '', $d['to'] ?? '']));
                 $items[] = ['settlement_id' => (int)$r['settlement_id'], 'ym' => $r['ym'], 'status' => $r['status'], 'customer' => $r['customer_name'], 'date' => $d['date'] ?? null,
-                    'recipient' => $d['recipient'] ?? null, 'item' => $d['item'] ?? $d['type'] ?? ($route ?: null), 'qty' => $d['stock'] ?? $d['qty'] ?? null, 'order_no' => Calc::waybill($r['section'], $d['order_no'] ?? null)];
+                    'recipient' => $d['recipient'] ?? null, 'item' => $d['item'] ?? $d['type'] ?? ($route ?: null), 'qty' => $d['stock'] ?? $d['qty'] ?? null, 'order_no' => self::shownNo($r['section'], $d)];
             }
             if (count($rows) < $size) {
                 break;
@@ -301,7 +303,7 @@ class SettlementController
         }
         // 협력사 청구 단가와 정산 단가가 다른 주문 (12-24 사용자). 정산서 출력의 오차 창과 같은 계산
         $compare = [];
-        foreach (Documents::compare(array_map(fn($x) => ['id' => $x['id'], 'settlement_id' => (int)$s['id'], 'partner_name' => $s['partner_name'], 'section' => $x['section'], 'customer_name' => $x['customer'], 'order_no' => $x['data']->order_no ?? null,
+        foreach (Documents::compare(array_map(fn($x) => ['id' => $x['id'], 'settlement_id' => (int)$s['id'], 'partner_name' => $s['partner_name'], 'section' => $x['section'], 'customer_name' => $x['customer'], 'order_no' => self::shownNo($x['section'], (array)$x['data']),
             'data' => (array)$x['data'], 'calc' => $x['calc'] + ['v' => 1], 'resolve_as' => $x['resolve']], $r['rows']), CarrierBillController::sides())['list'] as $c) {
             $compare[] = array_intersect_key($c, array_flip(['customer', 'party', 'kind', 'against', 'guess', 'no_claim', 'claim', 'amount', 'diff'])) + ['cnt' => count($c['rows'])] + Documents::causes($c['rows'], $c['diff']);
         }
@@ -1393,7 +1395,17 @@ class SettlementController
         if (($r['section'] ?? '') === 'handling') {
             $out += self::sealOrder($r);
         }
-        if (isset($out['order_no']) && in_array($r['section'] ?? '', ['install', 'handling'], true)) {
+        if (($r['section'] ?? '') === 'handling') {
+            foreach ([['order_no', 'order_no2'], ['order_no2', 'order_no']] as [$k, $other]) { // 전화번호는 저장하지 않음 (settle-import.js 와 같음)
+                if (isset($out[$k]) && self::isPhone($out[$k])) {
+                    if (isset($out[$other]) && !self::isPhone($out[$other])) {
+                        unset($out[$k]);
+                    } else {
+                        $out[$k] = trim(($out['recipient'] ?? '') . ' ' . substr($out[$k], -4));
+                    }
+                }
+            }
+        } elseif (isset($out['order_no']) && ($r['section'] ?? '') === 'install') {
             $out['order_no'] = self::orderNo($out);
         } elseif (isset($out['order_no'])) {
             $out['order_no'] = Calc::waybill((string)($r['section'] ?? ''), $out['order_no']);
@@ -1464,9 +1476,9 @@ class SettlementController
     }
 
     /** 주문번호로 주문을 가릴 수 있는지. 전화번호나 그것을 바꾼 "고객명 1234"는 여러 번 주문한 고객을 가리지 못함 */
-    private static function realNo(array $d): bool
+    private static function realNo(array $d, string $k = 'order_no'): bool
     {
-        $no = (string)($d['order_no'] ?? '');
+        $no = (string)($d[$k] ?? '');
         return $no !== '' && !self::isPhone($no) && !(isset($d['recipient']) && preg_match('/^' . preg_quote($d['recipient'], '/') . ' \d{4}$/u', $no));
     }
 
@@ -1476,21 +1488,32 @@ class SettlementController
      */
     public static function moveOrders(array $rows): array
     {
-        $out = $last = [];
-        foreach ($rows as $r) {
-            if ($r['section'] !== 'handling') {
-                continue;
+        $out = $last = $same = [];
+        $rows = array_map(fn($r) => ['data' => is_array($r['data']) ? $r['data'] : self::json($r['data'])] + $r, array_filter($rows, fn($r) => $r['section'] === 'handling'));
+        [$first, $second] = self::ORDER_BY;
+        $no = fn($r, $k) => $r['customer_name'] . '|' . ($r['data']['inout'] ?? '') . '|' . Calc::squash($r['data'][$k]);
+        foreach ($rows as $r) { // 번호가 둘 다 적힌 줄. 뒤의 번호만 적힌 줄도 같은 주문으로 묶음
+            if (self::realNo($r['data'], $first) && self::realNo($r['data'], $second)) {
+                $same[$no($r, $second)] ??= $no($r, $first);
             }
-            $d = is_array($r['data']) ? $r['data'] : self::json($r['data']);
+        }
+        foreach ($rows as $r) {
+            $d = $r['data'];
             $at = implode('|', [$r['customer_name'], $d['sheet'] ?? '', $d['inout'] ?? '']);
-            $who = self::realNo($d) ? [$r['customer_name'] . '|' . ($d['inout'] ?? '') . '|' . Calc::squash($d['order_no']), true]
-                : (!empty($d['cont']) && isset($last[$at]) ? $last[$at] : [$r['customer_name'] . '|#' . $r['id'], isset($d['recipient']) || isset($d['order_no'])]);
+            $who = self::realNo($d, $first) ? [$no($r, $first), true] : (self::realNo($d, $second) ? [$same[$no($r, $second)] ?? $no($r, $second), true]
+                : (!empty($d['cont']) && isset($last[$at]) ? $last[$at] : [$r['customer_name'] . '|#' . $r['id'], isset($d['recipient']) || isset($d['order_no']) || isset($d['order_no2'])]));
             $out[(int)$r['id']] = $last[$at] = $who;
             if (!empty($d['cont'])) { // 이어진 줄이 있으면 그 파일은 주문마다 첫 줄에만 적는 양식
                 $out[(int)$r['id']][1] = true;
             }
         }
         return $out;
+    }
+
+    /** 목록에 보여 줄 번호. 입출고비는 주문번호와 오더번호가 다르면 둘 다 */
+    public static function shownNo(string $section, array $d): ?string
+    {
+        return $section === 'handling' ? (implode(' / ', array_unique(array_filter([$d['order_no'] ?? '', $d['order_no2'] ?? ''], fn($v) => $v !== ''))) ?: null) : Calc::waybill($section, $d['order_no'] ?? null);
     }
 
     /** 한 주문을 묶는 열쇠. 주문번호가 없거나 전화번호면 고객명·주소·배송일로. [중복 아님]으로 정한 것은 다른 주문. null = 알 수 없음 */

@@ -163,7 +163,7 @@ function sheetsOf(key, label, list) {
 /** 카테고리 세부 정산서. more = 입출고비 시트에 더 넣을 주문 정보 칸 [[열쇠, 머리글], …] (2027-01-02 사용자). 고르지 않으면 양식 그대로 */
 export const detailSheets = (key, label, list, more = []) => sheetsOf(key, label, list).map(p => {
   const sh = key === 'etc' ? etcSheet(p.name, p.rows) : key === 'handling' && p.rows.some(x => x.handling_plt) ? moveSheet(p.name, p.rows) : p.rows[0]?.daily ? dailySheet(p.name, p.rows) : detail(key, p.name, p.rows);
-  if (key === 'handling') for (const [k, head] of more) addColumn(sh, 6, p.rows, ['품목코드', '품목명'], head, x => x.more?.[k], { address: 34, phone: 14, msg: 20, memo: 20, order_no: 16 }[k] || 11, /date$/.test(k));
+  if (key === 'handling') for (const [k, head] of more) addColumn(sh, 6, p.rows, ['품목코드', '품목명'], head, x => x.more?.[k], { address: 34, phone: 14, msg: 20, memo: 20, order_no: 16, order_no2: 16 }[k] || 11, /date$/.test(k));
   return Object.assign(sh, { source: p.source });
 });
 
