@@ -113,6 +113,11 @@ check('입고비·출고비: 고른 구분대로 이름과 항목 합계', [mw.s
   const at = ym => billSheet({ from: {}, to: '', ym, supply: 0, vat: 0, total: 0, rows: [] }).cells[11][6].v;
   check('작성일', ['2026-12', '2027-02', '2028-02'].map(at), ['2026-12-1 ~ 2026-12-31', '2027-2-1 ~ 2027-2-28', '2028-2-1 ~ 2028-2-29']);
 }
+// 단계별 정산 내역 엑셀: 긴 글은 줄이지 않고 칸 안에서 자름
+{
+  const { text9 } = await import('../www/assets/js/xlsx.js');
+  check('글자 9 칸', ['보관비', '161100000084', '가상 품목 500ml 20입', null].map(v => text9(v).s), ['cell9', 'long9', 'long9', 'cell9']);
+}
 // 도장 (204): 등록한 업체만, 첫 쪽에만
 {
   const a = { from: { name: '가상물류(주)', ceo_name: '이가상' }, ym: '2026-12', items: Array.from({ length: 80 }, (_, i) => ({ code: `${i}`, name: '가상 품목', qty: i })) };

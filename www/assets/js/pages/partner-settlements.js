@@ -3,7 +3,7 @@
 // 협력사가 준 파일은 원자료일 뿐이라 파일에 적힌 금액은 참고로만 보여 줌. 하불 단가가 보이므로 contract.cost 권한도 필요
 import { combo } from '../combo.js';
 import { api, can, esc, fail, icon, modal, nameOptions, options, pad, toast, won } from '../core.js';
-import { colName, makeStyledXlsx, readBook } from '../xlsx.js';
+import { colName, makeStyledXlsx, readBook, text9 } from '../xlsx.js';
 import { gate, saveNone } from '../settle-gate.js';
 import { KEEP_NOTE, bindOriginal, keep, originalSlot, watchOriginal } from '../original-keep.js';
 import { spent } from '../photo-box.js';
@@ -1384,13 +1384,13 @@ async function detail(page, actions, id, from) {
     };
   }
 
-  /** 우리가 보는 단계별 내역. 모든 단계의 금액이 있으므로 밖으로 보내지 않음 (협력사·고객사에는 거래명세서·정산서) */
+  /** 셀 높이 20, 너비 10, 맑은 고딕 9 (2027-01-02 사용자. 10.71 = 엑셀에 10 으로 보이는 값). 우리가 보는 단계별 내역. 모든 단계의 금액이 있으므로 밖으로 보내지 않음 (협력사·고객사에는 거래명세서·정산서) */
   function exportRows() {
     const levels = [...new Set(s.rows.flatMap(r => r.calc.levels.map(l => l.level)))].sort(), two = s.rows.some(r => r.section === 'handling' && r.data.order_no2);
-    const h = v => ({ v, s: 'head' }), t = v => ({ v: v ?? '', s: 'cell' }), n = v => ({ v: v ?? '', s: 'num' });
-    const out = [[{ v: `${s.customer_list} ${ymText(s.ym)} ${catName()} 단계별 정산 내역 (내부용)`, s: 'bold' }], [], ['순번', '카테고리', '일자', '등록일', '고객사', '고객명', '주문번호', ...(two ? ['오더번호'] : []), '품목코드', '품목명·구간', '수량', '배송메세지', '기사메모', '착불', '세변합(cm)', '운임타입', '계약 단가 항목', '구분', '청구율', ...levels.flatMap(l => [`${STAGES[l]}`, '금액']), claimName() === '원자료' ? '원자료 금액' : claimName(), '원자료 기타비용(공급가액)', '확인 내용', '처리', '메모'].map(h),
+    const h = v => ({ v, s: 'head9' }), t = text9, n = v => ({ v: v ?? '', s: 'num9' });
+    const out = [[{ v: `${s.customer_list} ${ymText(s.ym)} ${catName()} 단계별 정산 내역 (내부용)`, s: 'line9' }], [], ['순번', '카테고리', '일자', '등록일', '고객사', '고객명', '주문번호', ...(two ? ['오더번호'] : []), '품목코드', '품목명·구간', '수량', '배송메세지', '기사메모', '착불', '세변합(cm)', '운임타입', '계약 단가 항목', '구분', '청구율', ...levels.flatMap(l => [`${STAGES[l]}`, '금액']), claimName() === '원자료' ? '원자료 금액' : claimName(), '기타비용', '확인 내용', '처리', '메모'].map(h),
       ...s.rows.map(r => { const d = r.data, c = r.calc, off = r.resolve === 'exclude'; return [n(r.no), t(s.sections[r.section]), t(d.date), t(d.reg_date), t(r.customer), t(d.recipient), t(d.order_no), ...(two ? [t(r.section === 'handling' ? d.order_no2 : '')] : []), t(d.item_code), t(r.section === 'install' || r.section === 'storage' ? d.item || r.src : r.src), n(c.qty ?? d.qty), t(d.msg), t(d.memo), d.cod ? n(d.cod) : t(d.cod_text), n(r.ptype?.cm), t(r.ptype?.type || (r.ptype?.need ? '타입 확인' : '')), t(shortName(c.grade)), t(c.split?.length ? splitWhy(c) : ''), t(r.section === 'install' ? pct(c.rate) : c.pay ? c.pay.label ? `${c.pay.label} ${pct(c.pay.rate)}` : `${I.payName(c.pay.raw)} 미정` : isParcel(r) ? d.pay ? `${I.payName(d.pay)} 미정` : '지불조건 없음' : ''), ...levels.flatMap(l => { const x = c.levels.find(y => y.level === l); return [t(x?.name), n(off ? 0 : x?.amount)]; }), n(c.claim == null ? null : Math.round((c.claim - feeOf(r)) * 100) / 100), n(feeOf(r) || null), t([...c.issues, ...c.notes].map(i => infoOf(i)?.[0] || i).join(', ')), t([r.data.resolved?.dup ? '중복이라 제외' : RESOLVE[r.resolve], r.data.dup_ok && '중복 아님', r.data.fix && '추가비 정함'].filter(Boolean).join(', ')), t(r.note)]; })];
-    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(makeStyledXlsx(out, { sheet: '단계별 정산', widths: [6, 11, 12, 12, 14, 12, 20, ...(two ? [20] : []), 16, 34, 8, 30, 30, 11, 10, 9, 26, 26, 9, ...levels.flatMap(() => [14, 12]), 12, 12, 24, 12, 24], landscape: true })), download: `${s.customer_list}_${s.ym}_${catName()}_단계별정산_내부용.xlsx` });
+    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(makeStyledXlsx(out, { sheet: '단계별 정산', widths: out[2].map(() => 10.71), rowHeight: 20, landscape: true })), download: `${s.customer_list}_${s.ym}_${catName()}_단계별정산_내부용.xlsx` });
     a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
   await load();
