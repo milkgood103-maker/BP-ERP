@@ -10,7 +10,8 @@ import { download } from './xlsx.js';
 const plain = s => String(s || '').replace(/\(주\)|㈜|주식회사|\s/g, '').toLowerCase();
 const dots = s => s ? s.replace(/-/g, '.') : '';
 
-export async function receiptModal(x) {
+/** use 가 있으면(기타 정산 영수증, 2027-01-02) 그림을 복사하지 않고 그 파일을 넘기고 닫음 */
+export async function receiptModal(x, use = null) {
   let d;
   try { d = await api(`/supplies/${x.id}/receipt`); } catch (e) { fail(e); return; }
   const me = d.items.find(i => i.id === x.id);
@@ -27,7 +28,7 @@ export async function receiptModal(x) {
       ${d.items.length > 1 ? `<div class="field"><span>같은 주문번호의 품목</span>${d.items.map(i => `<label class="m-row" style="font-weight:400"><input type="checkbox" data-row="${i.id}"${same(i) || i.id === x.id ? ' checked' : ''}${i.price == null ? ' disabled' : ''}><span class="m-grow">${esc(i.item)} ${num(i.buy_qty)}개 <span class="sub">${esc(i.center)} · ${esc(i.bill)}${i.price == null ? ' · 금액 없음' : ''}</span></span></label>`).join('')}</div>` : ''}
       ${shots.length > 1 ? `<div class="field"><span>넣을 구매 사진</span><div class="m-row" style="flex-wrap:wrap">${shots.map((p, n) => `<label class="m-row" style="font-weight:400;flex:none"><input type="checkbox" data-shot="${p.id}"${same(d.items.find(i => i.id === p.row)) ? ' checked' : ''}>사진 ${n + 1}</label>`).join('')}</div></div>` : ''}
       <span class="sub">보내기 전에 사진에 비밀번호, 집 주소, 카드번호가 보이지 않는지 확인해 주세요. 세금계산서를 대신하는 문서는 아닙니다.</span></form>`,
-  { footer: `<button type="button" class="btn" data-close>닫기</button>${isMobile() ? '' : '<button type="button" class="btn" data-save>이미지 저장</button>'}<button type="button" class="btn primary" data-copy>${isMobile() ? '이미지 저장' : '이미지 복사'}</button>` });
+  { footer: `<button type="button" class="btn" data-close>닫기</button>${isMobile() ? '' : '<button type="button" class="btn" data-save>이미지 저장</button>'}<button type="button" class="btn primary" data-copy>${use ? '이 영수증 넣기' : isMobile() ? '이미지 저장' : '이미지 복사'}</button>` });
   m.el.classList.add('rc-modal');
   const $ = q => m.el.querySelector(q), paper = $('[data-paper]'), el = $('form').elements;
   const chosen = (key, list) => { const boxes = [...m.el.querySelectorAll(`[data-${key}]`)]; return boxes.length ? list.filter(v => boxes.some(b => b.checked && Number(b.dataset[key]) === v.id)) : list; };
@@ -110,7 +111,7 @@ export async function receiptModal(x) {
     try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': made })]); } catch { download(await made, fileName()); toast('복사할 수 없어 이미지 파일로 저장했습니다.'); return; }
     toast('이미지를 복사했습니다. 카톡이나 메일에 Ctrl+V로 붙여넣으세요.');
   };
-  $('[data-copy]').onclick = run($('[data-copy]'), copy);
+  $('[data-copy]').onclick = run($('[data-copy]'), use ? async () => { const f = new File([await picture()], fileName(), { type: 'image/png' }); m.close(); await use(f); } : copy);
   if ($('[data-save]')) $('[data-save]').onclick = run($('[data-save]'), save);
   $('form').onsubmit = e => e.preventDefault();
   $('form').addEventListener('change', e => {

@@ -33,11 +33,22 @@ final class EtcEntry
             $made ??= ['id' => (int)$r['sid'], 'status' => $r['status']];
             if ($made['id'] === (int)$r['sid']) {
                 $items[] = ['id' => (int)$r['id']] + (json_decode($r['data'], true) ?: []);
+                $items[array_key_last($items)] += self::receipt(end($items));
             }
         }
         ExtraController::ready();
         return ['made' => $made, 'items' => $items, 'supplies' => self::supplies($ym, $customer, $made['id'] ?? 0), 'supply_line' => (bool)Db::value("SELECT id FROM settlement_doc_lines WHERE ym = ? AND customer_name = ? AND party_role = 'customer' AND item LIKE '%비품%' LIMIT 1", [$ym, $customer]), 'extras' => self::extras($ym, $customer, $made['id'] ?? 0),
             'lines' => (int)Db::value('SELECT COUNT(DISTINCT COALESCE(e.chain_id, e.id)) FROM settlement_extras e JOIN settlement_doc_lines l ON l.id = e.line_id WHERE e.ym = ? AND e.customer_name = ?', [$ym, $customer])];
+    }
+
+    /** 그 줄의 영수증 묶음과 개수. 추가 정산에서 온 줄은 추가 정산의 것 */
+    private static function receipt(array $d): array
+    {
+        $box = $d['box'] ?? null;
+        if (!empty($d['from_extras'])) {
+            $box = Db::value('SELECT receipt_box FROM settlement_extras WHERE id IN (' . implode(',', array_map('intval', $d['from_extras'])) . ') AND receipt_box IS NOT NULL LIMIT 1');
+        }
+        return $box ? ['box' => (int)$box, 'receipts' => (int)Db::value('SELECT COUNT(*) FROM settlement_receipts WHERE box_id = ?', [$box])] : ['receipts' => 0];
     }
 
     /** 직원이 적은 것 가운데 이 달 기타 정산으로 처리할 건을 모두 (정산 검증 목록) ?ym. older = 지난 달에 남은 추가 정산 */
@@ -154,6 +165,10 @@ final class EtcEntry
                 }
             }
         }
+        $boxes = array_filter(array_map(fn($r) => $r['data']['box'] ?? 0, $rows));
+        if (count($boxes) !== count(array_unique($boxes))) {
+            throw HttpException::validation(['items' => '같은 영수증이 두 항목에 붙어 있습니다. 화면을 새로 고쳐 주세요.']);
+        }
         $seen = [];
         foreach ($rows as $i => $r) {
             foreach ($r['data']['from_extras'] ?? [] as $n) {
@@ -250,7 +265,11 @@ final class EtcEntry
             throw $bad('계약사와 단가를 적어 주세요. 고객사에 청구하지 않는 건은 계약사만 적고 계약사 단가를 비웁니다.');
         }
         $from = array_values(array_unique(array_filter(array_map(fn($n) => is_scalar($n) ? (int)$n : 0, is_array($x['from_extras'] ?? null) ? $x['from_extras'] : []), fn($n) => $n > 0)));
-        return $out + ($from ? ['from_extras' => $from] : []) + ((int)($x['supply'] ?? 0) > 0 ? ['supply' => (int)$x['supply']] : []) + ['qty' => (float)$qty, 'no_amount' => 1, 'chain' => array_values($chain)];
+        $box = $from ? 0 : (int)(is_scalar($x['box'] ?? null) ? $x['box'] : 0); // 추가 정산에서 온 건의 영수증은 추가 정산에 달려 있음
+        if ($box && !Receipts::exists($box)) {
+            throw $bad('붙인 영수증을 찾을 수 없습니다. 영수증을 다시 붙여 주세요.');
+        }
+        return $out + ($from ? ['from_extras' => $from] : []) + ($box ? ['box' => $box] : []) + (!empty($x['no_receipt']) ? ['no_receipt' => 1] : []) + ((int)($x['supply'] ?? 0) > 0 ? ['supply' => (int)$x['supply']] : []) + ['qty' => (float)$qty, 'no_amount' => 1, 'chain' => array_values($chain)];
     }
 
     /** 가져오지 않고 직접 적은 항목 가운데, 추가 정산 관리에 같은 달, 같은 내역, 같은 금액으로 있는 것 @return string[] */

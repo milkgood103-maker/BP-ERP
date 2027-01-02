@@ -3,6 +3,7 @@
 import { api, can, esc, fail, icon, modal, nameOptions, pad, state, toast, today, won } from '../core.js';
 import { download, makeFormBook } from '../xlsx.js';
 import { billSheet, detailSheets, forExcel, pages, settleSheet, splitColumns, stockSheet, withVat, wrapMemo } from '../settlement-sheets.js';
+import { loadReceipts, receiptPages, receiptSheet, receiptsModal, receiptTitle } from '../receipts.js';
 import { bindSignature, signatureField } from '../signature.js';
 import { settleMonth } from '../settle-import.js';
 import { eml } from './quotes.js';
@@ -142,8 +143,18 @@ async function list(page, actions) {
 
 /* ---------- 문서 하나 ---------- */
 async function detail(page, actions, key) {
-  let d, date = today(), show = { bill: true, sheet: true, detail: true, stock: true }; // 처음부터 모두 선택 (12-22 사용자)
-  const load = async () => { d = await api('/settlement-docs/view', { query: key }); draw(); };
+  let d, date = today(), show = { bill: true, sheet: true, detail: true, stock: true, receipt: key.role === 'customer' }, off = new Set(), shots = [], got = ''; // 처음부터 모두 선택 (12-22 사용자)
+  const load = async (first = false) => { d = await api('/settlement-docs/view', { query: key }); if (first) d.receipts.forEach(x => x.on || off.add(x.key)); draw(); await pull().catch(fail); };
+  /** 정산서와 함께 내보낼 영수증 (2027-01-02 사용자). 고른 항목의 것만 */
+  const chosen = () => show.receipt ? d.receipts.filter(x => x.files.length && !off.has(x.key)) : [];
+  const pull = async () => {
+    const want = chosen().flatMap(x => x.files.map(f => f.id)).join();
+    if (want === got) return;
+    const list = await loadReceipts(chosen());
+    shots.forEach(f => f.url && URL.revokeObjectURL(f.url)); shots = list; got = want;
+    const box = page.querySelector('[data-docs]');
+    if (box) box.innerHTML = paperHtml(2);
+  };
   /** 파일 이름 뒤의 정산 종류 (12-23 사용자): 같은 회사를 약칭별로 따로 뽑으면 상호명이 같아 파일 이름이 겹침 */
   const kinds = () => { const list = d.groups.filter(g => g.items.some(x => x.amount)).map(g => g.label); return list.length ? `_${list.length > 3 ? `${list[0]} 외 ${list.length - 1}` : list.join('·')}` : ''; };
   // 밖으로 나가는 문서·메일·파일 이름은 상호명 (12-23 사용자: 약칭은 내부에서만)
@@ -154,13 +165,14 @@ async function detail(page, actions, key) {
     actions.innerHTML = `<a class="btn" href="#/settlement-docs/${d.ym}" style="text-decoration:none">목록</a><button type="button" class="btn" data-xlsx>${icon.down}엑셀</button><button type="button" class="btn" data-print>인쇄</button>${can('settle.edit') ? '<button type="button" class="btn" data-memo>정산비고</button>' : ''}<button type="button" class="btn primary" data-mail>메일 쓰기</button>`;
     const info = [['사업자번호', 'biz_no'], ['대표자명', 'ceo_name'], ['주소', 'address'], ['업태', 'biz_type'], ['종목', 'biz_item']].filter(([, k]) => !d.from[k]).map(x => x[0]);
     page.innerHTML = `<section class="card no-print"><div class="card-h" style="border-bottom:0"><h2>${esc(d.customer)} · ${ymText(d.ym)}</h2><span class="sub">${d.customer_info.name !== d.customer ? `문서에 적히는 상호명 ${esc(d.customer_info.name)} · ` : ''}공급자 ${esc(d.party)}${d.sources.length ? ` · 정산 ${d.sources.map(s => `<a href="#/partner-settlements/${s.id}">${esc(CATS[s.category] || s.file_name || '열기')}</a>`).join(', ')}` : ''}</span></div>
-      <div style="padding:0 20px 16px;display:flex;flex-wrap:wrap;gap:16px;align-items:center"><label class="ck"><input type="checkbox" data-show="bill"${show.bill ? ' checked' : ''}> 거래명세서</label><label class="ck"><input type="checkbox" data-show="sheet"${show.sheet ? ' checked' : ''}> 정산서</label><label class="ck"><input type="checkbox" data-show="detail"${show.detail ? ' checked' : ''}> 세부 정산서${details().length ? ` (${esc(details().map(x => x.sheet).join(', '))})` : ''}</label><label class="ck"><input type="checkbox" data-show="stock"${show.stock && d.stock.items.length ? ' checked' : ''}${d.stock.items.length ? '' : ' disabled'}> 재고확인증${d.stock.items.length ? '' : ' <span class="sub">(재고 수량이 있는 보관비가 없음)</span>'}</label><label class="ck">작성일 <input class="inp sm" type="date" data-date value="${date}" style="width:auto"></label><span class="sub">고른 문서가 엑셀·인쇄에 들어갑니다</span></div></section>
+      <div style="padding:0 20px 16px;display:flex;flex-wrap:wrap;gap:16px;align-items:center"><label class="ck"><input type="checkbox" data-show="bill"${show.bill ? ' checked' : ''}> 거래명세서</label><label class="ck"><input type="checkbox" data-show="sheet"${show.sheet ? ' checked' : ''}> 정산서</label><label class="ck"><input type="checkbox" data-show="detail"${show.detail ? ' checked' : ''}> 세부 정산서${details().length ? ` (${esc(details().map(x => x.sheet).join(', '))})` : ''}</label><label class="ck"><input type="checkbox" data-show="stock"${show.stock && d.stock.items.length ? ' checked' : ''}${d.stock.items.length ? '' : ' disabled'}> 재고확인증${d.stock.items.length ? '' : ' <span class="sub">(재고 수량이 있는 보관비가 없음)</span>'}</label><label class="ck"><input type="checkbox" data-show="receipt"${show.receipt && d.receipts.some(x => x.files.length) ? ' checked' : ''}${d.receipts.some(x => x.files.length) ? '' : ' disabled'}> 영수증${d.receipts.some(x => x.files.length) ? '' : ' <span class="sub">(붙인 영수증이 없음)</span>'}</label><label class="ck">작성일 <input class="inp sm" type="date" data-date value="${date}" style="width:auto"></label><span class="sub">고른 문서가 엑셀·인쇄에 들어갑니다</span></div></section>
       ${d.closed ? `<div class="notice navy no-print">마감한 정산입니다. 고치려면 <a href="#/settlement-progress">정산 진행</a>에서 마감을 먼저 해제해 주세요.</div>` : ''}
       ${d.unknown || d.missing ? `<div class="notice no-print">${[d.unknown && `계약에서 이 공급자의 금액을 알 수 없는 주문 ${won(d.unknown)}건이 빠졌습니다.`, d.missing && `계약 단가가 없어 고객사 금액을 알 수 없는 주문 ${won(d.missing)}건이 빠졌습니다.`].filter(Boolean).join(' ')} 아래 [항목 추가]로 넣거나 정산 검증에서 확정을 풀고 계약 단가를 이어 주세요.</div>` : ''}
       ${show.bill && (!d.from.id || info.length) ? `<div class="notice no-print">거래명세서의 공급자 칸이 비어 있습니다. ${d.from.id ? `거래처 관리에서 ${esc(d.party)}의 ${info.join(', ')} 칸을 채워 주세요.` : `거래처 관리에 ${esc(d.party)}이(가) 없습니다. 등록해 주세요.`} <a href="#/partners">거래처 관리</a></div>` : ''}
       ${d.customer_info.id ? '' : `<div class="notice no-print">거래처 관리에 ${esc(d.customer)}이(가) 없어 문서에 상호명 대신 이 이름이 나갑니다. <a href="#/partners">거래처 관리</a></div>`}
       ${show.stock && d.stock.excluded ? `<div class="notice no-print">정산에서 제외한 재고 ${won(d.stock.excluded)}건은 재고확인증에 들어 있지 않습니다.</div>` : ''}
       ${linesCard()}
+      ${receiptsCard()}
       <div class="sf-view" data-docs>${paperHtml(2)}</div>
       ${logCard()}`;
     bind();
@@ -200,12 +212,21 @@ async function detail(page, actions, key) {
     return (sh.source ? `<div class="sub sf-more no-print"><b>${esc(sh.sheet)}</b> · 원자료: ${esc(sh.source)} (화면에만 보입니다)</div>` : '')
       + list.map(p => `<div class="sf-page${p.landscape ? ' land' : ''}"><div style="zoom:${p.scale.toFixed(4)}">${p.html}</div></div>`).join('')
       + (list.total > list.length ? `<div class="sub sf-more no-print">${esc(sh.sheet)} ${won(list.total)}쪽 가운데 ${list.length}쪽만 보입니다. 엑셀·인쇄에는 모두 들어갑니다.</div>` : '');
-  }).join('') || '<section class="card no-print"><div class="empty">보여 줄 문서를 고르세요.</div></section>';
+  }).join('') + receiptPages(shots) || '<section class="card no-print"><div class="empty">보여 줄 문서를 고르세요.</div></section>';
   /** 정산서 비고: 보관 센터(12-22 사용자)와 직접 추가한 항목의 비고, 그 아래에 직원이 적은 정산비고(12-26 사용자) */
   const notes = () => {
     const list = [...(centers() ? [`보관 센터: ${centers()}`] : []), ...d.lines.filter(l => l.note).map(l => `${l.item}: ${l.note}`)];
     return [...list, ...wrapMemo(d.memos.find(x => x.open).memo, 6 - list.length)];
   };
+
+  /** 기타 정산 항목마다 영수증과 붙일지 여부. 확정한 뒤에도 여기서 붙일 수 있음 */
+  function receiptsCard() {
+    if (!d.receipts.length) return '';
+    const edit = can('settle.edit') && !d.closed, docs = chosen().flatMap(x => x.files).filter(f => f.name).length;
+    return `<section class="card no-print"><div class="card-h"><h2>기타 정산 영수증</h2><span class="sub">고른 영수증이 정산서와 함께 나갑니다. 사진은 정산서 뒤 쪽과 엑셀의 "영수증" 시트에 들어가고, PDF 같은 파일은 메일에 따로 첨부됩니다${docs ? `. 파일 ${docs}개는 인쇄에 나오지 않습니다` : ''}</span></div>
+      <div class="scroll-x"><table class="t"><thead><tr><th>함께 내보내기</th><th>등록일</th><th>내역</th><th>영수증</th></tr></thead><tbody>${d.receipts.map((x, i) => `<tr><td><input type="checkbox" data-rc-on="${i}" aria-label="${esc(x.item)} 영수증 함께 내보내기"${x.files.length && !off.has(x.key) ? ' checked' : ''}${x.files.length && show.receipt ? '' : ' disabled'}></td><td>${esc(x.date || '—')}</td><td class="wrap"><b>${esc(x.item)}</b></td>
+        <td><button type="button" class="btn sm" data-rc="${i}"${edit || x.files.length ? '' : ' disabled'}>${x.files.length ? `영수증 ${x.files.length}개 보기` : edit ? '영수증 붙이기' : '없음'}</button></td></tr>`).join('')}</tbody></table></div></section>`;
+  }
 
   function linesCard() {
     const edit = can('settle.edit') && !d.closed;
@@ -220,11 +241,13 @@ async function detail(page, actions, key) {
     ${d.logs.map(l => `<tr><td>${esc(l.created_at.slice(0, 16))}</td><td>${esc(l.user_name || '')}</td><td class="wrap">${esc(l.mail_to || '(비움)')}</td><td>${esc(l.files)}</td><td class="r">${won(l.supply)}${Number(l.supply) !== d.supply ? '<div class="sub o">지금과 다름</div>' : ''}</td></tr>`).join('')}</tbody></table></div></section>`;
 
   function bind() {
-    page.querySelectorAll('[data-show]').forEach(c => { c.onchange = () => { show[c.dataset.show] = c.checked; draw(); }; });
+    page.querySelectorAll('[data-show]').forEach(c => { c.onchange = () => { show[c.dataset.show] = c.checked; draw(); pull().catch(fail); }; });
+    page.querySelectorAll('[data-rc-on]').forEach(c => { c.onchange = () => { off[c.checked ? 'delete' : 'add'](d.receipts[c.dataset.rcOn].key); draw(); pull().catch(fail); }; });
+    page.querySelectorAll('[data-rc]').forEach(b => { const x = d.receipts[b.dataset.rc]; b.onclick = () => receiptsModal({ name: x.item, box: x.box, target: x.row ? { row: x.row } : { extra: x.extra }, done: y => { if (y.count !== x.files.length || y.box !== x.box) { got = '-'; load().catch(fail); } } }); });
     page.querySelector('[data-date]').onchange = e => { if (e.target.value) { date = e.target.value; draw(); } };
-    const run = async (b, f) => { if (b.disabled) return; b.disabled = true; try { guardDocs(); await f(); } catch (e) { fail(e); } finally { b.disabled = false; } };
+    const run = async (b, f) => { if (b.disabled) return; b.disabled = true; try { guardDocs(); await pull(); await f(); } catch (e) { fail(e); } finally { b.disabled = false; } };
     const on = (q, f) => { const b = actions.querySelector(q); b.onclick = () => run(b, f); };
-    on('[data-xlsx]', () => download(xlsxBlob(), `${base()}.xlsx`));
+    on('[data-xlsx]', async () => { download(await xlsxBlob(), `${base()}.xlsx`); for (const f of docFiles()) download(f.blob, f.name); });
     on('[data-print]', print);
     on('[data-mail]', mail);
     const note = actions.querySelector('[data-memo]');
@@ -279,19 +302,22 @@ async function detail(page, actions, key) {
     };
   }
 
-  function print() {
+  async function print() {
     const old = document.title, box = page.querySelector('[data-docs]');
     box.innerHTML = paperHtml(Infinity);
     document.title = base(); // 인쇄 창에서 파일로 저장할 때 이름
     document.body.classList.add('print-quote');
     window.addEventListener('afterprint', () => { document.title = old; document.body.classList.remove('print-quote'); box.innerHTML = paperHtml(2); }, { once: true });
+    await Promise.all([...box.querySelectorAll('.sf-rc img')].map(x => x.decode().catch(() => {}))); // 그림이 그려지기 전에 인쇄 창이 뜨면 빈 쪽이 나감
     window.print();
   }
-  const xlsxBlob = () => makeFormBook(sheets().map(forExcel));
+  const xlsxBlob = async () => { const rc = await receiptSheet(shots); return makeFormBook([...sheets().map(forExcel), ...(rc ? [rc] : [])]); };
+  /** 사진이 아닌 영수증(PDF 등): 엑셀에 넣을 수 없어 따로 보냄 */
+  const docFiles = () => shots.filter(f => f.name).map(f => ({ name: `${receiptTitle(f).replace(/[\\/:*?"<>|]/g, ' ')}_${f.name}`, type: f.blob.type, blob: f.blob }));
 
   /** 견적서와 같은 방식(12-22 사용자): 받는 사람·제목·본문·첨부가 든 메일 파일(.eml)을 내려받아 아웃룩에서 보냄 */
   function mail() {
-    const what = [show.bill && '거래명세서', show.sheet && '정산서', show.detail && details().length && '세부 정산서', show.stock && d.stock.items.length && '재고확인증'].filter(Boolean).join('·');
+    const what = [show.bill && '거래명세서', show.sheet && '정산서', show.detail && details().length && '세부 정산서', show.stock && d.stock.items.length && '재고확인증', shots.length && '영수증'].filter(Boolean).join('·');
     const subject = d.role === 'customer' ? `${ymText(d.ym)} ${d.customer_info.name} 물류비 정산 내역 송부의 건` : `${ymText(d.ym)} ${d.customer_info.name} 정산서 송부의 건`;
     const m = modal('메일 쓰기', `<div style="display:grid;gap:12px"><div><b>받는 사람</b> <span class="sub">${esc(d.mail_name)} 담당자</span>
         ${d.contacts.length ? d.contacts.map(c => `<label class="ck" style="display:flex;gap:8px;margin-top:6px"><input type="checkbox" data-to value="${esc(c.email)}"${Number(c.recv_email) ? ' checked' : ''}> ${esc([c.name, c.duty].filter(Boolean).join(' · ') || '담당자')} <span class="sub">${esc(c.email)}</span></label>`).join('') : `<div class="notice" style="margin-top:6px">거래처 관리에 ${esc(d.mail_name)} 담당자 이메일이 없습니다. 아래에 직접 적어도 됩니다.</div>`}</div>
@@ -311,7 +337,7 @@ async function detail(page, actions, key) {
       ok.disabled = true;
       try {
         // 거래명세서·정산서는 엑셀만 첨부, PDF 는 쓰지 않음 (12-22 사용자 "안써", "필요없어")
-        const files = [{ name: `${base()}.xlsx`, type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', blob: xlsxBlob() }];
+        const files = [{ name: `${base()}.xlsx`, type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', blob: await xlsxBlob() }, ...docFiles()];
         download(await eml({ to, subject: $('[data-subject]').value.trim() || subject, ...await signed($('[data-text]').value), files }), `${base()}_메일.eml`);
         await api('/settlement-docs/logs', { method: 'POST', body: { ...key, to, files: `${what} 엑셀`, supply: d.supply } });
         m.close(); await load();
@@ -319,5 +345,5 @@ async function detail(page, actions, key) {
       } catch (e) { fail(e); ok.disabled = false; }
     };
   }
-  await load();
+  await load(true);
 }

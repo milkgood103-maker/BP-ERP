@@ -29,6 +29,16 @@ async function unzip(buf) {
   };
 }
 
+/** 압축하지 않고 담은 zip(서버가 만든 사진 묶음)의 파일들 { 이름: Uint8Array } */
+export function unzipRaw(buf) {
+  const v = new DataView(buf), u8 = new Uint8Array(buf), out = {};
+  for (let p = 0; p + 30 <= buf.byteLength && v.getUint32(p, true) === 0x04034b50;) {
+    const size = v.getUint32(p + 18, true), at = p + 30 + v.getUint16(p + 26, true);
+    out[td.decode(u8.subarray(p + 30, at))] = u8.slice(at + v.getUint16(p + 28, true), p = at + v.getUint16(p + 28, true) + size);
+  }
+  return out;
+}
+
 const xml = s => new DOMParser().parseFromString(s, 'application/xml');
 const els = (node, tag) => [...node.getElementsByTagNameNS('*', tag)];
 const colIndex = ref => { let n = 0; for (const ch of ref.replace(/\d+$/, '')) n = n * 26 + ch.charCodeAt(0) - 64; return n - 1; };
@@ -109,7 +119,7 @@ function zip(files) {
   const te = new TextEncoder(), parts = [], central = [];
   let off = 0;
   for (const [name, text] of files) {
-    const nb = te.encode(name), data = te.encode(text), crc = crc32(data);
+    const nb = te.encode(name), data = typeof text === 'string' ? te.encode(text) : text, crc = crc32(data);
     const h = new DataView(new ArrayBuffer(30));
     h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint32(14, crc, true); h.setUint32(18, data.length, true); h.setUint32(22, data.length, true); h.setUint16(26, nb.length, true);
     const c = new DataView(new ArrayBuffer(46));
@@ -187,14 +197,22 @@ export function makeStyledBook(list) {
 }
 
 /** 시트 이름·서식·시트 XML → 파일 */
-function pack(names, styles, sheets, defined = '') {
+function pack(names, styles, sheets, defined = '', pics = []) {
+  const X = 'http://schemas.openxmlformats.org', media = [];
+  // 그림이 있는 시트마다 drawing 하나 (정산서 엑셀의 영수증)
+  const draws = pics.flatMap((list, i) => !list?.length ? [] : [
+    [`xl/worksheets/_rels/sheet${i + 1}.xml.rels`, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="${X}/package/2006/relationships"><Relationship Id="rId1" Type="${X}/officeDocument/2006/relationships/drawing" Target="../drawings/drawing${i + 1}.xml"/></Relationships>`],
+    [`xl/drawings/drawing${i + 1}.xml`, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><xdr:wsDr xmlns:xdr="${X}/drawingml/2006/spreadsheetDrawing" xmlns:a="${X}/drawingml/2006/main">${list.map((g, k) => `<xdr:oneCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${g.row - 1}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext cx="${g.w * 9525}" cy="${g.h * 9525}"/><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${k + 2}" name="${escX(g.name)}"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip xmlns:r="${X}/officeDocument/2006/relationships" r:embed="rId${k + 1}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${g.w * 9525}" cy="${g.h * 9525}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:oneCellAnchor>`).join('')}</xdr:wsDr>`],
+    [`xl/drawings/_rels/drawing${i + 1}.xml.rels`, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="${X}/package/2006/relationships">${list.map((g, k) => { media.push([`xl/media/image${media.length + 1}.${g.ext}`, g.data]); return `<Relationship Id="rId${k + 1}" Type="${X}/officeDocument/2006/relationships/image" Target="../media/image${media.length}.${g.ext}"/>`; }).join('')}</Relationships>`],
+  ]);
   return zip([
-    ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' + names.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('') + '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>'],
+    ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>' + (media.length ? '<Default Extension="jpeg" ContentType="image/jpeg"/><Default Extension="png" ContentType="image/png"/>' + pics.map((l, i) => l?.length ? `<Override PartName="/xl/drawings/drawing${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>` : '').join('') : '') + '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' + names.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('') + '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>'],
     ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
     ['xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${names.map((x, i) => `<sheet name="${escX(x || `Sheet${i + 1}`)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets>${defined}</workbook>`],
     ['xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + names.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('') + `<Relationship Id="rId${names.length + 1}" ` + 'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>'],
     ['xl/styles.xml', styles],
     ...sheets.map((x, i) => [`xl/worksheets/sheet${i + 1}.xml`, x]),
+    ...draws, ...media,
   ]);
 }
 
@@ -220,11 +238,11 @@ export function makeFormBook(list) {
     + `<cols>${sh.widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols>`
     + `<sheetData>${Array.from({ length: Math.max(sh.cells.length, sh.titles || 0) - 1 }, (_, i) => i + 1).map(r => `<row r="${r}" ht="${sh.heights[r] || 20.1}" customHeight="1">${[...(sh.cells[r] || [])].map((x, c) => x ? cell(x, r, c) : '').join('')}</row>`).join('')}</sheetData>`
     + (sh.merges.length ? `<mergeCells count="${sh.merges.length}">${sh.merges.map(m => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` : '')
-    + `<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="${sh.landscape ? 'landscape' : 'portrait'}" ${sh.scale ? `scale="${sh.scale}"` : `fitToWidth="1" fitToHeight="${sh.titles ? 0 : 1}"`}/>${sh.breaks?.length ? `<colBreaks count="${sh.breaks.length}" manualBreakCount="${sh.breaks.length}">${sh.breaks.map(c => `<brk id="${c}" max="1048575" man="1"/>`).join('')}</colBreaks>` : ''}</worksheet>`);
+    + `<pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="${sh.landscape ? 'landscape' : 'portrait'}" ${sh.scale ? `scale="${sh.scale}"` : `fitToWidth="1" fitToHeight="${sh.titles ? 0 : 1}"`}/>${sh.rowBreaks?.length ? `<rowBreaks count="${sh.rowBreaks.length}" manualBreakCount="${sh.rowBreaks.length}">${sh.rowBreaks.map(c => `<brk id="${c}" max="16383" man="1"/>`).join('')}</rowBreaks>` : ''}${sh.breaks?.length ? `<colBreaks count="${sh.breaks.length}" manualBreakCount="${sh.breaks.length}">${sh.breaks.map(c => `<brk id="${c}" max="1048575" man="1"/>`).join('')}</colBreaks>` : ''}${sh.images?.length ? '<drawing xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rId1"/>' : ''}</worksheet>`);
   const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">`
     + `<numFmts count="${formats.all().length}">${formats.all().map((f, i) => `<numFmt numFmtId="${164 + i}" formatCode="${escX(f)}"/>`).join('')}</numFmts>`
     + [['fonts', fonts], ['fills', fills], ['borders', borders]].map(([n, p]) => `<${n} count="${p.all().length}">${p.all().join('')}</${n}>`).join('')
     + `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="${xfs.all().length}">${xfs.all().join('')}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
   const q = n => `'${n.replace(/'/g, "''")}'`, titles = list.map((x, i) => x.titles || x.lead ? `<definedName name="_xlnm.Print_Titles" localSheetId="${i}">${escX(q(x.name))}!${x.lead ? `$A:$${colName(x.lead - 1)}` : `$1:$${x.titles}`}</definedName>` : '').join('');
-  return pack(list.map(x => x.name), styles, sheets, titles && `<definedNames>${titles}</definedNames>`);
+  return pack(list.map(x => x.name), styles, sheets, titles && `<definedNames>${titles}</definedNames>`, list.map(x => x.images));
 }

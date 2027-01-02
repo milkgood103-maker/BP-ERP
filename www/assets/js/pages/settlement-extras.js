@@ -1,4 +1,5 @@
 // 정산운영 > 추가 정산 관리 (12-24 사용자). 계약 단가에 없는 청구·지급·공제를 직원이 적는 곳. 정산 검증에서 담당자가 기타 정산으로 처리함. 귀책 관리도 여기 한 메뉴로 (2027-01-02 사용자)
+import { receiptBox, receiptsModal } from '../receipts.js';
 import { combo } from '../combo.js';
 import { settleMonth } from '../settle-import.js';
 import { api, can, esc, fail, formData, icon, md, modal, num, options, toast, today, won } from '../core.js';
@@ -45,6 +46,8 @@ export function chainBox({ host, S, get, chain = [], touched = false, onChange =
   return { sum, draw, fill, get touched() { return touched; }, levels: () => chain.map((l, tier) => ({ tier, party_name: l.name, unit_price: l.price || '' })).filter(l => l.party_name || l.unit_price) };
 }
 
+/** 영수증 단추의 글 */
+const rcText = n => n ? `영수증 ${n}` : '영수증 붙이기';
 const f = { ym: '', tab: 'wait', role: '', state: '', q: '' };
 
 /** 추가 정산과 귀책을 오가는 단추. 볼 수 있는 것이 하나뿐이면 없음 */
@@ -115,7 +118,7 @@ async function extras(page, actions) {
       ${list.map((x, i) => `<tr class="click" data-i="${i}" tabindex="0">
         <td><span class="stack"><span class="pill ${stateOf(x)[1]}">${stateOf(x)[0]}</span>${x.removed ? '<span class="sub o">정산서 출력에서 지워짐</span>' : x.applied && !x.settled && !x.part ? '<span class="sub">정산서에 바로 넣음</span>' : ''}</span></td><td>${ymText(x.ym)}</td>
         <td><b>${esc(x.customer_name)}</b></td><td>${x.open ? '<span class="sub">담당자가 정함</span>' : stack(x, l => `${pill([LEVEL(l), ROLE[l.party_role][1]])} ${esc(l.party_name)}`)}</td>
-        <td class="wrap"><b>${esc(x.item)}</b> <span class="sub">${esc(S.sections[x.section]?.label || '')}</span>${[[x.recipient, x.goods].filter(Boolean).join(' · '), x.remark, x.note].filter(Boolean).map(v => `<div class="sub">${esc(v)}</div>`).join('')}${SRC[x.src] ? `<div class="sub">${SRC[x.src]}</div>` : ''}</td>
+        <td class="wrap"><b>${esc(x.item)}</b> <span class="sub">${esc(S.sections[x.section]?.label || '')}</span>${[[x.recipient, x.goods].filter(Boolean).join(' · '), x.remark, x.note].filter(Boolean).map(v => `<div class="sub">${esc(v)}</div>`).join('')}${SRC[x.src] ? `<div class="sub">${SRC[x.src]}</div>` : ''}${x.receipts ? `<div class="sub">영수증 ${x.receipts}개</div>` : ''}</td>
         <td class="r">${num(x.qty)}</td><td class="r">${x.open ? '<span class="tag o">단가 없음</span>' : stack(x, l => l.unit_price == null ? '&nbsp;' : won(l.unit_price))}</td><td class="r">${x.open ? (x.minus ? '<span class="sub">빼는 금액</span>' : '—') : stack(x, l => `<b${l.amount < 0 ? ' style="color:var(--orange)"' : ''}>${won(l.amount)}</b>`)}</td></tr>`).join('')}</tbody>
       <tfoot>${sums(list).map(([l, a]) => `<tr><td colspan="7">${l} ${a.length}줄</td><td class="r">${won(a.reduce((s, x) => s + x.amount, 0))}</td></tr>`).join('')}</tfoot></table></div>`}`;
   }
@@ -133,10 +136,10 @@ async function extras(page, actions) {
     const m = modal(`${x.customer_name} · ${x.item}`, `<div class="m-kv" style="display:flex;flex-direction:column;gap:9px">${kv('정산월', ymText(x.ym))}${kv('항목', esc(S.sections[x.section]?.label || ''))}
         ${x.open ? kv('수량', `${num(x.qty)}${x.minus ? ' (빼는 금액)' : ''}`) + kv('단가', '아직 없음. [고치기]나 정산 검증에서 적어 주세요') : x.levels.map(l => kv(LEVEL(l), `${esc(l.party_name)} <b>${won(l.amount)}원</b>${l.qty == null ? '' : ` <span class="sub">${num(l.qty)} × ${won(l.unit_price)}</span>`}${l.applied && !l.settled ? ` <a href="${doc(l)}" data-go>정산서 보기</a>` : ''}`)).join('')}
         ${kv('등록일', esc(x.item_date || ''))}${kv('고객명', esc(x.recipient || ''))}${kv('품목명', esc(x.goods || ''))}${kv('특이사항', esc(x.remark || ''))}${kv('비고', esc(x.note || ''))}${kv('내부 메모', esc(x.memo || ''))}${kv('출처', SRC[x.src])}${kv('등록', esc(x.created_name || ''))}</div>`,
-    { footer: `<button type="button" class="btn" data-close>닫기</button>${edit && x.levels.some(l => l.id && l.applied && !l.settled) ? b('out', '정산서에서 빼기') : ''}${x.settled ? b('open', '그 정산 열기', ' primary') : ''}${edit && x.id && !x.applied && !x.part && x.src !== 'fixed' ? b('del', '삭제') + b('edit', '고치기', ' primary') : ''}` });
+    { footer: `<button type="button" class="btn" data-close>닫기</button>${edit && x.levels.some(l => l.id && l.applied && !l.settled) ? b('out', '정산서에서 빼기') : ''}${x.id && (edit || x.receipts) ? b('receipt', rcText(x.receipts)) : ''}${x.settled ? b('open', '그 정산 열기', ' primary') : ''}${edit && x.id && !x.applied && !x.part && x.src !== 'fixed' ? b('del', '삭제') + b('edit', '고치기', ' primary') : ''}` });
     const quick = async (path, opt, msg) => { try { await api(path, opt); await again(msg); } catch (e) { fail(e); load(); } };
     m.el.querySelectorAll('[data-go]').forEach(a => a.addEventListener('click', () => m.close()));
-    const go = { edit: () => form(x), open: () => { location.hash = `#/partner-settlements/${x.settled.id}`; }, out: () => quick(`/settlement-extras/${x.id}/unapply`, { method: 'POST', body: {} }, '정산서에서 뺐습니다. 정산 검증에서 기타 정산으로 처리할 수 있습니다.'),
+    const go = { edit: () => form(x), receipt: () => receiptsModal({ name: x.item, box: x.box, target: { extra: x.id }, done: got => { if (got.count !== x.receipts) again(); } }), open: () => { location.hash = `#/partner-settlements/${x.settled.id}`; }, out: () => quick(`/settlement-extras/${x.id}/unapply`, { method: 'POST', body: {} }, '정산서에서 뺐습니다. 정산 검증에서 기타 정산으로 처리할 수 있습니다.'),
       del: () => { if (confirm(x.levels.length > 1 ? '이 건을 모든 단계에서 삭제할까요?' : '이 줄을 삭제할까요?')) quick(`/settlement-extras/${x.id}`, { method: 'DELETE' }, '삭제했습니다.'); } };
     m.el.querySelectorAll('[data-a]').forEach(el => { el.onclick = () => { m.close(); go[el.dataset.a](); }; });
   }
@@ -170,8 +173,10 @@ async function extras(page, actions) {
         <div data-chain></div></div>`}
       <div class="grid g2"><label class="field">특이사항 (정산서에 나감)<input class="inp" name="remark" maxlength="200" value="${esc(x.remark || '')}"></label>
       <label class="field">비고 (정산서에 나감)<input class="inp" name="note" maxlength="200" value="${esc(x.note || '')}"></label></div>
-      <label class="field">내부 메모 (밖으로 나가지 않음)<input class="inp" name="memo" maxlength="500" value="${esc(x.memo || '')}"></label></form>`,
-    { wide: true, canClose: () => !dirty || confirm('적은 내용을 저장하지 않고 닫을까요?'), footer: '<button type="button" class="btn" data-close>닫기</button><button type="button" class="btn primary" data-ok>저장</button>' });
+      <label class="field">내부 메모 (밖으로 나가지 않음)<input class="inp" name="memo" maxlength="500" value="${esc(x.memo || '')}"></label><div data-receipts></div></form>`,
+    { wide: true, ...rcOpt(() => dirty, () => shots, () => { if (x.id && shots.changed) again(); }), footer: '<button type="button" class="btn" data-close>닫기</button><button type="button" class="btn primary" data-ok>저장</button>' });
+    let box2 = x.box;
+    const shots = receiptBox(m.el.querySelector('[data-receipts]'), { name: x.item || '추가 정산', box: x.box, target: x.id ? { extra: x.id } : {}, onBox: id => { box2 = id; if (!x.id) dirty = true; }, lock: on => { m.el.querySelector('[data-ok]').disabled = on; } });
     const fm = m.el.querySelector('form'), $ = q => m.el.querySelector(q);
     el = fm.elements;
     fm.addEventListener('input', () => { dirty = true; });
@@ -192,7 +197,7 @@ async function extras(page, actions) {
     }
     items();
     submit(m, async () => {
-      await api(x.id ? `/settlement-extras/${x.id}` : '/settlement-extras', { method: x.id ? 'PUT' : 'POST', body: { ...formData(fm), customer_name: el.customer_name.value, ...(fault ? { party_name: el.party_name.value, party_role: x.party_role } : { sign, levels: box.levels().filter(l => l.unit_price) }) } });
+      await api(x.id ? `/settlement-extras/${x.id}` : '/settlement-extras', { method: x.id ? 'PUT' : 'POST', body: { ...formData(fm), customer_name: el.customer_name.value, ...(x.id ? {} : { box: box2 || '' }), ...(fault ? { party_name: el.party_name.value, party_role: x.party_role } : { sign, levels: box.levels().filter(l => l.unit_price) }) } });
       if (!x.id) f.tab = 'wait';
       m.close(); await again('저장했습니다.');
     });
@@ -210,6 +215,9 @@ async function extras(page, actions) {
   await load();
 }
 
+/** 영수증 칸이 있는 창: 올리는 중이면 묻고, 닫으면 붙여넣기를 더 받지 않음 */
+const rcOpt = (dirty, shots, closed) => ({ canClose: () => shots().busy ? confirm('영수증을 올리는 중입니다. 그만두고 닫을까요?') : !dirty() || confirm('적은 내용을 저장하지 않고 닫을까요?'), onClose: () => { shots().stop(); closed?.(); } });
+
 /**
  * 단가 없이 등록만 (2027-01-02 사용자, extra.write). 본인이 등록한 건만 보이고 금액·협력사는 서버가 내려주지 않음. 단가는 정산 검증에서 담당자가 적음
  */
@@ -226,13 +234,15 @@ async function notes(page, actions) {
     page.querySelector('[data-body]').innerHTML = `<div class="card-h"><h2>내가 등록한 추가 정산</h2><span class="sub">${ymText(f.ym)} 건과 아직 처리하지 않은 모든 달의 건입니다. 단가는 정산 담당자가 적습니다.</span></div>
       ${r.rows.length ? `<div class="scroll-x"><table class="t"><thead><tr><th>상태</th><th>정산월</th><th>등록일</th><th>고객사</th><th>내역</th><th class="r">수량</th><th></th></tr></thead><tbody>${r.rows.map((x, i) => `<tr><td><span class="pill ${STATE[x.state][1]}">${STATE[x.state][0]}</span></td><td>${ymText(x.ym)}</td><td>${esc(x.item_date || '—')}</td><td><b>${esc(x.customer_name)}</b></td>
         <td class="wrap"><b>${esc(x.item)}</b>${x.sign === 'minus' ? ' <span class="tag">빼는 금액</span>' : ''}${[[x.recipient, x.goods].filter(Boolean).join(' · '), x.remark, x.note, x.memo && `내부 메모: ${x.memo}`].filter(Boolean).map(v => `<div class="sub">${esc(v)}</div>`).join('')}</td><td class="r">${num(x.qty)}</td>
-        <td>${x.open ? `<button type="button" class="btn sm" data-edit="${i}">고치기</button> <button type="button" class="btn sm warn" data-del="${i}">삭제</button>` : x.state === 'wait' ? '<span class="sub">담당자가 단가를 적음</span>' : ''}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">등록한 건이 없습니다. 위 [추가 정산 등록]을 눌러 적어 주세요.</div>'}`;
+        <td><button type="button" class="btn sm" data-rc="${i}">${rcText(x.receipts)}</button> ${x.open ? `<button type="button" class="btn sm" data-edit="${i}">고치기</button> <button type="button" class="btn sm warn" data-del="${i}">삭제</button>` : x.state === 'wait' ? '<span class="sub">담당자가 단가를 적음</span>' : ''}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">등록한 건이 없습니다. 위 [추가 정산 등록]을 눌러 적어 주세요.</div>'}`;
     page.querySelectorAll('[data-edit]').forEach(b => { b.onclick = () => form(r.rows[b.dataset.edit]); });
+    page.querySelectorAll('[data-rc]').forEach(b => { const x = r.rows[b.dataset.rc]; b.onclick = () => receiptsModal({ name: x.item, box: x.box, target: { extra: x.id }, done: got => { if (got.count !== x.receipts) load(); } }); });
     page.querySelectorAll('[data-del]').forEach(b => { b.onclick = async () => { if (!confirm('이 건을 삭제할까요?')) return; b.disabled = true; try { await api(`/extra-notes/${r.rows[b.dataset.del].id}`, { method: 'DELETE' }); toast('삭제했습니다.'); } catch (e) { fail(e); } load(); }; });
   }
   function form(x = {}) {
     let sign = x.sign || 'plus', dirty = false;
     const v = (k, l, max, span = '') => `<label class="field"${span}>${l}<input class="inp" name="${k}" maxlength="${max}" autocomplete="off" value="${esc(x[k] || '')}"></label>`, customers = x.customer_name && !r.customers.includes(x.customer_name) ? [...r.customers, x.customer_name] : r.customers;
+    let box = x.box, shots;
     const m = modal(x.id ? '추가 정산 고치기' : '추가 정산 등록', `<form style="display:contents"><div class="notice navy">단가는 적지 않아도 됩니다. 정산 담당자가 정산 검증에서 적습니다.</div>
       <div class="grid g3"><label class="field">정산월<select class="inp" name="ym">${monthOptions(x.ym || f.ym)}</select></label>
         <label class="field">고객사<select class="inp" name="customer_name">${options(named(customers), x.customer_name, { empty: '선택' })}</select></label>
@@ -241,14 +251,15 @@ async function notes(page, actions) {
         <label class="field">수량<input class="inp num" name="qty" inputmode="decimal" value="${x.qty ?? 1}"></label>
         ${v('recipient', '고객명', 100)}${v('goods', '품목명', 200, ' style="grid-column:span 2"')}</div>
       <div class="field">더하기 · 빼기<div class="choice" role="group" aria-label="더하기 빼기"><button type="button" data-sign="plus">더하는 금액</button><button type="button" class="o" data-sign="minus">빼는 금액 (공제)</button></div></div>
-      <div class="grid g2">${v('remark', '특이사항 (정산서에 나감)', 200)}${v('note', '비고 (정산서에 나감)', 200)}</div>${v('memo', '담당자에게 남길 메모 (밖으로 나가지 않음)', 500)}</form>`,
-    { wide: true, canClose: () => !dirty || confirm('적은 내용을 저장하지 않고 닫을까요?'), footer: '<button type="button" class="btn" data-close>닫기</button><button type="button" class="btn primary" data-ok>저장</button>' });
+      <div class="grid g2">${v('remark', '특이사항 (정산서에 나감)', 200)}${v('note', '비고 (정산서에 나감)', 200)}</div>${v('memo', '담당자에게 남길 메모 (밖으로 나가지 않음)', 500)}<div data-receipts></div></form>`,
+    { wide: true, ...rcOpt(() => dirty, () => shots, () => { if (x.id && shots.changed) load(); }), footer: '<button type="button" class="btn" data-close>닫기</button><button type="button" class="btn primary" data-ok>저장</button>' });
+    shots = receiptBox(m.el.querySelector('[data-receipts]'), { name: x.item || '추가 정산', box, target: x.id ? { extra: x.id } : {}, onBox: id => { box = id; if (!x.id) dirty = true; }, lock: on => { m.el.querySelector('[data-ok]').disabled = on; } });
     const fm = m.el.querySelector('form'), press = () => m.el.querySelectorAll('[data-sign]').forEach(b => { b.setAttribute('aria-pressed', String(b.dataset.sign === sign)); b.onclick = () => { sign = b.dataset.sign; dirty = true; press(); }; });
     fm.addEventListener('input', () => { dirty = true; });
     combo(fm.elements.customer_name, { placeholder: '고객사 이름을 적어 찾기' });
     press();
     submit(m, async () => {
-      const body = { ...formData(fm), customer_name: fm.elements.customer_name.value, sign };
+      const body = { ...formData(fm), customer_name: fm.elements.customer_name.value, sign, ...(x.id ? {} : { box: box || '' }) };
       await api(x.id ? `/extra-notes/${x.id}` : '/extra-notes', { method: x.id ? 'PUT' : 'POST', body });
       dirty = false; m.close(); toast(x.id ? '저장했습니다.' : '등록했습니다. 정산 담당자에게 보입니다.'); await load();
     });

@@ -24,11 +24,12 @@ final class ExtraNotes
         self::guard();
         $ym = ExtraController::ym($req->query('ym', date('Y-m')));
         $done = ExtraController::done();
+        $receipts = Receipts::counts();
         $rows = [];
         foreach (Db::all('SELECT * FROM settlement_extras WHERE created_by = ? AND fault_id IS NULL AND fixed_bill_id IS NULL AND (chain_id IS NULL OR chain_id = id) ORDER BY ym DESC, id DESC', [Auth::id()]) as $r) {
             $state = $done[(int)$r['id']] ?? 'wait';
             if ($r['ym'] === $ym || $state === 'wait') {
-                $rows[] = ['id' => (int)$r['id'], 'qty' => $r['qty'] === null ? null : (float)$r['qty'], 'sign' => $r['minus'] || $r['amount'] < 0 ? 'minus' : 'plus', 'state' => $state, 'open' => $state === 'wait' && ExtraController::isOpen($r)]
+                $rows[] = ['id' => (int)$r['id'], 'qty' => $r['qty'] === null ? null : (float)$r['qty'], 'box' => $r['receipt_box'] === null ? null : (int)$r['receipt_box'], 'receipts' => $receipts[$r['receipt_box'] ?? 0] ?? 0, 'sign' => $r['minus'] || $r['amount'] < 0 ? 'minus' : 'plus', 'state' => $state, 'open' => $state === 'wait' && ExtraController::isOpen($r)]
                     + array_intersect_key($r, array_flip(['ym', 'customer_name', 'item', 'item_date', 'recipient', 'goods', 'remark', 'note', 'memo']));
             }
         }
@@ -39,7 +40,7 @@ final class ExtraNotes
     {
         self::guard();
         $row = self::data($req->input());
-        return ['id' => Db::transaction(fn() => ExtraController::insert([$row], ['created_by' => Auth::id()], 'create'))];
+        return ['id' => Db::transaction(fn() => ExtraController::insert([$row], ['created_by' => Auth::id(), 'receipt_box' => Receipts::claim($req->input()['box'] ?? null)], 'create'))];
     }
 
     public function update(Request $req): array

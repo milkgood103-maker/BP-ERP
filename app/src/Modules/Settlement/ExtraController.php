@@ -40,11 +40,12 @@ class ExtraController
         $rows = $wait = [];
         $used = array_filter(self::used(), fn($s) => $s['id'] !== $own);
         $closed = [];
+        $receipts = Receipts::counts();
         foreach (Db::all('SELECT e.*, l.id AS live, u.name AS created_name FROM settlement_extras e LEFT JOIN settlement_doc_lines l ON l.id = e.line_id LEFT JOIN users u ON u.id = e.created_by
             WHERE e.ym = ? OR l.id IS NULL ORDER BY e.ym DESC, e.id DESC', [$ym]) as $r) {
             $v = ['id' => (int)$r['id'], 'src' => $r['fault_id'] !== null ? 'fault' : (($r['fixed_bill_id'] ?? null) !== null ? 'fixed' : 'extra'), 'fault_id' => $r['fault_id'] === null ? null : (int)$r['fault_id'], 'state' => self::stateOf($r, $used, $closed), 'applied' => $r['live'] !== null || isset($used[$r['id']]), 'settled' => $used[$r['id']] ?? null, 'removed' => $r['line_id'] !== null && $r['live'] === null && !isset($used[$r['id']]),
                 'qty' => $r['qty'] === null ? null : (float)$r['qty'], 'unit_price' => $r['unit_price'] === null ? null : (float)$r['unit_price'], 'memo' => $r['memo'], 'created_name' => $r['created_name'],
-                'chain_id' => $r['chain_id'] === null ? null : (int)$r['chain_id'], 'tier' => $r['tier'] === null ? null : (int)$r['tier'], 'open' => self::isOpen($r), 'minus' => (bool)$r['minus']] + array_intersect_key($r, self::SHEET) + self::line($r);
+                'chain_id' => $r['chain_id'] === null ? null : (int)$r['chain_id'], 'tier' => $r['tier'] === null ? null : (int)$r['tier'], 'open' => self::isOpen($r), 'minus' => (bool)$r['minus'], 'box' => $r['receipt_box'] === null ? null : (int)$r['receipt_box'], 'receipts' => $receipts[$r['receipt_box'] ?? 0] ?? 0] + array_intersect_key($r, self::SHEET) + self::line($r);
             if (!$v['applied']) {
                 $wait[] = $v;
             }
@@ -125,7 +126,7 @@ class ExtraController
                 $levels[$tier] = ['tier' => $tier, 'party_name' => $x['party_name'], 'unit_price' => (int)abs($x['unit_price'] ?? $x['amount'])];
             }
             ksort($levels);
-            return ['ids' => $ids, 'open' => $e['open'], 'ym' => $e['ym'], 'customer' => $e['customer_name'], 'src' => $e['src'], 'item' => $e['item'], 'date' => $e['item_date'], 'recipient' => $e['recipient'], 'goods' => $e['goods'], 'remark' => $e['remark'], 'note' => $e['note'], 'memo' => $e['memo'], 'by' => $e['created_name'],
+            return ['ids' => $ids, 'box' => $e['box'], 'receipts' => $e['receipts'], 'open' => $e['open'], 'ym' => $e['ym'], 'customer' => $e['customer_name'], 'src' => $e['src'], 'item' => $e['item'], 'date' => $e['item_date'], 'recipient' => $e['recipient'], 'goods' => $e['goods'], 'remark' => $e['remark'], 'note' => $e['note'], 'memo' => $e['memo'], 'by' => $e['created_name'],
                 'qty' => $qty, 'sign' => $sum < 0 || $e['minus'] ? 'minus' : 'plus', 'levels' => array_values($levels)];
         }, $by));
     }
@@ -161,7 +162,7 @@ class ExtraController
     {
         self::guard();
         $rows = $this->chain($req->input());
-        return ['id' => Db::transaction(fn() => self::insert($rows, ['created_by' => Auth::id()], 'create'))];
+        return ['id' => Db::transaction(fn() => self::insert($rows, ['created_by' => Auth::id(), 'receipt_box' => Receipts::claim($req->input()['box'] ?? null)], 'create'))];
     }
 
     public function update(Request $req): array
@@ -175,7 +176,7 @@ class ExtraController
                 Closing::assertOpen($old['ym'], $old['customer_name']);
                 $rows = $this->chain($in, $all);
                 Db::query('DELETE FROM settlement_extras WHERE id IN (' . implode(',', array_map('intval', array_column($all, 'id'))) . ')');
-                self::insert($rows, ['created_by' => $old['created_by'], 'created_at' => $old['created_at'], 'updated_by' => Auth::id(), 'updated_at' => date('Y-m-d H:i:s')], 'update', $all);
+                self::insert($rows, ['receipt_box' => $old['receipt_box'], 'created_by' => $old['created_by'], 'created_at' => $old['created_at'], 'updated_by' => Auth::id(), 'updated_at' => date('Y-m-d H:i:s')], 'update', $all);
                 return;
             }
             $data = $this->data($in, $old);
@@ -291,7 +292,7 @@ class ExtraController
     public static function ready(): void
     {
         try {
-            Db::value('SELECT minus FROM settlement_extras LIMIT 1'); // 199
+            Db::value('SELECT receipt_box FROM settlement_extras LIMIT 1'); // 200
             Db::value('SELECT 1 FROM fault_cases LIMIT 1');
         } catch (\PDOException $e) {
             if (in_array($e->getCode(), ['42S02', '42S22'], true)) {
